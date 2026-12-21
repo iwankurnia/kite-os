@@ -364,8 +364,91 @@ def test_an_engine_that_dies_is_restored_and_said(engine, tmp_path):
     assert spin(lambda: c.proc is None)
     assert spin(lambda: "--restore" in commands(log))
     assert spin(lambda: not state.exists())
-    assert notes == [(C.STOPPED, C.ENDED)]
+    assert spin(lambda: notes) and notes == [(C.STOPPED, C.ENDED)]
     assert not c.model.busy
+
+
+def cast_in_extend(c):
+    c.view(True)
+    assert spin(lambda: c.model.displays)
+    c.choose_mode("extend")
+    c.connect(TV["id"])
+    assert spin(lambda: c.model.casting)
+
+
+def test_the_notification_waits_for_the_restore(engine, tmp_path):
+    """"Your screens are back as they were" only once kite-cast --restore
+    has ended and the state file is gone."""
+    make, _saved, _notes = engine
+    c, log = make("drop", FAKE_CAST_RESTORE_DELAY="1")
+    state = tmp_path / "run" / "kite" / "cast.json"
+    seen = []
+    c.notify = lambda title, body: seen.append((title, body, state.exists(), "--restore" in commands(log)))
+    cast_in_extend(c)
+    assert spin(lambda: state.exists())
+    c.view(False)
+    assert spin(lambda: seen, 10)
+    assert seen == [(C.STOPPED, C.ENDED, False, True)]
+
+
+def test_a_restore_that_fails_is_not_called_a_success(engine, tmp_path):
+    make, _saved, _notes = engine
+    c, log = make("drop", FAKE_CAST_RESTORE_FAIL="1")
+    seen = []
+    c.notify = lambda title, body: seen.append((title, body))
+    cast_in_extend(c)
+    c.view(False)
+    assert spin(lambda: seen, 10)
+    assert seen == [(C.STOPPED, C.ENDED_UNSURE)]
+    assert "--restore failed" in commands(log)
+    assert C.ENDED_UNSURE == "Casting ended unexpectedly. If a screen stays dark, sign out and in again."
+
+
+def test_an_engine_deaf_to_quit_and_sigterm_is_killed_and_restored(engine, monkeypatch, tmp_path):
+    make, _saved, notes = engine
+    monkeypatch.setattr(C, "QUIT_WAIT_S", 1)
+    monkeypatch.setattr(C, "KILL_WAIT_S", 1, raising=False)
+    c, log = make("stubborn")
+    state = tmp_path / "run" / "kite" / "cast.json"
+    c.view(True)
+    assert spin(lambda: c.model.displays) and state.exists()
+    c.view(False)                                                           # idle, nobody looking: "quit"
+    assert spin(lambda: c.proc is None, 8)                                  # SIGTERM ignored: SIGKILL
+    assert spin(lambda: "--restore" in commands(log)) and spin(lambda: not state.exists())
+    assert notes == []
+
+
+def test_a_disconnect_that_never_ends_is_ended_by_the_shell(engine, monkeypatch, tmp_path):
+    """The shell's safety net over the engine's own deadline: stuck in
+    "disconnecting", the engine is told to end, then killed, then the
+    screens are restored, so the screen is never left off."""
+    make, _saved, notes = engine
+    for name, value in (("QUIT_WAIT_S", 1), ("KILL_WAIT_S", 1), ("DISCONNECT_LIMIT_S", 1)):
+        monkeypatch.setattr(C, name, value, raising=False)
+    c, log = make("stubborn")
+    state = tmp_path / "run" / "kite" / "cast.json"
+    cast_in_extend(c)
+    c.disconnect()
+    assert c.model.state == "disconnecting"
+    assert spin(lambda: c.proc is None, 10)
+    assert spin(lambda: "--restore" in commands(log)) and spin(lambda: not state.exists())
+    assert not c.model.busy
+    assert notes == []                                                      # restored: nothing to say
+
+
+def test_a_busy_engine_is_tried_again_without_alarm(engine, monkeypatch, tmp_path):
+    """Another engine still holds the cast (the last one finishing): the page
+    says so and tries again; no "ended unexpectedly", no crash handling."""
+    make, _saved, notes = engine
+    monkeypatch.setattr(C, "BUSY_RETRY_S", 1, raising=False)
+    c, log = make("busy", FAKE_CAST_BUSY_FILE=str(tmp_path / "busy-once"))
+    c.view(True)
+    assert spin(lambda: c.model.reason == "busy" and c.proc is None)        # it said busy and ended (exit 1)
+    view = C.page_view(c.model, failed=c.failed)
+    assert view["message"] == C.REASONS["busy"] and not view["wifi_button"] and not c.failed
+    assert spin(lambda: len(c.model.displays) == 3, 10)                     # tried again: a working engine
+    assert notes == [] and not c.failed
+    assert "--restore" not in commands(log)                                 # the cast was not ours to undo
 
 
 def test_an_engine_that_dies_while_the_page_is_open_is_not_started_in_a_loop(engine):

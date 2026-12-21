@@ -41,11 +41,17 @@ REMEMBERED), else Duplicate, as Windows.
 
 Life of the engine (Controller): started when the Cast page opens (or
 Super+K), told to scan; told to stop scanning when the page closes, and ended
-when the page is closed and nothing is being cast. When it ends on its own,
-`kite-cast --restore` undoes what its state file
-($XDG_RUNTIME_DIR/kite/cast.json) still lists, and a notification says that
-casting stopped; at shell start a file left by a crash is restored the same
-way (start()).
+when the page is closed and nothing is being cast ("quit"; SIGTERM after
+QUIT_WAIT_S, SIGKILL KILL_WAIT_S later). One stuck in "disconnecting" for
+DISCONNECT_LIMIT_S is ended the same way (the engine's own deadline is
+shorter; this is the shell's net). Whenever it ends, `kite-cast --restore`
+undoes what its state file ($XDG_RUNTIME_DIR/kite/cast.json) still lists;
+only once that has finished does a notification say that casting stopped,
+and only what is true (screens back, or "sign out and in" when the restore
+failed). At shell start a file left by a crash is restored the same way
+(start()). An engine that finds another still holding the cast says
+"busy" and ends: the page says so and tries again after BUSY_RETRY_S, with
+no crash handling.
 
 Costs while idle: nothing runs, no timer, no process; the module only
 registers the `cast` action. While the Cast page is open: the engine process
@@ -71,7 +77,11 @@ MODE_ICONS = {"duplicate": "kite-cast-duplicate-symbolic", "extend": "kite-cast-
 STATES = ("idle", "connecting", "negotiating", "casting", "disconnecting")
 BUSY = ("connecting", "negotiating", "casting", "disconnecting")
 HINT_S = 20                     # seconds of searching with nothing found before the hint
-QUIT_WAIT_S = 5                 # the engine's time to end after "quit" before it is told to
+QUIT_WAIT_S = 5                 # the engine's time to end after "quit" before it is told to (SIGTERM)
+KILL_WAIT_S = 3                 # after SIGTERM, before SIGKILL
+DISCONNECT_LIMIT_S = 10         # "disconnecting" this long: the engine is stuck (its own deadline is 5 s)
+BUSY_RETRY_S = 2                # another engine still holds the cast: try again this much later
+BUSY_TRIES = 5
 RESTART_GAP_S = 30              # an engine that ended sooner after its start is not started again
 MODES_KEY = "cast_modes"        # shell.ini, [kite-shell]
 REMEMBERED = 16
@@ -85,9 +95,11 @@ REASONS = {
     "no-nm": "The network service is not running.",
     "no-engine": "Casting is not installed.",
     "failed": "Casting is not working right now. Close this page and try again.",
+    "busy": "Cast is still finishing the last connection. Try again in a moment.",
 }
 STOPPED = "Casting stopped"
 ENDED = "Casting ended unexpectedly. Your screens are back as they were."
+ENDED_UNSURE = "Casting ended unexpectedly. If a screen stays dark, sign out and in again."
 
 
 def log(text):
@@ -383,6 +395,9 @@ class Controller:
         self.hint_due = False
         self.hint_timer = 0
         self.quit_timer = 0
+        self.disconnect_timer = 0       # the safety net for a stuck "disconnecting"
+        self.busy_timer = 0             # the retry after "busy"
+        self.busy_tries = 0
 
     # ---- listeners ----
     def listen(self, callback):
@@ -428,10 +443,12 @@ class Controller:
                 self.tell()
                 return
             self.failed = False
+            self.busy_tries = 0
             if self.ensure():
                 self.scan()
         else:
             self.viewing = False
+            self.stop_busy_retry()
             self.stop_scan()
             if not self.model.busy and self.after_idle is None:
                 self.quit()
@@ -475,6 +492,7 @@ class Controller:
             self.send("disconnect")
             self.model.apply({"event": "state", "state": "disconnecting", "id": self.model.id,
                               "name": self.model.name, "mode": self.model.mode, "size": self.model.size})
+            self.watch_disconnect()
             self.tell()
 
     def choose_mode(self, mode):
@@ -580,7 +598,10 @@ class Controller:
         was, was_name = model.state, model.name
         if not model.apply(ev):
             return
+        if ev.get("event") == "ready" and model.supported:
+            self.busy_tries = 0
         if ev.get("event") == "state":
+            self.watch_disconnect()
             if model.mode:
                 self.asked_mode = None
             if model.casting and model.id and model.mode:
@@ -636,19 +657,67 @@ class Controller:
 
     def on_quit_due(self, proc):
         self.quit_timer = 0
-        if proc is self.proc or not proc.get_if_exited():
-            log("the engine did not end: told to")
-            proc.send_signal(15)
+        if proc.get_identifier() is not None:           # still running
+            self.terminate(proc, "did not end after quit")
+        return False
+
+    def terminate(self, proc, why):
+        """SIGTERM, then SIGKILL if it is still there KILL_WAIT_S later; its
+        end then takes the usual way (on_exit: the restore)."""
+        from gi.repository import GLib
+        log("the engine %s: told to end" % why)
+        proc.send_signal(15)
+        GLib.timeout_add_seconds(KILL_WAIT_S, self.on_kill_due, proc)
+
+    @staticmethod
+    def on_kill_due(proc):
+        if proc.get_identifier() is not None:
+            log("the engine did not end after SIGTERM: killed")
+            proc.force_exit()
+        return False
+
+    def watch_disconnect(self):
+        """While "disconnecting": a timer that ends a stuck engine (the
+        engine's own deadline is shorter; this is the shell's net)."""
+        from gi.repository import GLib
+        stuck = self.model.state == "disconnecting" and self.proc is not None
+        if stuck and not self.disconnect_timer:
+            self.disconnect_timer = GLib.timeout_add_seconds(DISCONNECT_LIMIT_S, self.on_disconnect_due, self.proc)
+        elif not stuck and self.disconnect_timer:
+            GLib.source_remove(self.disconnect_timer)
+            self.disconnect_timer = 0
+
+    def on_disconnect_due(self, proc):
+        self.disconnect_timer = 0
+        if proc is self.proc and self.model.state == "disconnecting":
+            self.terminate(proc, "stayed disconnecting for %d s" % DISCONNECT_LIMIT_S)
+        return False
+
+    def stop_busy_retry(self):
+        if self.busy_timer:
+            from gi.repository import GLib
+            GLib.source_remove(self.busy_timer)
+            self.busy_timer = 0
+
+    def on_busy_retry(self):
+        self.busy_timer = 0
+        if self.viewing and self.proc is None and self.busy_tries < BUSY_TRIES:
+            self.busy_tries += 1
+            if self.ensure():
+                self.scan()
+            self.tell()
         return False
 
     def forget_process(self):
+        # (a quit timer stays: it checks that its own process is still there)
         if self.cancel is not None:
             self.cancel.cancel()
         self.proc = self.stdin = self.reader = self.cancel = None
-        if self.quit_timer:
+        self.quit_timer = 0
+        if self.disconnect_timer:
             from gi.repository import GLib
-            GLib.source_remove(self.quit_timer)
-            self.quit_timer = 0
+            GLib.source_remove(self.disconnect_timer)
+            self.disconnect_timer = 0
 
     def on_exit(self, proc, result):
         import time
@@ -661,17 +730,35 @@ class Controller:
             return
         asked = self.quitting
         model = self.model
-        was, name = model.state, model.name
+        was, error = model.state, model.error
         self.forget_process()
         self.quitting = False
         self.scanning = False
         self.stop_hint()
-        restore(engine=self.engine)
+        if model.supported is False and model.reason == "busy":
+            # Another engine still holds the cast (the last one finishing): not
+            # a crash, nothing of ours to undo; the page says so and tries again.
+            log("another engine still holds the cast: trying again in %d s" % BUSY_RETRY_S)
+            model.reset()
+            model.ready, model.supported, model.reason = True, False, "busy"
+            self.stop_busy_retry()
+            if self.viewing:
+                from gi.repository import GLib
+                self.busy_timer = GLib.timeout_add_seconds(BUSY_RETRY_S, self.on_busy_retry)
+            self.tell()
+            return
+        unexpected = not asked and was in ("connecting", "negotiating", "casting")
         if not asked:
             log("the engine ended (%s)" % (proc.get_exit_status() if proc.get_if_exited()
                                            else "signal %d" % proc.get_term_sig()))
-            if was in ("connecting", "negotiating", "casting"):
-                self.notify(STOPPED, ENDED if was == "casting" else model.error or ENDED)
+
+        def restored(ok):
+            # said only once the restore has ended, and only what is true
+            if not ok:
+                self.notify(STOPPED, ENDED_UNSURE)
+            elif unexpected:
+                self.notify(STOPPED, ENDED if was == "casting" else error or ENDED)
+        restore(engine=self.engine, done=restored)
         model.reset()
         self.asked_mode = None
         self.after_idle = None
@@ -688,25 +775,43 @@ class Controller:
         self.quit()
 
 
-def restore(path=None, engine=None):
+def restore(path=None, engine=None, done=None):
     """`kite-cast --restore` when the engine's state file is there (it undoes
     what the file lists and removes it; running it twice is harmless).
-    True when it was started."""
-    if not os.path.exists(path or state_path()):
+    True when it was started. DONE(ok), when given, is called once it has
+    ended: ok when it ended well and the file is gone (also when there was
+    nothing to undo)."""
+    path = path or state_path()
+    finish = done or (lambda ok: None)
+    if not os.path.exists(path):
+        finish(True)
         return False
     engine = engine or ENGINE
     if not os.access(engine, os.X_OK):
-        log("%s is left, and there is no %s to undo it" % (path or state_path(), engine))
+        log("%s is left, and there is no %s to undo it" % (path, engine))
+        finish(False)
         return False
     from gi.repository import Gio, GLib
     try:
         proc = Gio.Subprocess.new([engine, "--restore"], Gio.SubprocessFlags.NONE)
-        proc.wait_async(None, lambda p, r: p.wait_finish(r))
-        log("undoing what the last cast left (%s --restore)" % engine)
-        return True
     except GLib.Error as e:
         log("restore: %s" % e.message)
+        finish(False)
         return False
+
+    def ended(p, result):
+        try:
+            p.wait_finish(result)
+            ok = p.get_if_exited() and p.get_exit_status() == 0
+        except GLib.Error:
+            ok = False
+        ok = bool(ok) and not os.path.exists(path)
+        if not ok:
+            log("restore: %s --restore did not put everything back" % engine)
+        finish(ok)
+    proc.wait_async(None, ended)
+    log("undoing what the last cast left (%s --restore)" % engine)
+    return True
 
 
 # ------------------------------------------------------- the shell's parts --

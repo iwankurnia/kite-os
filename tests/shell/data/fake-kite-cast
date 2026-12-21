@@ -9,10 +9,20 @@ sound. For tests and for screenshots of the Cast page (KITE_CAST_ENGINE).
                         unsupported  "ready" says no Wi-Fi Direct (no-p2p)
                         fail       connecting fails with the engine's sentence
                         drop       the process ends 1 s into a cast
+                        busy       the first start finds another engine still
+                                   holding the cast (FAKE_CAST_BUSY_FILE marks
+                                   that it happened): "ready" busy, exit 1;
+                                   later starts are as normal
+                        stubborn   casts, then never ends: Disconnect stays
+                                   "disconnecting", quit, EOF and SIGTERM are
+                                   ignored (only SIGKILL ends it); it writes
+                                   cast.json at start, so a restore is due
     FAKE_CAST_REASON    the reason for unsupported (default no-p2p)
     FAKE_CAST_STEP      seconds between scripted steps (default 0.3)
     FAKE_CAST_LOG       a file each command (and --restore) is appended to
     FAKE_CAST_DISPLAYS  a JSON list of {"id", "name"} instead of the usual three
+    FAKE_CAST_RESTORE_DELAY  seconds --restore takes (default 0)
+    FAKE_CAST_RESTORE_FAIL   1: --restore fails (exit 1) and leaves the file
 
     fake-kite-cast --restore    logs it and removes $XDG_RUNTIME_DIR/kite/cast.json
 
@@ -22,6 +32,7 @@ HEADLESS-1, as the engine does, so Settings > Display can name it.
 import json
 import os
 import select
+import signal
 import sys
 import time
 
@@ -65,12 +76,26 @@ def write_state(name, mode):
 def main(argv):
     if argv[1:2] == ["--restore"]:
         log("--restore")
+        time.sleep(float(os.environ.get("FAKE_CAST_RESTORE_DELAY") or 0))
+        if os.environ.get("FAKE_CAST_RESTORE_FAIL") == "1":
+            log("--restore failed")
+            return 1
         try:
             os.unlink(state_file())
         except FileNotFoundError:
             pass
         return 0
     displays = json.loads(os.environ["FAKE_CAST_DISPLAYS"]) if os.environ.get("FAKE_CAST_DISPLAYS") else DISPLAYS
+    if SCENARIO == "busy":
+        marker = os.environ.get("FAKE_CAST_BUSY_FILE") or ""
+        if marker and not os.path.exists(marker):
+            open(marker, "w").close()
+            say(event="ready", supported=False, reason="busy")
+            return 1
+    stubborn = SCENARIO == "stubborn"
+    if stubborn:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        write_state("Living room TV", "extend")
     if SCENARIO == "unsupported":
         say(event="ready", supported=False, reason=os.environ.get("FAKE_CAST_REASON", "no-p2p"))
     else:
@@ -113,6 +138,9 @@ def main(argv):
         chunk = os.read(sys.stdin.fileno(), 4096)
         if not chunk:
             log("EOF")
+            if stubborn:
+                while True:                     # deaf from now on: only SIGKILL ends it
+                    time.sleep(3600)
             write_state(None, "duplicate")
             return 0
         buf += chunk
@@ -124,7 +152,7 @@ def main(argv):
                 continue
             log(json.dumps(cmd, sort_keys=True))
             name = cmd.get("cmd")
-            if name == "scan" and SCENARIO in ("normal", "fail", "drop"):
+            if name == "scan" and SCENARIO in ("normal", "fail", "drop", "stubborn", "busy"):
                 later(STEP, lambda: say(event="displays", list=displays))
             elif name == "scan" and SCENARIO == "slow":
                 later(2.0, lambda: say(event="displays", list=displays))
@@ -142,7 +170,10 @@ def main(argv):
                 casting()
             elif name == "disconnect" and current["id"]:
                 state("disconnecting")
-                later(STEP, idle)
+                if not stubborn:
+                    later(STEP, idle)
+            elif name == "quit" and stubborn:
+                continue
             elif name == "quit":
                 write_state(None, "duplicate")
                 return 0
