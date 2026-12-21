@@ -357,9 +357,9 @@ grep -v '^#' "$QUIRKS" | awk -F'\t' 'NF == 4' | while IFS="$(printf '\t')" read 
     done
 done > "$T/standin"
 check "every stand-in line in the quirks table has its package, which sets the same options for every module named" test ! -s "$T/standin"
-dmi LENOVO 83CV x; kh >/dev/null; [ -e "$H/run/modprobe.d/kite-hardware.conf" ]; t1=$?
-dmi LENOVO 82XX x; kh >/dev/null; [ ! -e "$H/run/modprobe.d/kite-hardware.conf" ]; t2=$?
-dmi HP Vorticon Google_Octopus; kh >/dev/null; [ ! -e "$H/run/modprobe.d/kite-hardware.conf" ]; t3=$?
+dmi LENOVO 83CV x; kh >/dev/null; if [ -e "$H/run/modprobe.d/kite-hardware.conf" ]; then t1=0; else t1=1; fi
+dmi LENOVO 82XX x; kh >/dev/null; if [ ! -e "$H/run/modprobe.d/kite-hardware.conf" ]; then t2=0; else t2=1; fi
+dmi HP Vorticon Google_Octopus; kh >/dev/null; if [ ! -e "$H/run/modprobe.d/kite-hardware.conf" ]; then t3=0; else t3=1; fi
 on "$LENOVO_DMI"; kq match "$F83"; t4=$?
 on "$OTHER_LENOVO_DMI"; not_kq match "$F83"; t5=$?
 on "$CHROMEBOOK_DMI"; not_kq match "$F83"; t6=$?

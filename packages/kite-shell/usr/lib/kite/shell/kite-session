@@ -155,6 +155,8 @@ if [ -x /usr/lib/kite/shell/kite-gpu-quirks ]; then
     for kite_kv in $kite_quirks; do      # KEY=VALUE, never a space in one
         kite_key=${kite_kv%%=*}
         case $kite_key in ""|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac
+        # (exports the KEY=VALUE pair itself)
+        # shellcheck disable=SC2163
         export "$kite_kv"
         KITE_GPU_QUIRK_VARS="${KITE_GPU_QUIRK_VARS:+$KITE_GPU_QUIRK_VARS }$kite_key"
         echo "kite-session: graphics setting for this chip: $kite_kv (kite-gpu-quirks)"
