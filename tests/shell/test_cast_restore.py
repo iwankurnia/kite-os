@@ -28,6 +28,9 @@ class FakeDesktop:
         self.modules = {}
         self.inputs = {"301": 47, "302": 47}
         self.log = []
+        self.refuse_on = set()
+        self.ignore_mode_on = set()
+        self.create_then_fail = False
 
     def find(self, name):
         return next(o for o in self.outputs if o["name"] == name)
@@ -38,6 +41,10 @@ class FakeDesktop:
             return 0, json.dumps(self.outputs)
         if argv[0] == "wlr-randr":
             out = self.find(argv[2])
+            if "--on" in argv and out["name"] in self.refuse_on:
+                return 1, ""
+            if "--on" in argv and out["name"] in self.ignore_mode_on and "--mode" in argv:
+                return 0, ""                       # says yes, stays off (a mode string that did not match)
             args = argv[3:]
             while args:
                 a = args.pop(0)
@@ -101,6 +108,8 @@ class FakeDesktop:
             self.outputs.append({"name": name, "enabled": True, "modes": [
                 {"width": data["width"], "height": data["height"], "refresh": 0, "preferred": False, "current": True}],
                 "position": {"x": 0, "y": 0}, "transform": "normal", "scale": 1.0})
+            if self.create_then_fail:
+                raise TimeoutError("compositor did not answer: timed out")
             return {"result": "ok", "output": {"name": name}}
         if method == "wayfire/destroy-headless-output":
             if not any(o["name"] == data["output"] for o in self.outputs):
@@ -157,7 +166,7 @@ def test_second_switches_real_screens_off_and_back_on(tmp_path):
     off = on_disk(f)["screens_off"]
     assert {e["name"] for e in off} == {"eDP-1", "HDMI-A-1"}
     edp = next(e for e in off if e["name"] == "eDP-1")
-    assert edp == {"name": "eDP-1", "mode": "1920x1200@60.001Hz", "position": [0, 0], "scale": 1.25,
+    assert edp == {"name": "eDP-1", "mode": "1920x1200", "position": [0, 0], "scale": 1.25,
                    "transform": "normal"}
     # second -> extend: screens back, the cast screen stays.
     s.apply("extend", (1280, 720), "TV")
@@ -219,8 +228,9 @@ def test_restore_leaves_a_running_engine_alone_and_tolerates_junk(tmp_path):
         calls.append(argv)
         return (1, "") if "--mode" in argv else (0, "")
     restore.restore(str(p), run=run, ipc=lambda m, d=None: {})
-    assert calls == [["wlr-randr", "--output", "eDP-1", "--on", "--mode", "1x1@1.000Hz"],
-                     ["wlr-randr", "--output", "eDP-1", "--on"]]                 # any mode, if the old is gone
+    assert [c for c in calls if "--on" in c] == [
+        ["wlr-randr", "--output", "eDP-1", "--on", "--mode", "1x1@1.000Hz"],
+        ["wlr-randr", "--output", "eDP-1", "--on"]]                              # any mode, if the old is gone
 
 
 def test_audio_without_a_sound_server_keeps_sound_here(tmp_path):
@@ -246,3 +256,110 @@ def test_screen_on_command():
         "--scale", "1.5", "--transform", "90"]
     assert screens.mode_string({"width": 1920, "height": 1080, "refresh": 0}) == "1920x1080"
     assert audio.description("") == "Wireless display" and audio.description("A=B'\\") == "AB"
+
+
+# ------------------------------------------------------- review findings --
+def test_a_screen_that_will_not_come_back_keeps_the_cast_screen(tmp_path):
+    """Review finding 3: never end with no screen on at all."""
+    d, f, s, seen = make(tmp_path)
+    s.apply("second", (1920, 1080), "TV")
+    d.refuse_on = {"eDP-1", "HDMI-A-1"}
+    s.end()
+    assert d.enabled() == ["HEADLESS-1"]                         # the cast screen stays: something to see
+    data = on_disk(f)
+    assert {e["name"] for e in data["screens_off"]} == {"eDP-1", "HDMI-A-1"}
+    assert data["outputs"] == [{"name": "HEADLESS-1", "display": "TV"}]
+    # The same from kite-cast --restore: the file stays for another go.
+    steps = restore.restore(f.path, run=d.run, ipc=d.ipc)
+    assert d.enabled() == ["HEADLESS-1"] and os.path.exists(f.path)
+    assert any("kept" in step for step in steps), steps
+    d.refuse_on = set()
+    restore.restore(f.path, run=d.run, ipc=d.ipc)
+    assert d.enabled() == ["HDMI-A-1", "eDP-1"] and not os.path.exists(f.path)
+
+
+def test_one_screen_back_is_enough_and_failed_entries_stay(tmp_path):
+    d, f, s, seen = make(tmp_path)
+    s.apply("second", (1920, 1080), "TV")
+    d.refuse_on = {"HDMI-A-1"}
+    s.end()
+    assert d.enabled() == ["eDP-1"]                              # cast screen gone: eDP-1 is on
+    assert [e["name"] for e in on_disk(f)["screens_off"]] == ["HDMI-A-1"]
+
+
+def test_a_mode_that_does_not_match_is_retried_plain(tmp_path):
+    """Review findings 3 and 10: --on --mode said yes but the screen stayed
+    off: checked, and tried again without a mode."""
+    d, f, s, seen = make(tmp_path)
+    s.apply("second", (1920, 1080), "TV")
+    d.ignore_mode_on = {"eDP-1", "HDMI-A-1"}
+    s.end()
+    assert d.enabled() == ["HDMI-A-1", "eDP-1"] and f.is_empty()
+
+
+def test_saved_mode_is_plain_size_when_the_size_is_unique():
+    """Review finding 10."""
+    one = {"name": "eDP-1", "modes": [{"width": 1920, "height": 1200, "refresh": 60.001, "current": True,
+                                       "preferred": True}],
+           "position": (0, 0), "scale": 1.25, "transform": "normal", "enabled": True}
+    assert screens.off_entry(one)["mode"] == "1920x1200"
+    two = dict(one, modes=one["modes"] + [{"width": 1920, "height": 1200, "refresh": 48.0, "current": False,
+                                           "preferred": False}])
+    assert screens.off_entry(two)["mode"] == "1920x1200@60.001Hz"
+
+
+def test_a_cast_screen_made_despite_a_timeout_is_removed_at_once(tmp_path):
+    """Review finding 6."""
+    import pytest as _pytest
+    d, f, s, seen = make(tmp_path)
+    d.create_then_fail = True
+    with _pytest.raises(RuntimeError):
+        s.apply("extend", (1920, 1080), "TV")
+    assert d.enabled() == ["HDMI-A-1", "eDP-1"]                  # the stray one is gone
+    assert "creating_output" not in on_disk(f)
+    # Had it not been removable, the marker stays for kite-cast --restore.
+    d, f, s, seen = make(tmp_path / "b")
+    d.create_then_fail = True
+    real_ipc = d.ipc
+
+    def no_destroy(method, data=None):
+        if method == "wayfire/destroy-headless-output":
+            raise TimeoutError("timed out")
+        return real_ipc(method, data)
+    s.ipc = no_destroy
+    with _pytest.raises(RuntimeError):
+        s.apply("extend", (1920, 1080), "TV")
+    assert on_disk(f)["creating_output"] == ["HDMI-A-1", "eDP-1"]
+    restore.restore(f.path, run=d.run, ipc=d.ipc)
+    assert d.enabled() == ["HDMI-A-1", "eDP-1"]
+
+
+def test_malformed_entries_do_not_stop_the_rest(tmp_path):
+    """Review finding 9."""
+    d = FakeDesktop()
+    d.find("eDP-1")["enabled"] = False
+    d.ipc("wayfire/create-headless-output", {"width": 1280, "height": 720})
+    d.default = "kite_cast"
+    d.run(["pactl", "load-module", "module-null-sink", "sink_name=kite_cast"])
+    p = tmp_path / "cast.json"
+    p.write_text(json.dumps({
+        "pid": 1,
+        "screens_off": ["junk", {"name": 7}, {"name": "HDMI-A-1", "position": "x"},
+                        {"name": "eDP-1", "scale": "big", "mode": None, "position": [0, 0]}],
+        "outputs": [None, {"name": "HEADLESS-2"}, {"name": "HEADLESS-1"}],
+        "sink": {"old_default": "alsa_output.speaker", "module": "zz"}}))
+    restore.restore(str(p), run=d.run, ipc=d.ipc)
+    assert d.enabled() == ["HDMI-A-1", "eDP-1"]
+    assert d.default == "alsa_output.speaker" and d.modules == {}
+
+
+def test_what_could_not_be_undone_stays_listed_for_the_next_go(tmp_path):
+    d, f, s, seen = make(tmp_path)
+    s.apply("second", (1920, 1080), "TV")
+    d.refuse_on = {"eDP-1", "HDMI-A-1"}
+    s.end()
+    restore.restore(f.path, run=d.run, ipc=d.ipc)
+    f.reload()
+    assert [o["name"] for o in f.data["outputs"]] == ["HEADLESS-1"] and len(f.data["screens_off"]) == 2
+    f.set_display("AA", "TV")                                   # the next cast keeps them listed
+    assert len(on_disk(f)["screens_off"]) == 2

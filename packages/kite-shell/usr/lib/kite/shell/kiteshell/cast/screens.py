@@ -56,9 +56,22 @@ def right_edge(outputs, skip=()):
     return edge
 
 
+def saved_mode(out):
+    """The mode to restore: just WxH when the screen has one mode of that
+    size (a refresh written as %.3f Hz may not match wlr-randr's exactly),
+    else with its rate."""
+    mode = randr.current_mode(out)
+    if not mode:
+        return None
+    same = [m for m in out.get("modes", []) if (m["width"], m["height"]) == (mode["width"], mode["height"])]
+    if len(same) <= 1:
+        return "%dx%d" % (mode["width"], mode["height"])
+    return mode_string(mode)
+
+
 def off_entry(out):
     """What restoring a screen needs, for the restore file."""
-    return {"name": out["name"], "mode": mode_string(randr.current_mode(out)),
+    return {"name": out["name"], "mode": saved_mode(out),
             "position": list(out["position"]), "scale": out.get("scale", 1.0),
             "transform": out.get("transform", "normal")}
 
@@ -135,9 +148,8 @@ class Screens:
             answer = self.ipc("wayfire/create-headless-output", {"width": int(size[0]), "height": int(size[1])})
             name = answer["output"]["name"]
         except Exception as e:                        # noqa: BLE001
-            self.file.data.pop("creating_output", None)
-            self.file.save()
             self.log("create-headless-output: %s" % e)
+            self._remove_strays(before)
             raise RuntimeError("The extra screen could not be made.")
         self.file.add_output(name, display_name)
         x = right_edge(outputs)
@@ -148,14 +160,45 @@ class Screens:
         self.on_screen(name)
         return name
 
+    def _remove_strays(self, before):
+        """A create that failed (a timeout, say) may still have made the
+        screen: remove headless outputs that were not there BEFORE. The
+        marker stays in the restore file until that has worked."""
+        from . import restore
+        strays = [n for n in restore.headless_names(self.outputs()) if n not in before]
+        gone = True
+        for name in strays:
+            try:
+                self.ipc("wayfire/destroy-headless-output", {"output": name})
+            except Exception as e:                    # noqa: BLE001
+                self.log("could not remove the stray %s: %s" % (name, e))
+                gone = False
+        if gone:
+            self.file.data.pop("creating_output", None)
+            self.file.save()
+
     def _remove_cast_screen(self):
-        for name in self.ours():
+        """Remove our cast screens, but only when another screen is on:
+        never leave nothing to see. False when they were kept."""
+        from . import restore
+        mine = self.ours()
+        if not mine:
+            return True
+        if not restore.a_screen_is_on(self.run, mine):
+            for entry in list(self.file.data.get("screens_off", [])):
+                self.run(restore.screen_on_command(entry, False))
+            if not restore.a_screen_is_on(self.run, mine):
+                self.log("no other screen is on: the cast screen stays")
+                return False
+            self._screens_on()
+        for name in mine:
             try:
                 self.ipc("wayfire/destroy-headless-output", {"output": name})
             except Exception as e:                    # noqa: BLE001
                 self.log("destroy-headless-output %s: %s" % (name, e))
             self.file.remove_output(name)
             self.on_screen(None)
+        return True
 
     def _screens_off(self):
         outputs = self.outputs()
@@ -170,10 +213,17 @@ class Screens:
                 self.file.screen_on(out["name"])
 
     def _screens_on(self):
+        """Every screen we switched off back on; an entry stays in the
+        restore file until its screen really is on."""
         from . import restore
         for entry in list(self.file.data.get("screens_off", [])):
-            restore.undo({"screens_off": [entry]}, self.run, self.ipc, self.log)
-            self.file.screen_on(entry["name"])
+            try:
+                ok = restore.screen_on(entry, self.run, self.log)
+            except Exception as e:                    # noqa: BLE001
+                self.log("screen %s: %s" % (entry.get("name"), e))
+                ok = False
+            if ok:
+                self.file.screen_on(entry["name"])
 
     def end(self):
         """Everything back as before (screens on first)."""

@@ -41,6 +41,18 @@ class RestoreFile:
         self.path = file_path or path()
         self.data = {"pid": pid or os.getpid(), "outputs": [], "screens_off": []}
 
+    def reload(self):
+        """Take up what the file on disk still lists (a restore that could
+        not undo everything keeps it there); empty when there is no file."""
+        data = read(self.path) or {}
+        self.reset()
+        for key in ("outputs", "screens_off"):
+            if isinstance(data.get(key), list):
+                self.data[key] = data[key]
+        for key in ("sink", "creating_output", "display"):
+            if key in data:
+                self.data[key] = data[key]
+
     def reset(self):
         """Empty again (the file itself is removed by the caller)."""
         self.data = {"pid": self.data.get("pid") or os.getpid(), "outputs": [], "screens_off": []}
@@ -102,19 +114,69 @@ class RestoreFile:
 
 
 # -------------------------------------------------------------- undoing --
-def screen_on_command(entry):
-    """wlr-randr arguments that bring a screen back as it was."""
-    cmd = ["wlr-randr", "--output", entry["name"], "--on"]
-    if entry.get("mode"):
+def screen_on_command(entry, with_mode=True):
+    """wlr-randr arguments that bring a screen back as it was. A field that cannot
+    be read is left out (the screen still comes on)."""
+    cmd = ["wlr-randr", "--output", str(entry["name"]), "--on"]
+    if with_mode and isinstance(entry.get("mode"), str) and entry["mode"]:
         cmd += ["--mode", entry["mode"]]
-    pos = entry.get("position")
-    if pos and len(pos) == 2:
-        cmd += ["--pos", "%d,%d" % (int(pos[0]), int(pos[1]))]
-    if entry.get("scale"):
-        cmd += ["--scale", "%g" % float(entry["scale"])]
-    if entry.get("transform"):
-        cmd += ["--transform", str(entry["transform"])]
+    try:
+        pos = entry.get("position")
+        if pos and len(pos) == 2:
+            cmd += ["--pos", "%d,%d" % (int(pos[0]), int(pos[1]))]
+    except (TypeError, ValueError):
+        pass
+    try:
+        if entry.get("scale"):
+            cmd += ["--scale", "%g" % float(entry["scale"])]
+    except (TypeError, ValueError):
+        pass
+    if isinstance(entry.get("transform"), str) and entry["transform"]:
+        cmd += ["--transform", entry["transform"]]
     return cmd
+
+
+def read_outputs(run):
+    """wlr-randr --json as a list, or None when it cannot be read."""
+    rc, out = run(["wlr-randr", "--json"])
+    if rc != 0:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    return [o for o in data if isinstance(o, dict)] if isinstance(data, list) else None
+
+
+def is_enabled(outputs, name):
+    return any(o.get("name") == name and o.get("enabled", True) for o in outputs or [])
+
+
+def screen_on(entry, run, log=None):
+    """Switch one screen back on as it was; if that is refused, or says yes
+    but the screen stays off (a mode that no longer matches), plain --on.
+    True when it is on (or when that cannot be checked and wlr-randr said yes)."""
+    log = log or (lambda text: None)
+    name = entry["name"]
+    for with_mode in ((True, False) if entry.get("mode") else (False,)):
+        rc, _ = run(screen_on_command(entry, with_mode))
+        if rc != 0:
+            log("wlr-randr --on %s%s failed (%s)" % (name, " with its mode" if with_mode else "", rc))
+            continue
+        outputs = read_outputs(run)
+        if outputs is None or is_enabled(outputs, name):
+            return True
+        log("%s is still off after wlr-randr --on" % name)
+    return False
+
+
+def a_screen_is_on(run, ours):
+    """Is any screen other than our cast screens on? (Never take the last
+    screen away.) True when it cannot be checked."""
+    outputs = read_outputs(run)
+    if outputs is None:
+        return True
+    return any(o.get("enabled", True) and o.get("name") not in ours for o in outputs)
 
 
 def null_sink_modules(listing):
@@ -156,54 +218,97 @@ def headless_names(outputs):
 
 
 def undo(data, run, ipc, log=None):
+    """Undo what DATA lists; the steps taken. See undo_all."""
+    return undo_all(data, run, ipc, log)[0]
+
+
+def undo_all(data, run, ipc, log=None):
     """Undo what DATA (the file's contents) lists. RUN(argv) -> (rc, out);
-    IPC(method, data) -> answer or raises. Returns the steps taken."""
+    IPC(method, data) -> answer or raises. Returns (steps, left): LEFT is
+    what could not be undone, in the file's own form ({} when all is done).
+    Every entry is handled on its own: a malformed one is skipped, the rest
+    still undone. The cast screens are removed only when another screen is
+    on: never a desktop with no screen at all."""
     log = log or (lambda text: None)
-    steps = []
-    for entry in data.get("screens_off") or []:
-        if not entry.get("name"):
-            continue
-        rc, _ = run(screen_on_command(entry))
-        if rc != 0 and entry.get("mode"):
-            # The old mode may be gone (another screen plugged in): any mode.
-            rc, _ = run(screen_on_command(dict(entry, mode=None)))
-        steps.append("on %s%s" % (entry["name"], "" if rc == 0 else " (failed %s)" % rc))
-    names = [o.get("name") for o in data.get("outputs") or [] if o.get("name")]
+    steps, left = [], {}
+    data = data if isinstance(data, dict) else {}
+
+    def guarded(what, fn):
+        try:
+            return fn()
+        except Exception as e:                        # noqa: BLE001 - one bad entry must not stop the rest
+            log("restore: %s: %s" % (what, e))
+            steps.append("skipped %s (%s)" % (what, e))
+            return None
+
+    entries = [e for e in data.get("screens_off") or [] if isinstance(e, dict) and isinstance(e.get("name"), str)]
+    still_off = []
+    for entry in entries:
+        ok = guarded("screen %s" % entry["name"], lambda e=entry: screen_on(e, run, log))
+        steps.append("on %s" % entry["name"] if ok else "%s stays off" % entry["name"])
+        if not ok:
+            still_off.append(entry)
+
+    names = []
+    for o in data.get("outputs") or []:
+        if isinstance(o, dict) and isinstance(o.get("name"), str) and o["name"] not in names:
+            names.append(o["name"])
     before = data.get("creating_output")
-    if before is not None:
+    if isinstance(before, list):
         # Made, but the engine stopped before it wrote the name down: the
         # headless outputs that were not there before.
-        rc, out = run(["wlr-randr", "--json"])
-        try:
-            now = headless_names(json.loads(out)) if rc == 0 else []
-        except ValueError:
-            now = []
+        now = headless_names(read_outputs(run) or [])
         names += [n for n in now if n not in before and n not in names]
+
+    kept = []
+    if names and not guarded("checking the screens", lambda: a_screen_is_on(run, names)):
+        # Not one other screen on: once more without modes, then keep the
+        # cast screen rather than leave nothing to see.
+        for entry in still_off:
+            guarded("screen %s" % entry["name"], lambda e=entry: run(screen_on_command(e, False)))
+        if not guarded("checking the screens", lambda: a_screen_is_on(run, names)):
+            kept = list(names)
+            steps.append("kept %s: no other screen came on" % ", ".join(kept))
+            log("no other screen is on: the cast screen stays (%s)" % ", ".join(kept))
     for name in names:
-        try:
-            ipc("wayfire/destroy-headless-output", {"output": name})
+        if name in kept:
+            continue
+
+        def destroy(n=name):
+            ipc("wayfire/destroy-headless-output", {"output": n})
+            return True
+        if guarded("removing %s" % name, destroy):
             steps.append("removed %s" % name)
-        except Exception as e:                        # noqa: BLE001 - gone already, or not ours
-            log("destroy %s: %s" % (name, e))
-            steps.append("remove %s (%s)" % (name, e))
-    sink = data.get("sink")
-    if sink:
-        old = sink.get("old_default")
-        if old and old != NULL_SINK:
-            run(["pactl", "set-default-sink", old])
-            for index in inputs_on(run, NULL_SINK):
-                run(["pactl", "move-sink-input", index, old])
-            steps.append("sound to %s" % old)
-        modules = []
+    if still_off:
+        left["screens_off"] = still_off
+    if kept:
+        left["outputs"] = [o for o in data.get("outputs") or [] if isinstance(o, dict) and o.get("name") in kept] \
+            or [{"name": n} for n in kept]
+    guarded("the sound", lambda: _undo_sink(data.get("sink"), run, steps))
+    return steps, left
+
+
+def _undo_sink(sink, run, steps):
+    if not isinstance(sink, dict):
+        return
+    old = sink.get("old_default")
+    if isinstance(old, str) and old and old != NULL_SINK:
+        run(["pactl", "set-default-sink", old])
+        for index in inputs_on(run, NULL_SINK):
+            run(["pactl", "move-sink-input", index, old])
+        steps.append("sound to %s" % old)
+    modules = []
+    try:
         if sink.get("module") is not None:
             modules.append(int(sink["module"]))
-        rc, out = run(["pactl", "list", "short", "modules"])
-        if rc == 0:
-            modules += [m for m in null_sink_modules(out) if m not in modules]
-        for m in modules:
-            run(["pactl", "unload-module", str(m)])
-            steps.append("unloaded %d" % m)
-    return steps
+    except (TypeError, ValueError):
+        pass
+    rc, out = run(["pactl", "list", "short", "modules"])
+    if rc == 0:
+        modules += [m for m in null_sink_modules(out) if m not in modules]
+    for m in modules:
+        run(["pactl", "unload-module", str(m)])
+        steps.append("unloaded %d" % m)
 
 
 def pid_alive(pid, me=None):
@@ -230,7 +335,19 @@ def restore(file_path=None, run=None, ipc=None, log=None, force=False):
         if log:
             log("kite-cast %s is still running; its file is left alone" % data.get("pid"))
         return None
-    steps = undo(data, run or default_run, ipc or default_ipc, log)
+    steps, left = undo_all(data, run or default_run, ipc or default_ipc, log)
+    if left:
+        # Kept for another go (the next start, or kite-cast --restore).
+        keep = {k: data[k] for k in ("pid", "display") if k in data}
+        keep.update(left)
+        try:
+            tmp = file_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(keep, f, indent=1)
+            os.replace(tmp, file_path)
+        except OSError:
+            pass
+        return steps
     leftovers = [file_path, file_path + ".tmp"]
     if data.get("pid"):
         # wf-recorder's log of a killed engine (the recorder itself ends on

@@ -460,10 +460,12 @@ class Engine:
         self.link_net = None
         if self.file.is_empty():
             self.file.remove()
+            self.file.reset()
         else:
-            # Something could not be undone in place: one more go from the file.
+            # Something could not be undone in place: one more go from the
+            # file; what still cannot be undone stays listed in it.
             restore.restore(self.file.path, log=log, force=True)
-        self.file.reset()
+            self.file.reload()
 
     def _stop_capture(self):
         if self.capture is not None:
