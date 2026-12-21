@@ -32,8 +32,8 @@ from . import journal, sysinfo, util
 # (key, title, what it holds): the checklist shown before saving
 SECTIONS = (
     ("facts", "About this computer",
-     "KiteOS version, kernel, computer model, processor, memory, free disk space, power mode, battery and the "
-     "versions of the KiteOS packages."),
+     "KiteOS version, kernel, computer model, processor, memory, free disk space, power mode, battery, the "
+     "graphics chip and its settings, the fixes for this computer and the versions of the KiteOS packages."),
     ("failed", "Services that failed", "Background services that stopped with an error."),
     ("journal", "Warnings and errors",
      "Messages from this start and the one before."),
@@ -48,6 +48,8 @@ SERIAL_FILES = ("product_serial", "board_serial", "chassis_serial", "product_uui
 JOURNAL_LIMIT = 5000           # warnings and errors kept, for the two starts together
 LOG_BYTES = 1 << 20            # the end of each KiteOS log (1 MB)
 RELEASE_FILE = "/var/lib/kite/release"
+GPU_QUIRKS = "/usr/lib/kite/shell/kite-gpu-quirks"     # the chip and its settings (kite-shell)
+QUIRKS = "/usr/bin/kite-quirks"                        # fix packages for this computer (kite-system)
 
 # names that are words in their own right: never replaced (a live session's account is "kite")
 COMMON_NAMES = {"kite", "user", "live", "root", "admin", "guest", "test", "debian", "kiteos", "home", "demo"}
@@ -291,6 +293,16 @@ def facts(runner=None, dmi=None, proc=None, release_file=RELEASE_FILE, power_fil
     rc, out, _err = runner(["upower", "-d"], timeout=15)
     lines += ["", "Battery and power (upower -d)", upower_summary(out) if rc == 0 and out.strip() else
               "  upower could not be asked."]
+    rc, out, _err = runner([GPU_QUIRKS, "show"], timeout=15)
+    lines += ["", "Graphics (kite-gpu-quirks)"]
+    lines += ["  " + row for row in out.splitlines() if row.strip()] if rc == 0 and out.strip() else \
+        ["  kite-gpu-quirks could not be asked."]
+    rc, out, _err = runner([QUIRKS, "list"], timeout=30)
+    lines += ["", "Fixes for this computer (kite-quirks)"]
+    fixes = [row.split("\t") for row in out.splitlines()] if rc == 0 else []
+    fixes = ["  %s: %s, %s" % (f[0], f[2], "for this computer" if f[1] == "this" else
+                                "for another computer, switched off here") for f in fixes if len(f) == 3]
+    lines += fixes or (["  none installed"] if rc == 0 else ["  kite-quirks could not be asked."])
     rc, out, _err = runner(["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${db:Status-Abbrev}\n", "kite-*"],
                            timeout=30)
     lines += ["", "KiteOS packages"]

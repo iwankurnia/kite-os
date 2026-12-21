@@ -459,6 +459,39 @@ def test_report_with_one_start_only(tmp_path, monkeypatch):
     assert "journal - this start.txt" in files and "journal - the start before.txt" not in files
 
 
+class FakeWithFixes(Fake):
+    """The stand-in, also answering kite-gpu-quirks and kite-quirks."""
+
+    def __call__(self, argv, timeout=60):
+        if argv[0] == report.GPU_QUIRKS:
+            self.calls.append(list(argv))
+            return 0, ("Graphics chip the desktop runs on: card0, driver bochs-drm, PCI 1234:1111\n"
+                       "GSK_RENDERER=cairo (KiteOS: No 3D graphics. https://example.org)\n"), ""
+        if argv[0] == report.QUIRKS:
+            self.calls.append(list(argv))
+            return 0, ("kite-quirks-lenovo-83cv\tthis\tKiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV)\n"
+                       "kite-quirks-dell-xps-9999\tother\tKiteOS fixes for the Dell XPS 9999\n"), ""
+        return super().__call__(argv, timeout)
+
+
+def test_facts_show_graphics_settings_and_fixes(tmp_path):
+    paths, home = fake_machine(tmp_path)
+    text = report.facts(FakeWithFixes(), home=str(home), **paths)
+    assert "Graphics (kite-gpu-quirks)\n  Graphics chip the desktop runs on: card0, driver bochs-drm" in text
+    assert "  GSK_RENDERER=cairo (KiteOS: No 3D graphics." in text
+    assert ("Fixes for this computer (kite-quirks)\n"
+            "  kite-quirks-lenovo-83cv: KiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV), for this computer\n"
+            "  kite-quirks-dell-xps-9999: KiteOS fixes for the Dell XPS 9999, for another computer, switched off here"
+            ) in text
+
+
+def test_facts_without_the_helpers_say_so(tmp_path):
+    paths, home = fake_machine(tmp_path)
+    text = report.facts(Fake(), home=str(home), **paths)          # neither helper is there: status 127
+    assert "  kite-gpu-quirks could not be asked." in text and "  kite-quirks could not be asked." in text
+    assert "kite-shell 2.1.16" in text                               # the rest is still there
+
+
 def test_facts_never_read_serials(tmp_path):
     paths, home = fake_machine(tmp_path)
     text = report.facts(Fake(), home=str(home), **paths)
