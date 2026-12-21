@@ -484,7 +484,10 @@ def card(monkeypatch, tmp_path):
 
 def test_the_tile_is_there_only_with_wifi_direct(card):
     assert card.cast_tile in card.laid_out
-    assert card.laid_out.index(card.cast_tile) == 0 or card.cast_tile.label.get_text() == "Cast"
+    assert card.cast_tile.label.get_text() == "Cast"
+    assert not card.cast_tile.face.get_style_context().has_class("on")
+    flight = card.laid_out.index(card.flight) if card.flight in card.laid_out else -1
+    assert card.laid_out.index(card.cast_tile) > flight                  # after Flight mode and Mobile hotspot
     card.p2p_present = lambda: False
     card.refresh_tiles()
     assert card.cast_tile not in card.laid_out
