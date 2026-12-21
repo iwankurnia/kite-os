@@ -107,6 +107,12 @@ write() {
         echo "# KiteOS's shared housekeeping moments (see that file)."
         echo "[Timer]"
         echo "OnCalendar="
+        # A timer with a "boot:" time also loses its other monotonic times
+        # (systemd-tmpfiles-clean's OnUnitActiveSec=1d would otherwise keep
+        # a wake-up of its own, drifting by when it last ran).
+        case " $* " in
+            *" boot:"*) echo "OnBootSec="; echo "OnUnitActiveSec=" ;;
+        esac
         for c in "$@"; do
             case $c in
                 boot:*) echo "OnBootSec=${c#boot:}" ;;

@@ -1717,7 +1717,7 @@ check "kite-timers: backup, logrotate and the temporary files at the day moment 
     "for t in dpkg-db-backup logrotate systemd-tmpfiles-clean; do f='$KT/out/'\$t.timer.d/60-kite-moment.conf
        [ \$(grep -c '^OnCalendar=.' \$f) = 1 ] && grep -qx 'OnCalendar=\*-\*-\* 10:37:00' \$f || exit 1; done"
 check "kite-timers: the temporary files keep the run 15 min after the start, not Persistent" bash -c \
-    "f='$KT/out/systemd-tmpfiles-clean.timer.d/60-kite-moment.conf'; grep -qx 'OnBootSec=15min' \$f && grep -qx 'Persistent=false' \$f && ! grep -q OnUnitActiveSec \$f"
+    "f='$KT/out/systemd-tmpfiles-clean.timer.d/60-kite-moment.conf'; grep -qx 'OnBootSec=15min' \$f && grep -qx 'Persistent=false' \$f && grep -qx 'OnUnitActiveSec=' \$f && ! grep -q 'OnUnitActiveSec=1d' \$f"
 check "kite-timers: fstrim and e2scrub_all on Mondays at the day moment" bash -c \
     "grep -qx 'OnCalendar=Mon \*-\*-\* 10:37:00' '$KT/out/fstrim.timer.d/60-kite-moment.conf' && grep -qx 'OnCalendar=Mon \*-\*-\* 10:37:00' '$KT/out/e2scrub_all.timer.d/60-kite-moment.conf'"
 echo ffffffff456789ef0123456789abcdef > "$KT/machine-id2"   # 4294967295 % 360 = 255: 14:15 and 02:15
