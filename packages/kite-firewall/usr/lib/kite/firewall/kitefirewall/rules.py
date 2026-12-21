@@ -12,7 +12,12 @@ What is always let in, on every network:
     br-*, virbr*, veth*, ...): their own tables decide for them;
   - what a network needs to work: DHCP replies, IPv6 neighbour discovery
     and router adverts, ICMP errors (unreachable, too big, time exceeded);
-  - on the mobile hotspot's interface, DHCP and DNS for the devices on it.
+  - on the mobile hotspot's interface, DHCP and DNS for the devices on it;
+  - on Wi-Fi Direct groups (p2p-*: casting to a wireless display, kite-cast),
+    the display's connection to the Wi-Fi Display control port (TCP 7236)
+    and, for when this computer is the group owner and NetworkManager hands
+    out the addresses, DHCP and DNS. A group links this computer to the one
+    display it chose to cast to, nothing else is on it.
 On a private network also: mDNS (devices finding each other: printers,
 phones), ping, and the apps allowed on private networks. Everywhere: the
 apps allowed on all networks. Everything else is dropped.
@@ -36,6 +41,10 @@ VIRTUAL = ("docker*", "br-*", "virbr*", "veth*", "lxcbr*", "lxdbr*", "vmnet*", "
            "podman*", "cni*", "incusbr*")
 # The mobile hotspot's own interface (kite-hotspot) is always a shared one.
 HOTSPOT_IFACE = "kiteap0"
+# Wi-Fi Direct group interfaces (wpa_supplicant names them p2p-<wifi>-<n>):
+# the Miracast display connects to the Wi-Fi Display control port.
+P2P_IFACES = "p2p-*"
+WFD_RTSP_PORT = 7236
 _IFNAME = re.compile(r"^[A-Za-z0-9._@:+-]{1,15}$")
 
 ICMP_ALWAYS = "destination-unreachable, time-exceeded, parameter-problem"
@@ -95,6 +104,8 @@ def build(conf, interfaces):
     for device in shared:
         out += ['\t\tiifname "%s" udp dport { 53, 67 } accept' % device,
                 '\t\tiifname "%s" tcp dport 53 accept' % device]
+    out += ['\t\tiifname "%s" tcp dport { 53, %d } accept' % (P2P_IFACES, WFD_RTSP_PORT),
+            '\t\tiifname "%s" udp dport { 53, 67 } accept' % P2P_IFACES]
     for device in private:
         out.append('\t\tiifname "%s" jump private' % device)
     out += ["\t\tjump everywhere",

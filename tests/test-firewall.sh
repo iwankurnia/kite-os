@@ -77,6 +77,20 @@ assert "echo-request" in priv and "echo-request" not in s.split("chain private")
 assert s.index("fib daddr type") < s.index("log prefix")                 # broadcasts never logged
 '
 
+check "rules: Wi-Fi Direct groups (casting) let the display reach port 7236, and DHCP/DNS when we own the group" \
+    env PYTHONPATH="$T/lib" python3 -I -c '
+import sys; sys.path.insert(0, "'"$T/lib"'")
+from kitefirewall import config, rules
+for ifaces in ([], [{"device": "wlan0", "profile": "public"}]):
+    s = rules.build(config.clean({}), ifaces)
+    assert "iifname \"p2p-*\" tcp dport { 53, 7236 } accept" in s, s
+    assert "iifname \"p2p-*\" udp dport { 53, 67 } accept" in s
+    main = s.split("chain private {")[0]
+    assert "7236" not in main.replace("iifname \"p2p-*\" tcp dport { 53, 7236 } accept", "")   # nowhere else
+    assert main.index("p2p-*") < main.index("jump everywhere")
+assert rules.build(config.clean({"enabled": False}), []).count("p2p") == 0
+'
+
 echo "== the rules in a private network namespace"
 if ! unshare -rn true 2>/dev/null || [ ! -x "$NFT" ]; then
     echo "  skip (no user namespaces or no nft here)"
@@ -120,10 +134,14 @@ sleep 0.3
 ip link add kt0 type veth peer name kt1 netns "$B"
 ip addr add 10.77.0.1/24 dev kt0; ip link set kt0 up
 nsenter -t "$B" -n sh -c 'ip link set lo up; ip addr add 10.77.0.2/24 dev kt1; ip link set kt1 up'
-python3 "$T/serve.py" 8000 8001 8002 & S=$!
+ip link add p2p-kt0-0 type veth peer name p2p-kt1 netns "$B"
+ip addr add 10.78.0.1/24 dev p2p-kt0-0; ip link set p2p-kt0-0 up
+nsenter -t "$B" -n sh -c 'ip addr add 10.78.0.2/24 dev p2p-kt1; ip link set p2p-kt1 up'
+python3 "$T/serve.py" 8000 8001 8002 7236 & S=$!
 nsenter -t "$B" -n python3 "$T/serve.py" 9000 & SB=$!
 sleep 0.5
 from_b() { nsenter -t "$B" -n python3 "$T/try.py" 10.77.0.1 "$1"; }
+from_p2p() { nsenter -t "$B" -n python3 "$T/try.py" 10.78.0.1 "$1"; }
 conf='{"allowed": [{"name": "a", "proto": "tcp", "ports": "8000", "where": "private"},
                     {"name": "b", "proto": "tcp", "ports": "8002", "where": "all"}]}'
 echo "none 8000 $(from_b 8000) 8001 $(from_b 8001)"
@@ -131,6 +149,7 @@ for profile in public private; do
     python3 "$T/mkrules.py" "$LIB" "$conf" "[{\"device\": \"kt0\", \"profile\": \"$profile\"}]" > "$T/r.nft"
     "$NFT" -f "$T/r.nft"
     echo "$profile 8000 $(from_b 8000) 8001 $(from_b 8001) 8002 $(from_b 8002) out $(python3 "$T/try.py" 10.77.0.2 9000)"
+    echo "p2p-$profile 7236 $(from_p2p 7236) 8001 $(from_p2p 8001) wifi-7236 $(from_b 7236)"
 done
 "$NFT" -f "$T/r.nft" && echo "reload ok"
 python3 "$T/mkrules.py" "$LIB" '{"enabled": false}' '[]' > "$T/off.nft"
@@ -145,6 +164,8 @@ check "public network: allowed-on-private and unlisted ports dropped, allowed-ev
     test "$(line public)" = "public 8000 dropped 8001 dropped 8002 open out open"
 check "private network: allowed-on-private open, unlisted dropped, going out works" \
     test "$(line private)" = "private 8000 open 8001 dropped 8002 open out open"
+check "Wi-Fi Direct group (p2p-*): the display reaches 7236, nothing else; 7236 stays shut on the normal network" \
+    test "$(line p2p-public)" = "p2p-public 7236 open 8001 dropped wifi-7236 dropped"
 check "the rules load again over themselves (one transaction)" bash -c "printf '%s' \"\$1\" | grep -qx 'reload ok'" _ "$out"
 check "turned off: the table is gone and everything answers" test "$(line off)" = "off tables=0 8001 open"
 [ "$fail" -eq 0 ] || { echo "--- namespace output:"; printf '%s\n' "$out"; cat "$T/inside.err"; }
@@ -284,6 +305,9 @@ check "polkit lets pkexec run exactly the helper, with an administrator's passwo
 check "the polkit file is well-formed XML" python3 -c "import sys, xml.etree.ElementTree as E; E.parse(sys.argv[1])" "$PKG/usr/share/polkit-1/actions/org.kiteos.firewall.policy"
 check "removing it takes the rules away; purging takes the settings" bash -c \
     "grep -q 'nft delete table inet kite_firewall' '$PKG/DEBIAN/prerm' && grep -q 'rm -f /etc/kite/firewall.json' '$PKG/DEBIAN/postrm'"
+check "an upgrade loads the new rules at once (the service runs the helper again)" bash -c \
+    "grep -q 'systemctl restart kite-firewall.service' '$PKG/DEBIAN/postinst' && \
+     grep -q '^ExecStart=/usr/lib/kite/firewall/kite-firewall-helper apply$' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
 check "rules load before any network is up, from sysinit" bash -c \
     "grep -q '^Before=network-pre.target' '$PKG/usr/lib/systemd/system/kite-firewall.service' && grep -q '^WantedBy=sysinit.target' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
 check "opt-in: an extra in kite-update and App Centre, never on the ISO" bash -c \
