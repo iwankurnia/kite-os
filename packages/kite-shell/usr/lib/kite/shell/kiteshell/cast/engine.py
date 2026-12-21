@@ -61,6 +61,7 @@ ERRORS = {
     "port": "Another program is using the casting port (7236).",
     "wifi-off": "Wi-Fi was turned off.",
     "no-address": "The link to the display got no network address.",
+    "fault": "Something went wrong while casting.",
 }
 HELD_MAX = 4                # connections kept waiting for the link to come up
 
@@ -162,6 +163,19 @@ class Engine:
         except (ValueError, AttributeError):
             log("not a command: %r" % line[:200])
             return
+        try:
+            self._dispatch(name, cmd)
+        except Exception:                             # noqa: BLE001 - never lose the command channel
+            self._fault("the %r command" % name)
+
+    def _fault(self, what):
+        """A bug or an unexpected error: in the log with its traceback, and
+        any cast ended cleanly with a sentence for the person."""
+        log("fault in %s:\n%s" % (what, traceback.format_exc().rstrip()))
+        if self.state != "idle":
+            self._end(None, ERRORS["fault"])
+
+    def _dispatch(self, name, cmd):
         if name == "scan":
             self.p2p.scan(True)
             self.emit({"event": "displays", "list": self.displays or []})
@@ -302,10 +316,11 @@ class Engine:
         self.transport = transport
         try:
             self._start_capture()
+            self.awake.hold("Casting to %s" % self.target["name"])
         except RuntimeError as e:
             self._end(None, str(e))
-            return
-        self.awake.hold("Casting to %s" % self.target["name"])
+        except Exception:                             # noqa: BLE001 - a fault must not end the socket watch
+            self._fault("starting the picture")
 
     def _start_capture(self, continue_from=None):
         """Screens for the mode, then the capture. Raises RuntimeError."""
@@ -370,6 +385,9 @@ class Engine:
             self._start_capture(continue_from=pos)
         except RuntimeError as e:
             self._end(None, str(e))
+            return
+        except Exception:                             # noqa: BLE001
+            self._fault("changing the projection mode")
             return
         self.emit_state()
 
@@ -555,7 +573,10 @@ def main(argv):
         while b"\n" in buf[0]:
             line, buf[0] = buf[0].split(b"\n", 1)
             if line.strip():
-                engine.command(line.decode("utf-8", "replace"))
+                try:
+                    engine.command(line.decode("utf-8", "replace"))
+                except Exception:                     # noqa: BLE001 - keep reading stdin whatever happens
+                    log("fault:\n%s" % traceback.format_exc().rstrip())
         return True
     GLib.io_add_watch(0, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_stdin)
 

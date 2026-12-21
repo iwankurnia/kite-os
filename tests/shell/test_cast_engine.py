@@ -679,3 +679,31 @@ def test_a_link_without_an_address_is_a_failure(tmp_path, monkeypatch):
         assert s is None                               # nothing listens any more
     finally:
         h.close()
+
+
+def test_any_fault_ends_cleanly_and_commands_keep_working(tmp_path, monkeypatch):
+    """Review finding 5: an OSError or TypeError must not escape a command
+    (it would drop the stdin watch: no more commands, no EOF)."""
+    from kiteshell.cast import screens
+
+    class Broken(screens.TestScreens):
+        def apply(self, mode, size, name):
+            raise TypeError("a bug")
+    h = Harness(tmp_path, monkeypatch)
+    try:
+        def boom(on):
+            raise OSError("no such device")
+        monkeypatch.setattr(h.p2p, "scan", boom)
+        h.cmd(cmd="scan")                                   # must not raise
+        monkeypatch.setattr(h.p2p, "scan", lambda on: None)
+        h.eng.screens = Broken(h.rfile, None, None)
+        h.eng.screens.on_screen = lambda name: None
+        h.p2p.on_peers([dict(p2p.LoopbackP2P.PEER)])
+        h.cmd(cmd="connect", id=PEER, mode="second")
+        threading.Thread(target=lambda: FakeSink(h.port).negotiate(), daemon=True).start()
+        assert h.run_until(lambda: (h.state() or {}).get("state") == "idle", 15), h.events[-3:]
+        assert h.state()["error"] == "Something went wrong while casting."
+        h.cmd(cmd="scan")                                    # still answering
+        assert h.events[-1]["event"] == "displays"
+    finally:
+        h.close()
