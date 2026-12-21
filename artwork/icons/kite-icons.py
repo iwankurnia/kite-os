@@ -1137,14 +1137,14 @@ sym("status", "kite-screen-share", s_screen() + line(8, 11.2, 8, 13.4) + line(5.
 S_CAST_WAVES = circle(2, 13, 1.0) + arc(1.5, 13.5, 3, 0, 90) + arc(1.5, 13.5, 6, 0, 90)
 sym("status", "kite-cast", rline([(1.5, 5.5), (1.5, 2.5), (14.5, 2.5), (14.5, 13.5), (9.5, 13.5)], 1.9)
     + S_CAST_WAVES)
-# Its projection modes, as Windows' Win+P: two screens side by side with the
-# same picture (Duplicate), one picture across both (Extend), or only the
-# second one showing, the first faint (Second screen only)
-S_TWO_SCREENS = (box(0, 4, 7, 6, 1.2) + line(2.5, 11.5, 4.5, 11.5), box(9, 4, 7, 6, 1.2) + line(11.5, 11.5, 13.5, 11.5))
-sym("status", "kite-cast-duplicate", S_TWO_SCREENS[0] + S_TWO_SCREENS[1]
-    + rrect(2, 6, 3, 2, 0.4) + rrect(11, 6, 3, 2, 0.4))
-sym("status", "kite-cast-extend", S_TWO_SCREENS[0] + S_TWO_SCREENS[1] + rrect(2, 6, 12, 2, 0.4))
-sym("status", "kite-cast-second", dim(S_TWO_SCREENS[0]), S_TWO_SCREENS[1] + rrect(11, 6, 3, 2, 0.4))
+# Its projection modes, as Windows' Win+P: two screens, one in front of the
+# other (Duplicate: both alike; Second screen only: the one behind faint), and
+# one wide screen in two halves (Extend: one picture across both)
+S_SCREEN_FRONT = box(1, 6, 10, 8, 1.4)
+S_SCREEN_BEHIND = cut([box(5, 2, 10, 8, 1.4)], rrect(0, 5, 12, 10, 1.4))
+sym("status", "kite-cast-duplicate", S_SCREEN_BEHIND, S_SCREEN_FRONT)
+sym("status", "kite-cast-extend", box(0, 3, 16, 9, 1.4) + line(8, 4, 8, 11) + line(5, 13.5, 11, 13.5))
+sym("status", "kite-cast-second", cut([dim(box(5, 2, 10, 8, 1.4))], rrect(0, 5, 12, 10, 1.4)), S_SCREEN_FRONT)
 sym("status", "kite-microphone-in-use", s_mic())
 sym("status", "kite-camera-in-use", box(1, 3.5, 9.5, 9, 2)
     + poly([(11.5, 6.6), (15, 4.4), (15, 11.6), (11.5, 9.4)]))
