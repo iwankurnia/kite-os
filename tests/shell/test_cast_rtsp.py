@@ -237,3 +237,31 @@ def test_setup_without_transport_ports_uses_m3_ports_and_single_port_reply():
     s2.feed(sink2.req("SETUP", "rtsp://x/wfd1.0/streamid=0", [("Transport", "RTP/AVP/UDP;unicast")]))
     s2.feed(sink2.req("PLAY", "rtsp://x/wfd1.0/streamid=0"))
     assert ev2[-1] == ("play", 1028)
+
+
+def test_stop_ends_even_when_the_sink_answers_and_goes_silent():
+    """Review finding 1: a 200 to the TEARDOWN trigger must not cancel the
+    wait; nor may a late keep-alive answer (an unknown CSeq)."""
+    s, sink, clock, events = make()
+    negotiate(s, sink)
+    clock.advance(25)                                     # an M16 is out, not yet answered
+    m16 = sink.last()
+    s.stop()
+    trig = sink.last()
+    assert "wfd_trigger_method: TEARDOWN" in trig.body
+    s.feed(sink.answer(trig))                             # 200, then nothing more
+    s.feed(wfd.response(200, 4242))                       # a stray answer with a CSeq of its own
+    s.feed(sink.answer(m16))                              # the late M16 answer
+    clock.advance(rtsp.TEARDOWN_WAIT + 0.1)
+    assert events[-1] == ("end", "stopped"), events
+
+
+def test_play_refused_while_stopping_or_after_the_end():
+    """Review finding 4."""
+    s, sink, clock, events = make()
+    negotiate(s, sink)
+    plays = len([e for e in events if e[0] == "play"])
+    s.stop()
+    s.feed(sink.req("PLAY", "rtsp://192.168.49.1/wfd1.0/streamid=0", [("Session", "12345678")]))
+    assert sink.last().status == 455
+    assert len([e for e in events if e[0] == "play"]) == plays

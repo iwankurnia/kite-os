@@ -69,6 +69,7 @@ class SourceSession:
         self.transport = None
         self.guard = None
         self.keepalive = None
+        self.stop_timer = None
         self.ended = None
         # Set by the owner.
         self.on_choice = lambda choice: None
@@ -179,6 +180,8 @@ class SourceSession:
         method = req.method
         if method == "OPTIONS":
             self._answer(req, 200, [("Public", wfd.PUBLIC)])
+            if self.ended:
+                return
             self.m2_seen = True
             self._maybe_m3()
         elif method == "SETUP":
@@ -196,15 +199,20 @@ class SourceSession:
                 return
             client = "%d-%d" % (first, last) if last else "%d" % first
             server = "%d-%d" % (self.server_port, self.server_port + 1)
+            if self.state in ("stopping", "ended"):
+                self._answer(req, 455)
+                return
             self.transport = {"rtp_port": first, "rtcp_port": last}
             self.state = "play"
             self._answer(req, 200, [self._session_header(),
                                     ("Transport", "RTP/AVP/UDP;unicast;client_port=%s;server_port=%s" % (client, server))])
         elif method == "PLAY":
-            if self.transport is None:
+            if self.transport is None or self.state in ("stopping", "ended"):
                 self._answer(req, 455)
                 return
             self._answer(req, 200, [self._session_header(), ("Range", "npt=now-")])
+            if self.ended:                       # the answer could not be sent
+                return
             if self.state != "playing":
                 self.state = "playing"
                 self.timers.cancel(self.guard)
@@ -221,6 +229,8 @@ class SourceSession:
         elif method == "SET_PARAMETER":
             params = wfd.parse_parameters(req.body)
             self._answer(req, 200)
+            if self.ended:
+                return
             if "wfd_idr_request" in params:
                 self.on_idr()
         else:
@@ -261,9 +271,12 @@ class SourceSession:
         self.state = "stopping"
         self.timers.cancel(self.keepalive)
         self.keepalive = None
+        # Its own timer, outside `pending`: no answer (the sink's 200, a late
+        # keep-alive answer taken by CSeq fallback) can cancel it. Only the
+        # sink's TEARDOWN or the socket closing ends the session sooner.
+        self.stop_timer = self.timers.add(TEARDOWN_WAIT, lambda: self._end("stopped"))
         self.cseq += 1
-        timer = self.timers.add(TEARDOWN_WAIT, lambda c=self.cseq: self._timed_out(c))
-        self.pending[self.cseq] = ("TEARDOWN", timer)
+        self.pending[self.cseq] = ("TEARDOWN", None)
         self._write(wfd.request("SET_PARAMETER", wfd.URL_WFD, self.cseq, [("Session", self.session_id)],
                                 wfd.trigger_body("TEARDOWN")))
 
@@ -275,9 +288,9 @@ class SourceSession:
         for _what, timer in self.pending.values():
             self.timers.cancel(timer)
         self.pending.clear()
-        for t in (self.guard, self.keepalive):
+        for t in (self.guard, self.keepalive, self.stop_timer):
             self.timers.cancel(t)
-        self.guard = self.keepalive = None
+        self.guard = self.keepalive = self.stop_timer = None
         self.log("session ended: %s" % reason)
         self.on_end(reason)
 

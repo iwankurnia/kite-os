@@ -472,3 +472,109 @@ def test_encoder_fallback_in_process(tmp_path, monkeypatch):
     assert tried == ["vaapi-cbr", "vaapi-cqp", "x264"], tried
     assert any(e.get("state") == "casting" for e in events), events
     assert media.read_encoder_cache() == "x264"
+
+
+# ------------------------------------------------- in-process harness --
+class Harness:
+    """The Engine in this process with the test stand-ins, a real GLib main
+    loop and a FakeSink in a thread."""
+
+    def __init__(self, tmp_path, monkeypatch, make_source=None, screens_backend=None, p2p_backend=None):
+        gst_or_skip()
+        from gi.repository import GLib
+        from kiteshell.cast import audio, engine, media, restore, screens
+        self.GLib, self.engine_mod = GLib, engine
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        self.port = free_tcp_port()
+        self.events = []
+        self.quit_called = 0
+        self.rfile = restore.RestoreFile(str(tmp_path / "kite" / "cast.json"))
+
+        class NoAwake:
+            def hold(self, why):
+                return []
+
+            def release(self):
+                pass
+
+        def test_src(output, encoder, src, dst, fps, audio_device, on_exit):
+            return media.TestSource(dst[0], dst[1], fps=fps, audio=False, on_exit=on_exit)
+        self.p2p = p2p_backend or p2p.LoopbackP2P()
+        self.eng = engine.Engine(lambda line: self.events.append(json.loads(line)), self.p2p,
+                                 screens_backend or screens.TestScreens(self.rfile, None, None), audio.TestAudio(),
+                                 NoAwake(), self.rfile, make_source or test_src, rtsp_port=self.port,
+                                 battery_saver=lambda: False, on_quit=self._quit, remember_encoder=False)
+        self.eng.start()
+        self.sink = None
+
+    def _quit(self):
+        self.quit_called += 1
+
+    def cmd(self, **c):
+        self.eng.command(json.dumps(c))
+
+    def run_until(self, pred, timeout=15):
+        loop = self.GLib.MainLoop()
+        ok = []
+
+        def check():
+            if pred():
+                ok.append(1)
+                loop.quit()
+                return False
+            return True
+        self.GLib.timeout_add(20, check)
+        self.GLib.timeout_add(int(timeout * 1000), loop.quit)
+        loop.run()
+        return bool(ok)
+
+    def state(self):
+        st = [e for e in self.events if e["event"] == "state"]
+        return st[-1] if st else None
+
+    def cast(self, mode="duplicate"):
+        """Scan, connect and negotiate until casting."""
+        self.cmd(cmd="scan")
+        assert self.run_until(lambda: any(e["event"] == "displays" and e["list"] for e in self.events))
+        self.cmd(cmd="connect", id=PEER, mode=mode)
+        result = {}
+
+        def sink_side():
+            try:
+                sink = FakeSink(self.port)
+                sink.negotiate()
+                result["sink"] = sink
+            except Exception as e:                       # noqa: BLE001
+                result["error"] = e
+        threading.Thread(target=sink_side, daemon=True).start()
+        assert self.run_until(lambda: (self.state() or {}).get("state") == "casting" or "error" in result), \
+            (self.events[-3:], result)
+        self.run_until(lambda: "sink" in result or "error" in result, 5)
+        self.sink = result.get("sink")
+        return self.sink
+
+    def close(self):
+        if self.sink:
+            self.sink.close()
+        self.eng.shutdown_now()
+
+
+def test_disconnect_has_a_deadline_and_quit_then_quits(tmp_path, monkeypatch):
+    """Review finding 1: whatever the display does, Disconnect ends within
+    the deadline, and a quit (stdin closed) during it quits after it."""
+    from kiteshell.cast import engine, rtsp as rtsp_mod
+    monkeypatch.setattr(engine, "DISCONNECT_DEADLINE", 1.0)
+    h = Harness(tmp_path, monkeypatch)
+    try:
+        h.cast("second")
+        # The session never ends (a display that wedges, or a bug): stop()
+        # does nothing at all.
+        monkeypatch.setattr(rtsp_mod.SourceSession, "stop", lambda self: None)
+        h.cmd(cmd="disconnect")
+        assert h.state()["state"] == "disconnecting"
+        h.cmd(cmd="quit")                                  # EOF on stdin while disconnecting
+        assert h.run_until(lambda: h.state()["state"] == "idle", 5), h.events[-3:]
+        assert h.quit_called == 1
+        assert h.rfile.is_empty() and not os.path.exists(h.rfile.path)
+    finally:
+        h.close()

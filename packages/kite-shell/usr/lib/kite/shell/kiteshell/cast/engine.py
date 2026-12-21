@@ -43,6 +43,7 @@ from . import audio, awake, media, p2p, restore, rtsp, screens
 
 MODES = screens.MODES
 SINK_WAIT = 40              # seconds from the link to the display's connection
+DISCONNECT_DEADLINE = 5     # seconds Disconnect may take before everything is put back anyway
 
 ERRORS = {
     "no-answer": "The display did not answer. Make sure it is on and ready to receive.",
@@ -100,6 +101,7 @@ class Engine:
         self.transport = None
         self.link_ip = None
         self.sink_timer = None
+        self.stop_deadline = None
         self.displays = None
         self.peers = []
         self.encoders = None
@@ -340,11 +342,24 @@ class Engine:
             return
         self._set("disconnecting")
         if self.session is not None and not self.session.ended:
-            self.session.stop()                  # on_end("stopped") follows, within 2 s
+            # on_end("stopped") normally follows within 2 s; whatever the
+            # display (or a fault here) does, the deadline ends it.
+            from gi.repository import GLib
+            self.stop_deadline = GLib.timeout_add(int(DISCONNECT_DEADLINE * 1000), self._stop_overdue)
+            self.session.stop()
         else:
             self._teardown()
             self._set("idle")
             self._after_idle()
+
+    def _stop_overdue(self):
+        self.stop_deadline = None
+        if self.state == "disconnecting":
+            log("the display did not finish the disconnect in time: ending anyway")
+            self._teardown()
+            self._set("idle")
+            self._after_idle()
+        return False
 
     def _end(self, reason, text=None):
         """An end we did not ask for: everything back, idle with the error."""
@@ -363,6 +378,9 @@ class Engine:
         if self.sink_timer:
             GLib.source_remove(self.sink_timer)
             self.sink_timer = None
+        if self.stop_deadline:
+            GLib.source_remove(self.stop_deadline)
+            self.stop_deadline = None
         for step in (self._stop_capture, self._stop_session, self.screens.end, self.audio.stop,
                      self.awake.release, self.p2p.disconnect, self._stop_server):
             try:
