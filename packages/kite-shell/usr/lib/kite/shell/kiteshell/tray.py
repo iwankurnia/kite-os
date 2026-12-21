@@ -196,16 +196,27 @@ class Tray:
         self.relayout()                         # a share or a call already on when the shell started
 
     def add_signs(self):
-        """The signs: "Your screen is being shared" (kiteshell/screenshare.py) first in
-        the box, so it goes with the tray to the tablet layout's status bar;
-        then the microphone and the camera in use (kiteshell/privacy.py)."""
+        """The signs, at the front of the tray's box, so they go with the tray to the
+        tablet layout's status bar: casting to a wireless display (kiteshell/castui.py),
+        "Your screen is being shared" (kiteshell/screenshare.py), then the microphone
+        and the camera in use (kiteshell/privacy.py)."""
         self.sign = None
         self.signs = []
+        self.cast_sign = None
+        try:
+            # Casting to a wireless display (kiteshell/castui.py), at the very front
+            from . import castui
+            self.cast_sign = castui.Sign(self)
+            self.widget.pack_start(self.cast_sign.widget, False, False, 0)
+            self.widget.reorder_child(self.cast_sign.widget, 0)
+            self.signs.append(self.cast_sign)
+        except Exception as e:
+            print("kiteshell.tray: cast sign: %s" % e, flush=True)
         try:
             from . import screenshare
             self.sign = screenshare.Sign(self)
             self.widget.pack_start(self.sign.widget, False, False, 0)
-            self.widget.reorder_child(self.sign.widget, 0)
+            self.widget.reorder_child(self.sign.widget, len(self.signs))
             self.signs.append(self.sign)
         except Exception as e:
             print("kiteshell.tray: screen-sharing sign: %s" % e, flush=True)

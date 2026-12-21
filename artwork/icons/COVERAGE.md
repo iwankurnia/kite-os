@@ -13,7 +13,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 |---|---|
 | alias | 171 |
 | left to the app | 2 |
-| present | 433 |
+| present | 437 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -288,6 +288,10 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `kite-camera-in-use-symbolic` | present | (a) kite-shell |
 | `kite-camera-switch-symbolic` | present | (a) kite-shell |
 | `kite-camera-timer-symbolic` | present | (a) kite-shell |
+| `kite-cast-duplicate-symbolic` | present | (a) kite-shell |
+| `kite-cast-extend-symbolic` | present | (a) kite-shell |
+| `kite-cast-second-symbolic` | present | (a) kite-shell |
+| `kite-cast-symbolic` | present | (a) kite-shell |
 | `kite-clock` | present | (a) kite-shell |
 | `kite-clock-alarm-symbolic` | present | (a) kite-shell |
 | `kite-clock-lap-symbolic` | present | (a) kite-shell |

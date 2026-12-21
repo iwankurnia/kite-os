@@ -544,6 +544,15 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
 .kite-quick .hotspot-value { font-size: 10pt; }
 .kite-quick button.hotspot-tool { min-width: 28px; min-height: 28px; padding: 0; }
 
+/* Cast (kiteshell/castui.py): "Searching for displays…" under the list, its
+ * spinner in the rows' icon column and its words where the rows' names start
+ * (12 + 20 + 12 px); the hint under it from there too; the Turn on Wi-Fi
+ * button under the sentence, 12 px in as the sentence. */
+.kite-quick .cast-status { min-height: 44px; padding: 0 12px; }
+.kite-quick .cast-status-text { font-size: 10pt; color: @shell_muted; }
+.kite-quick .cast-hint { padding: 0 12px 8px 44px; font-size: 9pt; color: @shell_muted; }
+.kite-quick .cast-actions { padding: 0 12px 8px; }
+
 /* The now-playing card over quick settings (Windows 11's media flyout):
  * the player's icon and name small on top; the cover (64 px, radius 8),
  * the title and the artist, and previous / play-pause / next. 20 px in, as
