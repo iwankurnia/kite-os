@@ -4489,7 +4489,11 @@ Configuration") to live in KiteOS's Wi-Fi settings rather than in Start's
   `kiteshell/start.py`. A saved arrangement drops it from its folder by itself
   (`sync_config` keeps only visible apps), so no migration; a folder left with
   one app becomes that app, as always.
-- Test: `tests/shell/test_start_model.py::test_connection_editor_lives_in_settings`.
+- Start's search used to find the editor by "advanced network"; Start matches the query as one string
+  inside the joined keywords, so `kite-settings.desktop` now carries the whole phrases "advanced network
+  configuration" and "connection editor" (plus ethernet, proxy, vpn) and those words find Settings.
+- Tests: `tests/shell/test_start_model.py::test_connection_editor_lives_in_settings` and
+  `::test_old_editor_words_find_settings` (reads the real launcher file).
   Checked: the Start model tests (24 run without pytest, sandboxed HOME), and
   the card rendered off-screen from the repo copy. Not tried in the running
   Settings window (the app host owns `org.kiteos.Settings`, so the installed

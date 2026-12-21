@@ -64,6 +64,19 @@ def test_connection_editor_lives_in_settings():
     assert "nm-connection-editor.desktop" not in out["recent"] + out["order"]
 
 
+def test_old_editor_words_find_settings():
+    """Typed in Start, the old entry's name still leads somewhere: Settings,
+    whose Network page now opens the editor (kite-settings.desktop Keywords)."""
+    path = os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "share", "applications",
+                        "kite-settings.desktop")
+    with open(path) as f:
+        line = next(x for x in f if x.startswith("Keywords="))
+    words = [w for w in line.strip()[len("Keywords="):].split(";") if w]
+    settings = app("kite-settings", "Settings", ["Settings"], keywords=words)
+    for query in ("advanced network", "Advanced Network Configuration", "connection editor", "vpn"):
+        assert start.search([settings], query, {settings["id"]}) == ([], [settings["id"]]), query
+
+
 def test_utility_apps_stay_loose():
     """A2-11: Calculator, editors, archive managers are ordinary apps."""
     for cats in (["Utility", "Calculator"], ["Utility", "TextEditor"], ["Utility", "Archiving"],
