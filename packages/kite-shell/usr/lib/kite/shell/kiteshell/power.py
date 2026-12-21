@@ -52,15 +52,15 @@ itself, except when another screen is in use (then the lid only switches
 the built-in screen off, kiteshell/lid.py). If the shell stops, logind's own
 behaviour is back.
 
-It also gives the compositor the screen-off time for the power source in
-force ([idle] dpms_timeout) when the charger is plugged in or out, from
-~/.config/kite/idle.conf (SCREEN_OFF_ON_BATTERY, SCREEN_OFF_PLUGGED_IN; Settings
-> Battery); without those keys it leaves the one time alone.
+The screen-off time for the power source in force ([idle] dpms_timeout,
+from idle.conf's SCREEN_OFF_ON_BATTERY and SCREEN_OFF_PLUGGED_IN) is
+kite-powerd's now, with the rest of what happens when nobody is there
+(kiteshell/powerd.py).
 
 Costs nothing while idle: one open socket to the compositor, one file
-descriptor for the inhibitor, UPower's property signals (OnBattery,
-LidIsClosed) and an inotify watch on buttons.conf; nothing runs until the
-button is pressed, the lid moves or the charger is plugged in or out. A
+descriptor for the inhibitor, UPower's property signal (LidIsClosed) and an
+inotify watch on buttons.conf; nothing runs until the button is pressed or
+the lid moves. A
 press starts at most one timer (the hold, or the wait for a second press),
 gone within HOLD_MS.
 """
@@ -239,16 +239,10 @@ def command(action, can_hibernate=None):
 
 
 def screen_off_for(on_battery, times):
-    """The compositor's dpms_timeout (-1 never) for the power source in
-    force, or None when idle.conf keeps no time per source. TIMES:
-    {"SCREEN_OFF_ON_BATTERY", "SCREEN_OFF_PLUGGED_IN"}: seconds, 0 never, or None."""
-    battery, plugged = times.get("SCREEN_OFF_ON_BATTERY"), times.get("SCREEN_OFF_PLUGGED_IN")
-    if battery is None and plugged is None:
-        return None
-    value = battery if on_battery else plugged
-    if value is None:
-        return None
-    return int(value) if int(value) > 0 else -1
+    """The compositor's dpms_timeout for the power source in force: kite-powerd
+    applies it now; the rule lives in kiteshell/idlepolicy.py."""
+    from . import idlepolicy
+    return idlepolicy.screen_off_for(on_battery, times)
 
 
 def choices_now():
@@ -270,15 +264,6 @@ def note_seen(what):
         settings.set_seen(what)
     except Exception as e:
         log("buttons.conf: %s" % e)
-
-
-def idle_times():
-    try:
-        from kitesettings import power as settings
-        return settings.idle_settings()
-    except Exception as e:
-        log("idle.conf: %s" % e)
-        return {}
 
 
 def binding_request(key=KEY):
@@ -401,7 +386,6 @@ class PowerButton:
         self.upower = None
         self.upower_handler = 0
         self.lid_closed = None
-        self.on_battery = None
         self.conf_monitor = None
         self.presses = Presses()
         self.hold_timer = 0
@@ -445,7 +429,7 @@ class PowerButton:
         if self.dialog is not None:
             self.dialog.close()
 
-    # ---- UPower: the charger and the lid ----
+    # ---- UPower: the lid ----
     def watch_power(self):
         if self.system is None:
             return
@@ -471,9 +455,7 @@ class PowerButton:
             return
         self.upower = proxy
         self.upower_handler = proxy.connect("g-properties-changed", self.on_upower_changed)
-        self.on_battery = self.cached("OnBattery")
         self.lid_closed = self.cached("LidIsClosed")
-        self.screen_off()
         self.follow_lid_choice()
 
     def cached(self, name):
@@ -482,23 +464,11 @@ class PowerButton:
 
     def on_upower_changed(self, _proxy, changed, _invalidated):
         changed = changed.unpack()
-        if "OnBattery" in changed and bool(changed["OnBattery"]) != self.on_battery:
-            self.on_battery = bool(changed["OnBattery"])
-            self.screen_off()
         if "LidIsClosed" in changed:
             closed = bool(changed["LidIsClosed"])
             was, self.lid_closed = self.lid_closed, closed
             if closed and not was:
                 self.lid_shut()
-
-    def screen_off(self):
-        """The screen-off time for the power source in force, when Settings
-        keeps one per source."""
-        if self.on_battery is None:
-            return
-        value = screen_off_for(self.on_battery, idle_times())
-        if value is not None:
-            self.run(["kite-shell-config", "set", "idle", "dpms_timeout", str(value)])
 
     # ---- the lid ----
     def follow_lid_choice(self):

@@ -1,6 +1,6 @@
 # TEST ONLY (KITE_FLAVOUR=vmtest): the test VM never sleeps or suspends when
 # idle, so a test session is still there when the owner comes back to it.
-# logind's block inhibitor also keeps kite-idle-sleep from acting.
+# logind's block inhibitor also keeps kite-powerd from sleeping it.
 [Unit]
 Description=Keep the KiteOS test VM awake
 After=systemd-logind.service

@@ -134,9 +134,9 @@ def set_screen_off(seconds):
 
 
 # ------------------------------------------------- sleep, dim, screen off --
-# ~/.config/kite/idle.conf (KEY=SECONDS, 0 is never), read by kite-idle and
-# kite-idle-sleep (kiteshell/idlepolicy.py) and, for the screen, by the shell
-# (kiteshell/power.py), which gives the compositor the time for the power
+# ~/.config/kite/idle.conf (KEY=SECONDS, 0 is never), read by kite-powerd
+# (kiteshell/powerd.py, the rules in kiteshell/idlepolicy.py), which follows
+# a change at once and gives the compositor the screen-off time for the power
 # source in force whenever the charger is plugged in or out.
 SLEEP_CHOICES = ((300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"), (1800, "30 minutes"),
                  (3600, "1 hour"), (7200, "2 hours"), (0, "Never"))
@@ -161,8 +161,8 @@ def idle_settings():
 
 
 def set_idle(**values):
-    """Write idle.conf keys (seconds, 0 never) and start kite-idle again so
-    the new times count at once."""
+    """Write idle.conf keys (seconds, 0 never); kite-powerd uses the new
+    times at once."""
     util.write_conf(util.idle_path(), **{k: int(v) for k, v in values.items()})
     util.restart_idle()
 
@@ -178,6 +178,52 @@ def set_screen_off_times(on_battery_time, plugged_in_time, on_battery_now):
     util.write_conf(util.idle_path(), SCREEN_OFF_ON_BATTERY=max(0, int(on_battery_time)),
                     SCREEN_OFF_PLUGGED_IN=max(0, int(plugged_in_time)))
     return set_screen_off(screen_off_value(on_battery_time if on_battery_now else plugged_in_time))
+
+
+# ------------------------------------------- what keeps the computer awake --
+# kite-powerd's Holders property: (cookie, kind, app id, reason, due). Kinds:
+# screen (KeepScreenOn, ScreenSaver.Inhibit, the portal's idle flag), awake
+# (StayAwake), suspend (the portal's suspend flag), wake (WakeAt: not shown).
+HOLD_WORDS = {"screen": "Keeps the screen on", "awake": "Keeps the computer awake",
+              "suspend": "Keeps the computer awake"}
+
+
+def app_name(app_id, lookup=None):
+    """A readable name for APP_ID: its .desktop entry's name where there is
+    one (LOOKUP(id) -> name or None), else the id's last part ("Video" for
+    org.kiteos.Video), else the id."""
+    app_id = (app_id or "").strip()
+    if not app_id:
+        return "An app"
+    if lookup is not None:
+        name = lookup(app_id)
+        if name:
+            return name
+    if "." in app_id and " " not in app_id:
+        last = app_id.rsplit(".", 1)[-1]
+        if last:
+            return last[:1].upper() + last[1:]
+    return app_id
+
+
+def awake_rows(holders, lookup=None):
+    """[(title, subtitle)] for Settings' card, one per app and kind, in the
+    order they asked; the wake times (WakeAt) are left out."""
+    rows, seen = [], set()
+    for row in holders or []:
+        try:
+            _cookie, kind, app_id, reason = row[0], row[1], row[2], row[3]
+        except (IndexError, TypeError):
+            continue
+        if kind not in HOLD_WORDS:
+            continue
+        title = app_name(app_id, lookup)
+        subtitle = HOLD_WORDS[kind] + (": " + reason if reason else "")
+        if (title, subtitle) in seen:
+            continue
+        seen.add((title, subtitle))
+        rows.append((title, subtitle))
+    return rows
 
 
 # ----------------------------------------------- the power button, the lid --

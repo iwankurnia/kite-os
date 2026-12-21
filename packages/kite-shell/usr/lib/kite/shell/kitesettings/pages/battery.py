@@ -7,10 +7,11 @@ and what the power button and the lid do; and how worn each battery is
 
 Where the choices go:
   ~/.config/kite/idle.conf     SLEEP_ON_BATTERY, SLEEP_PLUGGED_IN, DIM_ON_BATTERY,
-                               LOCK_AFTER (kite-idle, started again on a change),
-                               SCREEN_OFF_ON_BATTERY, SCREEN_OFF_PLUGGED_IN
-                               (the shell gives the compositor the one for
-                               the power source in force: [idle] dpms_timeout)
+                               LOCK_AFTER, SCREEN_OFF_ON_BATTERY,
+                               SCREEN_OFF_PLUGGED_IN (kite-powerd follows a
+                               change at once and gives the compositor the
+                               screen-off time for the power source in
+                               force: [idle] dpms_timeout)
   ~/.config/kite/buttons.conf  POWER_BUTTON, POWER_TWICE, POWER_HOLD, LID_CLOSE (the
                                shell, kiteshell/power.py); "When I press it
                                twice" and "When I hold it" are shown once the
@@ -26,6 +27,10 @@ are hidden on a computer without one, and so is Battery health. Battery
 health is read when the page opens and again only when UPower adds or
 removes a device or says one of the health values of a battery changed
 (not on every change of its charge level); there is no timer.
+
+"Keeping the computer awake" lists the apps that hold it awake now (video,
+a download; kite-powerd's Holders property, followed by its
+PropertiesChanged while the page is on screen), and is hidden when none does.
 """
 import os
 
@@ -40,6 +45,7 @@ from .. import batteryhealth, power, sysinfo, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 UPOWER = "org.freedesktop.UPower"
+POWERD = "org.kiteos.Power1"
 DISPLAY_DEVICE = "/org/freedesktop/UPower/devices/DisplayDevice"
 STATES = {1: "charging", 2: "on battery", 4: "fully charged", 5: "waiting to charge", 6: "on battery"}
 
@@ -107,6 +113,15 @@ def gather():
             "buttons": power.buttons(), "on_battery": on_battery, "lid": lid,
             "percentage": util.wf_bool("kite-shell", "battery_percentage") if battery else False,
             "can_hibernate": can_hibernate, "health": batteryhealth.read() if battery else []}
+
+
+def desktop_name(app_id):
+    """The name in APP_ID's .desktop entry, or None."""
+    try:
+        info = Gio.DesktopAppInfo.new(app_id if app_id.endswith(".desktop") else app_id + ".desktop")
+    except (TypeError, GLib.Error):
+        return None
+    return info.get_name() if info is not None else None
 
 
 class Page(BasePage):
@@ -230,6 +245,13 @@ class Page(BasePage):
         for row in (self.screen_only_row, self.sleep_only_row):
             widgets.show(row, False)
 
+        # what keeps it awake now (kite-powerd's holders): read-only, hidden when empty
+        self.powerd = None
+        self.powerd_handler = 0
+        self.awake_card = kiteui.Card()
+        self.awake_section = widgets.section("Keeping the computer awake", self.awake_card)
+        widgets.show(self.awake_section, False)
+
         # the power button and the lid
         self.button_drop = widgets.dropdown(list(power.POWER_BUTTON_CHOICES), "ask",
                                             lambda v: self.on_button("POWER_BUTTON", v))
@@ -278,7 +300,7 @@ class Page(BasePage):
         self.what_section.pack_start(what_card, False, False, 0)
         self.what_section.pack_start(self.what, False, False, 0)
         return widgets.column(self.mode_section, self.battery_section, self.health_section, idle_section,
-                              buttons_section,
+                              self.awake_section, buttons_section,
                               self.what_section)
 
     def sleep_plugged_only(self):
@@ -303,6 +325,8 @@ class Page(BasePage):
                                   DISPLAY_DEVICE, "org.freedesktop.UPower.Device", None, self.on_upower)
         Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, UPOWER,
                                   batteryhealth.UPOWER_PATH, batteryhealth.UPOWER, None, self.on_upower_manager)
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, POWERD,
+                                  "/org/kiteos/Power1", POWERD, None, self.on_powerd)
 
     def hidden(self):
         if self.file_monitor is not None:
@@ -318,6 +342,33 @@ class Page(BasePage):
         self.manager_handler = 0
         for path in list(self.health_proxies):
             self.unwatch_battery(path)
+        if self.powerd is not None and self.powerd_handler:
+            self.powerd.disconnect(self.powerd_handler)
+            self.powerd.disconnect(self.powerd_owner)
+        self.powerd = None
+        self.powerd_handler = 0
+
+    def on_powerd(self, _source, result):
+        try:
+            proxy = Gio.DBusProxy.new_for_bus_finish(result)
+        except GLib.Error:
+            return
+        if not self.on_screen:
+            return
+        self.powerd = proxy
+        self.powerd_handler = proxy.connect("g-properties-changed", lambda *_: self.show_holders())
+        self.powerd_owner = proxy.connect("notify::g-name-owner", lambda *_: self.show_holders())
+        self.show_holders()
+
+    def show_holders(self):
+        """The apps keeping the computer awake now, or the card hidden."""
+        value = self.powerd.get_cached_property("Holders") if self.powerd and self.powerd.get_name_owner() else None
+        rows = power.awake_rows(value.unpack() if value is not None else [], desktop_name)
+        self.awake_card.clear()
+        for title, subtitle in rows:
+            self.awake_card.add_row(kiteui.Row(title, subtitle, icon="display-brightness-symbolic"))
+        self.awake_card.show_all()
+        widgets.show(self.awake_section, bool(rows))
 
     def on_upower(self, _source, result):
         try:

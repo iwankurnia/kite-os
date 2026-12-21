@@ -112,7 +112,8 @@ in `/etc/keyd/`.
 - On battery: after 2 minutes of inactivity the screen dims to 30 %, after 30
   minutes the laptop hibernates (sleeps where hibernation is not set up).
   Plugged in it never goes to sleep by itself. A playing video or song, or an
-  app that asks to stay awake, keeps it awake. Your own times go in
+  app that asks to stay awake, keeps it awake; Settings > Battery lists those
+  apps under "Keeping the computer awake" while they do. Your own times go in
   `~/.config/kite/idle.conf` (`SLEEP_ON_BATTERY=`, `SLEEP_PLUGGED_IN=`,
   `DIM_ON_BATTERY=`, `LOCK_AFTER=`, in seconds; 0 means never).
 - At 10 % a notification offers Battery saver; at 5 % a second one says what

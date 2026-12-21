@@ -76,12 +76,15 @@ SESSION_CONFIG_DIRS = "/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-conf
 # accessibility). Names as the kernel keeps them: 15 characters at most.
 # A script's process is named after its interpreter on current kernels
 # ("python3", "sh"), so the script's own name counts too (program_name()):
-# the guards that keep the shell and the idle watcher running are listed by
-# that name. The desktop's Python programs (kite-shell, kite-lock,
+# the guards that keep the shell running are listed by that name, and so is
+# kite-powerd (the power policy daemon; kite-idle, kite-idle-guard and
+# swayidle are its forerunners, still running in a session that began before
+# an update). The desktop's Python programs (kite-shell, kite-lock,
 # kite-greeter, kite-safety) also name themselves (kiteshell.procname), for
 # earlyoom's --avoid list; either name matches here.
 DESKTOP_SHELL = {"systemd", "(sd-pam)", "wayfire", "Xwayland", "kite-shell", "kite-session", "kite-autostart",
-                 "kite-idle", "kite-idle-guard", "kite-shell-guard", "swayidle", "kite-lock", "kite-greeter",
+                 "kite-powerd", "kite-idle", "kite-idle-guard", "kite-shell-guard", "swayidle", "kite-lock",
+                 "kite-greeter",
                  "kite-safety",
                  "greetd", "cage", "dbus-run-sessio", "dbus-daemon", "dbus-broker", "at-spi-bus-laun",
                  "at-spi2-registr", "gnome-keyring-d"}

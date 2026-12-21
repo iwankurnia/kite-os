@@ -1,11 +1,14 @@
-"""kite-idle: which idle time it chooses, and the swayidle command."""
+"""kite-powerd: which lock time it chooses, and that the live session never
+locks or sleeps (kite-powerd --print, which reads what the daemon reads)."""
 import os
 import subprocess
+import sys
 
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-IDLE = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell", "kite-idle"))
+POWERD = os.path.abspath(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell",
+                                      "kite-powerd"))
 
 
 def run(tmp_path, power=None, conf=None, *args, cmdline="BOOT_IMAGE=/boot/vmlinuz root=UUID=x ro quiet"):
@@ -19,30 +22,28 @@ def run(tmp_path, power=None, conf=None, *args, cmdline="BOOT_IMAGE=/boot/vmlinu
     if conf is not None:
         (tmp_path / ".config" / "kite").mkdir(parents=True, exist_ok=True)
         (tmp_path / ".config" / "kite" / "idle.conf").write_text(conf)
-    return subprocess.run(["sh", IDLE] + list(args or ["--print"]), env=env,
+    return subprocess.run([sys.executable, POWERD] + list(args or ["--print"]), env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
 
 
-LOCK = "/usr/bin/kite-lock"
-HELPER = "/usr/lib/kite/shell/kite-idle-sleep"
-DIM = "timeout 120 %s dim resume %s undim" % (HELPER, HELPER)
-SLEEP = "timeout 1800 %s sleep 1800" % HELPER
+def plan(tmp_path, *a, **k):
+    out = run(tmp_path, *a, **k).stdout.split()
+    return dict(word.split("=", 1) for word in out)
 
 
 @pytest.mark.parametrize("power,seconds", [(None, 600), ("ac", 600), ("full", 600), ("saving", 300), ("balanced", 300)])
 def test_default_time_follows_power_mode(tmp_path, power, seconds):
-    out = run(tmp_path, power).stdout.strip()
-    assert out == "swayidle -w %s timeout %d %s %s before-sleep %s lock %s" % (DIM, seconds, LOCK, SLEEP, LOCK, LOCK)
+    assert plan(tmp_path, power) == {"lock": str(seconds), "dim": "120", "sleep_battery": "1800",
+                                     "sleep_plugged": "0", "lock_before_sleep": "yes", "live": "no"}
 
 
 def test_own_time_wins(tmp_path):
-    out = run(tmp_path, "saving", "# mine\nLOCK_AFTER=120\nLOCK_AFTER = \"900\"  # later wins\n").stdout
-    assert "timeout 900 " in out
+    assert plan(tmp_path, "saving", "# mine\nLOCK_AFTER=120\nLOCK_AFTER = \"900\"  # later wins\n")["lock"] == "900"
 
 
 def test_zero_never_locks_for_idleness_but_still_before_sleep(tmp_path):
-    out = run(tmp_path, None, "LOCK_AFTER=0\n").stdout.strip()
-    assert out == "swayidle -w %s %s before-sleep %s lock %s" % (DIM, SLEEP, LOCK, LOCK)
+    got = plan(tmp_path, None, "LOCK_AFTER=0\n")
+    assert got["lock"] == "0" and got["lock_before_sleep"] == "yes"
 
 
 LIVE = "BOOT_IMAGE=/live/vmlinuz boot=live components quiet splash username=kite"
@@ -53,44 +54,29 @@ def test_live_session_never_locks_or_sleeps(tmp_path, power):
     # Nobody trying KiteOS from the stick knows the live password: no lock
     # for being idle, before sleep or on logind's lock signal. No sleep
     # either (an install left running would stop half-way): only dimming.
-    out = run(tmp_path, power, None, cmdline=LIVE).stdout.strip()
-    assert out == "swayidle -w %s" % DIM
+    assert plan(tmp_path, power, None, cmdline=LIVE) == {"lock": "0", "dim": "120", "sleep_battery": "0",
+                                                         "sleep_plugged": "0", "lock_before_sleep": "no",
+                                                         "live": "yes"}
 
 
-def test_live_session_never_sleeps_whatever_idle_conf_says(tmp_path):
-    out = run(tmp_path, None, "SLEEP_ON_BATTERY=60\nSLEEP_PLUGGED_IN=90\n", cmdline=LIVE).stdout
-    assert "sleep" not in out.replace("kite-idle-sleep", "")
-
-
-def test_live_session_never_locks_whatever_idle_conf_says(tmp_path):
-    out = run(tmp_path, None, "LOCK_AFTER=60\n", cmdline=LIVE).stdout
-    assert LOCK not in out
+def test_live_session_never_sleeps_or_locks_whatever_idle_conf_says(tmp_path):
+    got = plan(tmp_path, None, "SLEEP_ON_BATTERY=60\nSLEEP_PLUGGED_IN=90\nLOCK_AFTER=60\n", cmdline=LIVE)
+    assert (got["lock"], got["sleep_battery"], got["sleep_plugged"]) == ("0", "0", "0")
 
 
 def test_live_only_when_boot_live_is_a_whole_word(tmp_path):
-    out = run(tmp_path, None, None, cmdline="root=UUID=x noboot=livex").stdout
-    assert "before-sleep %s lock %s" % (LOCK, LOCK) in out
+    assert plan(tmp_path, None, None, cmdline="root=UUID=x noboot=livex")["lock_before_sleep"] == "yes"
 
 
 def test_conf_is_read_not_run(tmp_path):
     marker = tmp_path / "ran"
-    out = run(tmp_path, None, "LOCK_AFTER=$(touch %s)\ntouch %s\nLOCK_AFTER=abc\n" % (marker, marker)).stdout
-    assert "timeout 600 " in out and not marker.exists()
+    got = plan(tmp_path, None, "LOCK_AFTER=$(touch %s)\ntouch %s\nLOCK_AFTER=abc\n" % (marker, marker))
+    assert got["lock"] == "600" and not marker.exists()
 
 
 def test_help_and_bad_option(tmp_path):
-    assert "swayidle" in run(tmp_path, None, None, "--help").stdout
+    assert "kite-powerd" in run(tmp_path, None, None, "--help").stdout
     assert run(tmp_path, None, None, "--bogus").returncode == 2
-
-
-def test_quiet_without_swayidle(tmp_path):
-    env = {"PATH": str(tmp_path), "HOME": str(tmp_path), "KITE_POWER_STATE": str(tmp_path / "none")}
-    for tool in ("cat", "sed", "tail"):
-        src = subprocess.run(["sh", "-c", "command -v " + tool], stdout=subprocess.PIPE,
-                             universal_newlines=True).stdout.strip()
-        os.symlink(src, str(tmp_path / tool))
-    result = subprocess.run(["/bin/sh", IDLE], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert result.returncode == 0 and result.stdout == b"" and result.stderr == b""
 
 
 # ------------------------------- the compositor's screen-off in the live session
@@ -125,6 +111,6 @@ def test_live_session_never_switches_the_screen_off(tmp_path):
 
 
 def test_live_session_screen_stays_on_whatever_the_shell_sets(tmp_path):
-    # kiteshell.power sets a screen-off time per power source through `set`
+    # kite-powerd sets a screen-off time per power source through `set`
     assert built(tmp_path, LIVE, "idle", "dpms_timeout", "120")["dpms_timeout"] == "-1"
     assert built(tmp_path, "root=UUID=x noboot=livex", "idle", "dpms_timeout", "120")["dpms_timeout"] == "120"
