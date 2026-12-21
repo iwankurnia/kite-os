@@ -42,6 +42,15 @@ Every update keeps what it replaces in /var/cache/kite-update/previous, so
 /var/cache/kite-update/current, for --repair. Both take a few MB.
 --repair and --previous are what Settings > Troubleshoot runs (pkexec); they
 print what they do, line by line, and exit 0 when it worked.
+
+Fixes for one kind of computer come as packages of their own
+(kite-quirks-<name>, see kite-quirks): an update installs the ones in the
+release that are for this computer, new ones too, and never offers the
+others. Whether a package is for this computer is in its control file
+(Modaliases), so kite-update downloads each such package it has not seen
+(a few kB, checked like every download) and asks kite-quirks; as root it
+remembers the answer per file in /var/cache/kite-update/quirks.json, so the
+twice-daily check downloads nothing again.
 """
 import fnmatch
 import glob
@@ -328,6 +337,89 @@ def checksums(text):
         if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
             sums[asset_name(parts[1].lstrip("*"))] = parts[0]
     return sums
+
+
+# ------------------------------------------------------- fixes per computer --
+
+QUIRKS_BIN = os.environ.get("KITE_QUIRKS_BIN", "/usr/bin/kite-quirks")
+QUIRK_PREFIX = "kite-quirks-"
+QUIRK_CACHE = "quirks.json"      # in CACHE: {file name: its Modaliases field}
+FOR_THIS_COMPUTER = "new, for this computer"
+
+
+def quirk_field(path):
+    """The Modaliases field of the .deb at PATH ("" when it has none), or
+    None when the file cannot be read."""
+    try:
+        r = subprocess.run(["dpkg-deb", "-f", path, "Modaliases"], capture_output=True, text=True)
+    except OSError:
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def for_this_computer(field):
+    """kite-quirks' answer: is a package with this Modaliases for this computer?"""
+    try:
+        return subprocess.run([QUIRKS_BIN, "match", field], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
+def new_quirks(release, installed=None, downloads=None, field_of=None, matches=None, cache_file=None):
+    """[(package, FOR_THIS_COMPUTER, version, asset)]: the fix packages in the
+    release that are for this computer and not installed yet. Installed ones
+    are updated by plan() like any kite-* package. A package that cannot be
+    downloaded or read is left out with a warning (the next update asks
+    again); nothing at all is done when the release has none or kite-quirks
+    is missing."""
+    installed = installed or installed_version
+    candidates = []
+    for asset in release.get("assets", []):
+        m = DEB.match(asset.get("name", ""))
+        if m and m.group(1).startswith(QUIRK_PREFIX) and installed(m.group(1)) is None:
+            candidates.append((m.group(1), m.group(2), asset))
+    if not candidates or (matches is None and not os.access(QUIRKS_BIN, os.X_OK)):
+        return []
+    downloads = downloads or Downloads()
+    field_of = field_of or quirk_field
+    matches = matches or for_this_computer
+    cache_file = cache_file or os.path.join(CACHE, QUIRK_CACHE)
+    try:
+        with open(cache_file) as f:
+            cache = {k: v for k, v in json.load(f).items() if isinstance(k, str) and isinstance(v, str)}
+    except (OSError, ValueError, AttributeError):
+        cache = {}
+    known, out = {}, []
+    for pkg, version, asset in candidates:
+        name = asset["name"]
+        field = cache.get(name)
+        if field is None:
+            try:
+                data, _digest = downloads.deb(release, asset)
+            except Failure as e:
+                warn("Could not check whether %s is for this computer: %s" % (pkg, e))
+                continue
+            with tempfile.TemporaryDirectory(prefix="kite-update.") as tmp:
+                path = os.path.join(tmp, name)
+                with open(path, "wb") as f:
+                    f.write(data)
+                field = field_of(path)
+            if field is None:
+                warn("Could not read %s; it is left out." % name)
+                continue
+        known[name] = field
+        if matches(field):
+            out.append((pkg, FOR_THIS_COMPUTER, version, asset))
+    if known != cache:
+        try:                         # only root can (the check as root, every update)
+            os.makedirs(os.path.dirname(cache_file), mode=0o755, exist_ok=True)
+            with open(cache_file + ".new", "w") as f:
+                json.dump(known, f, indent=1, sort_keys=True)
+            os.rename(cache_file + ".new", cache_file)
+        except OSError:
+            pass
+    return out
 
 
 # ---------------------------------------------------------------- packages --
@@ -1398,7 +1490,8 @@ def main(args):
                for a in release.get("assets", [])):
         return answer("building", "KiteOS %s is still being built: its packages are not on the release yet. "
                       "Try again in about half an hour." % tag, tag)
-    todo = plan(release)
+    downloads = Downloads()
+    todo = sorted(plan(release) + new_quirks(release, downloads=downloads), key=lambda x: x[0])
     if as_json:
         return answer("updates" if todo else "current", "", tag, todo)
     if not todo:
@@ -1418,7 +1511,6 @@ def main(args):
         return 0
     become_root(args)
 
-    downloads = Downloads()
     with tempfile.TemporaryDirectory(prefix="kite-update.") as tmp:
         files = []
         try:

@@ -831,6 +831,67 @@ release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite1_all.deb"}
 assert ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer) == []
 release = {"assets": [{"name": "kite-waydroid_1.6.3+ds-3.bpo13+1+kite2_all.deb"}]}
 assert [p for p, *_ in ku.plan(release, {"kite-waydroid": "1.6.3+ds-3~bpo13+1+kite1"}.get, newer)] == ["kite-waydroid"]'
+ku_quirks='
+import hashlib, contextlib, io
+debs = {"kite-quirks-lenovo-83cv_1.0.0_all.deb": b"meta(dmi:*:svnlenovo:pn83cv:*)",
+        "kite-quirks-dell-xps-9999_1.0.0_all.deb": b"meta(dmi:*:svndellinc.:pnxps9999:*)"}
+sums = "".join("%s  %s\n" % (hashlib.sha256(d).hexdigest(), n) for n, d in debs.items())
+release = {"tag_name": "v2026.12.3", "assets": [{"name": ku.SUMS, "browser_download_url": "sums"},
+    {"name": "kite-system_1.6.0_all.deb", "browser_download_url": "kite-system"}]
+    + [{"name": n, "browser_download_url": n} for n in debs]}
+fetched = []
+def get(url, binary=False):
+    fetched.append(url)
+    if url == "sums": return sums
+    if url in debs: return debs[url]
+    raise ku.urllib.error.URLError("offline")
+field_of = lambda path: open(path).read()                 # the stand-in .deb is its field
+this = lambda field: "pn83cv" in field                    # kite-quirks match, on the Lenovo
+cache = ku.CACHE + "/quirks.json"
+def new(installed={}, matches=this, field=field_of):
+    return ku.new_quirks(release, installed.get, ku.Downloads(get), field, matches, cache)
+'
+check "fixes per computer: a new fix package for this computer is offered, one for another computer never" ku_py "$ku_quirks"'
+assert [(p, h, v) for p, h, v, _ in new()] == [("kite-quirks-lenovo-83cv", "new, for this computer", "1.0.0")], new()'
+check "fixes per computer: on another computer (the Chromebook) none is offered" ku_py "$ku_quirks"'
+assert new(matches=lambda f: False) == []'
+check "fixes per computer: an installed one is not offered as new; a newer version of it comes like any kite-* package" ku_py "$ku_quirks"'
+assert new({"kite-quirks-lenovo-83cv": "1.0.0"}) == []
+release["assets"].append({"name": "kite-quirks-lenovo-83cv_1.0.1_all.deb"})
+assert [(p, h, v) for p, h, v, _ in ku.plan(release, {"kite-quirks-lenovo-83cv": "1.0.0"}.get, newer)] == [("kite-quirks-lenovo-83cv", "1.0.0", "1.0.1")]'
+check "fixes per computer: a release without fix packages downloads nothing for them" ku_py "$ku_quirks"'
+release["assets"] = release["assets"][:2]
+assert new() == [] and fetched == []'
+check "fixes per computer: the downloads are checked against kite-packages.sha256 (a changed file is left out, with a warning)" ku_py "$ku_quirks"'
+debs["kite-quirks-lenovo-83cv_1.0.0_all.deb"] = b"meta(dmi:*:svnlenovo:pn83cv:*) changed"
+err = io.StringIO()
+with contextlib.redirect_stderr(err): got = new()
+assert got == [] and "checksum does not match" in err.getvalue(), (got, err.getvalue())'
+check "fixes per computer: offline, the update goes on without them (a warning, not a failure)" ku_py "$ku_quirks"'
+release["assets"] = [a if a["name"] == ku.SUMS or a["name"].startswith("kite-system") else dict(a, browser_download_url="gone") for a in release["assets"]]
+err = io.StringIO()
+with contextlib.redirect_stderr(err): got = new()
+assert got == [] and "Could not check whether kite-quirks-lenovo-83cv is for this computer" in err.getvalue(), err.getvalue()'
+check "fixes per computer: the answer is remembered per file, so the next check downloads nothing" ku_py "$ku_quirks"'
+new(); fetched.clear()
+assert [p for p, *_ in new()] == ["kite-quirks-lenovo-83cv"] and fetched == [], fetched
+release["assets"] = release["assets"][:3]                 # the Dell one left the release: forgotten
+new(); assert list(__import__("json").load(open(cache))) == ["kite-quirks-lenovo-83cv_1.0.0_all.deb"]'
+check "fixes per computer: without kite-quirks nothing is offered (never a guess)" ku_py "$ku_quirks"'
+ku.QUIRKS_BIN = "/nonexistent/kite-quirks"
+assert ku.new_quirks(release, {}.get, ku.Downloads(get), field_of, None, cache) == [] and fetched == []'
+check "fixes per computer: kite-update --check lists the new fix package beside the other updates" ku_py "$ku_quirks"'
+import json
+ku.installed_version = {"kite-shell": "2.1.72", "kite-system": "1.5.17"}.get
+ku.plan.__defaults__ = (ku.installed_version, newer)
+ku.fetch = lambda url, binary=False: json.dumps([release]) if url.startswith("https://api.") else get(url, binary)
+ku.quirk_field = field_of; ku.for_this_computer = this; ku.QUIRKS_BIN = "/bin/sh"; ku.CACHE = ku.CACHE + "/x"
+out = io.StringIO()
+with contextlib.redirect_stdout(out): rc = ku.main(["--check", "--json"])
+got = json.loads(out.getvalue())
+assert rc == 0 and got["packages"] == [["kite-quirks-lenovo-83cv", "new, for this computer", "1.0.0"], ["kite-system", "1.5.17", "1.6.0"]], got'
+check "fixes per computer: the 83CV computer gets its package in the same update that brings the kite-system whose table steps aside (its new self runs once more)" bash -c \
+    "grep -q 'todo = sorted(plan(release) + new_quirks(release, downloads=downloads)' '$KU' && grep -q 'os.execv(sys.executable, \[sys.executable, os.path.realpath(__file__), \"--again\"\])' '$KU'"
 check "update source is the KiteOS repository" grep -qx 'REPO=iwankurnia/kite-os' "$REPO/packages/kite-system/etc/kite/update.conf"
 check "rejects unknown options" bash -c "! python3 '$KU' --bogus 2>/dev/null"
 ku_drop='

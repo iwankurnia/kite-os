@@ -19,6 +19,10 @@ kernel logs each file it loaded or could not find. Those names are looked
 up in the list of what each firmware package holds (made when the ISO is
 built: kite/firmware/index.gz on the stick, and a copy on the installed
 system). Linux's drivers themselves are all in the kernel already.
+
+Fix packages for one kind of computer (kite-quirks-<name>, installed by the
+installer and kite-update where they belong) are named at the end:
+"Fixes for this computer: ...".
 """
 import fnmatch
 import glob
@@ -64,6 +68,7 @@ NAMES = {
     "iucode-tool": "Intel processor updates (the tool that applies them)",
     "amd64-microcode": "AMD processor updates",
 }
+QUIRKS = os.environ.get("KITE_QUIRKS_BIN", "/usr/bin/kite-quirks")
 LOG_LINE = re.compile(r"firmware: (direct-loading firmware|failed to load) (\S+)")
 
 
@@ -82,6 +87,33 @@ def out(*argv):
         return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def fixes():
+    """The fix packages installed here (kite-quirks list): [(package, for
+    this computer, what it is for)]."""
+    if not os.access(QUIRKS, os.X_OK):
+        return []
+    rows = []
+    for line in out(QUIRKS, "list").splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0].startswith("kite-quirks-"):
+            name = re.sub(r"^KiteOS fixes for (the )?", "", parts[2].strip()) or parts[0]
+            rows.append((parts[0], parts[1] == "this", name))
+    return rows
+
+
+def fixes_notes(rows=None):
+    """The fix packages as sentences (Settings > Drivers shows them as notes)."""
+    rows = fixes() if rows is None else rows
+    notes = []
+    here = ["%s (%s)" % (name, pkg) for pkg, this, name in rows if this]
+    away = ["%s (%s)" % (name, pkg) for pkg, this, name in rows if not this]
+    if here:
+        notes.append("Fixes for this computer: %s." % "; ".join(here))
+    if away:
+        notes.append("Fixes for another computer, switched off here: %s." % "; ".join(away))
+    return notes
 
 
 def load_index(path):
@@ -239,6 +271,8 @@ def status():
         print("Missing: %s. Run: sudo kite-drivers install" % ", ".join(s.missing))
     else:
         print("Nothing is missing.")
+    for note in fixes_notes():
+        print(note)
     if os.geteuid() != 0:
         print("(Run with sudo to also read the kernel's log of firmware it could not find.)")
     return 0
@@ -336,6 +370,7 @@ def window_data():
     notes = ["The kernel looked for %s: no package on the list has it." % n for n in s.unknown]
     if s.pool:
         notes.append("The list comes from the KiteOS USB stick.")
+    notes += fixes_notes()
     return {"rows": survey_rows(s), "missing": bool(s.missing), "notes": notes, "no_list": False}
 
 

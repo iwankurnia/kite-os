@@ -94,6 +94,15 @@ rm -f live/config/packages.chroot/kite-wifi-channels_*.deb
 rm -f live/config/packages.chroot/kite-firewall_*.deb
 # Notes is opt-in too (owner, 2026-12-18): a KiteOS extra in App Centre.
 rm -f live/config/packages.chroot/kite-notes_*.deb
+# Fix packages for one kind of computer (kite-quirks-<name>) are not
+# installed in the image (they would apply on every computer): they go in a
+# pool inside it, and the installer installs the ones that are for the
+# computer it installs on (kite-quirks install), then removes the pool.
+rm -rf live/config/includes.chroot/usr/share/kite/quirks-pool
+mkdir -p live/config/includes.chroot/usr/share/kite/quirks-pool
+for f in live/config/packages.chroot/kite-quirks-*.deb; do
+    if [ -e "$f" ]; then mv "$f" live/config/includes.chroot/usr/share/kite/quirks-pool/; fi
+done
 
 # A release build (the tag's KITE_VERSION=1.2.3) notes its release on the
 # system, as kite-update does after each update: Settings > About shows it.
