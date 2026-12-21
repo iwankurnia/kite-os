@@ -225,3 +225,29 @@ def test_a_source_that_dies_is_reported():
     cap.start()
     run_loop(2, until=lambda: failed)
     assert failed and "avcodec_open2 failed" in failed[0] and "(255)" in failed[0]
+
+
+def test_a_second_stream_of_one_kind_is_dropped_not_crashing():
+    """tsdemux announcing a second audio (or video) stream: the muxer's pad
+    is taken already, so the second goes to a fakesink (asking mpegtsmux
+    for the same pad gave NULL and linking to it crashed the process)."""
+    Gst = gst_or_skip()
+    r, w = os.pipe()
+    said = []
+    try:
+        sender = media.Sender(r, "127.0.0.1", 9, 0, True, lambda text: None, log=said.append)
+
+        def pad(caps):
+            template = Gst.PadTemplate.new("src", Gst.PadDirection.SRC, Gst.PadPresence.ALWAYS,
+                                           Gst.Caps.from_string(caps))
+            return Gst.Pad.new_from_template(template, None)
+        for _ in range(2):
+            sender._pad_added(None, pad("audio/mpeg, mpegversion=(int)4"))
+            sender._pad_added(None, pad("video/x-h264"))
+        assert said[:2] == ["stream audio/mpeg -> sink_%d" % media.AUDIO_PID,
+                            "stream video/x-h264 -> sink_%d" % media.VIDEO_PID]
+        assert said[2:] == ["stream audio/mpeg -> dropped", "stream video/x-h264 -> dropped"]
+        sender.stop()
+    finally:
+        os.close(r)
+        os.close(w)

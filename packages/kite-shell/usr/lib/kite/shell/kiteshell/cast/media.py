@@ -236,6 +236,11 @@ class Sender:
             mux_pad = "sink_%d" % AUDIO_PID
         else:
             chain, mux_pad = ["fakesink"], None
+        if mux_pad and self.mux.get_static_pad(mux_pad) is not None:
+            # tsdemux announced a second stream of that kind (seen once in the
+            # tests): asking mpegtsmux for the same pad again gives NULL, and
+            # linking to it crashed the process. The first stream keeps the pad.
+            chain, mux_pad = ["fakesink"], None
         elements = []
         for kind in chain:
             e = Gst.ElementFactory.make(kind, None)
@@ -251,7 +256,17 @@ class Sender:
         if mux_pad:
             target = self.mux.request_pad_simple(mux_pad) if hasattr(self.mux, "request_pad_simple") \
                 else self.mux.get_request_pad(mux_pad)
-            elements[-1].get_static_pad("src").link(target)
+            if target is None:
+                self.log("stream %s: the muxer gave no %s; dropped" % (name, mux_pad))
+                for e in elements:
+                    self.pipeline.remove(e)
+                elements = [Gst.ElementFactory.make("fakesink", None)]
+                elements[0].set_property("sync", False)
+                elements[0].set_property("async", False)
+                self.pipeline.add(elements[0])
+                mux_pad = None
+            else:
+                elements[-1].get_static_pad("src").link(target)
         for e in elements:
             e.sync_state_with_parent()
         pad.link(elements[0].get_static_pad("sink"))
