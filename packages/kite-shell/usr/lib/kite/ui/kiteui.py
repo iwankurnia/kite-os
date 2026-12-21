@@ -287,7 +287,14 @@ class Window(Gtk.ApplicationWindow):
         return False
 
     def set_centre(self, widget):
+        # a segmented control (pill_group, or choice_or_list around one) runs
+        # the bar's full height, as the caption buttons do; its drop-down
+        # stand-in stays centred. After set_custom_title, which centres it.
         self.header.set_custom_title(widget)
+        group = getattr(widget, "group", widget)
+        if group is not None and group.get_style_context().has_class("kite-pill-group"):
+            group.set_valign(Gtk.Align.FILL)
+            widget.set_valign(Gtk.Align.FILL)
         if widget is not None:
             widget.show_all()
 

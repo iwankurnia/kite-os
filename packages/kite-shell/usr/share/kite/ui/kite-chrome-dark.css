@@ -64,7 +64,7 @@ headerbar.kite-header .kite-pill-group { background-color: @kite_dark_hover; }
 headerbar.kite-header .kite-pill-group > button { background-color: transparent; color: @kite_dark_text; }
 headerbar.kite-header .kite-pill-group > button:checked {
     background-color: @kite_dark_raised2;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+    box-shadow: none;
 }
 
 /* fields in the bar */
