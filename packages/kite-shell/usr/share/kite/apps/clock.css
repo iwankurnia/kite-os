@@ -16,7 +16,12 @@ flowbox.kite-clock-grid flowboxchild:hover .kite-clock-alarm { background-color:
 /* numbers that do not jump about as they change */
 .kite-clock-timer-left, .kite-clock-alarm-time, .kite-clock-stopwatch, .kite-clock-num,
 spinbutton.kite-clock-wheel { font-feature-settings: "tnum"; }
-.kite-clock-timer-left { font-size: 19pt; font-weight: 600; }
+.kite-clock-timer-left { font-size: 24pt; font-weight: 600; letter-spacing: -0.5px; }
+.kite-clock-timer-left.long { font-size: 19pt; }
+.kite-clock-timer-status { color: @kite_muted; font-feature-settings: "tnum"; }
+.kite-clock-timer-status image { color: @kite_muted; }
+/* a running timer: its card edged in the accent, so it is found at a glance */
+.kite-clock-card.running { box-shadow: inset 0 0 0 1px alpha(@kite_accent, 0.55); }
 .kite-clock-alarm-time { font-size: 26pt; font-weight: 600; letter-spacing: -0.5px; }
 .kite-clock-alarm.off .kite-clock-alarm-time,
 .kite-clock-alarm.off .kite-clock-card-title { color: @kite_muted; }
@@ -43,6 +48,11 @@ button.kite-round.large { min-width: 48px; min-height: 48px; border-radius: 6px;
 .kite-clock-note { margin-top: 4px; }
 .kite-clock-note image { color: @kite_muted; }
 .kite-clock-laps { margin-top: 4px; }
+/* the lap table: Lap, Lap time, Total */
+.kite-clock-lap-header { padding: 0 17px 6px 17px; }
+label.kite-clock-lap-head { font-size: 8.5pt; font-weight: 600; color: @kite_muted; }
+.kite-clock-lap-row { padding: 9px 16px; min-height: 22px; }
+label.kite-clock-lap-number { font-weight: 600; min-width: 18px; }
 .kite-clock-lap-tag { font-size: 8.5pt; font-weight: 600; border-radius: 4px; padding: 1px 6px; }
 .kite-clock-lap-tag.best { background-color: alpha(@success_color, 0.14); color: @success_color; }
 .kite-clock-lap-tag.worst { background-color: alpha(@kite_danger, 0.12); color: @kite_danger_text; }

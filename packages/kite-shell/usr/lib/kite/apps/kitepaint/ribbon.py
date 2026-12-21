@@ -179,13 +179,19 @@ class Ribbon(Gtk.Container):
 
 
 # ---------------------------------------------------------------- pieces --
-def icon(name, size=16):
+ICON = 16       # px: the size the icons are drawn for. Only this size (or a
+                # whole multiple, which GTK picks on a scaled screen) keeps their
+                # lines on the pixel grid; at 20 or 12 px they came out grey and
+                # soft (owner, 2026-12-22: "the toolbar in paint looks a bit blurry")
+
+
+def icon(name, size=ICON):
     return kiteui.icon_image(name, size)
 
 
 def tool_toggle(icon_name, tooltip, big=False):
     b = Gtk.ToggleButton()
-    b.add(icon(icon_name, 20 if big else 16))
+    b.add(icon(icon_name))
     kiteui.add_class(b, "kite-paint-tool", "flat", "kite-paint-big" if big else None)
     b.set_tooltip_text(tooltip)
     b.set_focus_on_click(False)
@@ -206,8 +212,8 @@ def chevron_button(icon_name=None, tooltip=None, big=False):
     b = Gtk.MenuButton()
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if big else Gtk.Orientation.HORIZONTAL, spacing=0)
     if icon_name:
-        box.pack_start(icon(icon_name, 20 if big else 16), False, False, 0)
-    box.pack_start(icon("pan-down-symbolic", 12), False, False, 0)
+        box.pack_start(icon(icon_name), False, False, 0)
+    box.pack_start(icon("pan-down-symbolic"), False, False, 0)
     box.set_halign(Gtk.Align.CENTER)
     b.add(box)
     kiteui.add_class(b, "kite-paint-tool", "flat", "kite-paint-drop", "kite-paint-big" if big else None)
@@ -218,7 +224,7 @@ def chevron_button(icon_name=None, tooltip=None, big=False):
     return b
 
 
-def set_button_icon(button, icon_name, size=16):
+def set_button_icon(button, icon_name, size=ICON):
     child = button.get_child()
     target = child.get_children()[0] if isinstance(child, Gtk.Box) else child
     if isinstance(target, Gtk.Image):
@@ -468,7 +474,7 @@ class Builder:
         def sync():
             main.set_active(w.canvas.tool == "select")
             set_button_icon(main, "kite-paint-select-free-symbolic" if w.canvas.select_mode == "free"
-                            else "kite-paint-select-symbolic", 20)
+                            else "kite-paint-select-symbolic")
         self._add_sync(sync)
         return box
 
@@ -530,7 +536,7 @@ class Builder:
 
         def sync():
             main.set_active(w.canvas.tool == "brush")
-            set_button_icon(main, BRUSH_ICONS[w.s["brush"]], 20)
+            set_button_icon(main, BRUSH_ICONS[w.s["brush"]])
             main.set_tooltip_text(core.BRUSH_NAMES[w.s["brush"]])
         self._add_sync(sync)
         return box
@@ -682,7 +688,7 @@ class Builder:
         outer.pack_start(grid, False, False, 0)
         edit = Gtk.Button()
         ebox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        ebox.pack_start(icon("kite-paint-colours-symbolic", 20), False, False, 0)
+        ebox.pack_start(icon("kite-paint-colours-symbolic"), False, False, 0)
         ebox.pack_start(kiteui.label("Edit", "kite-paint-chip-label", xalign=0.5), False, False, 0)
         edit.add(ebox)
         kiteui.add_class(edit, "kite-paint-tool", "flat", "kite-paint-big")
@@ -718,7 +724,7 @@ class Builder:
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             chips = MiniChips(w.s)
             inner.pack_start(chips, False, False, 0)
-            inner.pack_start(icon("pan-down-symbolic", 12), False, False, 0)
+            inner.pack_start(icon("pan-down-symbolic"), False, False, 0)
             button.add(inner)
             kiteui.add_class(button, "kite-paint-tool", "flat", "kite-paint-drop", "kite-paint-big")
             self._add_sync(lambda: chips.queue_draw())
@@ -736,7 +742,7 @@ class Builder:
                        "selection": "kite-paint-select-free-symbolic" if w.canvas.select_mode == "free"
                        else "kite-paint-select-symbolic"}.get(name)
                 if pic:
-                    set_button_icon(button, pic, 20)
+                    set_button_icon(button, pic)
                 active = {"tools": w.canvas.tool in ("pencil", "fill", "text", "eraser", "picker", "magnifier"),
                           "brushes": w.canvas.tool == "brush", "shapes": w.canvas.tool == "shape",
                           "selection": w.canvas.tool == "select"}.get(name, False)

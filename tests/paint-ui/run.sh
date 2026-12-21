@@ -26,6 +26,9 @@ chmod 700 "$SANDBOX/run"
 [ -d "$HOME/.config/gtk-3.0" ] && cp -r "$HOME/.config/gtk-3.0" "$SANDBOX/home/.config/"
 for theme in "$HOME"/.local/share/themes/*; do [ -e "$theme" ] && ln -s "$theme" "$SANDBOX/home/.local/share/themes/"; done
 PKG=$REPO/packages/kite-shell
+# the desktop's style sheet from this checkout, not the installed one
+[ -f "$SANDBOX/home/.config/gtk-3.0/gtk.css" ] && \
+    sed -i "s|/usr/share/kite/shell/gtk-apps.css|$PKG/usr/share/kite/shell/gtk-apps.css|" "$SANDBOX/home/.config/gtk-3.0/gtk.css"
 export HOME=$SANDBOX/home XDG_CONFIG_HOME=$SANDBOX/home/.config XDG_DATA_HOME=$SANDBOX/home/.local/share
 export XDG_CACHE_HOME=$SANDBOX/home/.cache XDG_RUNTIME_DIR=$SANDBOX/run
 export XDG_DATA_DIRS=$PKG/usr/share:/usr/local/share:/usr/share

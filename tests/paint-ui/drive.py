@@ -583,6 +583,16 @@ def scenario(win):
               os.path.isfile(os.path.join(os.environ["XDG_CONFIG_HOME"], "kite", "paint.json")))
 
         # -- looks: light, dark, small, text at 125 % --
+        sizes = set()
+
+        def walk(widget):
+            if isinstance(widget, Gtk.Image) and widget.get_storage_type() == Gtk.ImageType.ICON_NAME:
+                sizes.add(widget.get_pixel_size())
+            if isinstance(widget, Gtk.Container):
+                widget.forall(walk)
+        walk(win.ribbon)
+        check("every ribbon icon is drawn at its 16 px design size, so it stays sharp (%s)" % sorted(sizes),
+              sizes == {16})
         new_white(c, 1152, 648)
         win.choose_tool("pencil")
         pen_stroke(c, [V(c, 100 + i * 8, 200 + 60 * math.sin(i / 5.0)) for i in range(80)])

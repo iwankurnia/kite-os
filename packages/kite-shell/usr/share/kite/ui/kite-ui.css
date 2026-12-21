@@ -69,17 +69,14 @@ headerbar.kite-header button.kite-round,
 headerbar.kite-header entry.kite-pill { min-height: 28px; margin-top: 3px; margin-bottom: 3px; border-radius: 4px; }
 headerbar.kite-header button.kite-round { min-width: 28px; }
 headerbar.kite-header button.kite-pill { padding: 0 12px; }
-/* A segmented control in the title bar (Clock, Screenshot, Launcher editor)
- * fills the bar from top to bottom, square, like the caption buttons beside
- * it: a band of the track colour, the chosen part the bar's full height
- * (owner, 2026-12-21: "take full height of titlebar"). kiteui.Window.set_centre
- * stretches it; the focus ring sits inside so the bar's edge cannot cut it. */
-headerbar.kite-header .kite-pill-group { padding: 0; margin: 0; border-radius: 0; }
-headerbar.kite-header .kite-pill-group > button {
-    min-height: 36px; margin: 0; padding: 0 14px; border-radius: 0;
-    box-shadow: none; transition: background-color 80ms ease-out;
-}
-headerbar.kite-header .kite-pill-group > button:focus { outline-offset: -3px; -gtk-outline-radius: 2px; }
+/* A segmented control in the title bar (Clock, Screenshot, Launcher editor):
+ * a compact rounded pill, centred in the bar, as Notes' tools are (owner,
+ * 2026-12-22: "make tab more compact and rounded like one in the notes app";
+ * this replaces the full-height band of 2026-12-21). A 2 px track, 26 px
+ * parts, the chosen one the raised pill of every segmented control. */
+headerbar.kite-header .kite-pill-group { margin: 0; padding: 2px; border-radius: 999px; }
+headerbar.kite-header .kite-pill-group > button { min-height: 26px; margin: 0; padding: 0 12px; border-radius: 999px; }
+headerbar.kite-header .kite-pill-group > button:focus { -gtk-outline-radius: 999px; }
 /* Caption buttons as in Windows 11: 46 px wide, the bar's full height, flat,
  * a square hover fill; close turns red with a white glyph and runs to the
  * window's edge. No theme line before them (gtk-apps.css does the same for

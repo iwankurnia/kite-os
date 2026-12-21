@@ -30,6 +30,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 from . import core, raster  # noqa: E402
 
 SETTLE_MS = 180
+PAGE_SHADOW = ((8, 0.018), (5, 0.03), (3, 0.045), (1.5, 0.06))   # (px out, opacity): the page's soft shadow
 HANDLE = 7                          # px, a handle's square on screen
 HIT = 9                             # px round a handle that still takes it
 RULER = 20                          # px, the rulers' band
@@ -489,8 +490,16 @@ class Canvas(Gtk.Overlay):
 
     # --------------------------------------------------------------- drawing --
     def _surround(self):
+        """The room round the picture: the window's own colour a step
+        darker, so it follows the theme (warm or cool, light or dark) and
+        sits apart from the ribbon above it, as Windows 11 Paint's does."""
         import kiteui
-        return (0.125, 0.125, 0.125) if kiteui.dark_content() else (0.898, 0.910, 0.929)
+        dark = kiteui.dark_content()
+        found, c = self.area.get_style_context().lookup_color("theme_bg_color")
+        if not found:
+            return (0.125, 0.125, 0.125) if dark else (0.898, 0.910, 0.929)
+        k = 0.72 if dark else 0.94
+        return (c.red * k, c.green * k, c.blue * k)
 
     def _checker_pattern(self):
         if self._checker is None:
@@ -516,14 +525,22 @@ class Canvas(Gtk.Overlay):
         z = self.zoom
         ox, oy = self.origin()
         iw, ih = self.width * z, self.height * z
-        # a soft shadow round the page
-        cr.set_source_rgba(0, 0, 0, 0.10)
+        # a soft shadow round the page, a little deeper below it: rings only,
+        # the page covers the rest (a full-page fill per layer is wasted work)
+        cr.save()
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        for spread, alpha in PAGE_SHADOW:
+            cr.rectangle(ox - spread, oy - spread + spread / 2, iw + 2 * spread, ih + 2 * spread)
+            cr.rectangle(ox, oy, iw, ih)
+            cr.set_source_rgba(0, 0, 0, alpha)
+            cr.fill()
+        cr.restore()
+        cr.set_source_rgba(0, 0, 0, 0.12)            # a hair line, so a white page shows on a light room
         cr.rectangle(ox - 1, oy - 1, iw + 2, ih + 2)
+        cr.rectangle(ox, oy, iw, ih)
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
         cr.fill()
-        cr.set_source_rgba(0, 0, 0, 0.05)
-        cr.rectangle(ox + 1, oy + ih + 1, iw, 2)
-        cr.rectangle(ox + iw + 1, oy + 1, 2, ih)
-        cr.fill()
+        cr.set_fill_rule(cairo.FILL_RULE_WINDING)
         cr.save()
         cr.rectangle(ox, oy, iw, ih)
         cr.clip()

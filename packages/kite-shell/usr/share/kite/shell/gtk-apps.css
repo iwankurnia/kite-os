@@ -17,6 +17,13 @@ headerbar entry,
 headerbar button:not(.titlebutton):not(.kite-title-tab-close):not(.kite-title-tab-new):not(.kite-title-tab-scroll) {
     min-height: 26px; margin-top: 3px; margin-bottom: 3px;
 }
+/* ...but not the parts of a segmented control (Clock's tabs): the 2 px
+ * track round them is the pill, so they keep no margin of their own, or the
+ * pill grows to the bar's full height (owner, 2026-12-22: "compact and rounded
+ * like one in the notes app") */
+headerbar box.kite-pill-group > button.toggle:not(.titlebutton):not(.kite-title-tab-close):not(.kite-title-tab-new):not(.kite-title-tab-scroll) {
+    margin-top: 0; margin-bottom: 0;          /* as specific as the rule above, and later */
+}
 
 /* Caption buttons (minimise, maximise, close) as in Windows 11 (owner,
  * 2026-12-01): 46 px wide, the full height of the bar, flat, a square hover

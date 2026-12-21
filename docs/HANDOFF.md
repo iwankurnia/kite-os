@@ -4519,3 +4519,28 @@ Configuration") to live in KiteOS's Wi-Fi settings rather than in Start's
   Settings window (the app host owns `org.kiteos.Settings`, so the installed
   copy answers) or after a `kite-update`.
 - Battery: nothing runs until Open is pressed; no new process, timer or watch.
+
+## Clock and Paint look; title-bar tabs as a pill (2026-12-22, kite-shell 2.1.79, KiteOS 2026.12.10)
+
+Owner: "please make better ui/ux for clock and paint app", then, after screenshots, "the tab on clocks looks
+weird", "the toolbar in paint looks a bit blurry", "make tab more compact and rounded like one in the notes app".
+- **Clock** (`kite-clock`, `clock.css`): timer ring 172 px, 5 px stroke; minutes and seconds under an hour
+  (`cd.hms(always_hours=total >= 3600)`, 19 pt for an hour or more); a status line inside the ring (the ring time
+  when running, "Paused", "Done"; its own overlay so the time stays centred); `.running` cards edged in the accent;
+  Start and Reset the same size. Stopwatch laps: a table (Lap, Lap time, Total; SizeGroups) at most 460 px wide
+  (local `Column`, narrows in a small window). World clock: a 64 px analogue face per city (white by day, dark by
+  night; redrawn only when the minute changes), the sun/moon icon dropped. Dialogs: unit captions under the wheels,
+  `focus_quietly` (no highlighted digits), the timer name's placeholder is the name it will get.
+- **Title-bar segmented control** (shared: Clock, Screenshot, Launcher editor): a 2 px track, 26 px parts, 999 px
+  corners, centred, as Notes' tools; replaces 2.1.77's full-height band (`set_centre` no longer stretches it). The
+  user style sheet `gtk-apps.css` gave every title-bar button 3 px margins and won over kite-ui.css; an equally
+  specific rule after it takes them off segmented-control parts (Notes still has its own USER+5 sheet).
+- **Paint** (`kitepaint/ribbon.py`, `canvas.py`): every ribbon icon at its 16 px design size (`ribbon.ICON`); at 20
+  and 12 px the 16 px-grid lines came out soft. The room round the picture is theme_bg x 0.94 (light) / x 0.72
+  (dark) instead of a fixed cool grey; a four-layer soft shadow drawn as rings only (`PAGE_SHADOW`).
+- **Rigs:** new `tests/clock-ui/run.sh` (every tab and dialog, light/dark, 400 px, 125 %, 9 checks; systemd stood in
+  for; dialogs drawn off-screen because cage does not show them). Both rigs now load this checkout's gtk-apps.css.
+  Paint rig: a check that every ribbon icon is 16 px (93 checks).
+- **Not tried:** the installed desktop, Screenshot and Launcher editor with the new pill, the Chromebook.
+  tests/shell was not run locally (no pytest here); CI's test job ran before the tag.
+- **Battery:** nothing new while idle; the world faces redraw once a minute only while the page is in sight.

@@ -34,7 +34,9 @@ CLOCK_CSS = os.environ.get("KITE_CLOCK_CSS", "/usr/share/kite/apps/clock.css")
 TABS = (("timer", "Timer", "kite-clock-timer-symbolic"), ("alarm", "Alarm", "kite-clock-alarm-symbolic"),
         ("stopwatch", "Stopwatch", "kite-clock-stopwatch-symbolic"), ("world", "World clock", "globe-symbolic"))
 ADD_TOOLTIPS = {"timer": "Add a timer", "alarm": "Add an alarm", "world": "Add a city"}
-RING = 152                      # px, a timer's ring
+FACE = 64                       # px, a city's clock face
+RING = 172                      # px, a timer's ring
+LAPS_WIDTH = 460                # px, the lap table where there is room
 NARROW = 520                    # px: below this the pages keep smaller margins
 
 
@@ -96,6 +98,38 @@ def make_app():
         spin.connect("output", two_digits)
         kiteui.add_class(spin, "kite-clock-wheel")
         return spin
+
+    class Column(Gtk.Box):
+        """A column WIDTH px wide where there is room, as narrow as its
+        contents allow in a small window (it never holds the window wider)."""
+
+        def __init__(self, width):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL)
+            self.width = width
+
+        def do_get_preferred_width(self):
+            minimum, natural = Gtk.Box.do_get_preferred_width(self)
+            return minimum, max(minimum, self.width)
+
+    def colon():
+        """The colon between two wheels, level with their digits."""
+        lab = kiteui.label(":", "kite-clock-wheel-colon")
+        lab.set_valign(Gtk.Align.START)
+        lab.set_margin_top(40)
+        return lab
+
+    def captioned(spin, unit):
+        """A wheel with its unit under it ("hours"), as Windows' pickers."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.pack_start(spin, False, False, 0)
+        box.pack_start(kiteui.label(unit, "kite-muted", "kite-small", xalign=0.5), False, False, 0)
+        return box
+
+    def focus_quietly(spin):
+        """The first wheel has the keyboard, its digits not shown chosen
+        (an entry chooses all of its text when it takes the focus)."""
+        spin.grab_focus()
+        GLib.idle_add(lambda: (spin.select_region(-1, -1), False)[1])
 
     # ------------------------------------------------------------ the data --
     class Store:
@@ -210,13 +244,15 @@ def make_app():
         else:
             hour = wheel(0, 23, a["hour"])
         minute = wheel(0, 59, a["minute"])
-        row.pack_start(hour, False, False, 0)
-        row.pack_start(kiteui.label(":", "kite-clock-wheel-colon"), False, False, 0)
-        row.pack_start(minute, False, False, 0)
+        row.pack_start(captioned(hour, "hours"), False, False, 0)
+        row.pack_start(colon(), False, False, 0)
+        row.pack_start(captioned(minute, "minutes"), False, False, 0)
         ampm = None
         if twelve:
             ampm = kiteui.pill_group([("am", "AM"), ("pm", "PM")], active="am" if a["hour"] < 12 else "pm")
             ampm.set_orientation(Gtk.Orientation.VERTICAL)
+            ampm.set_valign(Gtk.Align.START)
+            ampm.set_margin_top(20)
             row.pack_start(ampm, False, False, 8)
         box.pack_start(row, False, False, 4)
 
@@ -262,6 +298,7 @@ def make_app():
             delete.connect("clicked", lambda *_: d.response(Gtk.ResponseType.REJECT))
             box.pack_start(delete, False, False, 0)
         d.show_all()
+        focus_quietly(hour)
         answer = d.run()
         if answer == Gtk.ResponseType.OK:
             h = hour.get_value_as_int()
@@ -285,17 +322,24 @@ def make_app():
         h = wheel(0, 99, total // 3600, wrap=False)
         m = wheel(0, 59, total % 3600 // 60)
         s = wheel(0, 59, total % 60)
-        for i, spin in enumerate((h, m, s)):
+        for i, (spin, unit) in enumerate(((h, "hours"), (m, "minutes"), (s, "seconds"))):
             if i:
-                row.pack_start(kiteui.label(":", "kite-clock-wheel-colon"), False, False, 0)
-            row.pack_start(spin, False, False, 0)
+                row.pack_start(colon(), False, False, 0)
+            row.pack_start(captioned(spin, unit), False, False, 0)
         box.pack_start(row, False, False, 4)
-        name = Gtk.Entry(text=timer["name"] if timer else "", activates_default=True,
-                         placeholder_text="Timer name")
+        name = Gtk.Entry(text=timer["name"] if timer else "", activates_default=True)
+
+        def default_name(*_):
+            seconds = h.get_value_as_int() * 3600 + m.get_value_as_int() * 60 + s.get_value_as_int()
+            name.set_placeholder_text(cd.timer_title(seconds) if seconds > 0 else "")
+        for spin in (h, m, s):
+            spin.connect("value-changed", default_name)
+        default_name()
         kiteui.add_class(name, "kite-field")
         name.set_max_length(60)
         box.pack_start(field("Timer name", name), False, False, 0)
         d.show_all()
+        focus_quietly(h)
         answer = d.run()
         seconds = h.get_value_as_int() * 3600 + m.get_value_as_int() * 60 + s.get_value_as_int()
         text = name.get_text().strip()
@@ -342,10 +386,25 @@ def make_app():
             self.ring.set_size_request(ring, ring)
             self.ring.connect("draw", self._draw)
             overlay.add(self.ring)
+            # inside the ring: the time left, and under it when it rings
+            # (running), "Paused" or "Done", as a phone's timer shows it
             self.left = kiteui.label("", "kite-clock-timer-left", xalign=0.5)
             self.left.set_halign(Gtk.Align.CENTER)
             self.left.set_valign(Gtk.Align.CENTER)
             overlay.add_overlay(self.left)
+            overlay.set_overlay_pass_through(self.left, True)
+            self.status = Gtk.Box(spacing=4)
+            self.status.set_halign(Gtk.Align.CENTER)
+            self.status.set_valign(Gtk.Align.CENTER)
+            self.status.set_margin_top(int(64 * max(1.0, kiteui.text_scale())))     # under the time
+            self.status_icon = kiteui.icon_image("kite-clock-alarm-symbolic", 12)
+            self.status.pack_start(self.status_icon, False, False, 0)
+            self.status_icon.set_no_show_all(True)
+            self.status_text = kiteui.label("", "kite-small", "kite-clock-timer-status")
+            self.status.pack_start(self.status_text, False, False, 0)
+            kiteui.add_class(self.status, "kite-clock-timer-status")
+            overlay.add_overlay(self.status)
+            overlay.set_overlay_pass_through(self.status, True)
             overlay.set_halign(Gtk.Align.CENTER)
             self.pack_start(overlay, False, False, 4)
             buttons = Gtk.Box(spacing=12)
@@ -354,6 +413,7 @@ def make_app():
             kiteui.add_class(self.play, "kite-clock-play")
             self.play.connect("clicked", lambda *_: page.toggle(self.timer_id))
             self.reset = kiteui.round_button("view-refresh-symbolic", "Reset", flat=False)
+            kiteui.add_class(self.reset, "kite-clock-play")
             self.reset.connect("clicked", lambda *_: page.reset(self.timer_id))
             buttons.pack_start(self.play, False, False, 0)
             buttons.pack_start(self.reset, False, False, 0)
@@ -370,9 +430,24 @@ def make_app():
             self.name.set_text(timer["name"])
             left = cd.timer_left(timer, now)
             state = cd.timer_state(timer, now)
-            self.left.set_text(cd.hms(left))
+            # hours only for a timer that runs an hour or more: "04:59", not "00:04:59"
+            long_one = timer["total"] >= 3600
+            self.left.set_text(cd.hms(left, always_hours=long_one))
+            lctx = self.left.get_style_context()
+            (lctx.add_class if long_one else lctx.remove_class)("long")
             self.fraction = left / timer["total"] if timer["total"] else 0
             running = state == "running"
+            if running:
+                ends = time.localtime(timer["deadline"])
+                self.status_text.set_text(cd.clock_text(ends.tm_hour, ends.tm_min, self.page.store.twelve))
+                self.status_icon.show()
+                self.status.set_tooltip_text("Rings at this time")
+            else:
+                self.status_text.set_text({"paused": "Paused", "done": "Done"}.get(state, ""))
+                self.status_icon.hide()
+                self.status.set_tooltip_text(None)
+            ctx = self.get_style_context()
+            (ctx.add_class if running else ctx.remove_class)("running")
             self.play.get_child().set_from_icon_name("media-playback-pause-symbolic" if running
                                                      else "media-playback-start-symbolic", Gtk.IconSize.BUTTON)
             self.play.set_tooltip_text("Pause" if running else "Start")
@@ -383,9 +458,9 @@ def make_app():
 
         def _draw(self, area, cr):
             w, h = area.get_allocated_width(), area.get_allocated_height()
-            r = min(w, h) / 2 - 5
+            r = min(w, h) / 2 - 4
             cx, cy = w / 2, h / 2
-            cr.set_line_width(6)
+            cr.set_line_width(5)
             cr.set_source_rgba(*colour(area, "kite_line"))
             cr.arc(cx, cy, r, 0, 2 * math.pi)
             cr.stroke()
@@ -708,17 +783,34 @@ def make_app():
             for b in (self.play, self.lap, self.reset):
                 buttons.pack_start(b, False, False, 0)
             body.pack_start(buttons, False, False, 12)
+            # the laps as a table, as Windows' Clock has them: Lap, Lap time,
+            # Total, newest first; the fastest and slowest tagged
+            self.lap_columns = [Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL) for _ in range(3)]
+            self.lap_head = self._lap_line(kiteui.label("Lap", "kite-clock-lap-head"),
+                                           kiteui.label("Lap time", "kite-clock-lap-head", xalign=1.0),
+                                           kiteui.label("Total", "kite-clock-lap-head", xalign=1.0))
+            kiteui.add_class(self.lap_head, "kite-clock-lap-header")
             self.laps = kiteui.Card()
             self.laps.set_valign(Gtk.Align.START)
-            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            kiteui.add_class(self.laps, "kite-clock-lap-table")
+            column = Column(LAPS_WIDTH)
+            column.pack_start(self.lap_head, False, False, 0)
             column.pack_start(self.laps, False, False, 0)
             column.set_halign(Gtk.Align.CENTER)
-            column.set_size_request(min(480, 300), -1)
             kiteui.add_class(column, "kite-clock-laps")
             body.pack_start(column, False, False, 0)
             self.pack_start(scroller(body), True, True, 0)
             self.ticker = ticker.Ticker(self, self.tick, period=0.1, align=False)
             self.shown_laps = None
+
+        def _lap_line(self, first, second, third):
+            line = Gtk.Box(spacing=16)
+            for i, part in enumerate((first, second, third)):
+                part.set_hexpand(i == 0)
+                if i:
+                    self.lap_columns[i].add_widget(part)
+                line.pack_start(part, i == 0, i == 0, 0)
+            return line
 
         def sw(self):
             return self.store.data["stopwatch"]
@@ -736,16 +828,22 @@ def make_app():
                 self.shown_laps = laps
                 self.laps.clear()
                 for number, lap, total, mark in laps:
-                    tag = kiteui.label({"best": "Fastest", "worst": "Slowest"}.get(mark, ""),
-                                       "kite-clock-lap-tag", mark)
-                    right = Gtk.Box(spacing=12)
-                    right.pack_start(tag, False, False, 0)
-                    right.pack_start(kiteui.label(cd.sw_text(total), "kite-muted", "kite-clock-num"), False, False, 0)
-                    row = kiteui.Row("Lap %d" % number, cd.sw_text(lap), control=right)
-                    kiteui.add_class(row.subtitle, "kite-clock-num")
+                    first = Gtk.Box(spacing=8)
+                    first.pack_start(kiteui.label("%d" % number, "kite-clock-num", "kite-clock-lap-number"),
+                                     False, False, 0)
+                    if mark:
+                        tag = kiteui.label({"best": "Fastest", "worst": "Slowest"}[mark], "kite-clock-lap-tag", mark)
+                        tag.set_valign(Gtk.Align.CENTER)
+                        first.pack_start(tag, False, False, 0)
+                    line = self._lap_line(first, kiteui.label(cd.sw_text(lap), "kite-clock-num", xalign=1.0),
+                                          kiteui.label(cd.sw_text(total), "kite-clock-num", "kite-muted", xalign=1.0))
+                    kiteui.add_class(line, "kite-clock-lap-row")
+                    row = Gtk.ListBoxRow(activatable=False, selectable=False, can_focus=False)
+                    row.add(line)
                     self.laps.add_row(row)
                 self.laps.show_all()
                 self.laps.set_visible(bool(laps))
+                self.lap_head.set_visible(bool(laps))
             self.tick()
             self.update_ticker()
 
@@ -781,8 +879,6 @@ def make_app():
             kiteui.add_class(self, "kite-card", "kite-clock-card")
             self.city = city
             top = Gtk.Box(spacing=6)
-            self.icon = Gtk.Image()
-            top.pack_start(self.icon, False, False, 0)
             self.name = kiteui.label(city["name"], "kite-clock-card-title", ellipsize=True)
             top.pack_start(self.name, True, True, 0)
             if not local:
@@ -793,20 +889,70 @@ def make_app():
                 spacer.set_size_request(-1, 32)
                 top.pack_end(spacer, False, False, 0)
             self.pack_start(top, False, False, 0)
+            body = Gtk.Box(spacing=12)
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            words.set_valign(Gtk.Align.CENTER)
             self.time = kiteui.label("", "kite-clock-alarm-time")
-            self.pack_start(self.time, False, False, 4)
+            words.pack_start(self.time, False, False, 0)
             self.offset = kiteui.label("", "kite-muted", "kite-small", ellipsize=True)
-            self.pack_start(self.offset, False, False, 0)
+            words.pack_start(self.offset, False, False, 0)
+            body.pack_start(words, True, True, 0)
+            # a clock face, white by day and dark by night there
+            self.face = Gtk.DrawingArea()
+            size = int(FACE * max(1.0, kiteui.text_scale()))
+            self.face.set_size_request(size, size)
+            self.face.set_valign(Gtk.Align.CENTER)
+            self.face.connect("draw", self._draw_face)
+            body.pack_end(self.face, False, False, 0)
+            self.pack_start(body, False, False, 4)
+            self.hm = (0, 0)
             self.local = local
+            if local:
+                kiteui.add_class(self, "local")
 
         def show_city(self, now, here, twelve):
             hour, minute = cd.zone_clock(self.city["zone"], now)
             self.time.set_text(cd.clock_text(hour, minute, twelve))
-            day = cd.is_daytime(hour)
-            self.icon.set_from_icon_name("weather-clear-symbolic" if day else "weather-clear-night-symbolic",
-                                         Gtk.IconSize.BUTTON)
-            self.icon.set_tooltip_text("Day there" if day else "Night there")
+            if self.hm != (hour, minute):
+                self.hm = (hour, minute)
+                self.face.queue_draw()
+            self.face.set_tooltip_text("Day there" if cd.is_daytime(hour) else "Night there")
             self.offset.set_text("Local time" if self.local else cd.offset_text(self.city["zone"], now, here))
+
+        def _draw_face(self, area, cr):
+            w, h = area.get_allocated_width(), area.get_allocated_height()
+            r = min(w, h) / 2 - 1
+            cx, cy = w / 2, h / 2
+            hour, minute = self.hm
+            day = cd.is_daytime(hour)
+            face, ink, ticks = (((0.99, 0.99, 0.99), (0.13, 0.13, 0.14), (0.55, 0.55, 0.58)) if day else
+                                ((0.11, 0.12, 0.15), (0.96, 0.96, 0.97), (0.55, 0.57, 0.62)))
+            cr.arc(cx, cy, r, 0, 2 * math.pi)
+            cr.set_source_rgb(*face)
+            cr.fill_preserve()
+            cr.set_source_rgba(*colour(area, "kite_line"))
+            cr.set_line_width(1)
+            cr.stroke()
+            cr.set_source_rgb(*ticks)
+            cr.set_line_cap(1)
+            for i in range(12):
+                a = i * math.pi / 6
+                inner = r * (0.72 if i % 3 == 0 else 0.80)
+                cr.set_line_width(2 if i % 3 == 0 else 1.2)
+                cr.move_to(cx + inner * math.sin(a), cy - inner * math.cos(a))
+                cr.line_to(cx + r * 0.88 * math.sin(a), cy - r * 0.88 * math.cos(a))
+                cr.stroke()
+            cr.set_source_rgb(*ink)
+            for angle, length, width in (((hour % 12 + minute / 60) * math.pi / 6, 0.50, 3.2),
+                                         (minute * math.pi / 30, 0.74, 2.2)):
+                cr.set_line_width(width)
+                cr.move_to(cx, cy)
+                cr.line_to(cx + r * length * math.sin(angle), cy - r * length * math.cos(angle))
+                cr.stroke()
+            cr.set_source_rgba(*colour(area, "kite_accent"))
+            cr.arc(cx, cy, 3, 0, 2 * math.pi)
+            cr.fill()
+            return False
 
     class WorldPage(Gtk.Box):
         def __init__(self, win, store):
