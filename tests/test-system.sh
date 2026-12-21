@@ -1749,6 +1749,31 @@ check "journald writes through every 15 minutes, the size limits kept" bash -c \
 check "timesyncd asks the time server at most every four hours" grep -qx 'PollIntervalMaxSec=4h' \
     "$REPO/packages/kite-system/usr/lib/systemd/timesyncd.conf.d/60-kite.conf"
 
+echo "== crash records from earlier starts (pstore)"
+KPS=$REPO/packages/kite-system/usr/lib/kite/kite-pstore-share
+PS=$T/pstore; mkdir -p "$PS/dmesg-efi-1766312345/001"
+printf 'Panic#1 Part1\n' > "$PS/dmesg-efi-1766312345/001/dmesg.txt"; chmod 0640 "$PS/dmesg-efi-1766312345/001/dmesg.txt"
+printf 'x' > "$PS/dmesg-efi-1766312345/001/dmesg-efi-176631234501001"; chmod 0600 "$PS/dmesg-efi-1766312345/001/dmesg-efi-176631234501001"
+printf 'Oops#1 Part1\n' > "$PS/dmesg-ramoops-0"; chmod 0600 "$PS/dmesg-ramoops-0"
+printf 'secret\n' > "$T/outside"; chmod 0600 "$T/outside"; ln -s "$T/outside" "$PS/link"
+KITE_PSTORE_GROUP=$(id -gn) sh "$KPS" "$PS"; rc=$?
+check "kite-pstore-share: exit 0, every record file 0640 for the group" bash -c \
+    "[ $rc = 0 ] && [ -z \"\$(find '$PS' -type f ! -perm 0640)\" ] && [ \$(find '$PS' -type f | wc -l) = 3 ]"
+check "kite-pstore-share: a link is not followed (the file behind it keeps 0600)" test "$(stat -c %a "$T/outside")" = 600
+check "kite-pstore-share: no folder, or a group that does not exist -> exit 0, nothing done" bash -c \
+    "sh '$KPS' '$T/no-such' && KITE_PSTORE_GROUP=kite-no-such-group sh '$KPS' '$PS'"
+check "systemd-pstore keeps the records as files and frees the firmware's space" bash -c \
+    "f='$REPO/packages/kite-system/usr/lib/systemd/pstore.conf.d/60-kite-pstore.conf'; grep -qx '\[PStore\]' \$f && grep -qx 'Storage=external' \$f && grep -qx 'Unlink=yes' \$f"
+check "systemd-pstore.service shares new records after archiving them (a failure ignored)" grep -qx \
+    'ExecStartPost=-/usr/lib/kite/kite-pstore-share' "$REPO/packages/kite-system/usr/lib/systemd/system/systemd-pstore.service.d/60-kite.conf"
+check "ramoops loads only where chromeos_pstore made its device" grep -qx \
+    'ACTION=="add", SUBSYSTEM=="platform", KERNEL=="ramoops", RUN{builtin}+="kmod load ramoops"' \
+    "$REPO/packages/kite-system/usr/lib/udev/rules.d/90-kite-pstore.rules"
+check "postinst enables systemd-pstore and shares records already archived" bash -c \
+    "f='$REPO/packages/kite-system/DEBIAN/postinst'; grep -q 'systemctl enable systemd-pstore.service' \$f && grep -q '/usr/lib/kite/kite-pstore-share' \$f"
+check "no record at every normal shutdown (always_kmsg_dump stays off)" bash -c \
+    "! grep -rq 'always_kmsg_dump' '$REPO/packages/kite-system/usr/lib/tmpfiles.d' '$REPO/packages/kite-system/etc/default/grub.d'"
+
 echo
 echo "system tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
