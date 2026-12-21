@@ -723,6 +723,87 @@ check "no background service, timer or autostart entry came with it" bash -c \
     '! grep -rlE "kite-gpu|kite-nvidia|kite-graphics" "$1"/packages/*/usr/lib/systemd "$1"/packages/*/etc/xdg/autostart 2>/dev/null | grep -q .' _ "$REPO"
 check "kite-gpu runs nothing in a loop: no sleep, no timer" bash -c '! grep -qE "time\.sleep|timeout_add|while True" "$1" "$2"' _ "$KG" "$KN"
 
+echo "== kite-gpu-quirks: settings a few graphics chips need, by driver"
+GQ=$REPO/packages/kite-shell/usr/lib/kite/shell/kite-gpu-quirks
+GQT=$REPO/packages/kite-shell/usr/share/kite/hardware/gpu-quirks
+SESS=$REPO/packages/kite-shell/usr/lib/kite/shell/kite-session
+Q=$T/gq; mkdir -p "$Q/conf"
+# drm CARD DRIVER BOOT VENDOR DEVICE [CONNECTOR...]   ("-": no such file; the driver "-": none)
+# each made-up /sys a new folder (nothing is deleted)
+QN=0
+drmfresh() { QN=$((QN + 1)); QS=$Q/sys$QN; mkdir -p "$QS/class/drm" "$QS/drivers"; }
+drm() {
+    local c=$1 drv=$2 boot=$3 ven=$4 dev=$5 d; shift 5
+    d=$QS/devices/$c; mkdir -p "$d" "$QS/class/drm/$c"; ln -s "$d" "$QS/class/drm/$c/device"
+    if [ "$drv" != - ]; then mkdir -p "$QS/drivers/$drv"; ln -s "$QS/drivers/$drv" "$d/driver"; fi
+    [ "$boot" = - ] || echo "$boot" > "$d/boot_vga"
+    [ "$ven" = - ] || echo "$ven" > "$d/vendor"
+    [ "$dev" = - ] || echo "$dev" > "$d/device"
+    for k in "$@"; do mkdir -p "$QS/class/drm/$c-$k"; done
+}
+gq() { env -u GSK_RENDERER -u KITE_GPU_QUIRK_VARS -u WLR_DRM_DEVICES KITE_SYS="$QS" KITE_GPU_QUIRKS="${GQTABLE:-$GQT}" KITE_GPU_QUIRKS_CONF="$Q/conf/gpu-quirks.conf" sh "$GQ" "$@"; }
+gq_env() { env KITE_SYS="$QS" KITE_GPU_QUIRKS="${GQTABLE:-$GQT}" KITE_GPU_QUIRKS_CONF="$Q/conf/gpu-quirks.conf" sh "$GQ" "$@"; }
+rm -f "$Q/conf/gpu-quirks.conf"
+
+drmfresh; drm card0 i915 1 0x8086 0x3185 eDP-1
+check "the Chromebook (Intel, i915): no setting at all" test -z "$(gq env)"
+check "... and the facts say so, with the chip" bash -c \
+    '[ "$(printf "%s\n" "$1" | head -n1)" = "Graphics chip the desktop runs on: card0, driver i915, PCI 8086:3185" ] && printf "%s\n" "$1" | grep -qx "Graphics fixes in use: none"' _ "$(gq show)"
+drmfresh; drm card0 bochs-drm - 0x1234 0x1111 Virtual-1
+check "a QEMU VM's standard VGA (bochs-drm, no 3D): GTK 4 draws with cairo" test "$(gq env)" = GSK_RENDERER=cairo
+check "... and the facts name the setting with KiteOS's reason and its source" bash -c \
+    'printf "%s\n" "$1" | grep -q "^GSK_RENDERER=cairo (KiteOS: No 3D graphics.* https://"' _ "$(gq show)"
+drmfresh; drm card0 simple-framebuffer - - - Unknown-1
+check "no graphics driver yet (nomodeset, the firmware's frame buffer: simpledrm, not on PCI): cairo too" test "$(gq env)" = GSK_RENDERER=cairo
+check "... the facts say the chip is not on PCI" bash -c 'printf "%s\n" "$1" | grep -qx "Graphics chip the desktop runs on: card0, driver simple-framebuffer, not on PCI"' _ "$(gq show)"
+drmfresh; drm card0 amdgpu 1 0x1002 0x1638 eDP-1; drm card1 nouveau - 0x10de 0x25a2
+check "AMD laptop with an NVIDIA chip: no setting (neither has a known problem)" test -z "$(gq env)"
+drmfresh; drm card0 qxl 1 0x1b36 0x0100 Virtual-1; drm card1 i915 - 0x8086 0x46a6
+check "two chips: the one the firmware started the screen on (boot_vga) counts (qxl here: cairo)" test "$(gq env)" = GSK_RENDERER=cairo
+drmfresh; drm card0 i915 1 0x8086 0x46a6 eDP-1; drm card1 qxl - 0x1b36 0x0100
+check "two chips: a second chip with a problem does not count while the screen is on the other (nothing set)" test -z "$(gq env)"
+drmfresh; drm card0 i915 - 0x8086 0x46a6; drm card1 bochs-drm - 0x1234 0x1111 eDP-1
+check "no boot_vga anywhere: the chip with the built-in screen (eDP) counts" test "$(gq card | cut -f1,2)" = "$(printf 'card1\tbochs-drm')"
+check "WLR_DRM_DEVICES (the chip wlroots is told to use) comes first" \
+    test "$(env WLR_DRM_DEVICES=/dev/dri/card0:/dev/dri/card1 KITE_SYS="$QS" KITE_GPU_QUIRKS="$GQT" sh "$GQ" card | cut -f1)" = card0
+drmfresh
+check "no graphics card at all: nothing set, nothing fails" bash -c '[ -z "$1" ] && printf "%s\n" "$2" | grep -q "none found"' _ "$(gq env)" "$(gq show)"
+
+drmfresh; drm card0 bochs-drm - 0x1234 0x1111 Virtual-1
+check "yours win: GSK_RENDERER already in the session's environment is left as it is" test -z "$(GSK_RENDERER=ngl gq_env env)"
+check "... and the facts say the session has its own" bash -c 'printf "%s\n" "$1" | grep -qx "GSK_RENDERER: not set by KiteOS, the session already has GSK_RENDERER=ngl"' _ "$(GSK_RENDERER=ngl gq_env show)"
+check "one kite-session set itself (KITE_GPU_QUIRK_VARS names it) is KiteOS's, not yours" \
+    test "$(GSK_RENDERER=cairo KITE_GPU_QUIRK_VARS=GSK_RENDERER gq_env env)" = GSK_RENDERER=cairo
+printf '# mine\nGSK_RENDERER=ngl\n' > "$Q/conf/gpu-quirks.conf"
+check "yours win: ~/.config/kite/gpu-quirks.conf sets another value" test "$(gq env)" = GSK_RENDERER=ngl
+check "... and the facts say it is yours" bash -c 'printf "%s\n" "$1" | grep -q "^GSK_RENDERER=ngl (yours, from "' _ "$(gq show)"
+printf 'GSK_RENDERER=\n' > "$Q/conf/gpu-quirks.conf"
+check "yours win: \"GSK_RENDERER=\" switches KiteOS's setting off" test -z "$(gq env)"
+check "... and the facts say so" bash -c 'printf "%s\n" "$1" | grep -q "^GSK_RENDERER: KiteOS.s setting switched off in "' _ "$(gq show)"
+drmfresh; drm card0 i915 1 0x8086 0x46a6 eDP-1
+printf 'QT_QUICK_BACKEND=software\nBAD KEY=1\nX=$(touch %s/ran)\nY="quoted"\n1Z=2\n' "$Q" > "$Q/conf/gpu-quirks.conf"
+check "your file can add a setting KiteOS's table does not have; lines that are not plain KEY=VALUE are left out, never run" bash -c \
+    '[ "$1" = QT_QUICK_BACKEND=software ] && [ ! -e "$2/ran" ]' _ "$(gq env)" "$Q"
+rm -f "$Q/conf/gpu-quirks.conf"
+printf 'i915\t*\tGOOD=1 bad\tBAD-KEY=1 SPACE=a\tb\twhy\thttps://example.org\nqxl\t8086:*\tWRONG=1\twhy\thttps://example.org\ni915\t8086:46a6\tRIGHT=1\twhy\thttps://example.org\n' > "$Q/table"
+check "a table line's settings that are not plain KEY=VALUE are skipped; the PCI pattern must match too" \
+    test "$(GQTABLE=$Q/table gq env | sort | tr '\n' ' ')" = "GOOD=1 RIGHT=1 "
+check "the table: every line has five fields (driver, PCI, settings, why, a link), plain settings" bash -c \
+    "! grep -v '^#' '$GQT' | grep . | grep -vqP '^[^\t ]+\t[^\t ]+\t[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._,:/=+@-]*( [A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._,:/=+@-]*)*\t[^\t]+\thttps://\S+\$'"
+check "the table covers the adapters without 3D the kernel has (none of them has a render node), nothing else" bash -c \
+    "[ \"\$(grep -v '^#' '$GQT' | grep . | cut -f1 | sort | tr '\n' ' ')\" = 'ast bochs-drm cirrus* hyperv_drm mgag200 qxl simple-framebuffer vboxvideo ' ]"
+check "kite-session applies them before Wayfire starts, logs them, and names them in KITE_GPU_QUIRK_VARS" bash -c \
+    "[ \"\$(grep -n 'kite-gpu-quirks env' '$SESS' | cut -d: -f1)\" -lt \"\$(grep -n '^exec wayfire' '$SESS' | cut -d: -f1)\" ] && grep -q '^export KITE_GPU_QUIRK_VARS' '$SESS' && grep -q 'graphics setting for this chip' '$SESS'"
+# kite-session's own lines, with a stand-in that also prints a bad key
+sed -n '/^KITE_GPU_QUIRK_VARS=""/,/^export KITE_GPU_QUIRK_VARS/p' "$SESS" | sed "s#/usr/lib/kite/shell/kite-gpu-quirks#$Q/fake-gq#g" > "$Q/part.sh"
+printf '#!/bin/sh\nprintf "GSK_RENDERER=cairo\\nBAD-KEY=1\\n"\n' > "$Q/fake-gq"; chmod 755 "$Q/fake-gq"
+check "kite-session exports what kite-gpu-quirks prints (a bad key never), and notes them for kite-autostart" \
+    test "$(env -u GSK_RENDERER sh -c ". '$Q/part.sh' >/dev/null; printf '%s|%s' \"\$GSK_RENDERER\" \"\$KITE_GPU_QUIRK_VARS\"")" = "cairo|GSK_RENDERER"
+check "kite-autostart passes them on to apps D-Bus and systemd start" \
+    grep -q 'os.environ.get("KITE_GPU_QUIRK_VARS", "").split()' "$REPO/packages/kite-shell/usr/lib/kite/shell/kite-autostart"
+check "Report a problem's facts show the chip and its settings, and the fixes for this computer" bash -c \
+    "grep -q 'GPU_QUIRKS, \"show\"' '$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/report.py' && grep -q 'QUIRKS, \"list\"' '$REPO/packages/kite-shell/usr/lib/kite/shell/kitesettings/report.py'"
+
 echo
 echo "graphics tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

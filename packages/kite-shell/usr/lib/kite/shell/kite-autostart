@@ -19,6 +19,7 @@ in memory.
 """
 import fnmatch
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -158,6 +159,10 @@ def main(args):
     # The language and formats kite-session took from ~/.config/kite/locale.conf,
     # for apps D-Bus and systemd start.
     present += sorted(v for v in os.environ if v in ("LANG", "LANGUAGE") or v.startswith("LC_"))
+    # The graphics settings kite-session set for this chip (kite-gpu-quirks).
+    quirks = os.environ.get("KITE_GPU_QUIRK_VARS", "").split()
+    present += [v for v in ["KITE_GPU_QUIRK_VARS"] + quirks
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v) and v in os.environ and v not in present]
     if shutil.which("dbus-update-activation-environment"):
         subprocess.run(["dbus-update-activation-environment", "--systemd"] + present,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)

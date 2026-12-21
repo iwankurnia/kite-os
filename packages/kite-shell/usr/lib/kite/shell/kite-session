@@ -141,6 +141,29 @@ else
     exec >"$log/session.log" 2>&1
 fi
 
+# Settings a few graphics chips need, by the chip's driver (kite-gpu-quirks,
+# its table /usr/share/kite/hardware/gpu-quirks: GTK 4 draws with cairo where
+# the chip has no 3D graphics), before Wayfire starts so every app has them;
+# kite-autostart passes them on to apps D-Bus and systemd start. What the
+# environment has already (/etc/environment, environment.d, the login) and
+# ~/.config/kite/gpu-quirks.conf win. KITE_GPU_QUIRK_VARS names what was set
+# here (Report a problem's facts tell KiteOS's settings from yours with it).
+KITE_GPU_QUIRK_VARS=""
+if [ -x /usr/lib/kite/shell/kite-gpu-quirks ]; then
+    kite_quirks=$(/usr/lib/kite/shell/kite-gpu-quirks env 2>/dev/null) || kite_quirks=""
+    set -f
+    for kite_kv in $kite_quirks; do      # KEY=VALUE, never a space in one
+        kite_key=${kite_kv%%=*}
+        case $kite_key in ""|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac
+        export "$kite_kv"
+        KITE_GPU_QUIRK_VARS="${KITE_GPU_QUIRK_VARS:+$KITE_GPU_QUIRK_VARS }$kite_key"
+        echo "kite-session: graphics setting for this chip: $kite_kv (kite-gpu-quirks)"
+    done
+    set +f
+    unset kite_quirks kite_kv kite_key
+fi
+export KITE_GPU_QUIRK_VARS
+
 /usr/lib/kite/shell/kite-shell-init || true
 kite-shell-config build || true
 

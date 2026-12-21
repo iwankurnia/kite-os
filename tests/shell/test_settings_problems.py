@@ -369,6 +369,11 @@ def fake_machine(tmp_path):
             "pstore_dir": str(pstore), "pstore_backend": str(backend)}, home
 
 
+def facts_paths(paths):
+    """fake_machine's paths that facts() takes (the crash-record ones are report()'s)."""
+    return {k: v for k, v in paths.items() if not k.startswith("pstore_")}
+
+
 def run_report(tmp_path, monkeypatch, keys=report.SECTION_KEYS, **fake):
     paths, home = fake_machine(tmp_path)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
@@ -569,9 +574,42 @@ def test_report_with_crash_records_scrubbed(tmp_path, monkeypatch):
     assert "crash records/: " in files["README.txt"]
 
 
+class FakeWithFixes(Fake):
+    """The stand-in, also answering kite-gpu-quirks and kite-quirks."""
+
+    def __call__(self, argv, timeout=60):
+        if argv[0] == report.GPU_QUIRKS:
+            self.calls.append(list(argv))
+            return 0, ("Graphics chip the desktop runs on: card0, driver bochs-drm, PCI 1234:1111\n"
+                       "GSK_RENDERER=cairo (KiteOS: No 3D graphics. https://example.org)\n"), ""
+        if argv[0] == report.QUIRKS:
+            self.calls.append(list(argv))
+            return 0, ("kite-quirks-lenovo-83cv\tthis\tKiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV)\n"
+                       "kite-quirks-dell-xps-9999\tother\tKiteOS fixes for the Dell XPS 9999\n"), ""
+        return super().__call__(argv, timeout)
+
+
+def test_facts_show_graphics_settings_and_fixes(tmp_path):
+    paths, home = fake_machine(tmp_path)
+    text = report.facts(FakeWithFixes(), home=str(home), **facts_paths(paths))
+    assert "Graphics (kite-gpu-quirks)\n  Graphics chip the desktop runs on: card0, driver bochs-drm" in text
+    assert "  GSK_RENDERER=cairo (KiteOS: No 3D graphics." in text
+    assert ("Fixes for this computer (kite-quirks)\n"
+            "  kite-quirks-lenovo-83cv: KiteOS fixes for the Lenovo Yoga Slim 7 14IMH9 (83CV), for this computer\n"
+            "  kite-quirks-dell-xps-9999: KiteOS fixes for the Dell XPS 9999, for another computer, switched off here"
+            ) in text
+
+
+def test_facts_without_the_helpers_say_so(tmp_path):
+    paths, home = fake_machine(tmp_path)
+    text = report.facts(Fake(), home=str(home), **facts_paths(paths))          # neither helper is there: status 127
+    assert "  kite-gpu-quirks could not be asked." in text and "  kite-quirks could not be asked." in text
+    assert "kite-shell 2.1.16" in text                               # the rest is still there
+
+
 def test_facts_never_read_serials(tmp_path):
     paths, home = fake_machine(tmp_path)
-    text = report.facts(Fake(), home=str(home), **paths)
+    text = report.facts(Fake(), home=str(home), **facts_paths(paths))
     assert "5CD0SERIAL1" not in text and "BRD999" not in text and "11111111" not in text
     assert "serial" not in text.lower() and "uuid" not in text.lower()
 
