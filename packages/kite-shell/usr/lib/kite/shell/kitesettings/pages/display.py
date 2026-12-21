@@ -267,7 +267,8 @@ class Page(BasePage):
             return
         if len(arranged(self.outputs)) >= 2:
             self.body.pack_start(self.arrangement_section(), False, False, 0)
-        for out in self.outputs:
+        # the computer's own screens first, a cast's after them
+        for out in sorted(self.outputs, key=lambda o: bool(o.get("cast"))):
             title = randr.title(out)
             heading = title if title == out["name"] else "%s (%s)" % (title, out["name"])
             if out.get("cast"):
@@ -280,8 +281,8 @@ class Page(BasePage):
         card = kiteui.Card()
         connect = kiteui.pill_button("Connect", compact=True)
         connect.connect("clicked", lambda _b: self.open_cast())
-        card.add_row(self.row("wireless", "Show this screen on a TV or another display that can receive it "
-                                          "(Miracast); also Super+K", connect, icon="kite-cast-symbolic"))
+        card.add_row(self.row("wireless", "Show this screen on a TV or a display that can receive it (Super+K)",
+                              connect, icon="kite-cast-symbolic"))
         self.body.pack_start(widgets.section("Wireless display", card), False, False, 0)
         if refreshrate.has_fast_screen(self.outputs):
             # Only where a built-in screen is faster than 60 Hz: elsewhere
@@ -408,10 +409,11 @@ class Page(BasePage):
         """A screen the cast made: what it is, nothing to change here."""
         card = kiteui.Card()
         mode = randr.current_mode(out)
-        size = " at %d × %d" % (mode["width"], mode["height"]) if mode else ""
-        card.add_row(kiteui.Row("Shown on %s over Wi-Fi%s" % (out["cast"], size),
-                                "The cast sets its size. Change how it is used, or stop casting, "
-                                "in Quick settings > Cast (Super+K)."))
+        size = "%d × %d over Wi-Fi" % (mode["width"], mode["height"]) if mode else "Over Wi-Fi"
+        change = kiteui.pill_button("Open Cast", compact=True)
+        change.connect("clicked", lambda _b: self.open_cast())
+        card.add_row(kiteui.Row(size, "The cast sets its size. Change how it is used or stop casting in Cast",
+                                control=change))
         return card
 
     @staticmethod

@@ -2367,6 +2367,10 @@ def _make_card(app):
                 part.set_no_show_all(True)
                 part.hide()
                 self.list.pack_start(part, False, False, 0)
+            # no list at all when there is nothing to list (else its empty
+            # room stood between the title and the sentence)
+            self.scroller.show_all()
+            self.scroller.set_no_show_all(True)
             # when Wi-Fi is off: a way to turn it on under the sentence
             self.wifi_box = css(Gtk.Box(), "cast-actions")
             wifi_on = css(Gtk.Button(label="Turn on Wi-Fi"), "action", "suggested")
@@ -2430,13 +2434,12 @@ def _make_card(app):
                                             Gtk.IconSize.MENU)
                 row.icon.set_pixel_size(GLYPH)
                 row.name.set_text(display["name"])
-                text, error = castui.display_subtitle(display["id"], model)
+                text, _error = castui.display_subtitle(display["id"], model)     # the why is in the body, in red
                 row.sub.set_text(text)
                 row.sub.set_visible(bool(text))
-                ctx = row.sub.get_style_context()
-                (ctx.add_class if error else ctx.remove_class)("row-error")
                 (row.get_style_context().add_class if active else row.get_style_context().remove_class)("current")
                 self.fill_body(row, display, active)
+            self.scroller.set_visible(bool(displays) or view["searching"])
             self.status_line.set_visible(view["searching"])
             (self.spinner.start if view["searching"] else self.spinner.stop)()
             self.hint.set_text(view["hint"])
