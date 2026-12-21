@@ -25,7 +25,8 @@ Cookies are numbers from 1 up, never 0 (the ScreenSaver interface's
 
 KINDS = ("screen", "awake", "suspend", "wake")
 MAX_COOKIE = 0xFFFFFFFF
-MAX_PER_SENDER = 64             # a program asking in a loop cannot fill memory
+MAX_PER_SENDER = 256            # a program asking in a loop cannot fill memory...
+MAX_PER_APP = 32                # ...nor one app behind a shared caller (the portal is one sender for all)
 
 
 class Hold:
@@ -67,14 +68,45 @@ class Registry:
                 return cookie
         raise Full("no cookie left")
 
+    def room(self, sender, app_id, count=1):
+        """Raise Full unless COUNT more holds fit for SENDER and APP_ID."""
+        app = clean(app_id, 100) or "an app"
+        mine = [h for h in self.holds.values() if h.sender == sender]
+        if len(mine) + count > MAX_PER_SENDER:
+            raise Full("too many holds from %s" % sender)
+        if sum(1 for h in mine if h.app_id == app) + count > MAX_PER_APP:
+            raise Full("too many holds for %s" % app)
+
     def add(self, kind, app_id, reason, sender, due=0.0, window=0):
         if kind not in KINDS:
             raise ValueError("unknown kind %r" % kind)
-        if sum(1 for h in self.holds.values() if h.sender == sender) >= MAX_PER_SENDER:
-            raise Full("too many holds from %s" % sender)
+        self.room(sender, app_id)
         hold = Hold(self._cookie(), kind, clean(app_id, 100) or "an app", clean(reason), sender, due, window)
         self.holds[hold.cookie] = hold
         return hold
+
+    def add_all(self, kinds, app_id, reason, sender):
+        """One hold per kind, all or none (the portal asks for several at once)."""
+        for kind in kinds:
+            if kind not in KINDS:
+                raise ValueError("unknown kind %r" % kind)
+        self.room(sender, app_id, len(kinds))
+        return [self.add(kind, app_id, reason, sender) for kind in kinds]
+
+    def restore(self, cookie, kind, app_id, reason, sender, due=0.0, window=0):
+        """A hold carried over a daemon restart, with its own cookie (the app
+        still has it). None when it does not fit."""
+        if kind not in KINDS or not isinstance(cookie, int) or not 0 < cookie <= MAX_COOKIE or cookie in self.holds:
+            return None
+        hold = Hold(cookie, kind, clean(app_id, 100) or "an app", clean(reason), sender, due, window)
+        self.holds[cookie] = hold
+        self.last = max(self.last, cookie)
+        return hold
+
+    def saved(self):
+        """The holds as plain data, for $XDG_RUNTIME_DIR (kite-powerd's restart)."""
+        return [{"cookie": h.cookie, "kind": h.kind, "app_id": h.app_id, "reason": h.reason, "sender": h.sender,
+                 "due": h.due, "window": h.window} for h in sorted(self.holds.values(), key=lambda h: h.cookie)]
 
     def get(self, cookie):
         return self.holds.get(cookie)

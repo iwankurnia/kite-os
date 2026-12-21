@@ -71,6 +71,35 @@ happens when nobody is there. It replaces `kite-idle` (sh that became swayidle),
   before the update (old swayidle still running), Settings ends swayidle and starts
   kite-powerd through `kite-run-app --desktop`, as it did for the old guard.
 
+**After the independent review** (second commit set, 2026-12-21):
+
+1. *No stale daemon after sign-out.* kite-powerd connects to the compositor before taking any
+   bus name; the first roundtrip has a 5 s limit (wl_display.sync, prepare_read + poll);
+   no compositor → status 0, one that does not answer → status 1. A broken connection
+   while running ends it the same way. The guard waits 1.5 s (`KITE_POWERD_PAUSE`) and looks
+   at the compositor again before any restart. Names are requested with
+   ALLOW_REPLACEMENT | REPLACE_EXISTING | DO_NOT_QUEUE, so the newest daemon wins and an older
+   one ends on NameLost (status 3, not restarted).
+2. *Late kite-lock and the delay.* The release before sleep is tied to that sleep (a
+   generation counter and the fd held then) and happens only while still preparing to sleep;
+   the backstop is logind's full InhibitDelayMaxUSec. One child watch per kite-lock process
+   with a list of callers (an idle lock already starting is joined, not watched twice).
+3. *A restart keeps holds and the idle stretch.* Holds of callers still on the bus come back
+   with their cookies (`$XDG_RUNTIME_DIR/kite/powerd-holds.json`; a unique bus name is never
+   reused, so a live one is the same app); WakeAt jobs and portal requests too. The idle
+   stretch (`powerd-idle.json`, CLOCK_MONOTONIC is system-wide) is carried on only for the same
+   compositor (socket inode and ctime) and boot; a one-second notification detects someone
+   coming back. A clean end removes both. The guard also gives up after 10 crashes within an
+   hour, however long each run.
+4. *WakeAt validated*: seconds only, at most a year ahead, window at most a week; the hold is
+   kept only once its job exists; check-in timers are set at most a day ahead; every
+   exception in a D-Bus call returns an error (no caller left waiting).
+5. *Portal holds all or none*, and a limit of 32 per app behind one sender (256 per sender).
+6. *A first-stage change while idle* (charger → power mode → lock default) keeps the stretch;
+   the new notification is made at the next "back". UPower's first answer corrects the /sys
+   guess without the 60 s grace.
+8. *Give-up undims*: the guard puts a dimmed screen back and removes kite-idle-dim.
+
 **Keep-alive API** (same daemon, session bus):
 
 - `org.kiteos.Power1`, `/org/kiteos/Power1`: `KeepScreenOn(s app_id, s reason) -> u`,
@@ -210,6 +239,13 @@ runner (sandboxed HOME/XDG_*, no WAYLAND_DISPLAY, KITE_* overrides to stand-ins 
   and taken again, logind Lock, holds mirrored and dropped with their connection, dpms per
   source, live session.
 - test_idlewl_wayfire: 1 passed (headless Wayfire, `_WAYFIRE_SOCKET` private).
+- After the review fixes: test_powerpolicy, test_keepalive, test_checkin, test_sysgap_logic: 110
+  passed; test_powerd_bus + test_powerd_session + test_idlewl_wayfire: 47, then 23 again after
+  the last change (new: newest daemon takes over, holds carried over a crash, WakeAt in ms
+  refused, portal all-or-none per app, no daemon without its compositor incl. one that
+  never answers, late kite-lock keeps the next delay, idle stretch carried on after a crash
+  and never into another session); test_recovery kite-powerd parts: 10 passed (new: pause and
+  re-check before a restart, give-up undims, crashes per hour).
 - test_recovery (guard, Backoff, autostart, Settings, Task Manager parts),
   test_sysgap_logic, test_power_choices, test_battery_by_type, test_settings_gaps (idle and
   button parts): passed. `py_compile` on every touched Python file; `sh -n` on the touched

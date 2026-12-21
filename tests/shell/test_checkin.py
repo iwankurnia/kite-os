@@ -129,3 +129,13 @@ def test_cancel():
     job = s.after(100, 0, lambda: None)
     s.cancel(job)
     assert s.pending() == [] and f.timers == {}
+
+
+def test_a_far_job_sets_the_timer_a_day_ahead_at_most():
+    f = Fake()
+    s = f.scheduler()
+    s.at(BASE + 400 * 86400, 0, lambda: None)
+    assert f.armed() == [C.LONGEST]
+    f.now += C.LONGEST
+    s.check()                                                  # not due: set again
+    assert f.armed() == [C.LONGEST] and len(s.pending()) == 1

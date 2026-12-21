@@ -59,11 +59,39 @@ def test_cookies_are_not_given_again_until_they_wrap():
 
 def test_one_program_cannot_fill_memory():
     r = K.Registry()
-    for _ in range(K.MAX_PER_SENDER):
-        r.add("screen", "loop", "", ":1.9")
+    for n in range(K.MAX_PER_SENDER):
+        r.add("screen", "loop%d" % (n // K.MAX_PER_APP), "", ":1.9")
     with pytest.raises(K.Full):
-        r.add("screen", "loop", "", ":1.9")
+        r.add("screen", "fresh", "", ":1.9")
     r.add("screen", "other", "", ":1.10")                     # others still can
+
+
+def test_one_app_behind_a_shared_caller_is_limited_and_all_or_none():
+    """The portal is one sender for every sandboxed app: a limit per app, and
+    a request for two kinds takes both or neither (no hold left behind)."""
+    r = K.Registry()
+    for _ in range(K.MAX_PER_APP - 1):
+        r.add("screen", "org.example.Loop", "", ":1.2")
+    with pytest.raises(K.Full):
+        r.add_all(["screen", "suspend"], "org.example.Loop", "", ":1.2")
+    assert len(r.holds) == K.MAX_PER_APP - 1
+    assert [h.kind for h in r.add_all(["screen", "suspend"], "org.example.Other", "x", ":1.2")] == ["screen",
+                                                                                                     "suspend"]
+    assert [h.kind for h in r.add_all(["screen"], "org.example.Loop", "", ":1.2")] == ["screen"]
+
+
+def test_holds_carried_over_a_restart_keep_their_cookies():
+    old = K.Registry()
+    old.add("screen", "video", "playing", ":1.5")
+    old.add("wake", "mail", "check", ":1.6", due=1000.0, window=60)
+    new = K.Registry()
+    for item in old.saved():
+        assert new.restore(item["cookie"], item["kind"], item["app_id"], item["reason"], item["sender"],
+                           item["due"], item["window"]) is not None
+    assert new.rows() == old.rows()
+    assert new.add("screen", "x", "", ":1.7").cookie == 3            # no cookie given twice
+    assert new.restore(1, "screen", "dup", "", ":1.8") is None       # already in use
+    assert new.restore(0, "screen", "zero", "", ":1.8") is None and new.restore(5, "bogus", "", "", ":1") is None
 
 
 def test_names_and_reasons_are_tidied():

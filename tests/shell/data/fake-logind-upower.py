@@ -100,7 +100,7 @@ def on_call(bus, sender, path, iface, method, params, invocation):
 
 def on_get(bus, sender, path, iface, prop):
     if prop == "InhibitDelayMaxUSec":
-        return GLib.Variant("t", 5000000)
+        return GLib.Variant("t", int(os.environ.get("FAKE_DELAY_USEC", "5000000")))
     if prop == "OnBattery":
         return GLib.Variant("b", state["battery"])
     if prop == "LidIsClosed":

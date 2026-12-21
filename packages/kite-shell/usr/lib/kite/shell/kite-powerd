@@ -20,6 +20,11 @@ daemon was stopped on purpose (SIGTERM, SIGINT, SIGHUP), ended with status 0
 (the compositor has gone: the session is over) or 3 (another kite-powerd
 runs), or when the compositor has gone (nobody holds its lock file).
 
+A daemon that crashes ten times within an hour, however long each run, is
+left stopped too, and a screen it had dimmed is put back. Before each restart
+the guard waits PAUSE (1.5 s) and looks at the compositor again: a session
+that is ending holds the compositor's lock file for a moment.
+
 Costs while idle: the guard sleeps in waitpid(2); it imports nothing beyond
 Python's own modules, and shares its memory with the daemon it forked.
 """
@@ -33,6 +38,8 @@ ALREADY = 3
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 FIRST_WAIT = int(os.environ.get("KITE_GUARD_BACKOFF", "10"))
 GIVE_UP = int(os.environ.get("KITE_POWERD_GIVE_UP", "8"))
+CRASHES_AN_HOUR = 10            # ...or this many crashes within an hour, however long each ran
+PAUSE = float(os.environ.get("KITE_POWERD_PAUSE", "1.5"))     # before a restart: is the compositor still there?
 
 
 def setup_path():
@@ -67,9 +74,10 @@ def note(text):
 class Backoff:
     """When to start the daemon again (pure: tests feed it times)."""
 
-    def __init__(self, first_wait=FIRST_WAIT, give_up=GIVE_UP):
-        self.first_wait, self.give_up = first_wait, give_up
+    def __init__(self, first_wait=FIRST_WAIT, give_up=GIVE_UP, crashes_an_hour=CRASHES_AN_HOUR):
+        self.first_wait, self.give_up, self.crashes_an_hour = first_wait, give_up, crashes_an_hour
         self.starts = []
+        self.crashes = []
         self.delay = 0
         self.short = 0
 
@@ -89,7 +97,12 @@ class Backoff:
         if status in (0, ALREADY) or status in (128 + s for s in STOP_SIGNALS):
             return "stop"
         self.short = self.short + 1 if now - began < 60 else 0
-        return "give-up" if self.short >= self.give_up else "again"
+        # A daemon that crashes at the same moment of every idle stretch runs
+        # longer than a minute each time: count its crashes over an hour too.
+        self.crashes = [t for t in self.crashes if now - t < 3600] + [now]
+        if self.short >= self.give_up or len(self.crashes) >= self.crashes_an_hour:
+            return "give-up"
+        return "again"
 
 
 def exit_status(wait_status):
@@ -172,9 +185,19 @@ def guard():
         if what == "stop":
             return 0
         if what == "give-up":
-            note("the daemon cannot run here (status %d, %d times in a row); left stopped" % (code, backoff.short))
+            note("the daemon cannot run here (status %d, %d times in a row, %d in the last hour); left stopped"
+                 % (code, backoff.short, len(backoff.crashes)))
+            from kiteshell.idlepolicy import undim_file
+            undim_file()                                   # a dimmed screen must not stay dim
             return 1
         how = "was killed by signal %d" % (code - 128) if code > 128 else "ended with status %d" % code
+        # A session that is ending still holds the compositor's lock for a
+        # moment: wait, and look again before starting a new daemon.
+        end = time.monotonic() + PAUSE
+        while time.monotonic() < end and not state["stopping"]:
+            time.sleep(min(0.25, max(0.0, end - time.monotonic())))
+        if state["stopping"] or not compositor_there():
+            return 0
         note("the daemon %s; starting it again" % how)
 
 

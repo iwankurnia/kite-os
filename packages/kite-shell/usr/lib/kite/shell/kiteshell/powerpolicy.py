@@ -200,6 +200,35 @@ class Machine:
             out = {k: max(v, self.floor) for k, v in out.items()}
         return out
 
+    def snapshot(self):
+        """The idle stretch to carry over a daemon restart, or None while
+        active or asleep (times on the system-wide monotonic clock)."""
+        if self.idle_since is None or self.asleep:
+            return None
+        return {"idle_since": self.idle_since, "dim_done": self.dim_done, "dimmed": self.dimmed,
+                "lock_asked": self.lock_asked, "sleep_asked": self.sleep_asked, "retry_at": self.retry_at}
+
+    def restore(self, snap, now):
+        """Carry on SNAP (from snapshot()) in a new daemon. False when it does
+        not fit (from the future, malformed)."""
+        try:
+            idle_since = float(snap["idle_since"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if idle_since > now:
+            return False
+        self.idle_since = idle_since
+        self.dim_done = bool(snap.get("dim_done"))
+        self.dimmed = bool(snap.get("dimmed"))
+        self.lock_asked = bool(snap.get("lock_asked"))
+        self.sleep_asked = bool(snap.get("sleep_asked"))
+        retry = snap.get("retry_at")
+        self.retry_at = float(retry) if isinstance(retry, (int, float)) else None
+        if self.sleep_asked and self.retry_at is None:
+            self.sleep_asked = False                    # the crash may have been the sleep: try again later
+            self.retry_at = now + RETRY
+        return True
+
     # ------------------------------------------------------------- events --
     def start(self, now):
         """The first actions: the compositor's threshold, the screen-off time."""
@@ -229,7 +258,9 @@ class Machine:
             return [("undim",)] + self._changed(now)
         return self._changed(now)
 
-    def set_battery(self, on_battery, now):
+    def set_battery(self, on_battery, now, first=False):
+        """FIRST: UPower's first answer, which only corrects the guess made from
+        /sys at start (no charger moved: no grace)."""
         on_battery = bool(on_battery)
         if on_battery == self.on_battery:
             return self._step(now)
@@ -238,7 +269,7 @@ class Machine:
         if not on_battery and self.dimmed:          # the dim is for battery only (and someone is there)
             self.dimmed = False
             out.append(("undim",))
-        return out + self._changed(now)
+        return out + (self._step(now) if first else self._changed(now))
 
     def set_holds(self, screen, awake, now):
         screen, awake = bool(screen), bool(awake)

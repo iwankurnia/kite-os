@@ -38,6 +38,7 @@ GRID = 900                      # 15 minutes
 GRID_SAVING = 3600              # Battery saver
 POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
 SLACK = 1                       # a job this close to its time runs now (whole-second timers)
+LONGEST = 86400                 # the timer is set at most a day ahead, and set again then
 
 
 def log(text):
@@ -140,7 +141,9 @@ class Scheduler:
             self.timer = 0
         self.timer_due = nearest
         if nearest is not None:
-            self.timer = self.add_timer(max(1, int(math.ceil(nearest - self.clock()))), self._fired)
+            delay = nearest - self.clock()
+            delay = LONGEST if not delay < LONGEST else delay          # also inf and nan
+            self.timer = self.add_timer(max(1, int(math.ceil(delay))), self._fired)
 
     def _fired(self):
         self.timer = 0
