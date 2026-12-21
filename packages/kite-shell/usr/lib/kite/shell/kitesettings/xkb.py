@@ -102,6 +102,7 @@ COMMANDS = {
     "emoji": (DESKTOP, "Emoji"),
     "emoji_alt": (DESKTOP, "Emoji"),
     "screen_reader": (DESKTOP, "Screen reader on or off"),
+    "cast": (DESKTOP, "Cast to a wireless display"),
     "volume_up": (MEDIA, "Volume up"),
     "volume_down": (MEDIA, "Volume down"),
     "volume_mute": (MEDIA, "Mute the sound"),
