@@ -887,7 +887,8 @@ def bare_tray():
 
 def test_the_tray_puts_the_signs_after_the_screen_share_sign(monkeypatch):
     T, t = bare_tray()
-    from kiteshell import screenshare
+    from kiteshell import castui, screenshare
+    monkeypatch.setattr(castui, "Sign", lambda tray: FakeSign(tray, "cast"))      # casting, at the very front
     monkeypatch.setattr(screenshare, "Sign", lambda tray: FakeSign(tray, "screen"))
     monkeypatch.setattr(P, "Sign", FakeSign)
     started = []
@@ -896,19 +897,20 @@ def test_the_tray_puts_the_signs_after_the_screen_share_sign(monkeypatch):
     monkeypatch.setattr(P, "camera_watch", lambda on_change: started.append("camera"))
     t.widget.pack_start("inline-icons")
     t.add_signs()
-    assert t.widget.children == ["sign:screen", "sign:microphone", "sign:camera", "inline-icons"]
-    assert [s.kind for s in t.signs] == ["screen", P.MIC, P.CAMERA]
+    assert t.widget.children == ["sign:cast", "sign:screen", "sign:microphone", "sign:camera", "inline-icons"]
+    assert [s.kind for s in t.signs] == ["cast", "screen", P.MIC, P.CAMERA]
     assert started == ["mic", "pcm", "camera"]
     t.set_icon_size(24)                                  # Settings' taskbar size
-    assert [s.size for s in t.signs] == [24, 24, 24]
+    assert [s.size for s in t.signs] == [24, 24, 24, 24]
 
 
-def test_the_signs_come_even_when_the_screen_share_sign_cannot(monkeypatch):
+def test_the_signs_come_even_when_the_cast_and_screen_share_signs_cannot(monkeypatch):
     T, t = bare_tray()
-    from kiteshell import screenshare
+    from kiteshell import castui, screenshare
 
     def broken(_tray):
         raise OSError("no runtime folder")
+    monkeypatch.setattr(castui, "Sign", broken)
     monkeypatch.setattr(screenshare, "Sign", broken)
     monkeypatch.setattr(P, "Sign", FakeSign)
     for name in ("start_mic", "pcm_watch", "camera_watch"):

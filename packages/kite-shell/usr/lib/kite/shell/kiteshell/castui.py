@@ -761,6 +761,8 @@ class Sign:
     """The tray's cast sign while casting. TRAY: kiteshell.tray.Tray."""
 
     def __init__(self, tray):
+        import gi
+        gi.require_version("Gtk", "3.0")
         from gi.repository import Gtk
         self.tray = tray
         self.widget = Gtk.Button()
