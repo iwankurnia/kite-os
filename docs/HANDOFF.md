@@ -4817,3 +4817,18 @@ cage back too, without the internet), or Ctrl+Alt+Delete.
   CI test job's list). **Not done:** a whole ISO build with the new step.
 - **Rufus:** its "ISO image" mode copies the files to a FAT32 stick and changes "KiteOS" to the stick's label "KITEOS" in
   `grub.cfg` (only the live account's full name), so the check still fails on such a stick. INSTALL.md now says to use DD mode.
+
+## The pen in Task view; the pen dot checked beside the new desktop (2026-12-23, for KiteOS 2026.12.12: kite-wayfire-plugins 0.5.41)
+
+- **The dot itself needed nothing.** The released 2026.12.11 session at 125 % with a simulated pen: the dot over text, in Task
+  view, after it, and after kite-cover's picture; nothing drawn over the cover; the I-beam back with the mouse each time.
+- **Fault found and mended: a tap of the pen did nothing in Task view.** Wayfire gives a pen to apps only. kite-overview takes
+  the tip itself now, as a finger (compositor/kite-wayfire/README.md, "A dot for the pen").
+- **Checked** on 0.5.41 beside the released 0.5.40 with the same script: tap on two windows, a sideways pull, hold and drag to
+  the next desktop. Pen: 0 of 4 before, 4 of 4 now. Finger (sent by a throwaway plug-in: `stipc` cannot move a finger
+  that Task view has taken) and mouse: the same before and after, two fingers at once included. Also the pen down while
+  Task view opens or closes, and a pen lost in the middle of a tap.
+- **Battery:** shut, one comparison per pen event; nothing without a pen.
+- **Still open:** the pen on kite-decor's title bars, Alt+Tab's card and the taskbar's previews (the same limit of Wayfire).
+- **Not tried:** a real pen. When testing with `stipc`, send proximity in and out in pairs: two "in" leave the mouse without
+  hover for the rest of the session (Wayfire counts them), which looks like a fault and is not one.

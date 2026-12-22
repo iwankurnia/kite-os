@@ -218,6 +218,9 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         core.connect(&on_touch_down);
         core.connect(&on_touch_motion);
         core.connect(&on_touch_up);
+        core.connect(&on_pen_tip);
+        core.connect(&on_pen_axis);
+        core.connect(&on_pen_proximity);
         core.connect(&on_shield);
         core.connect(&on_mapped);
         core.connect(&on_unmapped);
@@ -241,6 +244,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                        (wf::signal::connection_base_t*)&on_swipe_end, (wf::signal::connection_base_t*)&on_edge,
                        (wf::signal::connection_base_t*)&on_touch_down, (wf::signal::connection_base_t*)&on_touch_motion,
                        (wf::signal::connection_base_t*)&on_touch_up, (wf::signal::connection_base_t*)&on_shield,
+                       (wf::signal::connection_base_t*)&on_pen_tip, (wf::signal::connection_base_t*)&on_pen_axis,
+                       (wf::signal::connection_base_t*)&on_pen_proximity,
                        (wf::signal::connection_base_t*)&on_mapped, (wf::signal::connection_base_t*)&on_unmapped,
                        (wf::signal::connection_base_t*)&on_plugin, (wf::signal::connection_base_t*)&on_config})
         {
@@ -3254,41 +3259,46 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
     }
 
-    static wf::pointf_t in_layout(wlr_touch *device, double x, double y)
+    static wf::pointf_t in_layout(wlr_input_device *device, double x, double y)
     {
         double lx = 0, ly = 0;
-        wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(), &device->base, x, y, &lx, &ly);
+        wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(), device, x, y, &lx, &ly);
         return {lx, ly};
     }
 
     input_t<wlr_touch_down_event> on_touch_down = [this] (wf::input_event_signal<wlr_touch_down_event> *ev)
     {
-        if (!ev->event || !ev->event->touch)
+        if (ev->event && ev->event->touch &&
+            (touch.busy() || (ev->mode != wf::input_event_processing_mode_t::IGNORE)) &&
+            taken_down(ev->event->touch_id, ev->event->time_msec,
+                in_layout(&ev->event->touch->base, ev->event->x, ev->event->y)))
         {
-            return;
+            ev->mode = wf::input_event_processing_mode_t::IGNORE;
         }
+    };
 
-        const int id = ev->event->touch_id;
+    /** A finger (or the pen's tip, PEN) lands at P: whether it is Task view's. */
+    bool taken_down(int id, uint32_t ms, wf::pointf_t p)
+    {
         if (touch.busy())
         {
-            ev->mode = wf::input_event_processing_mode_t::IGNORE; // another finger of a touch that is ours
-            touch_ids.insert(id);
-            touch.down(id, ev->event->time_msec, 0, 0, false);
+            touch_ids.insert(id); // another finger of a touch that is ours
+            touch.down(id, ms, 0, 0, false);
             if (!touch.deadline())
             {
                 touch_hold.disconnect();
             }
 
-            return;
+            return true;
         }
 
-        if ((phase == SHUT) || (ev->mode == wf::input_event_processing_mode_t::IGNORE) || drag.item ||
-            (option<std::string>("kite-touchpad/mode", "") == "touchpad"))
+        // (Touch mode Touchpad is about fingers: a pen points at things in it too.)
+        if ((phase == SHUT) || drag.item ||
+            ((id != PEN) && (option<std::string>("kite-touchpad/mode", "") == "touchpad")))
         {
-            return;
+            return false;
         }
 
-        const auto p   = in_layout(ev->event->touch, ev->event->x, ev->event->y);
         const auto hit = kite::touch::find_node_under(p);
         screen_t *on   = nullptr;
         for (auto& [o, s] : screens)
@@ -3301,10 +3311,9 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
         if (!on)
         {
-            return; // the search field, the taskbar: theirs
+            return false; // the search field, the taskbar: theirs
         }
 
-        ev->mode = wf::input_event_processing_mode_t::IGNORE;
         kite::touch::set_taken(true);
         const auto now = clock_now();
         const auto c   = on->corner();
@@ -3313,13 +3322,15 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         touch_id  = id;
         touch_at  = p;
         touch_hit = (phase == OPEN) ? this->hit(*on, {p.x - c.x, p.y - c.y}, now) : hit_t{};
-        touch.down(id, ev->event->time_msec, p.x, p.y,
+        touch.down(id, ms, p.x, p.y,
             (touch_hit.what == hit_t::WINDOW) || (touch_hit.what == hit_t::THUMB));
         if (touch.deadline())
         {
             touch_hold.set_timeout(touch.config.hold_ms, [this] () { touch_held(); });
         }
-    };
+
+        return true;
+    }
 
     input_t<wlr_touch_motion_event> on_touch_motion = [this] (wf::input_event_signal<wlr_touch_motion_event> *ev)
     {
@@ -3329,16 +3340,22 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         ev->mode = wf::input_event_processing_mode_t::IGNORE;
-        if (ev->event->touch_id != touch_id)
+        taken_motion(ev->event->touch_id, ev->event->time_msec,
+            in_layout(&ev->event->touch->base, ev->event->x, ev->event->y));
+    };
+
+    void taken_motion(int id, uint32_t ms, wf::pointf_t p)
+    {
+        if (id != touch_id)
         {
             return;
         }
 
         const auto now  = clock_now();
         const auto last = touch_at;
-        touch_at = in_layout(ev->event->touch, ev->event->x, ev->event->y);
+        touch_at = p;
         const auto was   = touch.get_state();
-        const auto state = touch.motion(touch_id, ev->event->time_msec, touch_at.x, touch_at.y);
+        const auto state = touch.motion(touch_id, ms, touch_at.x, touch_at.y);
         if (!touch.deadline())
         {
             touch_hold.disconnect();
@@ -3365,19 +3382,27 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 kick(true);
             }
         }
-    };
+    }
 
     input_t<wlr_touch_up_event> on_touch_up = [this] (wf::input_event_signal<wlr_touch_up_event> *ev)
     {
-        if (!ev->event || !touch_ids.erase(ev->event->touch_id))
+        if (ev->event && taken_up(ev->event->touch_id, ev->event->time_msec))
         {
-            return;
+            ev->mode = wf::input_event_processing_mode_t::IGNORE;
+        }
+    };
+
+    /** Lifted again: whether it was Task view's. */
+    bool taken_up(int id, uint32_t ms)
+    {
+        if (!touch_ids.erase(id))
+        {
+            return false;
         }
 
-        ev->mode = wf::input_event_processing_mode_t::IGNORE;
         const auto now     = clock_now();
-        const bool ours    = ev->event->touch_id == touch_id;
-        const auto outcome = touch.up(ev->event->touch_id, ev->event->time_msec, touch_at.x, touch_at.y);
+        const bool ours    = id == touch_id;
+        const auto outcome = touch.up(id, ms, touch_at.x, touch_at.y);
         if (ours && (phase != SHUT))
         {
             if (drag.item && drag.finger)
@@ -3404,6 +3429,60 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         if (!touch.busy())
         {
             touch_forget();
+        }
+
+        return true;
+    }
+
+    // The pen's tip does what a finger does. Wayfire 0.9 gives a pen to apps
+    // only (tablet.cpp, handle_tip: nothing without a surface that takes
+    // tablets under it), so in Task view a tap of the pen did nothing. The
+    // events go on to Wayfire, which moves the cursor (kite-pen-dot's dot).
+    static constexpr int PEN = 1 << 24; // no finger's number
+
+    static bool is_pen(wlr_tablet_tool *tool)
+    {
+        // A puck or a lens on a drawing tablet is a mouse.
+        return tool && (tool->type != WLR_TABLET_TOOL_TYPE_MOUSE) && (tool->type != WLR_TABLET_TOOL_TYPE_LENS);
+    }
+
+    input_t<wlr_tablet_tool_tip_event> on_pen_tip = [this] (wf::input_event_signal<wlr_tablet_tool_tip_event> *ev)
+    {
+        if (!ev->event || !is_pen(ev->event->tool))
+        {
+            return;
+        }
+
+        if (ev->event->state == WLR_TABLET_TOOL_TIP_UP)
+        {
+            taken_up(PEN, ev->event->time_msec);
+        } else if ((phase != SHUT) && !touch_ids.count(PEN))
+        {
+            taken_down(PEN, ev->event->time_msec, in_layout(&ev->event->tablet->base, ev->event->x, ev->event->y));
+        }
+    };
+
+    input_t<wlr_tablet_tool_axis_event> on_pen_axis = [this] (wf::input_event_signal<wlr_tablet_tool_axis_event> *ev)
+    {
+        if (!ev->event || !is_pen(ev->event->tool) || !touch_ids.count(PEN) ||
+            !(ev->event->updated_axes & (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y)))
+        {
+            return;
+        }
+
+        // (An axis that did not change is not in the event: the cursor's own, as Wayfire does.)
+        const double x = (ev->event->updated_axes & WLR_TABLET_TOOL_AXIS_X) ? ev->event->x : NAN;
+        const double y = (ev->event->updated_axes & WLR_TABLET_TOOL_AXIS_Y) ? ev->event->y : NAN;
+        taken_motion(PEN, ev->event->time_msec, in_layout(&ev->event->tablet->base, x, y));
+    };
+
+    /** The pen left without a lift first (it never should): lifted. */
+    input_t<wlr_tablet_tool_proximity_event> on_pen_proximity =
+        [this] (wf::input_event_signal<wlr_tablet_tool_proximity_event> *ev)
+    {
+        if (ev->event && is_pen(ev->event->tool) && (ev->event->state == WLR_TABLET_TOOL_PROXIMITY_OUT))
+        {
+            taken_up(PEN, ev->event->time_msec);
         }
     };
 

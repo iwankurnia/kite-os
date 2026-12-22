@@ -47,6 +47,13 @@ Battery: no timer, no polling, nothing composited: a pen event costs a few compa
 the pen, a mouse or touchpad event one comparison, and the picture is copied to the graphics chip only when it changes
 (pen and eraser, a new scale). Nothing at all without a pen.
 
+**The pen in Task view (0.5.41, 2026-12-23).** Wayfire 0.9 hands a pen's tip to apps only (`tablet.cpp`, `handle_tip`: nothing
+happens without a surface under it that takes tablets), so in Task view, which the compositor draws, the dot showed but a tap
+did nothing. `kite-overview` now takes the tip itself, through the same three functions as a finger (`taken_down`,
+`taken_motion`, `taken_up`): a tap opens a window, a sideways pull changes the desktop, touch and hold picks a window up. **The same
+limit still holds for the other things the compositor draws:** kite-decor's title bars (apps that draw none of their own),
+Alt+Tab's card and the taskbar's previews do not answer a pen.
+
 Checked in a headless Wayfire 0.9 at 125 % with Wayfire's `stipc` test pen (a real `WLR_TABLET_TOOL_TYPE_PEN` through the
 same `wlr_cursor` signals) and a GTK 3 text entry, photographed with grim after each step: I-beam with the mouse, the dot
 near, moving and writing (GTK's own tablet cursor refused), nothing after proximity out, GTK's I-beam back at the first

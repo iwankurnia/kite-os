@@ -105,3 +105,16 @@ def test_built_described_and_required():
     version = tuple(map(int, re.search(r"version: '([\d.]+)'", meson).group(1).split(".")))
     wants = re.search(r"kite-wayfire-plugins \(>= ([\d.]+)\)", read(KITE_SHELL, "DEBIAN", "control")).group(1)
     assert version >= tuple(map(int, wants.split("."))) >= (0, 5, 38)
+
+
+def test_the_pen_works_in_task_view_as_a_finger_does():
+    """kite-overview 0.5.41: Wayfire gives a pen to apps only, so Task view takes the tip itself. Finger and pen go
+    through the same three functions; the pen's events are seen while a tip is down on Task view, and no other time."""
+    code = re.sub(r"//.*", "", read(SRC, "src", "kite-overview.cpp"))
+    for step in ("taken_down(", "taken_motion(", "taken_up("):
+        assert code.count(step) >= 3, step          # its definition, a finger's call, the pen's
+    for signal in ("on_pen_tip", "on_pen_axis", "on_pen_proximity"):
+        assert "core.connect(&%s)" % signal in code
+        assert "(wf::signal::connection_base_t*)&%s" % signal in code      # let go again in fini
+    assert "(phase != SHUT) && !touch_ids.count(PEN)" in code
+    assert "!touch_ids.count(PEN) ||" in code
