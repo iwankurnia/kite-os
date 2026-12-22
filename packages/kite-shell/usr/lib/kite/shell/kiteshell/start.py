@@ -894,6 +894,14 @@ def _make_start(app):
             self.watch_windows(True)
             self.watch_outside(display, monitor)
 
+        def search_for(self, words):
+            """Open with WORDS in the search box (Task view found no window
+            for them)."""
+            self.open()
+            self.entry.set_text(words)
+            self.entry.grab_focus()
+            self.entry.set_position(-1)
+
         def watch_outside(self, display, mine):
             """Two places Start's own surface does not cover, where a press
             is a click outside all the same: the taskbar (the surface ends

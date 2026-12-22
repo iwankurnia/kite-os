@@ -102,9 +102,13 @@
 // with a Back button answer it too (Gdk.KEY_Back). A pointer button 8 is not
 // sent as well, or apps that know both would go back twice.
 //
+// The bottom edge's swipe goes on after "begin": every movement and the lift are
+// told to Task view inside the compositor (kite-overview-mark.hpp), which
+// opens under the finger once the shell has said that it should.
+//
 // Not watched: Touchpad mode (kite-touchpad turns the screen into a
-// touchpad), Task view (scale on that output: its own touch rules are
-// kite-scale-titles'), the lock screen (a touch on the LOCK layer) and any
+// touchpad), Task view (its own touch rules are
+// kite-overview's), the lock screen (a touch on the LOCK layer) and any
 // touch another plug-in has taken (IGNOREd before this one sees it).
 //
 // Battery: no timer, no polling, nothing drawn. Per touch-down a few
@@ -144,6 +148,7 @@
 #include <wayfire/workspace-set.hpp>
 
 #include "kite-edge-swipe.hpp"
+#include "kite-overview-mark.hpp"
 #include "kite-touch-cancel.hpp"
 #include "kite-touch-mark.hpp"
 
@@ -386,7 +391,7 @@ class edge_plugin_t : public wf::plugin_interface_t
     static bool scale_on_at(wf::pointf_t p)
     {
         auto out = wf::get_core().output_layout->get_output_at(p.x, p.y);
-        return out && out->is_plugin_active("scale");
+        return out && (out->is_plugin_active("kite-overview") || out->is_plugin_active("scale"));
     }
 
     static wf::pointf_t layout_point(wlr_touch *touch, double x, double y)
@@ -406,7 +411,14 @@ class edge_plugin_t : public wf::plugin_interface_t
 
         if ((ev->mode == wf::input_event_processing_mode_t::IGNORE) || touchpad_mode())
         {
+            const bool under_way = (swipe.edge() != edge_t::NONE) && !swipe.cancelled();
             swipe.down(ev->event->touch_id, ev->event->time_msec, -1e9, -1e9); // counts the finger
+            if (under_way && swipe.cancelled())
+            {
+                tell("cancel");
+                tell_overview(kite::overview::edge_swipe_signal::CANCEL);
+            }
+
             watching = false;
             return;
         }
@@ -430,6 +442,7 @@ class edge_plugin_t : public wf::plugin_interface_t
         if (recognised_before && swipe.cancelled())
         {
             tell("cancel"); // a second finger on a recognised swipe
+            tell_overview(kite::overview::edge_swipe_signal::CANCEL);
         }
 
         if (watching && (scale_on_at(p) || on_lock_screen(p)))
@@ -563,6 +576,9 @@ class edge_plugin_t : public wf::plugin_interface_t
             if ((swipe.edge() != edge_t::BOTTOM) && !swipe.cancelled())
             {
                 tell("move");
+            } else if (!swipe.cancelled())
+            {
+                tell_overview(kite::overview::edge_swipe_signal::MOVE);
             }
 
             break;
@@ -606,6 +622,9 @@ class edge_plugin_t : public wf::plugin_interface_t
             } else if ((swipe.edge() == edge_t::RIGHT) || (swipe.edge() == edge_t::TOP))
             {
                 tell("end");
+            } else if (swipe.edge() == edge_t::BOTTOM)
+            {
+                tell_overview(kite::overview::edge_swipe_signal::END);
             }
         } else if (left_cancelled)
         {
@@ -638,12 +657,31 @@ class edge_plugin_t : public wf::plugin_interface_t
             return;
         }
 
+        if (e == edge_t::BOTTOM)
+        {
+            tell_overview(kite::overview::edge_swipe_signal::MOVE);
+        }
+
         if (!tell("begin"))
         {
             // Nobody watching (the shell is not running its gestures part).
             wf::get_core().run(e == edge_t::BOTTOM ? "kite-shell-action task-view" :
                 "kite-shell-action calendar");
         }
+    }
+
+    /** Where the bottom edge's finger is, for Task view opening under it. */
+    void tell_overview(kite::overview::edge_swipe_signal::phase_t phase)
+    {
+        if (swipe.edge() != edge_t::BOTTOM)
+        {
+            return;
+        }
+
+        kite::overview::edge_swipe_signal ev;
+        ev.phase    = phase;
+        ev.distance = swipe.distance();
+        wf::get_core().emit(&ev);
     }
 
     /** Sends PHASE of the swipe to the watchers; false when there are none. */

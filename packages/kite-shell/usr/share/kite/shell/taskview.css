@@ -1,7 +1,8 @@
-/* Task view: the search field, the desktop strip, the desktop's name when
-   switching (kiteshell/taskview.py). The search field and the name are
-   white pills with a soft shadow and dark text, like the window labels the
-   compositor draws (kite-scale-titles); the strip is a floating card. */
+/* Task view: the search field, the field for a desktop's name, the name when
+   switching (kiteshell/taskview.py), and the taskbar's desktops flyout
+   (deskflyout.py: .tv-strip). The search field and the name are white pills
+   with a soft shadow and dark text, like the titles the compositor draws
+   (kite-overview); the flyout is a floating card. */
 
 /* Named for dark mode (shell-dark.css): the pills are white with dark text
  * on a light desktop, the dark palette's raised grey with white text in
@@ -12,9 +13,8 @@
 @define-color tv_pill_edge alpha(black, 0.05);
 
 
-window.kite-taskview,
-window.kite-taskview-backdrop {
-    background: none;          /* the backdrop's dimming is drawn by the code */
+window.kite-taskview {
+    background: none;
 }
 
 /* ---- the search field (top centre) ---- */
@@ -43,7 +43,7 @@ window.kite-taskview-backdrop {
     color: alpha(@tv_pill_text, 0.55);
 }
 
-/* ---- the desktop strip (above the taskbar) ---- */
+/* ---- the desktops flyout (above the taskbar's Task view button) ---- */
 .tv-strip {
     padding: 10px 12px 8px 12px;
     background-color: mix(@theme_bg_color, @theme_base_color, 0.5);
@@ -85,23 +85,24 @@ button.tv-close:hover {
     color: #ffffff;
 }
 
-entry.tv-rename {
-    min-height: 20px;
+/* ---- a desktop's name (a right click on its thumbnail) ---- */
+.tv-rename-card {
+    padding: 0 6px;
+    background-color: @tv_pill;
+    border-radius: 8px;
+    box-shadow: 0 3px 12px @tv_pill_shadow, 0 0 0 2px @theme_selected_bg_color;
+}
+entry.tv-rename,
+entry.tv-rename:focus {
+    min-height: 32px;
     padding: 0 6px;
     margin: 0;
-    border-radius: 4px;
-    font-size: 9pt;
-}
-
-/* ---- "No windows on this desktop" ---- */
-.tv-empty {
-    min-height: 40px;
-    padding: 0 20px;
-    background-color: @tv_pill;
-    color: alpha(@tv_pill_text, 0.7);
-    border-radius: 999px;
-    box-shadow: 0 2px 10px @tv_pill_shadow;
-    font-size: 10.5pt;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background: none;
+    color: @tv_pill_text;
+    font-size: 10pt;
 }
 
 /* ---- the desktop's name when switching by keys (middle of the screen) ---- */

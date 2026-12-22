@@ -121,16 +121,21 @@ def test_decor_keeps_no_frame_on_the_edges_a_window_is_tiled_to():
             assert ("constexpr int BORDER" in line or "? 0 : BORDER" in line or "const bool near_" in line), line
 
 
-@pytest.mark.parametrize("name", ["kite-place", "kite-scale-titles"])
+@pytest.mark.parametrize("name", ["kite-place", "kite-overview"])
 def test_other_plugins_declare_what_they_read(name):
     plugin = ET.parse(os.path.join(SRC, "metadata", name + ".xml")).getroot().find("plugin")
     assert plugin.get("name") == name
     options = {o.get("name") for o in plugin.iter("option")}
     code = read(os.path.join(SRC, "src", name + ".cpp"))
-    read_by_code = set(re.findall(r'"%s/([a-z_]+)"' % re.escape(name), code))
+    parts = os.path.join(SRC, "src", name + "-parts.hpp")
+    if os.path.exists(parts):
+        code += re.sub("ipc|method", "", read(parts))
+    # (an IPC method is written the same way as an option: those have a "-" or are registered)
+    read_by_code = set(re.findall(r'(?:option_wrapper_t<[^>]*(?:<[^>]*>)?[^>]*> \w+|option<[^>]+>)[({]"%s/([a-z_]+)"'
+                                  % re.escape(name), code))
     assert read_by_code == options, sorted(read_by_code ^ options)
     meson = read(os.path.join(SRC, "meson.build"))
-    assert "shared_module('%s'" % name in meson and "metadata/%s.xml" % name in meson
+    assert "'%s'" % name in meson and ("metadata/%s.xml" % name in meson or "'metadata/' + name + '.xml'" in meson)
     assert "DECLARE_WAYFIRE_PLUGIN" in code
 
 

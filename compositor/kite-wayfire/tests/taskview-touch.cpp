@@ -1,5 +1,5 @@
 // Checks kite-taskview-touch.hpp, the rules behind a finger on a window in
-// Task view (kite-scale-titles). Exit status 0 when every case holds; each
+// Task view (kite-overview). Exit status 0 when every case holds; each
 // failure is printed.
 #include <algorithm>
 #include <cmath>
@@ -37,29 +37,17 @@ int main()
         expect(!t.busy() && t.get_state() == T::IDLE, "and it is over");
     }
 
-    // A sideways swipe changes the desktop, anywhere (over a window too).
+    // A sideways swipe takes the desktops along, anywhere (over a window too).
     {
         T t;
         t.down(0, 0, 600, 300, true);
         expect(t.motion(0, 40, 570, 305) == T::SWIPE, "30 px left: a swipe");
         expect(t.deadline() == 0, "a moving finger never grabs the window");
         expect(!t.fire(600), "even after the hold time");
-        t.motion(0, 200, 480, 310);
-        expect(t.up(0, 300, 480, 310) == T::NEXT, "120 px left: the next desktop");
-
-        t.down(0, 1000, 300, 300, false);
-        t.motion(0, 1100, 380, 300);
-        expect(t.up(0, 1400, 380, 300) == T::PREVIOUS, "80 px right: the previous desktop");
-
-        t.down(0, 3000, 300, 300, true);
-        t.motion(0, 3100, 340, 300);
-        expect(t.up(0, 3150, 340, 300) == T::PREVIOUS, "40 px right in 150 ms: a flick");
-        t.down(0, 4000, 300, 300, true);
-        t.motion(0, 4400, 340, 300);
-        expect(t.up(0, 4800, 340, 300) == T::NOTHING, "40 px right in 800 ms: too short");
-        t.down(0, 5000, 300, 300, true);
-        t.motion(0, 5100, 380, 300);
-        expect(t.up(0, 5300, 310, 300) == T::NOTHING, "out and back: nothing");
+        t.motion(0, 200, 480, 420);
+        expect(t.get_state() == T::SWIPE, "it stays one wherever the finger goes on to");
+        expect(t.up(0, 300, 480, 310) == T::NOTHING, "the lift is no tap");
+        expect(!t.busy(), "and it is over");
     }
 
     // Up and down: nothing (no window drag either).
@@ -95,7 +83,7 @@ int main()
         T t;
         t.down(0, 0, 10, 10, false);
         expect(t.deadline() == 0 && !t.fire(600), "no window: no hold");
-        expect(t.up(0, 700, 10, 10) == T::TAP, "a long tap on nothing is a tap (scale ignores it)");
+        expect(t.up(0, 700, 10, 10) == T::TAP, "a long tap on nothing is a tap");
     }
 
     // A second finger.
@@ -116,34 +104,6 @@ int main()
         expect(t.held(), "a second finger leaves a grabbed window grabbed");
         t.up(1, 1700, 500, 300);
         expect(t.up(0, 1800, 350, 300) == T::DROP, "and the first finger drops it");
-    }
-
-    // How much a window shrinks over a desktop tile.
-    {
-        expect(kite::shrink_factor(400, 300, 128, 72) > 4.62 && kite::shrink_factor(400, 300, 128, 72) < 4.64,
-            "400 x 300 over a 128 x 72 tile: height decides (300 / 64.8)");
-        expect(kite::shrink_factor(50, 30, 128, 72) == 1.0, "a small window is not made larger");
-        expect(kite::shrink_factor(0, 30, 128, 72) == 1.0, "no size: unchanged");
-    }
-
-    // Over the strip a dragged window shrinks to the tile, the same for a
-    // mouse or touchpad drag (rest scale 1) and a finger's (its 4 % lift).
-    for (const double rest : {1.0, 1.0 / 1.04})
-    {
-        kite::tile_shrink_t s;
-        expect(s.over(2, 128, 72) == 0.0, "no drag: nothing to shrink");
-        s.begin(400, 300, rest);
-        expect(s.active() && (s.shrunk_to() == -1), "a drag begins off the strip");
-        expect(s.over(-1) == 0.0, "off the strip at first: unchanged (no animation)");
-        const double in = s.over(2, 128, 72);
-        expect((in > 4.62) && (in < 4.64) && (s.shrunk_to() == 2), "over desktop 2's tile: fits it");
-        expect(s.over(2, 128, 72) == 0.0, "moving within the tile: no new animation");
-        const double next = s.over(3, 256, 144);
-        expect((next > 2.31) && (next < 2.32), "on to a bigger tile: refits");
-        expect(s.over(-1) == rest, "off the strip: back to its rest scale");
-        expect(s.over(-1) == 0.0, "and stays");
-        s.end();
-        expect(!s.active() && (s.over(1, 128, 72) == 0.0), "the drop: nothing more");
     }
 
     // The grabbed flash: two pulses within 350 ms, from and back to nothing.

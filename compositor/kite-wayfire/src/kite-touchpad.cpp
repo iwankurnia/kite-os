@@ -286,7 +286,7 @@ class touchpad_plugin_t : public wf::plugin_interface_t
         active++;
         if (!pad_mode)
         {
-            // Taken already (IGNOREd by kite-scale-titles in Task view, which
+            // Taken already (IGNOREd by kite-overview in Task view, which
             // runs first) or flagged as taken: no long press for it.
             watch_down(ev->event, (ev->mode == wf::input_event_processing_mode_t::IGNORE) ||
                 kite::touch::taken());

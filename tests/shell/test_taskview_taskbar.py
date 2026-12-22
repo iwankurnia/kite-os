@@ -1,8 +1,6 @@
 """Task view and the taskbar (kiteshell/taskview.py, kiteshell/panel.py): a
-press anywhere on the taskbar closes Task view (the bar is not under Task
-view's click-catching surface, so the bar reports its presses). On empty
-space the focus goes back to the window of before; on a button the button's
-own action decides it; the press on the Task view button does not open it
+press anywhere on the taskbar closes Task view (the bar lies over it, so the
+bar reports its presses); the press on the Task view button does not open it
 again on the release. The logic runs without a screen; the panel's "is the
 press on a button" check needs one (it runs in the rig) and is skipped
 without."""
@@ -21,55 +19,47 @@ taskview = pytest.importorskip("kiteshell.taskview")
 class Stub(taskview.TaskView):
     """A TaskView without the compositor: close and opening are recorded."""
 
-    def __init__(self, open_=True, return_view=42):
+    def __init__(self, open_=True):
         self.open = open_
         self.closed_by_press = False
-        self.return_view = return_view
-        self.chain = None
         self.calls = []
 
     def close(self):
-        self.calls.append(("close", self.return_view))
+        self.calls.append("close")
         self.open = False
 
-    def show(self, mode):
-        self.calls.append(("show", mode))
+    def start_open(self, follow=False):
+        self.calls.append("open")
         self.open = True
 
 
-def test_press_on_empty_bar_closes_and_gives_the_focus_back():
-    view = Stub()
-    assert view.pressed_on_bar(on_button=False)
-    assert view.calls == [("close", 42)]          # close() refocuses return_view
-
-
-def test_press_on_a_button_closes_and_leaves_the_focus_to_it():
-    view = Stub()
-    assert view.pressed_on_bar(on_button=True)
-    assert view.calls == [("close", None)]        # no refocus after the app's raise
+def test_any_press_on_the_bar_closes():
+    for on_button in (False, True):
+        view = Stub()
+        assert view.pressed_on_bar(on_button=on_button)
+        assert view.calls == ["close"]
 
 
 def test_press_while_closed_does_nothing():
     view = Stub(open_=False)
     assert not view.pressed_on_bar(on_button=True)
-    assert view.calls == [] and view.return_view == 42 and not view.closed_by_press
+    assert view.calls == [] and not view.closed_by_press
 
 
 def test_task_view_button_click_after_the_closing_press_does_not_reopen():
     view = Stub()
     view.pressed_on_bar(on_button=True)            # the press on the Task view button
     view.toggle()                                  # its "clicked", on the release
-    assert view.calls == [("close", None)] and not view.open
+    assert view.calls == ["close"] and not view.open
     view.press_done()                              # the click is over
     assert not view.closed_by_press
 
 
 def test_task_view_button_still_opens_when_closed():
     view = Stub(open_=False)
-    view.model = type("M", (), {"views_on": lambda _s, _d: False, "current": lambda _s: 0})()
     view.pressed_on_bar(on_button=True)            # closed: nothing to close
     view.toggle()
-    assert view.calls == [("show", "alone")]
+    assert view.calls == ["open"]
 
 
 def test_panel_on_button():

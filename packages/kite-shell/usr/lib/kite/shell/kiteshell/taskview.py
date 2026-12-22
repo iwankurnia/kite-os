@@ -1,92 +1,56 @@
-"""Task view: search by typing and a strip of desktops, as in Windows 11.
+"""Task view: the search field, the keyboard and the desktops' names.
 
-The window pictures are the compositor's (Wayfire's `scale`, with KiteOS's
-white pill labels). While scale is on, the shell adds two layer-shell
-surfaces (namespace `kite-taskview`, layer OVERLAY):
+What Task view looks like is the compositor's: KiteOS's plug-in kite-overview
+(compositor/kite-wayfire; what it takes from GNOME's overview is in
+docs/notes/gnome-task-view.md) shows the desktop as a card with its windows
+side by side, the desktops beside it, their thumbnails, titles and close
+buttons, and answers the pointer, a finger and the touchpad by itself. The
+shell adds what needs a real text field:
 
-* the **search field**, a white pill at the top centre. It holds the
-  keyboard, so what is typed shows there; Wayfire's `scale-title-filter`
-  hears the same keys and hides the windows whose title and app id do not
-  hold the text. Backspace takes a letter off, Escape clears the text (a
-  second Escape closes Task view), Enter opens the first window that
-  matches (the most recently used one).
-* the **keyboard**, as in Windows 11 (A3-7): the arrow keys and Tab /
-  Shift+Tab move an accent ring between the windows scale shows (inside
-  what the search left), Enter (or Space) opens the window in the ring,
-  Delete or Ctrl+W closes it. The first key shows the ring on the window
-  Enter would open. The ring and the moving are the compositor's
-  (kite-scale-titles, over IPC); moving the pointer hides the ring: the
-  last input wins.
-* the **desktop strip** above the taskbar: one card per desktop (a small
-  picture of its wallpaper and windows, its name), the current one marked
-  with the accent, "New desktop" at the end, a close button on the card
-  under the pointer. Each card is a miniature of its desktop as Task view
-  shows it: the wallpaper and the windows' own pictures laid out the way
-  scale lays them out (kite-scale-titles renders them; plain boxes without
-  it), drawn again when windows open, close or move while Task view is
-  open. A click on a card goes to that desktop and closes Task view at
-  once, as in Windows 11 (`go_to`: scale ends, then vswitch slides; no
-  name in the middle of the screen); a click on the current one only
-  closes. Right-click renames in place. The desktop keys (below) keep Task
-  view open instead: the desktops slide with their windows shown as Task
-  view's tiles all the way, to and from a desktop without windows too
-  (kite-scale-titles/switch).
-* the **desktops flyout** (kiteshell/deskflyout.py): the same cards in a
-  small card above the taskbar's Task view button while the pointer rests
-  on it; its clicks go through `go_to` as well.
+* the **search field** (a layer-shell surface, namespace
+  `kite-taskview-search`, layer OVERLAY), a pill at the top centre. It has the
+  keyboard while Task view is open. What is typed shows there and the windows
+  whose title and app id do not hold it go (kite-overview/filter), on every
+  desktop; when only another desktop has a match, Task view goes there.
+  Backspace takes a letter off, Escape clears the text and a second Escape
+  closes. Enter opens the chosen window, else the last used one that matches;
+  when none does, Start opens with the words. The plug-in fades the field in
+  and out with the picture (it follows the fingers).
+* the **keyboard**: the arrow keys and Tab / Shift+Tab choose a window (an
+  accent ring), Enter or Space opens it, Delete or Ctrl+W closes it; Page
+  Up/Down and Home/End, or Ctrl+Super+Left/Right, change the desktop.
+* a **name for a desktop**: a right click on its thumbnail opens a small field
+  there. A desktop with a name is never taken away for being empty.
 
-scale cannot open on a desktop without windows; Task view then shows the
-strip alone over a dimmed screen with "No windows on this desktop".
+The plug-in's news come on `kite-overview/watch`: "opening" (whoever opened
+it: a key, the taskbar's button, three fingers) shows the field, brings a
+hidden taskbar up and takes the desktop's icons off the wallpaper; "closing"
+gives the keyboard and the icons back; "closed" hides the field.
 
-Touch (owner, 2026-12-07): a finger swiped sideways anywhere in Task view
-goes to the next desktop (leftwards) or the previous one (rightwards),
-Task view staying open as with the desktop keys. On empty space the
-backdrop below takes the touch (`backdrop_touch`); on a window the
-compositor does (kite-scale-titles, kite-taskview-touch.hpp: a tap picks the
-window, touch and hold grabs it, it shrinks over a desktop card and a lift
-there moves it to that desktop) and sends {"event": "swipe", "step": 1|-1}
-on the drop watch, which this module turns into the same desktop step. The
-distances are the compositor's (TAP_SLOP, SWIPE_PX, FLICK_PX in 250 ms).
+The taskbar reports its own presses (`pressed_on_bar`, kiteshell/panel.py):
+any press on it closes Task view first. On empty bar space that is all; on a
+button, the button then does what it always does. A press on the Task view
+button closes it and its click then does not open it again (`press_done`
+forgets the press once the click is over). Start closes it too.
 
-A click on empty space closes Task view, as in Windows (scale itself
-ignores it): a clear surface (layer TOP) lies over the screen and takes
-clicks everywhere but where scale shows a window, worked out from the
-windows' bounding boxes once scale has laid them out (and again after
-each switch of desktop: right away, and once more a little later).
-
-The taskbar is not under that surface (its exclusive zone keeps the
-surface clear of it), so the taskbar reports its own presses
-(`pressed_on_bar`, kiteshell/panel.py): any press on it closes Task view
-first. On empty bar space that is all (back to the window that had the
-focus, as a click on empty space); on a button, the button then does what
-it always does (an app's raises or starts it, Start, quick settings and
-the calendar open), and the window focus is left to it. A press on the
-Task view button closes it and its click then does not open it again
-(`press_done` forgets the press once the click is over).
-
-The desktop keys (Ctrl+Super+Left/Right/D/F4) are the shell's actions, not
-vswitch's: inside Task view they switch through Task view's own steps
-(scale off, slide, scale on) and Task view stays open. Switching with them
-while Task view is closed shows the desktop's name for a moment in the
-middle of the screen.
+Switching desktops with the keys while Task view is closed shows the
+desktop's name for a moment in the middle of the screen.
 
 Actions of org.kiteos.Shell (`kite-shell-action NAME`): `task-view`
-(open/close, also on a desktop without windows), `desktop-new` (add one and
-go there), `desktop-close` (close the one on screen), `desktop-left`,
-`desktop-right`.
+(open/close), `desktop-new` (go to the empty desktop at the end),
+`desktop-close` (close the one on screen), `desktop-left`, `desktop-right`.
 
-Battery: while Task view is closed nothing runs but its own
-compositor watch, which is silent until a plug-in starts or stops or the
-desktop changes. The surfaces are built on first use and only hidden after.
-While it is open a second watch hears windows open, close and move, so the
-desktop pictures follow (once per burst, PICTURES_MS after the last); it is
-closed with Task view. Nothing polls.
+Without the plug-in (a compositor without kite-wayfire-plugins) `task-view`
+opens Wayfire's own `scale` and nothing more.
+
+Battery: while Task view is closed nothing runs but two connections to the
+compositor, silent until a desktop changes. The surfaces are built on first use
+and only hidden after. Nothing polls.
 
     python3 -m kiteshell.taskview      run it alone (testing)
 """
 import os
 import sys
-import time
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -96,54 +60,28 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 from . import desktops, tips, wf  # noqa: E402
 
 NAMESPACE = "kite-taskview"
+SEARCH_NAMESPACE = "kite-taskview-search"       # the plug-in fades this one with its picture (PILL_ID)
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 SHADOW = 20              # px round a floating card for its shadow
 OSD_MS = 900
-WATCHDOG_MS = 1200       # a step of a switch that never reports back
-HOLES_MS = 240           # scale has laid the windows out (its duration is 180 ms)
-SLIDE_HOLES_MS = 60      # after a switch inside Task view (the windows are laid out already)
-HOLES_AGAIN_MS = 600     # and once more, for a slow computer that drew its frames late
+HAND_OVER_MS = 60        # Task view has closed and the window behind has the keyboard: then Start
+OSD_WAIT_MS = 40         # a desktop that came or went renumbers the others: that is no switch
 SEARCH_WIDTH = 400       # the search field's width (it never grows with the text)
+SEARCH_TOP = 12          # px over it (kite-overview-layout.hpp, SEARCH_TOP)
 QUERY_CHARS = 28
-LABEL_BELOW = 16         # px of the window label (kite-scale-titles) below the window
-EVENTS = ["plugin-activation-state-changed", "wset-workspace-changed"]
-# Heard only while Task view is open: what changes a desktop's picture.
-VIEW_EVENTS = ["view-mapped", "view-unmapped", "view-geometry-changed", "view-workspace-changed",
-               "view-minimized", "view-wset-changed"]
-PICTURES_MS = 150        # the desktop pictures are drawn again this long after the last change
-SLIDE_QUIET_MS = 450     # no pictures drawn while a switch slides (it moves every window)
-TILES_FIRST_MS = 40      # from an empty desktop: the empty state goes, then the slide starts
-PLUGIN = "kite-scale-titles/"
-STRIP_MARGIN = 10 - SHADOW   # the strip's bottom margin (layer-shell); negative: its shadow hangs below
-ZONES_MS = 60            # the strip's places are sent this long after the last change of its layout
-
-
-# A finger on the backdrop (the same distances as kite-taskview-touch.hpp).
-TAP_SLOP = 14
-SWIPE_PX = 60
-FLICK_PX = 30
-FLICK_MS = 250
-SWIPE_RATIO = 1.2
+RENAME_WIDTH = 200
+EVENTS = ["wset-workspace-changed"]
+PLUGIN = "kite-overview/"
+POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
+HINT = "Type to search windows"
 
 
 # ------------------------------------------------------------ pure logic --
 
-def backdrop_touch(dx, dy, ms):
-    """What a finger that went down on empty space and lifted DX, DY px away
-    MS later was: "tap" (Task view closes, as a click there), 1 (swiped left:
-    the next desktop), -1 (right: the previous one) or None."""
-    import math
-    if math.hypot(dx, dy) <= TAP_SLOP:
-        return "tap"
-    if abs(dx) >= SWIPE_RATIO * abs(dy) and (abs(dx) >= SWIPE_PX or (abs(dx) >= FLICK_PX and ms <= FLICK_MS)):
-        return 1 if dx < 0 else -1
-    return None
-
-
 def thumb_size(output_width, output_height, count, has_new, largest=128):
-    """Size of one desktop's picture in the strip: at most LARGEST px wide
-    (128: the strip then fits under scale's outer margin of 128 px), all
-    cards and gaps inside 90 % of the screen, the screen's shape."""
+    """Size of one desktop's picture in the taskbar's flyout: at most LARGEST
+    px wide, all cards and gaps inside 90 % of the screen, the screen's
+    shape."""
     cards = count + (1 if has_new else 0)
     room = int(output_width * 0.9) - 2 * SHADOW - 28 - (cards - 1) * 12
     width = max(80, min(largest, room // max(cards, 1)))
@@ -151,33 +89,10 @@ def thumb_size(output_width, output_height, count, has_new, largest=128):
     return width, max(40, int(round(width * ratio)))
 
 
-def first_match(views, text):
-    """The window Enter opens: the most recently used one that matches."""
-    found = [v for v in wf.order_views(views) if desktops.match(v, text)] if text else wf.order_views(views)
-    return found[0] if found else None
-
-
-def focused_view_id():
-    """The compositor's focused window, or None."""
-    try:
-        info = (wf.call("window-rules/get-focused-view") or {}).get("info") or {}
-    except wf.Error:
-        return None
-    return info.get("id") if info.get("role", "toplevel") == "toplevel" else None
-
-
-def focus_view(view_id):
-    if view_id is None:
-        return
-    try:
-        wf.call("window-rules/focus-view", {"id": view_id})
-    except wf.Error:
-        pass                        # it has closed meanwhile
-
-
 def is_close_key(keyval, state):
-    """Super+W, Task view's own key, pressed while it is open."""
-    return (keyval in (Gdk.KEY_w, Gdk.KEY_W)
+    """Super+W or Super+Tab, Task view's own keys, pressed while it is open
+    (the compositor's bindings take them first; this is for one that has none)."""
+    return (keyval in (Gdk.KEY_w, Gdk.KEY_W, Gdk.KEY_Tab)
             and bool(state & (Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.MOD4_MASK)))
 
 
@@ -218,61 +133,23 @@ def is_close_window_key(keyval, state):
     return keyval in (Gdk.KEY_w, Gdk.KEY_W) and bool(state & Gdk.ModifierType.CONTROL_MASK)
 
 
-def view_id(view):
-    return view.get("id") if view is not None else None
-
-
-def window_holes(views, ox=0, oy=0, size=None):
-    """Where scale shows windows, as (x, y, width, height) on the output.
-    "bbox" follows scale's transform but holds the app's shadow too
-    (client-side decorations); "base-geometry" is the same box untransformed
-    and "geometry" the window itself, so the window's part of the box is
-    taken at bbox's scale. A click on a shadow is a click on empty space.
-    SIZE (the output's width, height): a box larger than the screen is no
-    picture of Task view's and is left out (kite-wayfire-plugins before 0.5.4
-    stretched a hidden window's box to the screen's corner, so after a switch
-    to the left one window covered the screen and no click closed Task view)."""
-    out = []
-    for v in views:
-        if v.get("role") != "toplevel" or not v.get("mapped", True):
-            continue
-        b = v.get("bbox") or {}
-        if b.get("width", 0) <= 0 or b.get("height", 0) <= 0:
-            continue
-        if size and (b["width"] > size[0] or b["height"] > size[1]):
-            continue
-        x, y, w, h = b.get("x", 0), b.get("y", 0), b["width"], b["height"]
-        base, g = v.get("base-geometry") or {}, v.get("geometry") or {}
-        if base.get("width", 0) > 0 and base.get("height", 0) > 0 and g.get("width", 0) > 0:
-            sx, sy = w / float(base["width"]), h / float(base["height"])
-            x += (g.get("x", 0) - base.get("x", 0)) * sx
-            y += (g.get("y", 0) - base.get("y", 0)) * sy
-            w, h = g["width"] * sx, g.get("height", 0) * sy
-        # the title pill hangs half below the window: a click on it opens it
-        out.append((int(round(x)) - ox, int(round(y)) - oy, int(round(w)), int(round(h)) + LABEL_BELOW))
-    return out
-
-
-def strip_origin(workarea, width, height, lift=0):
-    """Where the strip's layer-shell surface (anchored to the bottom edge
-    only, STRIP_MARGIN above it) has its top-left corner, in the output's own
-    coordinates: centred in the output's work area (what the taskbar leaves),
-    its bottom edge STRIP_MARGIN above the work area's, and LIFT more
-    (bar_lift: the room of a taskbar that hides). WORKAREA is Wayfire's
-    {x, y, width, height}."""
-    x = workarea.get("x", 0) + (workarea.get("width", 0) - width) // 2
-    y = workarea.get("y", 0) + workarea.get("height", 0) - STRIP_MARGIN - lift - height
-    return x, y
+def desktop_move(keyval, state):
+    """The desktop a key goes to: "prev", "next", "first", "last" or None
+    (Page Up/Down, Home, End: as GNOME)."""
+    if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SHIFT_MASK
+                | Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.MOD4_MASK):
+        return None
+    return {Gdk.KEY_Page_Up: "prev", Gdk.KEY_KP_Page_Up: "prev", Gdk.KEY_Page_Down: "next",
+            Gdk.KEY_KP_Page_Down: "next", Gdk.KEY_Home: "first", Gdk.KEY_KP_Home: "first",
+            Gdk.KEY_End: "last", Gdk.KEY_KP_End: "last"}.get(keyval)
 
 
 def bar_lift():
     """Task view brings a hidden taskbar up (owner, 2026-12-10: "when
     taskbar is hide, then I open task viewer please show the taskbar"). A bar
     that hides keeps no place of its own, so the work area runs to the
-    screen's foot: the desktop strip and the click-catching backdrop stay
-    this much higher, clear of the bar, while Task view is open. 0 when the
-    bar keeps its place (no auto-hide, or "maximized" with nothing filling
-    the screen)."""
+    screen's foot: the cards stay this much higher. 0 when the bar keeps its
+    place (no auto-hide, or "maximized" with nothing filling the screen)."""
     try:
         from . import autohide
         return autohide.room()
@@ -280,14 +157,14 @@ def bar_lift():
         return 0
 
 
-def drop_zones(origin, rects):
-    """The desktop thumbnails as drop places for the compositor
-    (kite-scale-titles/drop-zones): RECTS is [(desktop, x, y, width, height)]
-    inside the strip, ORIGIN the strip's corner on the output. Empty ones are
-    left out."""
-    ox, oy = origin
-    return [{"desktop": d, "x": int(ox + x), "y": int(oy + y), "width": int(w), "height": int(h)}
-            for d, x, y, w, h in rects if w > 0 and h > 0]
+def battery_saver():
+    """Battery saver is on: the windows' pictures are brought up to date less
+    often."""
+    try:
+        with open(POWER_STATE, encoding="ascii", errors="replace") as f:
+            return f.read().strip() == "saving"
+    except OSError:
+        return False
 
 
 def typed(keyval, state):
@@ -388,16 +265,16 @@ def accent(widget):
 
 def desktop_pictures(model, thumb, scale_factor, plugin):
     """{desktop: pixbuf}: each desktop's miniature from the compositor
-    (kite-scale-titles/desktop-picture, at THUMB's size in device pixels),
-    as Task view shows it; {} without the plug-in's call (PLUGIN: what
-    plugin_calls() found). One call per desktop, only when asked."""
+    (kite-overview/desktop-picture, at THUMB's size in device pixels), as Task
+    view shows it; {} without the plug-in's call (PLUGIN: what plugin_calls()
+    found). One call per desktop, only when asked."""
     out = {}
     if "desktop-picture" not in plugin:
         return out
     sf = scale_factor or 1
     here = model.focused_output().get("id")
     for i in range(model.count):
-        data = {"x": i, "y": 0, "width": thumb[0] * sf, "height": thumb[1] * sf}
+        data = {"x": i, "width": thumb[0] * sf, "height": thumb[1] * sf}
         if here is not None:
             data["output-id"] = here
         try:
@@ -473,7 +350,7 @@ def rounded(cr, x, y, w, h, r):
 
 
 class Card:
-    """One desktop in the strip."""
+    """One desktop in the taskbar's flyout (kiteshell/deskflyout.py)."""
 
     def __init__(self, view, index, name):
         self.view = view
@@ -498,9 +375,8 @@ class Card:
         self.label.set_size_request(view.thumb[0], -1)
         self.label.get_style_context().add_class("tv-name")
         tips.when_cut(self.box, self.label)
-        self.entry = None
         self.name_slot = Gtk.Box()
-        self.name_slot.set_size_request(-1, 22)      # the rename field's height: no jump
+        self.name_slot.set_size_request(-1, 22)
         self.name_slot.set_center_widget(self.label)
         column.pack_start(self.area, False, False, 0)
         column.pack_start(self.name_slot, False, False, 0)
@@ -526,7 +402,7 @@ class Card:
     def on_enter(self, *_a):
         if not self.hover:
             self.hover = True
-            if self.view.model.count > 1:
+            if self.view.model.can_close(self.index):
                 self.close.show()
             self.area.queue_draw()
         return False
@@ -545,52 +421,9 @@ class Card:
         return False
 
     def on_release(self, _w, event):
-        if self.entry is not None:
-            return False
         if event.button == 1:
             self.view.on_card_click(self.index)
-        elif event.button == 3:
-            self.view.on_rename(self.index)
         return True
-
-    # ---- rename in place ----
-    def start_rename(self):
-        if self.view.renaming is not None:
-            self.view.renaming.finish(save=True)
-        self.view.renaming = self
-        self.entry = Gtk.Entry(text=self.label.get_text(), width_chars=14, max_length=40)
-        self.entry.get_style_context().add_class("tv-rename")
-        self.entry.connect("activate", lambda _e: self.finish(save=True))
-        self.entry.connect("key-press-event", self.on_key)
-        self.entry.connect("focus-out-event", lambda *_a: self.finish(save=True) and False)
-        self.label.hide()
-        self.box.set_above_child(False)           # the field takes clicks
-        self.name_slot.set_center_widget(self.entry)
-        self.entry.show()
-        self.view.keyboard_to_strip(True)
-        self.entry.grab_focus()
-
-    def on_key(self, _e, event):
-        if event.keyval == Gdk.KEY_Escape:
-            self.finish(save=False)
-            return True
-        return False
-
-    def finish(self, save):
-        if self.entry is None:
-            return False
-        text, entry = self.entry.get_text(), self.entry
-        self.entry = None
-        self.view.renaming = None
-        entry.destroy()
-        self.name_slot.set_center_widget(self.label)
-        self.label.show()
-        self.box.set_above_child(True)
-        self.view.keyboard_to_strip(False)
-        if save:
-            self.view.model.rename(self.index, text)    # the model's listener rebuilds the strip
-        self.view.after_rename()
-        return False
 
     # ---- the picture ----
     def draw(self, area, cr):
@@ -644,18 +477,7 @@ class Card:
         cr.restore()
         current = self.index == view.current
         hover = self.hover
-        # (the taskbar's desktops flyout, deskflyout.Flyout, draws these
-        # thumbnails too and takes no drops: it has no drop_hover)
-        if getattr(view, "drop_hover", -1) == self.index:
-            # a window tile is held over this desktop: letting go moves it here
-            colour = accent(area)
-            rounded(cr, 0.5, 0.5, w - 1, h - 1, radius)
-            cr.set_source_rgba(colour.red, colour.green, colour.blue, 0.28)
-            cr.fill_preserve()
-            cr.set_source_rgba(colour.red, colour.green, colour.blue, 1)
-            cr.set_line_width(3)
-            cr.stroke()
-        elif current or hover:
+        if current or hover:
             colour = accent(area) if current else (Gdk.RGBA(1, 1, 1, 0.30) if shell_mode == "dark"
                                                    else Gdk.RGBA(0, 0, 0, 0.25))
             rounded(cr, 1, 1, w - 2, h - 2, radius)
@@ -679,38 +501,13 @@ class TaskView:
         self.model = desktops.get()
         self.model.connect(self.on_model_changed)
         self.open = False
-        self.mode = None                  # "scale" | "alone"
-        self.scale_on = False
-        self.scale_since = 0.0
-        self.chain = None                 # a switch in steps: {"kind", "stage", ...}
-        self.watchdog = 0
         self.text = ""
-        self.renaming = None
-        self.search = self.strip = self.backdrop = self.osd = None
-        self.placed, self.current = [], 0
-        self.cards = []
-        self.out_w, self.out_h = 1366, 768
-        self.thumb = (160, 90)
-        self.pictures = {}                # (path, w, h) -> pixbuf
-        self.osd_timer = 0
-        self.holes_timer = 0
-        self.holes_again = False
-        self.parked = None                # see slide_to
-        self.slid_at = 0.0                # when the last switch inside Task view began
-        self.dim = True
-        self.none = False                 # typed text matches no window
-        self.return_view = None           # the window focused when Task view opened
-        self.refocus = None               # focus it again once scale has ended
-        self.plugin = set()               # kite-scale-titles' IPC calls, read when Task view opens
-        self.pictures_of = {}             # desktop -> its miniature (a pixbuf)
-        self.view_watch = None            # windows opening, closing, moving: only while open
-        self.pictures_timer = 0
-        self.drop_watch = None            # the compositor's "a tile is over a thumbnail": only while open
-        self.drop_hover = -1              # the desktop whose thumbnail a dragged tile is over
-        self.zones_timer = 0
-        self.lift = 0                      # bar_lift() while open
+        self.search = self.osd = self.rename = None
+        self.renaming = -1
+        self.osd_timer = self.osd_wait = 0
         self.closed_by_press = False      # a press on the taskbar closed it (see pressed_on_bar)
-        self.touch = None                 # a finger on the backdrop: (sequence, x, y, time) or "many"
+        self.overview = None              # the plug-in's news
+        self.for_start = ""               # words for Start, once Task view has closed
         for name, handler in (("task-view", lambda *_a: self.toggle()),
                               ("desktop-new", lambda *_a: self.key_new()),
                               ("desktop-close", lambda *_a: self.key_close()),
@@ -722,91 +519,88 @@ class TaskView:
         self.watch = wf.Watch(self.on_event, EVENTS)
         GLib.idle_add(self.first_sync)
 
-    # ---- the desktop actions (keys, gestures, other programs) ----
-    # While Task view is open the compositor will not switch desktops under
-    # scale, so they go through Task view's own steps then.
-    def key_new(self):
-        if not self.open:
-            if self.model.add(then_switch=True) is None:
-                # Not without a word (A3-22).
-                self.show_osd(-1, text="%d desktops at most" % desktops.MAX_DESKTOPS)
-        elif self.chain is None:
-            index = self.model.add()
-            if index is not None:
-                GLib.timeout_add(desktops.RELOAD_MS, lambda: self.on_pick_desktop(index) and False)
-
-    def key_close(self):
-        if not self.open:
-            self.model.close(self.model.current())
-        else:
-            self.on_close_desktop(self.current)
-
-    def key_step(self, delta):
-        if not self.open:
-            self.model.step(delta)
-        elif 0 <= self.current + delta < self.model.count:
-            self.on_pick_desktop(self.current + delta)
-
+    # ---- the compositor ----
     def first_sync(self):
-        self.model.sync_grid()
+        if self.model.start_dynamic():
+            self.listen()
+        else:
+            self.model.sync_grid()
         return False
 
-    # ---- the compositor's news ----
+    def listen(self):
+        if self.overview is None or getattr(self.overview, "sock", None) is None:
+            self.overview = wf.Watch(self.on_overview, method=PLUGIN + "watch")
+
+    def ask(self, method, data=None):
+        """One call to the plug-in: its answer, or None."""
+        try:
+            answer = wf.call(PLUGIN + method, data or {})
+            return answer if isinstance(answer, dict) else {}
+        except wf.Error as e:
+            print("kiteshell.taskview: %s" % e)
+            return None
+
     def on_event(self, event):
         self.model.on_event(event)
+        if event.get("event") == "wset-workspace-changed" and not self.open:
+            x = (event.get("new-workspace") or {}).get("x")
+            if isinstance(x, int):
+                self.forget_osd()
+                self.osd_wait = GLib.timeout_add(OSD_WAIT_MS, self.osd_due, x)
+
+    def osd_due(self, x):
+        self.osd_wait = 0
+        if not self.open:
+            self.show_osd(x)
+        return False
+
+    def forget_osd(self):
+        if self.osd_wait:
+            GLib.source_remove(self.osd_wait)
+            self.osd_wait = 0
+
+    def on_overview(self, event):
         kind = event.get("event")
-        if kind == "plugin-activation-state-changed":
-            plugin, state = event.get("plugin"), bool(event.get("state"))
-            if plugin == "scale":
-                self.on_scale(state)
-            elif plugin == "vswitch" and not state:
-                self.on_switched()
-        elif kind == "wset-workspace-changed":
-            if self.chain is not None and self.chain["kind"] == "slide":
-                self.end_slide()
-            elif self.chain is not None and self.chain["kind"] == "go":
-                self.end_chain()
-            elif not self.open and self.chain is None:
-                x = (event.get("new-workspace") or {}).get("x")
-                if isinstance(x, int):
-                    self.show_osd(x)
+        if kind == "kite-overview/desktops":
+            self.forget_osd()             # the same desktop under another number: no name to show
+            self.end_rename(save=True)
+            self.model.on_plan(event)
+        elif kind == "kite-overview/rename":
+            self.start_rename(event)
+        elif kind == "kite-overview":
+            state = event.get("state")
+            if state == "opening":
+                self.show()
+            elif state == "closing":
+                self.leave()
+            elif state == "closed":
+                self.leave()
+                if self.search is not None:
+                    self.search.hide()
+                self.hand_over()
 
-    def on_scale(self, on):
-        self.scale_on = on
-        if on:
-            self.scale_since = time.monotonic()
-            if self.chain is not None and self.chain["stage"] == "scale-on":
-                self.end_chain()
-            if not self.open or self.mode != "scale":
-                self.show("scale")
-            return
-        if self.refocus is not None:
-            view, self.refocus = self.refocus, None
-            focus_view(view)
-        chain = self.chain
-        if chain is not None and chain["kind"] == "slide":
-            # the desktop slid to has no windows: the strip alone
-            self.end_chain()
-            self.show("alone")
-        elif chain is not None and chain["stage"] == "scale-off":
-            self.next_step()
-        elif chain is not None:
-            pass                           # its own step reports back
-        elif self.open and self.mode == "scale":
-            # scale ended by itself with no window left on this desktop: it
-            # found none (it bounces), the last one was closed (Delete), or
-            # a switch slid on to a desktop without windows (its watch's
-            # news may come before this): Task view stays, the strip alone
-            if not self.model.views_on(self.model.current()):
-                self.show("alone")
-            else:
-                self.hide()
+    # ---- the desktop actions (keys, gestures, other programs) ----
+    def key_new(self):
+        if self.model.add(then_switch=True) is None:
+            # Not without a word (A3-22).
+            self.show_osd(-1, text="%d desktops at most" % desktops.MAX_DESKTOPS)
 
-    def on_switched(self):
-        # A "go" ends at its wset-workspace-changed (else the watchdog), so
-        # that news does not show the desktop's name.
-        if self.chain is not None and self.chain["stage"] == "vswitch" and self.chain["kind"] != "go":
-            self.reopen()
+    def key_close(self):
+        self.model.close(self.model.current())
+
+    def key_step(self, delta):
+        if self.open:
+            self.ask("step", {"delta": delta})
+        else:
+            self.model.step(delta)
+
+    def go_to(self, index):
+        """A click on a desktop's card in the taskbar's flyout: that desktop
+        at once. True when it acts."""
+        if not 0 <= index < self.model.count or index == self.model.current():
+            return False
+        self.model.switch(index)
+        return True
 
     # ---- open and close ----
     def toggle(self):
@@ -814,635 +608,226 @@ class TaskView:
             return                         # the press on the Task view button closed it
         if self.open:
             self.close()
-        elif self.model.views_on(self.model.current()):
-            self.return_view = focused_view_id()
+        else:
+            self.start_open()
+
+    def start_open(self, follow=False):
+        """FOLLOW: a finger on its way up from the screen's edge takes it
+        along (kite-edge)."""
+        from . import deskflyout, popup
+        deskflyout.hide_all()              # the taskbar's desktops flyout goes
+        popup.close_all()
+        self.listen()
+        self.model.reload()                # another program may have changed the names
+        data = {"lift": self.hold_bar(True), "saving": battery_saver(), "follow": bool(follow)}
+        if self.ask("open", data) is None:
+            self.hold_bar(False)
             try:
-                wf.call("scale/toggle")
+                wf.call("scale/toggle")    # a compositor without the plug-in
             except wf.Error as e:
                 print("kiteshell.taskview: %s" % e)
-        else:
-            self.show("alone")
 
     def close(self):
-        """Escape, Super+W, a click on empty space: back to the window that
-        had the focus (scale gives it to its own selection as it ends:
-        A3-4)."""
-        self.end_chain()
-        if self.scale_on:
-            self.refocus = self.return_view
-            try:
-                wf.call("scale/toggle")
-            except wf.Error:
-                self.refocus = None
-        self.hide()
+        """Escape, Super+W: back to the window that had the focus."""
+        self.ask("close")
 
     def pressed_on_bar(self, on_button=False):
         """The taskbar calls this for every press on it (see the module's
         notes). True when Task view was open and has closed. ON_BUTTON: the
-        press is on one of the bar's buttons, whose own action follows on
-        the release and decides the focus (an app's button raises its
-        window; giving the focus back to the window of before, once scale
-        has ended, could come after that and undo it)."""
+        press is on one of the bar's buttons, whose own action follows on the
+        release."""
         if not self.open:
             return False
         self.closed_by_press = True
-        if on_button:
-            self.return_view = None
         self.close()
         return True
 
     def press_done(self):
         self.closed_by_press = False
 
-    def show(self, mode):
-        self.build()
-        if not self.open:
-            from . import deskflyout
-            deskflyout.hide_all()           # the taskbar's desktops flyout goes
-            self.model.reload()            # another program may have changed the desktops
-            if self.chain is None and self.return_view is None:
-                self.return_view = focused_view_id()
-            self.plugin = plugin_calls()
-            if self.view_watch is None and "desktop-picture" in self.plugin:
-                self.view_watch = wf.Watch(self.on_view_event, VIEW_EVENTS)
-            if self.drop_watch is None and "drop-zones" in self.plugin and "drop-watch" in self.plugin:
-                self.drop_watch = wf.Watch(self.on_drop_event, method=PLUGIN + "drop-watch")
-        self.open, self.mode = True, mode
-        self.hold_bar(True)
-        self.set_text("")
-        self.refresh()
-        self.backdrop_mode(mode)
-        if mode == "scale":
-            set_keyboard(self.search, "EXCLUSIVE")
-            self.search.show()
-        else:
-            self.search.hide()
-        self.strip.show()
-        self.schedule_zones()
-
     def hold_bar(self, on):
-        """Keep the taskbar up while Task view is open, the strip and the
-        backdrop above it (bar_lift)."""
-        from . import autohide
-        if on:
-            self.lift = bar_lift()
-            from gi.repository import GtkLayerShell as L
-            if L.is_supported():
-                for win, base in ((getattr(self, "strip", None), STRIP_MARGIN), (getattr(self, "backdrop", None), 0)):
-                    if win is not None and L.is_layer_window(win):
-                        L.set_margin(win, L.Edge.BOTTOM, base + self.lift)
-        autohide.hold("taskview", on)
-
-    def hide(self):
-        if self.open:
-            self.hold_bar(False)
-        self.open, self.mode = False, None
-        self.return_view = None
-        if self.view_watch is not None:
-            self.view_watch.close()
-            self.view_watch = None
-        if self.pictures_timer:
-            GLib.source_remove(self.pictures_timer)
-            self.pictures_timer = 0
-        self.pictures_of = {}
-        self.forget_zones()
-        if self.renaming is not None:
-            self.renaming.finish(save=True)
-        if self.holes_timer:
-            GLib.source_remove(self.holes_timer)
-            self.holes_timer = 0
-        for win in (self.search, self.strip, self.backdrop):
-            if win is not None:
-                win.hide()
-        self.text = ""
-
-    # ---- the surface under the strip: a click on empty space closes ----
-    def backdrop_mode(self, mode):
-        """"alone": the screen dimmed, "No windows on this desktop", the
-        keyboard. "scale": clear and without the keyboard, taking clicks only
-        where scale shows no window (scale itself ignores a click on empty
-        space; Windows closes Task view on it)."""
-        import cairo
-        b = self.backdrop
-        self.dim = mode != "scale"
-        self.empty.set_visible(mode == "alone")
-        set_keyboard(b, "NONE" if mode == "scale" else "EXCLUSIVE")
-        if mode == "scale":
-            b.input_shape_combine_region(cairo.Region())   # the windows' places come later
-            self.schedule_holes()
-        else:
-            b.input_shape_combine_region(None)
-        b.queue_draw()
-        b.show()
-
-    def schedule_holes(self, ms=HOLES_MS):
-        """After scale has laid the windows out (and again after each
-        letter typed, and after each switch of desktop: it lays them out
-        anew), let clicks on them through, and take clicks everywhere else.
-        Worked out twice: once when scale should be done, and once more a
-        little later, so a computer that drew the move late (or a slide that
-        ran long) does not leave the holes where the windows were before."""
-        if self.holes_timer:
-            GLib.source_remove(self.holes_timer)
-        self.holes_again = True
-        self.holes_timer = GLib.timeout_add(ms, self.update_holes)
-
-    def update_holes(self):
-        import cairo
-        self.holes_timer = 0
-        if self.holes_again:
-            self.holes_again = False
-            self.holes_timer = GLib.timeout_add(HOLES_AGAIN_MS, self.update_holes)
-        if not (self.open and self.mode == "scale") or self.backdrop is None:
-            return False
-        geo = self.model.focused_output().get("geometry") or {}
-        ox, oy = geo.get("x", 0), geo.get("y", 0)
+        """Keep the taskbar up while Task view is open. The room it takes when
+        it has no place of its own (bar_lift)."""
         try:
-            views = wf.call("window-rules/list-views")
-        except wf.Error:
-            return False
-        a = self.backdrop.get_allocation()
-        region = cairo.Region(cairo.RectangleInt(0, 0, max(a.width, 1), max(a.height, 1)))
-        size = (geo.get("width") or self.out_w, geo.get("height") or self.out_h)
-        for rect in ([] if self.none else window_holes(views, ox, oy, size)):
-            region.subtract(cairo.RectangleInt(*rect))
-        self.backdrop.input_shape_combine_region(region)
-        self.backdrop.queue_draw()          # the new input region goes with the next commit
-        return False
-
-    # ---- switching desktops from the strip, step by step ----
-    def start_chain(self, kind, **data):
-        self.end_chain()
-        self.chain = dict(kind=kind, **data)
-        self.set_text("")
-        self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
-        if self.scale_on:
-            self.chain["stage"] = "scale-off"
-            try:
-                wf.call("scale/toggle")
-            except wf.Error:
-                self.next_step()
-        else:
-            self.next_step()
-
-    def next_step(self):
-        chain = self.chain
-        kind = chain["kind"]
-        if kind == "switch":
-            if chain["target"] == self.model.current():
-                self.reopen()
-            else:
-                chain["stage"] = "vswitch"
-                self.model.switch(chain["target"])
-        elif kind == "close":
-            chain["stage"] = "closing"
-            if not self.model.close(chain["target"], done=self.reopen):
-                self.reopen()
-        elif kind == "rename":
-            chain["stage"] = "renaming"
-            if self.watchdog:
-                GLib.source_remove(self.watchdog)
-                self.watchdog = 0
-            self.mode = "alone"
-            self.search.hide()
-            self.backdrop_mode("alone")
-            self.empty.hide()
-            self.cards[chain["target"]].start_rename()
-        elif kind == "restart":
-            # Escape on a search: scale went off to forget the text and gave
-            # the focus to its selection; give it back before it comes on.
-            focus_view(self.return_view)
-            self.reopen()
-        elif kind == "go":
-            chain["stage"] = "vswitch"
-            self.model.switch(chain["target"])     # ends at wset-workspace-changed
-        elif kind == "focus":
-            self.end_chain()
-            try:
-                wf.call("window-rules/focus-view", {"id": chain["view"]})
-            except wf.Error:
-                pass
-            self.hide()
-
-    def reopen(self):
-        """After a step: scale again on the desktop now on screen, or the
-        strip alone when it has no windows."""
-        if self.chain is None:
-            return
-        if self.chain["kind"] == "go":
-            self.end_chain()               # Task view stays closed
-            return
-        self.refresh()
-        if self.model.views_on(self.model.current()):
-            self.chain["stage"] = "scale-on"
-            try:
-                wf.call("scale/toggle")
-            except wf.Error:
-                self.end_chain()
-        else:
-            self.end_chain()
-            self.show("alone")
-
-    def end_chain(self):
-        self.chain = None
-        if self.watchdog:
-            GLib.source_remove(self.watchdog)
-            self.watchdog = 0
-
-    def on_watchdog(self):
-        self.watchdog = 0
-        if self.chain is not None:
-            stage = self.chain["stage"]
-            if stage == "slide":
-                self.end_slide()
-            elif stage in ("vswitch", "scale-off"):
-                self.reopen() if stage == "vswitch" else self.next_step()
-                if self.chain is not None:
-                    self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
-            else:
-                self.end_chain()
-                if not self.scale_on and self.open and self.mode == "scale":
-                    self.show("alone")
-        return False
-
-    # ---- what the strip asks ----
-    def on_pick_desktop(self, index):
-        if self.chain is not None:
-            return
-        if index == self.current and self.mode == "scale":
-            return
-        if "switch" in self.plugin and (self.mode == "alone" or self.scale_on):
-            # kite-wayfire-plugins 0.5.6: the windows stay tiles all the way,
-            # to and from a desktop without windows too
-            self.slide_to(index)
-        elif self.scale_on and self.mode == "scale" and "workspace" in self.plugin:
-            self.slide_to(index)
-        else:
-            self.start_chain("switch", target=index)
-
-    def on_card_click(self, index):
-        self.go_to(index)
-
-    def go_to(self, index):
-        """A click on a desktop's card (here, or in the taskbar's desktops
-        flyout): that desktop at once and Task view closed, as in Windows
-        11. Scale ends first (the compositor will not switch desktops under
-        it), then vswitch slides; the chain keeps the desktop's name from
-        showing in the middle of the screen. On the desktop on screen it
-        only closes (back to the window of before). True when it acts."""
-        if self.chain is not None or not 0 <= index < self.model.count:
-            return False
-        here = self.current if self.open else self.model.current()
-        if index == here:
-            if not self.open:
-                return False
-            self.close()
-            return True
-        if self.renaming is not None:
-            self.renaming.finish(save=True)
-        self.start_chain("go", target=index)
-        self.hide()
-        return True
-
-    def slide_to(self, index):
-        """Another desktop with Task view open: the desktops slide
-        (kite-scale-titles/switch on this screen, vswitch on the others) with
-        the windows shown as Task view's tiles from the first frame to the
-        last. To a desktop without windows, the old tiles slide out and scale
-        ends once the slide is over: the strip alone (on_scale). From one,
-        scale comes on for the new desktop before the slide's first frame.
-        (kite-scale-titles/workspace, before 0.5.6: only with scale on.)"""
-        self.end_chain()
-        self.chain = dict(kind="slide", stage="slide", target=index)
-        self.parked = None
-        self.slid_at = time.monotonic()
-        if self.mode == "alone" and "switch" in self.plugin and \
-                any(d == index for _v, d in self.placed):
-            # From an empty desktop to one with windows: its tiles come in
-            # from the slide's first frame, so the empty state ("No windows",
-            # the dimming) is taken away first, a frame or two before.
-            self.set_mode("scale")
-            GLib.timeout_add(TILES_FIRST_MS, lambda: self.switch_now(index) and False)
-            return
-        self.switch_now(index)
-
-    def switch_now(self, index):
-        if self.chain is None or self.chain.get("target") != index:
-            return
-        method = "switch" if "switch" in self.plugin else "workspace"
-        self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
-        here = self.model.focused_output().get("id")
-        try:
-            for o in self.model.outputs() or [{"id": here}]:
-                data = {"x": index, "y": 0}
-                if o.get("id") is not None:
-                    data["output-id"] = o["id"]
-                if o.get("id") == here:
-                    answer = wf.call(PLUGIN + method, data) or {}
-                    if isinstance(answer, dict):
-                        self.parked = answer.get("parked")
-                        self.after_switch(answer)
-                else:
-                    try:
-                        wf.call("vswitch/set-workspace", data)
-                    except wf.Error:
-                        pass               # another screen: it catches up with the next switch
-        except wf.Error as e:
+            from . import autohide
+            room = bar_lift() if on else 0
+            autohide.hold("taskview", on)
+            return room
+        except Exception as e:
             print("kiteshell.taskview: %s" % e)
-            self.end_chain()
-            self.start_chain("switch", target=index)
+            return 0
 
-    def after_switch(self, answer):
-        """The new desktop's state at once (the compositor's news of scale
-        starting or ending comes a few frames later, and the windows are
-        already shown as tiles by then): its empty state, or its tiles."""
-        windows = answer.get("windows")
-        if not isinstance(windows, int) or not self.open:
-            return
-        if windows == 0 and self.mode == "scale":
-            self.set_mode("alone")
-        elif windows > 0 and self.mode == "alone" and answer.get("scale"):
-            self.scale_on = True
-            self.scale_since = time.monotonic()
-            self.set_mode("scale")
-        elif windows > 0 and self.mode == "scale" and not answer.get("scale"):
-            self.set_mode("alone")         # scale did not come on after all
+    def desktop_icons(self, shown):
+        desktop = (getattr(self.app, "parts", None) or {}).get("desktop")
+        if desktop is not None and hasattr(desktop, "set_away"):
+            desktop.set_away(not shown)
 
-    def set_mode(self, mode):
-        """What show() does to a Task view already open, without reading
-        anything from the compositor: quick, so it lands with the slide."""
-        self.mode = mode
+    def show(self):
+        """The plug-in is opening Task view."""
+        self.build()
+        self.for_start = ""
+        if not self.open:
+            self.open = True
+            room = self.hold_bar(True)
+            if room:                       # (a gesture opened it: it knows nothing of the bar)
+                self.ask("room", {"lift": room, "saving": battery_saver()})
+        self.desktop_icons(False)
         self.set_text("")
-        self.backdrop_mode(mode)
-        if mode == "scale":
-            set_keyboard(self.search, "EXCLUSIVE")
-            self.search.show()
-        else:
-            self.search.hide()
+        set_keyboard(self.search, "EXCLUSIVE")
+        self.search.show()
 
-    def end_slide(self):
-        """The desktop has changed under Task view: Escape now goes back to
-        the last used window of this desktop, not of the one left."""
-        target = self.chain["target"] if self.chain else None
-        self.end_chain()
-        # The window kite-scale-titles keeps on the screen (hidden) while it
-        # slides to a desktop without windows belongs to the desktop left.
-        here = [v for v, d in self.model.placed_views()
-                if d in (target, -1) and view_id(v) != getattr(self, "parked", None)]
-        self.return_view = view_id(first_match(here, ""))
-        self.refresh(pictures=False)
-        if self.open and self.mode == "scale":
-            # kite-scale-titles (0.5.4) lays the new desktop's windows out
-            # before the slide starts: their places are known now, and the
-            # old desktop's places must stop letting clicks through at once.
-            self.schedule_holes(SLIDE_HOLES_MS)
-
-    def on_new_desktop(self, *_a):
-        if self.chain is None:
-            self.model.add()
-
-    def on_close_desktop(self, index):
-        if self.chain is None:
-            self.start_chain("close", target=index)
+    def leave(self):
+        """It is closing: the keyboard goes back to the windows at once, and
+        the icons are there again before the picture is gone."""
+        if not self.open:
+            return
+        self.open = False
+        self.end_rename(save=True)
+        self.hold_bar(False)
+        self.desktop_icons(True)
+        self.text = ""
+        if self.search is not None:
+            set_keyboard(self.search, "NONE")
+            self.search.queue_draw()       # the change goes out with a frame
 
     def on_model_changed(self):
-        if self.open and self.renaming is None:
-            self.refresh()
+        pass
 
     # ---- the search field ----
     def set_text(self, text):
         self.text = text
         if self.search is None:
             return
+        context = self.query.get_style_context()
+        self.query.set_text(text or HINT)
         if text:
-            self.query.set_text(text)
-            self.query.get_style_context().remove_class("placeholder")
+            context.remove_class("placeholder")
         else:
-            self.query.set_text("Type to search windows")
-            self.query.get_style_context().add_class("placeholder")
-        views = [v for v, d in self.placed if d in (self.current, -1)] if text else []
-        none = bool(text) and not any(desktops.match(v, text) for v in views)
-        self.note.set_visible(none)
-        if none != self.none:
-            # scale-title-filter keeps showing the last windows that matched
-            # when nothing does: they are dimmed and say so, and a click on
-            # them is a click on empty space (A1-19).
-            self.none = none
-            if self.backdrop is not None:
-                self.empty.set_text("No windows match" if none else "No windows on this desktop")
-                if self.mode == "scale":
-                    self.dim = none
-                    self.empty.set_visible(none)
-                    self.backdrop.queue_draw()
-        if self.open and self.mode == "scale" and self.backdrop is not None:
-            self.schedule_holes()
+            context.add_class("placeholder")
+        self.note.hide()
+
+    def search_for(self, text):
+        self.set_text(text)
+        answer = self.ask("filter", {"text": text})
+        if text and answer is not None and answer.get("matches") == 0:
+            self.note.set_text("Enter: search in Start")
+            self.note.show()
 
     def on_search_key(self, _w, event):
-        key = event.keyval
-        desktop_key = desktop_keys(key, event.state)
-        if is_close_key(key, event.state):
-            # Super+W: the compositor's own keys do not fire while scale
-            # holds the keyboard, so Task view's key closes it from here.
+        key, state = event.keyval, event.state
+        desktop_key = desktop_keys(key, state)
+        move = desktop_move(key, state)
+        if is_close_key(key, state):
             self.close()
         elif desktop_key is not None:
-            # Ctrl+Super+Left/Right/D/F4: the same, for the desktop keys
-            self.on_desktop_key(desktop_key)
+            # Ctrl+Super+Left/Right/D/F4, for a compositor that has no such bindings
+            {"left": lambda: self.key_step(-1), "right": lambda: self.key_step(1),
+             "new": self.key_new, "close": self.key_close}[desktop_key]()
+        elif move is not None:
+            if move in ("prev", "next"):
+                self.key_step(1 if move == "next" else -1)
+            else:
+                self.ask("go", {"desktop": 0 if move == "first" else self.model.count - 1})
         elif key == Gdk.KEY_Escape:
             if self.text:
-                # scale-title-filter forgets its text only when scale ends
-                self.start_chain("restart")
+                self.search_for("")
             else:
                 self.close()
-        elif nav_direction(key, event.state) is not None:
-            self.move_selection(nav_direction(key, event.state))
-        elif is_close_window_key(key, event.state):
-            self.close_selected()
+        elif nav_direction(key, state) is not None:
+            self.ask("select", {"direction": nav_direction(key, state)})
+        elif is_close_window_key(key, state):
+            self.ask("close-selected")
         elif key == Gdk.KEY_BackSpace:
             if self.text:
-                self.set_text(self.text[:-1])
-        elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) or (key == Gdk.KEY_space and self.selected() is not None):
-            # Enter, or Space with the ring shown (as Windows): the ringed
-            # window, else the first that matches
-            chosen = self.selected()
-            target = view_id(self.enter_target()) if chosen is None else chosen
-            if target is not None:
-                if self.chain is None:
-                    self.start_chain("focus", view=target)
-            elif not self.text:
-                self.close()
+                self.search_for(self.text[:-1])
+        elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self.enter()
+        elif key == Gdk.KEY_space and not self.text and self.chosen() is not None:
+            self.ask("activate")           # Space with the ring shown, as Windows
         else:
-            char = typed(key, event.state)
-            if char is not None:
-                self.set_text(self.text + char)
+            char = typed(key, state)
+            if char is not None and (self.text or char != " "):
+                self.search_for(self.text + char)
         return True
 
-    # ---- the selection ring (kite-scale-titles) ----
-    def enter_target(self):
-        """The window Enter opens without a ring: the most recently used one
-        that matches the search."""
-        return first_match([v for v, d in self.placed if d in (self.current, -1)], self.text)
+    def chosen(self):
+        """The window in the ring, or None."""
+        return (self.ask("state") or {}).get("selected")
 
-    def move_selection(self, direction):
-        if "select" not in self.plugin or self.chain is not None:
+    def enter(self):
+        """The chosen window, else the last used that matches; when nothing
+        does, the words go to Start, which knows apps and files."""
+        answer = self.ask("state") or {}
+        if answer.get("target") is not None:
+            self.ask("activate")
+        else:
+            # (Start goes when a window gets the keyboard, so it waits for that)
+            self.for_start = self.text
+            self.close()
+
+    def hand_over(self):
+        words, self.for_start = self.for_start, ""
+        start = (getattr(self.app, "parts", None) or {}).get("start")
+        if words and start is not None and hasattr(start, "search_for"):
+            GLib.timeout_add(HAND_OVER_MS, lambda: start.search_for(words) and False)
+
+    # ---- a desktop's name ----
+    def start_rename(self, event):
+        """A right click on a thumbnail: a field over it."""
+        index = event.get("desktop")
+        if not self.open or not isinstance(index, int) or not 0 <= index < self.model.count:
             return
-        data = {"direction": direction}
-        start = view_id(self.enter_target())
-        if start is not None:
-            data["start"] = start
-        try:
-            wf.call(PLUGIN + "select", data)
-        except wf.Error as e:
-            print("kiteshell.taskview: %s" % e)
+        self.build_rename()
+        self.renaming = index
+        entry = self.rename_entry
+        entry.set_text(self.model.names()[index])
+        entry.set_placeholder_text(desktops.default_name(index))
+        self.place_rename(event)
+        set_keyboard(self.search, "NONE")
+        self.rename.show()
+        entry.grab_focus()
+        entry.select_region(0, -1)
 
-    def selected(self):
-        """The window in the ring, or None (no ring shown)."""
-        if "state" not in self.plugin:
-            return None
-        try:
-            state = wf.call(PLUGIN + "state") or {}
-        except wf.Error:
-            return None
-        return state.get("selected") if state.get("keyboard") else None
-
-    def close_selected(self):
-        if "close-selected" not in self.plugin:
+    def place_rename(self, event):
+        """Under the thumbnail, in its middle, on the screen."""
+        from gi.repository import GtkLayerShell as L
+        if not (L.is_supported() and L.is_layer_window(self.rename)):
             return
-        try:
-            wf.call(PLUGIN + "close-selected")
-        except wf.Error as e:
-            print("kiteshell.taskview: %s" % e)
-        self.schedule_holes(HOLES_MS * 2)       # scale lays the rest out anew
-
-    # ---- the desktops' pictures (kite-scale-titles) ----
-    def update_pictures(self):
-        """Ask the compositor for each desktop's miniature (at the strip's
-        size, in device pixels) and keep it for the cards."""
-        self.pictures_of = {}
-        if not self.open or self.strip is None:
-            return
-        self.pictures_of = desktop_pictures(self.model, self.thumb, self.strip.get_scale_factor(), self.plugin)
-
-    def on_view_event(self, _event):
-        """A window opened, closed or moved while Task view is open: draw
-        the pictures again once the burst is over."""
-        if self.pictures_timer:
-            GLib.source_remove(self.pictures_timer)
-        # A switch moves every window: not in the middle of its slide.
-        if self.open and self.mode == "scale" and self.chain is None:
-            self.schedule_holes()           # scale lays the windows out again
-        quiet = int(SLIDE_QUIET_MS - (time.monotonic() - getattr(self, "slid_at", 0.0)) * 1000)
-        self.pictures_timer = GLib.timeout_add(max(PICTURES_MS, quiet), self.on_pictures_timer)
-
-    # ---- dropping a window tile on a desktop's thumbnail ----
-    # The strip gets no pointer events while the compositor holds a drag, so
-    # the compositor decides: it is told where the thumbnails are (only while
-    # Task view is open) and moves the window when a tile is let go on one
-    # (kite-scale-titles/drop-zones); it tells us which thumbnail a held tile
-    # is over (drop-watch), so that one is marked. Both go with Task view.
-    def schedule_zones(self):
-        if "drop-zones" not in self.plugin or not self.open:
-            return
-        if self.zones_timer:
-            GLib.source_remove(self.zones_timer)
-        self.zones_timer = GLib.timeout_add(ZONES_MS, self.publish_zones)
-
-    def publish_zones(self):
-        self.zones_timer = 0
-        if not (self.open and self.mode == "scale") or self.strip is None or not self.cards:
-            return False
         info = self.model.focused_output()
-        width, height = self.strip.get_allocated_width(), self.strip.get_allocated_height()
-        if not info or width <= 1 or height <= 1:
+        width = (info.get("geometry") or {}).get("width") or 1366
+        work = info.get("workarea") or {}
+        middle = event.get("x", 0) + event.get("width", 0) / 2.0
+        left = max(8, min(int(middle - RENAME_WIDTH / 2.0), width - RENAME_WIDTH - 8))
+        top = event.get("y", 0) + event.get("height", 0) + 6 - work.get("y", 0)
+        L.set_margin(self.rename, L.Edge.LEFT, left - SHADOW)
+        L.set_margin(self.rename, L.Edge.TOP, max(0, top) - SHADOW)
+
+    def on_rename_key(self, _entry, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.end_rename(save=False)
+            return True
+        return False
+
+    def end_rename(self, save):
+        if self.renaming < 0:
             return False
-        rects = []
-        for card in self.cards:
-            pos = card.root.translate_coordinates(self.strip, 0, 0)
-            a = card.root.get_allocation()
-            if pos is not None:
-                rects.append((card.index, pos[0], pos[1], a.width, a.height))
-        data = {"zones": drop_zones(strip_origin(info.get("workarea") or {}, width, height, self.lift), rects)}
-        if info.get("id") is not None:
-            data["output-id"] = info["id"]
-        self.send_zones(data)
-        return False
-
-    def send_zones(self, data):
-        try:
-            wf.call(PLUGIN + "drop-zones", data)
-        except wf.Error as e:
-            print("kiteshell.taskview: %s" % e)
-
-    def forget_zones(self):
-        """Task view closes: no places, no news, nothing marked."""
-        if getattr(self, "zones_timer", 0):
-            GLib.source_remove(self.zones_timer)
-        self.zones_timer = 0
-        if getattr(self, "drop_watch", None) is not None:
-            self.drop_watch.close()
-        self.drop_watch = None
-        self.drop_hover = -1
-        if "drop-zones" in getattr(self, "plugin", ()):
-            self.send_zones({"zones": []})
-
-    def on_drop_event(self, event):
-        if event.get("event") == "swipe":
-            # a finger swiped sideways over a window (kite-scale-titles)
-            step = event.get("step")
-            if step in (1, -1) and self.open:
-                self.key_step(step)
-            return
-        if event.get("event") != "drop-target":
-            return
-        desktop = event.get("desktop")
-        desktop = desktop if isinstance(desktop, int) else -1
-        if desktop != self.drop_hover and self.open:
-            self.drop_hover = desktop
-            for card in self.cards:
-                card.area.queue_draw()
-
-    def on_pictures_timer(self):
-        self.pictures_timer = 0
-        if self.open and self.renaming is None:
-            self.update_pictures()
-            for card in self.cards:
-                card.area.queue_draw()
-        return False
-
-    def keyboard_to_strip(self, on):
-        set_keyboard(self.strip, "EXCLUSIVE" if on else "NONE")
-        if on:
-            set_keyboard(self.search, "NONE")
-            set_keyboard(self.backdrop, "NONE")
-        elif self.mode == "scale":
+        index, self.renaming = self.renaming, -1
+        text = self.rename_entry.get_text()
+        self.rename.hide()
+        if self.open:
             set_keyboard(self.search, "EXCLUSIVE")
-        else:
-            set_keyboard(self.backdrop, "EXCLUSIVE")
-
-    # ---- renaming a desktop ----
-    def on_rename(self, index):
-        """Right-click on a card. scale-title-filter hears every key, so
-        the name is typed with scale off (the strip over the dimmed screen)
-        and Task view comes back after."""
-        if self.chain is not None or not 0 <= index < len(self.cards):
-            return
-        if self.scale_on:
-            self.start_chain("rename", target=index)
-        else:
-            self.cards[index].start_rename()
-
-    def after_rename(self):
-        if self.chain is not None and self.chain["kind"] == "rename":
-            self.empty.show()
-            self.watchdog = GLib.timeout_add(WATCHDOG_MS, self.on_watchdog)
-            self.reopen()
+            self.search.queue_draw()
+        if save:
+            self.model.rename(index, text)
+        return False
 
     # ---- building ----
     def build(self):
         if self.search is not None:
             return
         load_css()
-        self.search = layer_window("KiteOS Task view search", "kite-taskview",
-                                   anchors=("TOP",), margins={"TOP": 20 - SHADOW}, keyboard="EXCLUSIVE")
+        self.search = layer_window("KiteOS Task view search", "kite-taskview", namespace=SEARCH_NAMESPACE,
+                                   anchors=("TOP",), margins={"TOP": SEARCH_TOP - SHADOW}, keyboard="EXCLUSIVE")
         pill = Gtk.Box(spacing=10, margin=SHADOW)
         pill.get_style_context().add_class("tv-search")
         icon = Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.MENU)
@@ -1452,7 +837,7 @@ class TaskView:
                                width_chars=QUERY_CHARS, max_width_chars=QUERY_CHARS)
         self.query.get_style_context().add_class("query")
         self.query.set_hexpand(True)
-        self.note = Gtk.Label(label="No matches")
+        self.note = Gtk.Label()
         self.note.get_style_context().add_class("note")
         self.note.set_no_show_all(True)
         pill.pack_start(icon, False, False, 0)
@@ -1464,111 +849,23 @@ class TaskView:
         pill.show_all()
         self.search.connect("key-press-event", self.on_search_key)
 
-        self.strip = layer_window("KiteOS desktops", "kite-taskview",
-                                  anchors=("BOTTOM",), margins={"BOTTOM": 10 - SHADOW})
-        self.row = Gtk.Box(spacing=12, margin=SHADOW)
-        self.row.get_style_context().add_class("tv-strip")
-        self.strip.add(self.row)
-        self.row.connect("size-allocate", input_to_card, self.strip)
-        self.row.show()
-
-        self.backdrop = layer_window("KiteOS Task view", "kite-taskview-backdrop", layer="TOP",
-                                     anchors=("TOP", "BOTTOM", "LEFT", "RIGHT"), keyboard="EXCLUSIVE")
-        empty = Gtk.Label(label="No windows on this desktop", halign=Gtk.Align.CENTER,
-                          valign=Gtk.Align.CENTER)
-        empty.get_style_context().add_class("tv-empty")
-        self.backdrop.add(empty)
-        self.empty = empty
-        self.backdrop.connect("draw", self.draw_backdrop)
-        self.backdrop.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.TOUCH_MASK)
-        self.backdrop.connect("button-press-event", self.on_backdrop_press)
-        self.backdrop.connect("touch-event", self.on_backdrop_touch)
-        self.backdrop.connect("key-press-event", self.on_backdrop_key)
-
-    def on_backdrop_press(self, _w, event):
-        """A click on empty space closes Task view; a finger is decided when
-        it lifts (on_backdrop_touch), so it can swipe instead."""
-        if not _touch(event):
-            self.close()
-        return True
-
-    def on_backdrop_touch(self, _w, event):
-        kind = event.get_event_type()
-        sequence = event.get_event_sequence()
-        ok, x, y = event.get_root_coords()
-        if kind == Gdk.EventType.TOUCH_BEGIN:
-            self.touch = (sequence, x, y, event.get_time()) if self.touch is None else "many"
-        elif kind == Gdk.EventType.TOUCH_END:
-            touch, self.touch = self.touch, None
-            if isinstance(touch, tuple) and touch[0] == sequence and ok:
-                what = backdrop_touch(x - touch[1], y - touch[2], event.get_time() - touch[3])
-                if what == "tap":
-                    self.close()
-                elif what in (1, -1) and self.open:
-                    self.key_step(what)
-        elif kind == Gdk.EventType.TOUCH_CANCEL:
-            self.touch = None                # kite-touchpad's long press took it (its right click closes)
-        return True
-
-    def draw_backdrop(self, win, cr):
-        """The screen dimmed a little on a desktop without windows; clear
-        over scale's windows."""
-        import cairo
-        cr.set_operator(cairo.OPERATOR_SOURCE)
-        cr.set_source_rgba(0, 0, 0, (0.24 if self.none else 0.14) if self.dim else 0)
-        cr.paint()
-        cr.set_operator(cairo.OPERATOR_OVER)
-        return False
-
-    def on_backdrop_key(self, _w, event):
-        desktop_key = desktop_keys(event.keyval, event.state)
-        if event.keyval == Gdk.KEY_Escape or is_close_key(event.keyval, event.state):
-            self.close()
-        elif desktop_key is not None:
-            self.on_desktop_key(desktop_key)
-        return True
-
-    def on_desktop_key(self, what):
-        {"left": lambda: self.key_step(-1), "right": lambda: self.key_step(1),
-         "new": self.key_new, "close": self.key_close}[what]()
-
-    def refresh(self, pictures=True):
-        """Read where the windows are (one list-views) and redraw the strip
-        (PICTURES: and ask the compositor for the desktops' pictures again;
-        not after a switch, which changes no desktop's windows, so nothing
-        is drawn for them while the desktops slide)."""
-        if self.strip is None:
+    def build_rename(self):
+        if self.rename is not None:
             return
-        info = self.model.focused_output()
-        geo = info.get("geometry") or {}
-        self.out_w, self.out_h = geo.get("width") or self.out_w, geo.get("height") or self.out_h
-        self.current = (info.get("workspace") or {}).get("x", 0)
-        self.placed = self.model.placed_views()
-        count = self.model.count
-        has_new = count < desktops.MAX_DESKTOPS
-        thumb = thumb_size(self.out_w, self.out_h, count, has_new)
-        if pictures or thumb != self.thumb or not self.pictures_of:
-            self.thumb = thumb
-            self.update_pictures()
-        for child in self.row.get_children():
-            child.destroy()
-        self.cards = []
-        for i, name in enumerate(self.model.names()):
-            card = Card(self, i, name)
-            self.cards.append(card)
-            self.row.pack_start(card.root, False, False, 0)
-        if has_new:
-            self.row.pack_start(self.new_card(), False, False, 0)
-        self.row.show_all()
-        self.strip.resize(1, 1)
-        self.set_text(self.text)
-        self.schedule_zones()
-
-    def new_card(self):
-        return new_desktop_card(self.thumb, self.on_new_desktop)
-
-    def wallpaper(self, w, h):
-        return wallpaper_picture(self.pictures, w, h)
+        self.rename = layer_window("KiteOS desktop's name", "kite-taskview", anchors=("TOP", "LEFT"),
+                                   keyboard="EXCLUSIVE")
+        card = Gtk.Box(margin=SHADOW)
+        card.get_style_context().add_class("tv-rename-card")
+        self.rename_entry = Gtk.Entry(max_length=40, width_chars=8)
+        self.rename_entry.get_style_context().add_class("tv-rename")
+        self.rename_entry.set_hexpand(True)
+        self.rename_entry.connect("activate", lambda _e: self.end_rename(save=True))
+        self.rename_entry.connect("key-press-event", self.on_rename_key)
+        card.add(self.rename_entry)
+        card.set_size_request(RENAME_WIDTH, -1)
+        self.rename.add(card)
+        card.connect("size-allocate", input_to_card, self.rename)
+        card.show_all()
 
     # ---- the desktop's name when switching by keys ----
     def show_osd(self, index, text=None):
@@ -1601,7 +898,7 @@ class TaskView:
 
 
 def plugin_calls():
-    """kite-scale-titles' IPC calls the compositor has (none without the
+    """kite-overview's IPC calls the compositor has (none without the
     plug-in), without the prefix."""
     try:
         return {m[len(PLUGIN):] for m in wf.methods() if m.startswith(PLUGIN)}
@@ -1623,8 +920,8 @@ def start(app):
 def stop(_app):
     if _state is not None and _state.watch is not None:
         _state.watch.close()
-    if _state is not None and _state.view_watch is not None:
-        _state.view_watch.close()
+    if _state is not None and _state.overview is not None:
+        _state.overview.close()
 
 
 def main(argv=None):

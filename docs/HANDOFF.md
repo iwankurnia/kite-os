@@ -4725,3 +4725,53 @@ please complete that in kite os", then "do icon audit and fix, some icon just lo
   can be exact there; at 100 % app icons at 32 and 36 px (the dock, an open folder in Start, a taskbar of another height).
 - **Not tried:** a real screen (the Fujitsu, the Chromebook), how fast the picker fills on the N4020, the installer's pictures, a
   KDE app, Enter in the picker's search by a real key (the rig's stand-in keyboard does not deliver it; by signal it works).
+
+## Task view as GNOME's overview (2026-12-22, for KiteOS 2026.12.11: kite-wayfire-plugins 0.5.40, kite-shell 2.1.80)
+
+Owner: "please do research how gnome task viewer look and behave, please implement the same to our task viewer"; then "make
+sure close button always show on touch" and "dont forget the audit the trasition". What GNOME 48 to 50 does, with its numbers,
+and what KiteOS took, changed and left: `docs/notes/gnome-task-view.md` (behaviour only; no code or picture of GNOME's was used).
+- **The look:** the desktop shrinks into a card with round corners, the next desktops look in at both sides, the windows lie on
+  it by size and never overlap, with their app's icon at the foot; name and close button under the pointer. Search field on
+  top, thumbnails of the desktops under it once two are in use, KiteOS's taskbar or dock below instead of GNOME's dash.
+- **How it moves:** one movement from the desktop and back, followed 1:1 by three fingers on the touchpad (up; sideways for
+  desktops), a finger from the bottom edge, and a finger or two sideways on the card; it can be turned round at any moment.
+- **Opened by** Super+W, now also Super+Tab, the taskbar's button, three fingers up, a finger from the bottom edge. The Windows
+  key stays Start's. Keys inside: arrows, Tab, Enter, Delete, Page Up and Down, Home and End, Escape; typing searches, and
+  Enter without a match takes the words to Start.
+- **Desktops are dynamic** (new): one empty at the end, always, nine at most; an empty one goes when it is left; one with a name
+  stays. Drop a window on a thumbnail, on the desktop at the side, between two thumbnails (a new desktop there) or on
+  another screen. All screens change desktop together.
+- **Different from before, on purpose:** a click on a thumbnail goes to that desktop and stays in Task view (a click on its card
+  or on the current thumbnail opens it), as in GNOME; Super+Tab is new; the row of thumbnails is at the top; there is no
+  "New desktop" button (the empty one is it). Kept: names (right click, or hold a finger on the thumbnail) and the taskbar's
+  menu of desktops.
+- **Two halves:** the plug-in `kite-overview` (new; `compositor/kite-wayfire/README.md`) draws and moves everything; the shell
+  (`kiteshell/taskview.py`) has the search field, the keys and the names. IPC calls and events: the top of
+  `kite-overview.cpp`. `kite-scale-titles` and the drop zones are gone. Wayfire's own `scale` stays in the list of plug-ins
+  as a fallback, for a compositor still running from before an update.
+- **At the update:** the whole of it is there after signing out and in.
+- **Search** goes by the title and the app's own name; the old one also looked into the ids, where "te" is in every "kite-...".
+- **Battery:** nothing runs while it is shut: no timer, one comparison per touchpad swipe or touch, one look at the list of
+  windows when one opens, closes or changes desktop. Counted in the rig (compositor's frame hooks and processor time, 4 s
+  each): shut, and open and still: 0.0 frames and 0.0 wake-ups a second, 0.0 % processor when open. A window that keeps drawing (60 frames a second)
+  goes on drawing while Task view is up; in Battery saver it rests and draws 4 times a second. The movements are shorter
+  steps at the screen's own rate; Reduce motion has none. Not measured on the N4020 or any real graphics chip.
+- **Transitions audited** frame by frame, 24 times slower (`KITE_OVERVIEW_SLOW=24` in the compositor's environment): open, close,
+  slide, thumbnails coming, a window closing, choosing one, the gesture, pick-up and drop, light and dark, Reduce motion.
+  Steps are even; the first and last frame are the desktop itself (52 and 21 pixels of 2 million differ at 125 %). Mended on
+  the way: soft first and last frames, a window that jumped when another program moved it, a window that flew over the
+  neighbour before it landed on a thumbnail, the blue frame showing over the card's edge before its thumbnail.
+- **Reviewed** by a second agent that had not written it: one blocker (a screen plugged in put all windows on one desktop and lost
+  the desktops' names) and seven lesser faults, all mended; then random use for 10 x 20 s under AddressSanitizer, with screens
+  plugged and pulled, without a report.
+- **Checked** in the rig on `kite-wayfire` 0.9.0-5+kite1, with the new icons and kite-cover, all of it once more on the finished
+  code: no window, 1, 2, 5, 12 and 40; 100, 125, 150, 175 and 200 %; light and dark; touch, mouse, keys, touchpad swipes sent by a test plug-in; X11 windows, minimised and
+  full-screen ones, hidden taskbar, tablet layout; two and three screens, plugged, pulled and pulled in the middle of a
+  movement or a drag; locking while it is open. Meson tests 20 of 20 (`overview-layout`, `overview-rules` are new);
+  tests/shell: 3,583 passed, 138 skipped (they want a display or a library).
+- **Not tried:** any real computer: a real touchpad and touch screen, the pen, a real second screen, speed on the N4020 (the
+  pictures of up to 96 MB of windows are the first thing to look at there), kite-update from a release.
+- **To follow up, not done:** `kite-gestures.service` (root, reads the touchpad a second time) has nothing left to do in this
+  session now that the plug-ins read up, down and sideways themselves: a small saving on battery if it is taken out; wlroots 0.18 stops with an assertion when a *virtual* screen is switched off and on again
+  (`wlr-randr --off`, then `--on`; it does so without this plug-in too, real screens were not seen to do it).

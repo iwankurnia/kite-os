@@ -254,6 +254,12 @@ def page(accent):
     return tuple(c + (255 - c) * PAGE_LIFT for c in tinted)
 
 
+def backdrop(accent):
+    """What Task view's cards lie on in light mode: the window colour, a step
+    darker, so that a light wallpaper stands out from it."""
+    return tuple(c * 0.94 for c in page(accent))
+
+
 # A title bar is the colour of the window under it, in front and behind (as
 # KiteOS's and GTK's own): dark, the page's #202020; light, page() of the
 # accent (kite-shell-config look_layer), these greys until there is one.
@@ -263,13 +269,15 @@ COMPOSITOR = {
                              "border_color": "#0000001A"},
               "kite-switcher": {"card_color": "#F3F3F3FF", "text_color": "#1B1B1BFF"},
               "kite-peek": {"card_color": "#ECECECFF", "text_color": "#1B1B1BFF"},
-              "kite-scale-titles": {"bg_color": "#FFFFFFFF", "text_color": "#1B1B1BFF"}},
+              "kite-overview": {"backdrop_color": "#E6E8EBFF", "pill_color": "#FFFFFFFF",
+                                "text_color": "#1B1B1BFF"}},
     "dark": {"kite-decor": {"active_color": "#202020FF", "inactive_color": "#202020FF",
                             "text_color": "#FFFFFFFF", "inactive_text_color": "#9A9A9AFF",
                             "border_color": "#FFFFFF14"},
              "kite-switcher": {"card_color": "#2C2C2CFF", "text_color": "#FFFFFFFF"},
              "kite-peek": {"card_color": "#2C2C2CFF", "text_color": "#FFFFFFFF"},
-             "kite-scale-titles": {"bg_color": "#2C2C2CFF", "text_color": "#FFFFFFFF"}},
+             "kite-overview": {"backdrop_color": "#181818FF", "pill_color": "#2C2C2CFF",
+                               "text_color": "#FFFFFFFF"}},
 }
 
 

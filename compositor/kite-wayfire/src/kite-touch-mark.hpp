@@ -4,7 +4,7 @@
 //
 // - shield_up(): true while the shield holds the pointer. The cursor position
 //   is then where the mouse was left, not where anyone points, so a plug-in
-//   that works out a hover from the cursor position (kite-scale-titles) shows
+//   that works out a hover from the cursor position (kite-overview) shows
 //   none while it is up.
 // - shield_signal: emitted on core when the shield goes up or down, so such a
 //   plug-in can drop or redo its hover at once (no polling).
@@ -13,7 +13,7 @@
 //   before Wayfire does (kite-hang), whatever the plug-in order.
 //
 // - taken(): true while a plug-in has taken a touch for a gesture of its own
-//   (kite-scale-titles' touch in Task view: a tap, a sideways swipe or a
+//   (kite-overview's touch in Task view: a tap, a sideways swipe or a
 //   hold that grabs a window). kite-touchpad's long press then stays out:
 //   in Task view a hold grabs the window, it is no right click.
 //

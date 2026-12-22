@@ -84,13 +84,6 @@ def test_current_after_close():
     assert desktops.current_after_close(0, 0) == 0
 
 
-def test_match_title_or_app_id():
-    v = {"title": "Home — Files", "app-id": "kite-files"}
-    assert desktops.match(v, "FIL")
-    assert desktops.match(v, "kite-f")
-    assert not desktops.match(v, "calc")
-
-
 def test_pick_here_counts_duplicates():
     rows = [("a1", ("t", "x"), True), ("a2", ("t", "x"), True), ("b", ("u", "y"), True),
             ("c", ("new", "z"), False)]
@@ -314,3 +307,120 @@ def test_changes_reread_the_file_first(tmp_path, monkeypatch):
     assert m.add() == 3
     assert json.loads((tmp_path / "desktop.json").read_text())["desktops"] == [None, "Mail", None, None]
     assert m.grids[-1] == 4
+
+
+# ---- dynamic desktops: the compositor's plug-in keeps the row (kite-overview) ----
+
+class FakeOverview(FakeWf):
+    """kite-overview's side: one empty desktop at the end, names as given."""
+
+    def __init__(self, count=2, names=None, **k):
+        super().__init__(grid=count, **k)
+        self.names = list(names or []) + [None] * count
+        self.names = self.names[:count]
+
+    def methods(self):
+        return {"kite-overview/desktops", "kite-overview/go", "window-rules/list-views"}
+
+    def call(self, method, data=None, timeout=2.0):
+        if method == "kite-overview/desktops":
+            self.calls.append((method, data))
+            if "names" in data:
+                given = data["names"]
+                needed = max([i + 1 for i, n in enumerate(given) if n] or [0]) + 1
+                self.grid = max(self.grid, needed)
+                self.names = (list(given) + [None] * self.grid)[:self.grid]
+            return {"result": "ok", "names": list(self.names), "count": self.grid, "current": self.current}
+        if method == "kite-overview/go":
+            self.calls.append((method, data))
+            self.current = data["desktop"]
+            return {"result": "ok"}
+        return super().call(method, data, timeout)
+
+
+def dynamic(tmp_path, monkeypatch, fake, entries=None):
+    tmp_path.mkdir(exist_ok=True)
+    m = model(tmp_path, monkeypatch, fake, entries)
+    monkeypatch.setattr(desktops.wf, "methods", fake.methods)
+    assert m.start_dynamic()
+    return m
+
+
+def test_the_compositor_says_how_many_desktops_there_are(tmp_path, monkeypatch):
+    fake = FakeOverview(count=2)
+    m = dynamic(tmp_path, monkeypatch, fake)
+    assert m.count == 2 and m.names() == ["Desktop 1", "Desktop 2"]
+    assert m.grids == []                                      # the config is left alone
+    fake2 = FakeOverview(count=2)
+    m = dynamic(tmp_path / "b", monkeypatch, fake2, [None, "Work", None, None])
+    # only what has a name is handed over: the empty ones are the compositor's to keep
+    assert fake2.calls[0] == ("kite-overview/desktops", {"names": [None, "Work"]})
+    assert m.names() == ["Desktop 1", "Work", "Desktop 3"]
+
+
+def test_names_go_with_their_desktops(tmp_path, monkeypatch):
+    fake = FakeOverview(count=3)
+    m = dynamic(tmp_path, monkeypatch, fake, [None, "Work"])
+    heard = []
+    m.connect(lambda: heard.append(m.names()))
+    # a new desktop came between the first and "Work"
+    m.on_plan({"event": "kite-overview/desktops", "map": [0, None, 1, 2], "names": [None, None, "Work", None]})
+    assert heard[-1] == ["Desktop 1", "Desktop 2", "Work", "Desktop 4"]
+    assert desktops.load(m.path) == [None, None, "Work"]
+    # an empty one at the end came or went: nothing to write down
+    before = os.stat(m.path).st_mtime_ns
+    m.on_plan({"event": "kite-overview/desktops", "map": [0, 1, 2], "names": [None, None, "Work"]})
+    assert os.stat(m.path).st_mtime_ns == before and m.count == 3
+
+
+def test_follow_plan():
+    assert desktops.follow_plan(["a", None, "c"], [0, 2]) == ["a", "c"]
+    assert desktops.follow_plan(["a"], [None, 0, None]) == [None, "a", None]
+    assert desktops.follow_plan(["a"], []) == [None]
+    assert desktops.named([None, "Work", None, None]) == [None, "Work"]
+    assert desktops.named([None]) == []
+
+
+def test_a_new_desktop_is_the_empty_one_at_the_end(tmp_path, monkeypatch):
+    fake = FakeOverview(count=3)
+    m = dynamic(tmp_path, monkeypatch, fake)
+    assert m.add() == 2 and fake.current == 0
+    assert m.add(then_switch=True) == 2 and fake.current == 2
+    assert m.grids == []
+
+
+def test_the_empty_one_at_the_end_cannot_be_closed(tmp_path, monkeypatch):
+    fake = FakeOverview(count=3)
+    m = dynamic(tmp_path, monkeypatch, fake)
+    assert m.can_close(0) and m.can_close(1) and not m.can_close(2) and not m.can_close(3)
+    assert m.close(1)
+    assert ("kite-overview/desktops", {"close": 1}) in fake.calls
+    n = len(fake.calls)
+    done = []
+    assert not m.close(2, done=lambda: done.append(1))
+    assert done == [1] and ("kite-overview/desktops", {"close": 2}) not in fake.calls[n:]
+
+
+def test_rename_tells_the_compositor(tmp_path, monkeypatch):
+    fake = FakeOverview(count=3)
+    m = dynamic(tmp_path, monkeypatch, fake)
+    m.rename(1, "Mail")
+    assert fake.calls[-1] == ("kite-overview/desktops", {"names": [None, "Mail", None]})
+    assert desktops.load(m.path) == [None, "Mail"] and m.names()[1] == "Mail"
+
+
+def test_move_to_offers_the_empty_one_as_a_new_desktop(tmp_path, monkeypatch):
+    fake = FakeOverview(count=3)
+    fake.add(1, 0, app="kite-files", title="Home")
+    fake.add(2, 1, app="kite-text", title="Notes")
+    m = dynamic(tmp_path, monkeypatch, fake)
+    assert m.targets(["kite-files"], "Home") == [(1, "Desktop 2"), (2, "New desktop")]
+
+
+def test_without_the_plugin_nothing_changes(tmp_path, monkeypatch):
+    fake = FakeWf(grid=1)
+    m = model(tmp_path, monkeypatch, fake, [None, "Work"])
+    monkeypatch.setattr(desktops.wf, "methods", lambda: {"scale/toggle"})
+    assert not m.start_dynamic() and not m.dynamic
+    m.sync_grid()
+    assert m.grids == [2]

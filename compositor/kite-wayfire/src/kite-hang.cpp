@@ -13,7 +13,7 @@
 // that program is marked "not responding":
 //
 // - a dim veil over the window (white at 50 % in light mode, black at 40 % in
-//   dark and mixed mode, the scheme read from [kite-scale-titles] bg_color,
+//   dark and mixed mode, the scheme read from [kite-overview] pill_color,
 //   which the shell's theme engine writes) with a "Not responding" pill near
 //   the top, in Task view's pill colours; it fades in over 150 ms (at once
 //   with [kite-animate] reduce_motion);
@@ -525,7 +525,7 @@ class veil_t
 
     static std::string pill_font_now()
     {
-        return option_or<std::string>("kite-scale-titles/font", "Inter 10");
+        return option_or<std::string>("kite-overview/font", "Inter 10");
     }
 
     // The pill's size for FONT (cairo only, no GL: also before the first frame).
@@ -551,8 +551,8 @@ class veil_t
 
         // Task view's pill colours, which the shell's theme engine writes
         // for light, dark and mixed mode: they also say which veil to use.
-        const auto bg   = option_or<wf::color_t>("kite-scale-titles/bg_color", wf::color_t{1, 1, 1, 1});
-        const auto fg   = option_or<wf::color_t>("kite-scale-titles/text_color",
+        const auto bg   = option_or<wf::color_t>("kite-overview/pill_color", wf::color_t{1, 1, 1, 1});
+        const auto fg   = option_or<wf::color_t>("kite-overview/text_color",
             wf::color_t{0x1b / 255.0, 0x1b / 255.0, 0x1b / 255.0, 1});
         const auto font = pill_font_now();
         const bool dark = preview::is_dark(bg);

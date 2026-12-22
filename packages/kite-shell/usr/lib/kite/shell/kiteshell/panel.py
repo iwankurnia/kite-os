@@ -12,8 +12,8 @@ puts the group at the left end instead (re-read when the file changes).
 
 Start activates the shell's own `start` action when the shell has one (Start
 is a part of the shell), else it runs `kite-start`. Task view is the shell's
-`task-view` action (kiteshell/taskview.py: search and desktops over the
-compositor's `scale`), or `scale/toggle` alone without it; resting the
+`task-view` action (kiteshell/taskview.py: the compositor's kite-overview
+with a search field), or `scale/toggle` alone without it; resting the
 pointer on it shows the desktops flyout (kiteshell/deskflyout.py), which any
 press on the bar closes. The
 quick-settings pill always shows the network and volume icons, and the

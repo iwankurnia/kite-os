@@ -19,8 +19,19 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   account, and **Restore the original** takes it away again.
 - **Switching windows:** Alt+Tab shows your windows as live pictures; a quick
   three-finger swipe sideways does the same.
-- **Task view:** the button beside Start, Super+W or a three-finger swipe up
-  shows every window at once; click one to go to it.
+- **Task view:** the button beside Start, Super+W or Super+Tab, or three fingers
+  up on the touchpad (it follows them; so does a finger up from the bottom edge of a touch
+  screen). The desktop shrinks to a card with every window side by side; click
+  one to go to it, type to find one, close one with the X that shows under the
+  pointer (always there while you use a finger). Escape or a click beside the
+  windows goes back.
+- **Several desktops:** there is always one empty desktop to the right of the
+  ones you use. In Task view it shows at the side: drag a window onto it, or
+  go there with Page Down, the mouse wheel, two fingers sideways or a finger.
+  With two or more in use a row of small pictures shows them all: drag a window onto
+  one, or between two for a new desktop; right-click one, or hold a finger on it, to give it a name (a
+  desktop with a name stays, an empty one without goes by itself). Outside Task
+  view: Ctrl+Super+Left/Right, or three fingers sideways.
 - **Pinned apps:** Brave, ONLYOFFICE, Files, Terminal, App Centre and
   Settings. Right-click an app on the taskbar to pin or unpin it, or to open
   a new window.

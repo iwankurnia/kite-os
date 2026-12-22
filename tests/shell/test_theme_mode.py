@@ -91,12 +91,13 @@ def test_compositor_layer_light_and_dark():
     assert dark == tm.compositor_layer("dark")
     assert dark["kite-decor"]["active_color"] == "\\#202020FF"
     assert dark["kite-decor"]["border_color"] == "\\#FFFFFF14"
-    assert dark["kite-scale-titles"] == {"bg_color": "\\#2C2C2CFF", "text_color": "\\#FFFFFFFF"}
+    assert dark["kite-overview"] == {"backdrop_color": "\\#181818FF", "pill_color": "\\#2C2C2CFF",
+                                     "text_color": "\\#FFFFFFFF"}
     assert dark["kite-switcher"]["card_color"] == "\\#2C2C2CFF"
     assert dark["kite-peek"]["text_color"] == "\\#FFFFFFFF"
     light = tm.compositor_layer("light")
     assert light["kite-decor"]["active_color"] == "\\#F3F3F3FF"
-    assert light["kite-scale-titles"]["bg_color"] == "\\#FFFFFFFF"
+    assert light["kite-overview"]["pill_color"] == "\\#FFFFFFFF"
     for layer in (dark, light):
         for keys in layer.values():
             assert all(v.startswith("\\#") and len(v) == 10 for v in keys.values())
@@ -105,7 +106,7 @@ def test_compositor_layer_light_and_dark():
 def test_light_compositor_colours_match_wayfire_ini():
     ksc = load_script("ksc_theme_base", os.path.join(BIN, "kite-shell-config"))
     base = ksc.read(os.path.join(ROOT, "packages", "kite-shell", "usr", "share", "kite", "shell", "wayfire.ini"))
-    for section in ("kite-decor", "kite-scale-titles"):
+    for section in ("kite-decor", "kite-overview"):
         for key, value in tm.compositor_layer("light")[section].items():
             if key in base.get(section, {}):
                 assert base[section][key] == value
@@ -148,12 +149,12 @@ def test_mode_command_writes_keys_and_compositor_colours(ksc, tmp_path):
     shell = ksc.read(ksc.CHOICES)["kite-shell"]
     assert shell == {"theme_mode": "mixed", "theme_shell": "dark", "theme_last_dark": "mixed"}
     built = ksc.read(ksc.OUTPUT)
-    assert built["kite-scale-titles"]["bg_color"] == "\\#2C2C2CFF"
+    assert built["kite-overview"]["pill_color"] == "\\#2C2C2CFF"
     assert built["kite-decor"]["text_color"] == "\\#FFFFFFFF"
     assert "kite-shell" not in built                            # the shell's keys stay out of wayfire.ini
     assert ksc.main(["set", "kite-shell", "theme_mode", "light"]) == 0       # the same way in
     assert ksc.read(ksc.CHOICES)["kite-shell"]["theme_last_dark"] == "mixed"
-    assert ksc.read(ksc.OUTPUT)["kite-scale-titles"]["bg_color"] == "\\#FFFFFFFF"
+    assert ksc.read(ksc.OUTPUT)["kite-overview"]["pill_color"] == "\\#FFFFFFFF"
     assert ksc.main(["mode", "sepia"]) == 2
     assert ksc.main(["set", "kite-shell", "theme_mode", "sepia"]) == 2
 
