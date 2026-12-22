@@ -100,7 +100,7 @@ class Page(BasePage):
         self.motion = widgets.switch(False, self.on_motion)
         vision = kiteui.Card()
         vision.add_row(self.row("a11y-text", "Larger text in every app that follows the system's setting",
-                                self.text_size, icon="insert-text-symbolic"))
+                                self.text_size, icon="kite-text-size-symbolic"))
         vision.add_row(self.row("a11y-pointer", "A larger mouse pointer is easier to find", self.cursor_size,
                                 icon="input-mouse-symbolic"))
         vision.add_row(self.row("contrast", "Black text on white with strong outlines; the accent colour "

@@ -744,7 +744,7 @@ class PowerButton:
         b.get_style_context().add_class("kite-power-tile")
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, valign=Gtk.Align.CENTER)
         image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DND)
-        image.set_pixel_size(28)
+        image.set_pixel_size(24)               # a size Fluent draws (kiteshell/symbolsize.py)
         inner.pack_start(image, False, False, 0)
         inner.pack_start(Gtk.Label(label=label), False, False, 0)
         b.add(inner)

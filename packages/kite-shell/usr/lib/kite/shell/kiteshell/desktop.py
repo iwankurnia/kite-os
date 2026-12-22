@@ -2099,7 +2099,7 @@ class Desktop:
         self.separator(menu)
         self.item(menu, "Display settings", "video-display-symbolic",
                   lambda: spawn(["kite-settings", "display"]))
-        self.item(menu, "Personalise", "applications-graphics-symbolic",
+        self.item(menu, "Personalise", "preferences-desktop-appearance-symbolic",
                   lambda: spawn(["kite-settings", "appearance"]))
         self.item(menu, "Next desktop background", "preferences-desktop-wallpaper-symbolic", self.next_background,
                   sensitive=bool(data.pictures_in(BACKGROUNDS)))

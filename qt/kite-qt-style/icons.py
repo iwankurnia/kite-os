@@ -52,7 +52,7 @@ def names(theme):
             if ext not in EXT:
                 continue
             if base.endswith("-symbolic"):
-                # KiteOS also has some fitted to 18 and 20 px (18x18/status): not those
+                # KiteOS also has some for one size only (symbolic-16/status): sharp() asks for those
                 if ext == ".svg" and (base[:-9] not in symbolic or os.path.basename(os.path.dirname(folder)) == "symbolic"):
                     symbolic[base[:-9]] = os.path.join(folder, f)
             elif not base.endswith("-rtl"):
@@ -76,25 +76,37 @@ def links(roots):
     return out
 
 
+def sharp(path):
+    """KiteOS's form of a symbol for 16 px at 100 %, where it has one: its lines are on whole pixels."""
+    folder, name = os.path.split(path)
+    kind, context = os.path.split(folder)
+    other = os.path.join(kind + "-16", context, name)
+    return other if os.path.isfile(other) else path
+
+
 def main(args):
     if not args:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     roots = args[1:] or ["/usr/share/icons"]
-    folder = os.path.join(args[0], "actions")
-    os.makedirs(folder, exist_ok=True)
+    os.makedirs(os.path.join(args[0], "actions"), exist_ok=True)
+    os.makedirs(os.path.join(args[0], "actions16"), exist_ok=True)
     found = links(roots)
     # through a short link to each theme, so every name's own link fits in its
     # directory entry (under 60 bytes) and takes no room on the disk
-    for short, theme in (("a", "Adwaita"), ("k", "KiteOS")):
+    for short, theme in (("a", "Adwaita"), ("k", "KiteOS"), ("s", "KiteOS/symbolic-16")):
         os.symlink("../" + theme, os.path.join(args[0], short))
     for name, path in sorted(found.items()):
         root = next(r for r in roots if path.startswith(r + os.sep))
-        theme, rest = os.path.relpath(path, root).split(os.sep, 1)
-        os.symlink("../%s/%s" % (theme[0].lower(), rest), os.path.join(folder, name + ".svg"))
+        for folder, file in (("actions", path), ("actions16", sharp(path))):
+            if folder == "actions" or file != path:
+                theme, rest = os.path.relpath(file, root).split(os.sep, 1)
+                to = "../%s/%s" % (theme[0].lower(), rest)
+                os.symlink(to.replace("../k/symbolic-16/", "../s/"), os.path.join(args[0], folder, name + ".svg"))
     with open(os.path.join(args[0], "index.theme"), "w") as f:
         f.write("[Icon Theme]\nName=KiteOS-Qt\nComment=KiteOS's icons under the names Qt apps ask for\n"
-                "Inherits=KiteOS,Adwaita,hicolor\nHidden=true\nDirectories=actions\n\n"
+                "Inherits=KiteOS,Adwaita,hicolor\nHidden=true\nDirectories=actions16,actions\n\n"
+                "[actions16]\nContext=Actions\nSize=16\nType=Fixed\n\n"
                 "[actions]\nContext=Actions\nSize=16\nMinSize=8\nMaxSize=512\nType=Scalable\n")
     print("KiteOS-Qt: %d names" % len(found))
     return 0

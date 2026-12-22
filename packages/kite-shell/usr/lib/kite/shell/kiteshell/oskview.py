@@ -61,8 +61,15 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from . import oskmodel as M  # noqa: E402
+from . import symbolsize  # noqa: E402
 
 SPLIT_GLYPH = "split"             # the round split/join button's picture (Board.glyph)
+GLYPHS = {                        # what a key shows: its symbol in the icon theme, and the one while it is on
+    M.SHIFT: ("kite-osk-shift-symbolic", "kite-osk-shift-lock-symbolic"),
+    M.BACKSPACE: ("kite-osk-backspace-symbolic",) * 2,
+    M.ENTER: ("kite-osk-enter-symbolic",) * 2,
+    SPLIT_GLYPH: ("kite-osk-split-symbolic", "kite-osk-join-symbolic"),
+}
 
 NAMESPACE = "kite-osk"
 SLIDE_MS = 180
@@ -129,7 +136,7 @@ class Board(Gtk.DrawingArea):
         self.rows = M.layout(self.page)
         self.sizes = M.board_size(1366, 768)
         self.ppmm_x = None                  # px per mm across, when the output reports its size
-        self.stroke = M.stroke_width(self.sizes[0])
+        self.symbols = {}            # (name, px, scale, colour): its picture
         self.offset = 0.0
         self.headroom = 70
         self.presses = []
@@ -167,7 +174,6 @@ class Board(Gtk.DrawingArea):
             self.cancel_presses()
             self.rows = M.layout(self.page, middle > 0)
         key_h, _gap, _w, board_h = sizes
-        self.stroke = M.stroke_width(key_h)
         self.headroom = int(key_h * 1.5)
         self.set_size_request(-1, self.headroom + board_h)
         self.queue_draw()
@@ -227,70 +233,31 @@ class Board(Gtk.DrawingArea):
         PangoCairo.show_layout(cr, layout)
 
     def glyph(self, cr, kind, x, y, w, h, rgba, filled=False):
-        """The pictures on Shift, Backspace, Enter, Hide and the round
-        split/join button, drawn as paths. FILLED: Caps Lock on Shift; on the
-        button, the keyboard is split now (the picture is then one piece: tap
-        to join)."""
-        cx, cy, s = x + w / 2, y + h / 2, min(w, h) * 0.26
-        self.paint(cr, rgba)
-        cr.set_line_width(self.stroke)
-        cr.set_line_cap(1)
-        cr.set_line_join(1)
-        if kind == M.SHIFT:
-            cr.move_to(cx, cy - s)
-            cr.line_to(cx + s, cy)
-            cr.line_to(cx + s * 0.45, cy)
-            cr.line_to(cx + s * 0.45, cy + s * 0.9)
-            cr.line_to(cx - s * 0.45, cy + s * 0.9)
-            cr.line_to(cx - s * 0.45, cy)
-            cr.line_to(cx - s, cy)
-            cr.close_path()
-            if filled:
-                cr.fill()
-            else:
-                cr.stroke()
-        elif kind == M.BACKSPACE:
-            cr.move_to(cx - s * 1.2, cy)
-            cr.line_to(cx - s * 0.5, cy - s * 0.85)
-            cr.line_to(cx + s * 1.2, cy - s * 0.85)
-            cr.line_to(cx + s * 1.2, cy + s * 0.85)
-            cr.line_to(cx - s * 0.5, cy + s * 0.85)
-            cr.close_path()
-            cr.stroke()
-            cr.move_to(cx - s * 0.1, cy - s * 0.35)
-            cr.line_to(cx + s * 0.7, cy + s * 0.35)
-            cr.move_to(cx + s * 0.7, cy - s * 0.35)
-            cr.line_to(cx - s * 0.1, cy + s * 0.35)
-            cr.stroke()
-        elif kind == SPLIT_GLYPH:
-            # a keyboard outline: in two halves with a gap (tap to split), or
-            # whole (split now: tap to join)
-            bw, bh = s * 2.6, s * 1.5
-            left, top = cx - bw / 2, cy - bh / 2
-            if filled:
-                self.rounded(cr, left, top, bw, bh, s * 0.25)
-                cr.stroke()
-            else:
-                half = bw * 0.38
-                self.rounded(cr, left, top, half, bh, s * 0.25)
-                cr.stroke()
-                self.rounded(cr, left + bw - half, top, half, bh, s * 0.25)
-                cr.stroke()
-            cr.move_to(left + bw * 0.22, top + bh * 0.68)    # the space bar
-            cr.line_to(left + bw * (0.34 if not filled else 0.78), top + bh * 0.68)
-            if not filled:
-                cr.move_to(left + bw * 0.66, top + bh * 0.68)
-                cr.line_to(left + bw * 0.78, top + bh * 0.68)
-            cr.stroke()
-        elif kind == M.ENTER:
-            cr.move_to(cx + s * 1.0, cy - s * 0.8)
-            cr.line_to(cx + s * 1.0, cy + s * 0.2)
-            cr.line_to(cx - s * 0.9, cy + s * 0.2)
-            cr.stroke()
-            cr.move_to(cx - s * 0.1, cy - s * 0.6)
-            cr.line_to(cx - s * 0.9, cy + s * 0.2)
-            cr.line_to(cx - s * 0.1, cy + s * 1.0)
-            cr.stroke()
+        """The symbol on Shift, Backspace, Enter and the round split/join
+        button, from the icon theme (Windows' own: Fluent). FILLED: Caps Lock
+        on Shift; on the button, the keyboard is split now (the picture is
+        then one piece: tap to join)."""
+        px = symbolsize.nearest(min(w, h) * 0.5)
+        picture = self.symbol(GLYPHS[kind][1 if filled else 0], px, rgba)
+        if picture is None:
+            return
+        cr.set_source_surface(picture, int(round(x + (w - px) / 2)), int(round(y + (h - px) / 2)))
+        cr.paint()
+
+    def symbol(self, name, px, rgba):
+        """The theme's symbol NAME in the colour RGBA as a surface, kept: a key is drawn again at every press."""
+        key = (name, px, self.get_scale_factor(), rgba.to_string())
+        if key not in self.symbols:
+            if len(self.symbols) > 40:       # another accent, another size
+                self.symbols.clear()
+            info = Gtk.IconTheme.get_default().lookup_icon_for_scale(name, px, key[2], Gtk.IconLookupFlags.FORCE_SIZE)
+            try:
+                pixbuf = info.load_symbolic(rgba, None, None, None)[0] if info is not None else None
+            except GLib.Error as e:
+                log("%s: %s" % (name, e.message))
+                pixbuf = None
+            self.symbols[key] = Gdk.cairo_surface_create_from_pixbuf(pixbuf, key[2], None) if pixbuf is not None else None
+        return self.symbols[key]
 
     def paint_mica(self, cr, width, top, board_h):
         """The strip's glass (owner, 2026-12-13: "put mica effect on on screen

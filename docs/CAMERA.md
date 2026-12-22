@@ -200,5 +200,5 @@ variable, the "No camera found" page shows.
 | `packages/kite-shell/usr/lib/kite/apps/kiteapps/cameradata.py` | modes from caps, size choice, names, state machine, errors, prefs (no GTK) |
 | `packages/kite-shell/usr/share/kite/apps/camera.css` | its look |
 | `packages/kite-shell/usr/share/applications/kite-camera.desktop` | "Camera" in Start |
-| `artwork/icons/kite-icons.py` | `kite-camera`, `kite-camera-switch-symbolic`, `kite-camera-timer-symbolic`, `camera-disabled-symbolic` |
+| `artwork/icons/kite-icons.py`, `symbols.py` | `kite-camera`, `kite-camera-switch-symbolic`, `kite-camera-timer-symbolic`, `camera-disabled-symbolic` |
 | `tests/shell/test_apps_camera.py` | the tests |

@@ -4799,3 +4799,68 @@ touch screen, pen, second screen or graphics chip). On the Fujitsu, before the o
 5. Battery with nothing going on: the numbers should be what they were (`powertop`, the compositor at rest).
 If something is badly wrong: Settings > Troubleshoot > Go back to the previous version (rehearsed: it puts Debian's wayfire and
 cage back too, without the internet), or Ctrl+Alt+Delete.
+
+## Symbols: Windows' own, from Fluent System Icons (2026-12-23, for KiteOS 2026.12.12: kite-shell 2.1.81, kite-notes 1.1.2, kite-machines 1.0.2, kite-phone 1.3.23, kite-qt-style 1.0.2)
+
+Owner: "the kite icons is looks good now, but the symbol (b/w icon) is still off, the approach is use all windows symbol for kite
+os". This ends "all artwork is KiteOS's own" for the one-colour icons only; the coloured set (Depth) is as it was, byte for
+byte (3,699 drawings and names compared before and after).
+- **Source and licence:** Microsoft's Fluent System Icons, https://github.com/microsoft/fluentui-system-icons, MIT ("Copyright
+  (c) 2020 Microsoft Corporation"), **version 1.1.348**, as Microsoft's npm package `@fluentui/svg-icons` has it (sha256 480f00b8...,
+  checked by the import). Windows' fonts (Segoe Fluent Icons, Segoe MDL2 Assets) may not be passed on: not used, not opened, not
+  traced. The licence goes with the pictures: `KiteOS/LICENSE` in the theme and `LICENSE` in the icon folders of Notes, Machines, Phone.
+- **How it is built** (all in `artwork/icons`): `symbols.py` has a line for each drawing with every KiteOS name it stands for;
+  `fluent-import.py svg-icons-1.1.348.tgz` takes what is named there out of the package, unchanged, into `fluent/icons.json`
+  (474 icons, 0.5 MB; `--url` prints where the file is); `kite-icons.py` makes the theme and, with `--extras`, the symbols of the other
+  packages. Building needs neither the import nor the internet. A new symbol: a line in symbols.py, the import if it is a new
+  Fluent icon, then both commands and `coverage.py`.
+- **Names:** all 803 are there, and 7 new ones (`kite-osk-*`, `kite-text-size`): 572 drawings, of which 471 are Fluent icons as they are
+  and 101 drawn. Many names that shared a picture have their own now (reply, rename, print, call, export, a missing cable, ...).
+- **Two forms of a symbol.** Fluent's lines are 1 px, but half of its 16 px drawings have one in the middle of the icon, on two half
+  pixels: right on a screen at 125 % and more (GTK draws those at scale 2), grey at 100 %. So scale 2 gets Microsoft's drawing
+  untouched (`symbolic/`, `symbolic-20@2x/`), and 100 % one that `hinted()` moved onto the pixels (`symbolic-16/`, `symbolic-20/`).
+  Every fitted one was looked at beside the original; 23 lost their shape and stay as drawn (`FREE`). `symbolic-24/` is as drawn.
+  97 icons have no drawing for 16 px in Fluent (Wi-Fi, battery, power, eraser, ...): those are the 20 px one fitted to 16.
+- **Tray: 20 px, was 18** (STATUS_ICON). Fluent draws Wi-Fi and battery for 20 and 24 only; at 18 every line had to be moved, and
+  18 x 1.25 is not a whole number. Compared on the taskbar at 100 and 125 % with 16 px, which looks small beside the clock. A taller
+  taskbar, the keyboard's button and the keys take the nearest of 16, 20, 24, 32, 40, 48 (`kiteshell/symbolsize.py`); the power
+  menu's tiles are 24 (28).
+- **Drawn, 101** (`DRAWN` in symbols.py). Owner: "if the symbol kite os have now not available in windows, please generate one in same
+  theme as others". So nothing was dropped or given an icon that only comes near. They are made of Fluent's own parts where there are
+  any (its badge with a cross, padlock, warning triangle, eyes, signal bars), otherwise of lines as Fluent's: 1 px (1.5 at 24), round
+  ends, corners of 2 to 2.5, the same margins. None needs a Filled form: the states that have one (in use, chosen, Caps Lock) are Fluent's.
+  - Network: Wi-Fi none, weak, ok, good, not connected; cable, no cable, connecting; workgroup, modem, switch, NFC, radio mast; mobile
+    signal none to good, 2G, E, G, H; SIM missing, SIM locked.
+  - Sound, power, screen: volume low and medium; no battery; Thunderbolt connecting; brightness auto; night light; Auto layout; rotation locked;
+    tablet the three other ways up; flight mode off; Duplicate, Extend, Second screen only; screen saver; the tray.
+  - Devices: computer, mouse, touchpad (and off), keyboard light, drawing tablet, webcam, scanner, projector, printer problem, printer warning,
+    3D printer, sound card, music player, game console, stacked drives, SD card, cassette, smart card, UPS, power strip, colorimeter.
+  - Files, Paint, Preview: file extensions, template, two pages, the dot of a menu's choice, text selection and its two handles, play in order;
+    natural pencil, curve, rectangle, block arrow. Machines: container, virtual machine.
+  - Weather, places, others: tornado, sunrise, sunset, hospital, podcast, dice, the kite; 18 faces.
+- **Meanings checked** against the words beside each symbol in the code: Personalise and Settings > Appearance have Windows' brush, Do not
+  disturb the bell with "zz", Notes' Export the export sign, Machines' Open screen a screen, Text size its own name.
+- **Drawn in code, changed:** the on-screen keyboard's Shift, Caps Lock, Backspace, Enter and split/join pictures are theme symbols now
+  (`oskview.py`), kept as pictures, so a key press draws no path; the tick and dash of tick boxes (`ui/assets/kite-check*.svg`, `kite-dash*.svg`).
+- **Drawn in code, left:** the title bar's buttons in kite-decor, and the cross in Task view and the taskbar's previews (they are
+  Windows 11's 10 px glyphs already, and a change needs a compositor build); the Back bubble's arrow, the round tick of touch
+  selection, Qt's chevrons, tick, plus and minus (same shapes, round ends); the default account picture; the phone key editor's arrows.
+- **Coloured tiles** (Settings' pages, some apps) still show 53 of the old line drawings in white: they are part of the coloured set.
+  They are what is left of the old symbols in kite-icons.py (`sign()`).
+- **Qt:** kite-qt-style's name theme has a second folder, for 16 px at 100 %, with links to the fitted forms (`icons.py`).
+- **Footprint:** the theme takes 16.9 MB on disk (was 13.1; small files of which each fills 4 KB), the kite-shell package is about
+  140 KB more to download (4.14 MB).
+- **Battery:** nothing runs. Symbols are drawn once per size and colour and kept, as before. Not measured on the N4020.
+- **Eight names that differ only in capitals** are all coloured ones (scalable/apps), which this change does not touch; `git ls-files`
+  must still say 1,671 there.
+- **Checked in the rig:** GTK 3 asked for all 810 names at 16, 20, 24, 32 and 48 px at scales 1 and 2 (8,100 answers): none missing,
+  none from another theme, every one takes the text's colour. Pictures of the taskbar, Quick settings, Settings, Files, Paint, the power
+  menu and the on-screen keyboard, light at 100 % and dark at 125 %, Settings, Files and Paint in high contrast too. Every
+  drawing was looked at as pixels at 16, 20 and 24 px and as a 125 % screen shows it.
+  tests/shell in six parts: 3,573 passed, 159 skipped (they want a display or a library), and those for the display in the rig; the
+  parts for system, machines, setup and installer app, and the package build. (Notes' three PDF tests fail there without this change
+  too: the container has no PDF library.)
+- **Not tried:** a real screen; GTK 4 and Qt apps on screen (the container has neither; both draw the same files, GTK 4 as before
+  from `symbolic/`; the Qt links are tested); the build of kite-qt-style; the installer's pages; the lock and login screens' keyboard; the
+  ISO; `kite-update` from a release. At the update an open session shows the new symbols after signing out and in.
+- **To look at on the Fujitsu first:** the tray at 125 %, Quick settings, Files' toolbar, and the size of the tray's icons.

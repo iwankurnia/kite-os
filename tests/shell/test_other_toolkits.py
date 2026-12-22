@@ -148,7 +148,7 @@ def test_package_reaches_installed_computers():
 
 def test_icon_names(tmp_path):
     icons = load(os.path.join(QT, "icons.py"), "kite_qt_icons")
-    for path in ("KiteOS/symbolic/actions/edit-copy-symbolic.svg", "KiteOS/scalable/places/folder.svg",
+    for path in ("KiteOS/symbolic/actions/edit-copy-symbolic.svg", "KiteOS/symbolic-16/actions/edit-copy-symbolic.svg", "KiteOS/scalable/places/folder.svg",
                  "Adwaita/symbolic/actions/edit-copy-symbolic.svg", "Adwaita/symbolic/places/folder-symbolic.svg",
                  "Adwaita/symbolic/actions/window-close-symbolic.svg"):
         os.makedirs(os.path.join(str(tmp_path), "in", os.path.dirname(path)), exist_ok=True)
@@ -159,6 +159,10 @@ def test_icon_names(tmp_path):
     assert link["edit-copy"] == "../k/symbolic/actions/edit-copy-symbolic.svg"      # KiteOS's before Adwaita's
     assert "folder" not in link                                                     # there in colour
     assert link["application-exit"] == "../a/symbolic/actions/window-close-symbolic.svg"    # KDE's name
+    # at 16 px and 100 %: KiteOS's form with its lines on whole pixels, where there is one
+    sharp = {f[:-4]: os.readlink(os.path.join(out, "actions16", f)) for f in os.listdir(os.path.join(out, "actions16"))}
+    assert sharp["edit-copy"] == "../s/actions/edit-copy-symbolic.svg" and "application-exit" not in sharp
+    assert "Directories=actions16,actions\n" in read(os.path.join(out, "index.theme"))
     assert all(len(v) < 60 for v in link.values())          # (a longer link takes a block on the disk)
 
 

@@ -274,7 +274,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
 
-from . import autohide, oskmodel, popup, shellconf  # noqa: E402
+from . import autohide, oskmodel, popup, shellconf, symbolsize  # noqa: E402
 
 NAMESPACE = "kite-panel"
 HEIGHT = 40
@@ -305,7 +305,7 @@ COVER_EVENTS = ["view-focused", "view-mapped", "view-unmapped", "view-geometry-c
 ICON = 16
 APP_ICON = 24
 KEYS_MODE = getattr(GtkLayerShell.KeyboardMode, "ON_DEMAND", GtkLayerShell.KeyboardMode.EXCLUSIVE)
-STATUS_ICON = 18                # the quick-settings button's icons (16 looked small beside the clock)
+STATUS_ICON = 20                # the quick-settings button's icons: the size Fluent draws them for (16 looked small, 18 is between two)
 # The group's own buttons look like the apps beside them: 24 px icons from
 # the KiteOS theme, the first of these names the theme has. Start is three
 # dots and a magnifier for the fourth, as Android 17's desktop taskbar shows
@@ -327,7 +327,8 @@ def bar_metrics(height):
     """Everything about the taskbar that follows its HEIGHT. The app buttons
     and their icons grow with it; the right end (clock, tray, quick settings)
     at half that rate, so a tall bar is not all clock. Icons are an even
-    number of px, to sit on whole pixels in the middle of their buttons."""
+    number of px, to sit on whole pixels in the middle of their buttons, and
+    the one-colour ones a size they are drawn for (symbolsize)."""
     height = int(height)
     grow = height / HEIGHT
     soft = 1 + (grow - 1) / 2
@@ -336,7 +337,7 @@ def bar_metrics(height):
         return 2 * int(round(px / 2))
     return {"height": height, "tile_w": height, "tile_h": height - 4, "icon": even(APP_ICON * grow),
             "pill": int(round(5 * grow)), "mark": grow, "row": height - 8, "soft": soft,
-            "glyph": even(ICON * soft), "status": even(STATUS_ICON * soft)}
+            "glyph": symbolsize.nearest(ICON * soft), "status": symbolsize.nearest(STATUS_ICON * soft)}
 
 
 def bar_css(m):
@@ -1040,7 +1041,7 @@ class Panel:
         # the keyboard's outline; filled while the keyboard is up (owner,
         # 2026-12-13: "use fills icon when keyboard is open")
         self.key_image = Gtk.Image.new_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
-        self.key_image.set_pixel_size(22)
+        self.key_image.set_pixel_size(24)
         button.add(self.key_image)
         button.set_size_request(KEY_BUTTON, KEY_BUTTON)
         button.connect("clicked", self.on_hide_keyboard)
@@ -1075,7 +1076,7 @@ class Panel:
                 image.set_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
         else:
             image.set_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON)
-        image.set_pixel_size(22)
+        image.set_pixel_size(24)
 
     def place_key_button(self):
         """At the bottom left (owner: "keyboard button should be on the
@@ -1109,7 +1110,7 @@ class Panel:
         if float_button is not None:
             float_button.set_size_request(size, size)
             if getattr(self, "key_image", None) is not None:
-                self.key_image.set_pixel_size(max(16, int(round(size * 0.42))))
+                self.key_image.set_pixel_size(symbolsize.nearest(size * 0.48))
         GtkLayerShell.set_margin(self.key_button, GtkLayerShell.Edge.LEFT, left)
         GtkLayerShell.set_margin(self.key_button, GtkLayerShell.Edge.BOTTOM, max(0, bottom))
 

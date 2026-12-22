@@ -24,23 +24,25 @@ devices, file types), also for apps KiteOS does not have: a program from App Cen
 that asks the theme for such a name gets it. The well-known apps of other makers are
 drawn in the same style (brand(), near the end); the names and trademarks are their
 owners', and an app not listed keeps its own icon.
-Bars and buttons use the symbolic set: 16 x 16, one colour, 1 px lines with square
-ends on the pixel grid, so it stays crisp at scale 1 (1366 x 768). GTK recolours
-only FILLS of a symbolic icon, so every line here is filled geometry, never a stroke.
+Bars, buttons and lists use the one-colour ("symbolic") icons. Those are Microsoft's
+Fluent System Icons (MIT; owner, 2026-12-23: "use all windows symbol for kite os"):
+symbols.py says which one stands behind which name, and what is put together from
+their parts; fluent-import.py took them from the pinned package into fluent/. GTK
+recolours only FILLS of a symbolic icon, so nothing here may be a stroke.
 
 Sharpness is worked out, not drawn: hinted() puts the edges of a drawing on whole
 pixels, for 16 px (the folder 16x16), for 24, 48 and 96 (scalable), and for the
-symbols of the tray and Settings at 18 and 20 px. So a drawing need not be exact,
+symbols at 16 and 20 px on a screen at 100 %. So a drawing need not be exact,
 but keep its parts at least 2 of 48 units thick, and its edges on even units.
 
-Adding an icon is a few lines in one of the sections below: sym() for a
-symbolic one, app()/on_folder()/device()/mime_picture()/mime_label() for a coloured
-one, alias() for another name of the same picture. Draw new ones in the 48-unit frame
-with R(), P(), paper(), front(), behind(), shade(), ink() and white(); when 16 px
-needs fewer parts, give those as the last argument. Judge it with contact-sheet.py
+Adding a symbol is a line in symbols.py. Adding a coloured icon is a few lines in one of
+the sections below: app()/on_folder()/device()/mime_picture()/mime_label(), and alias()
+for another name of the same picture. Draw new ones in the 48-unit frame with
+R(), P(), paper(), front(), behind(), shade(), ink() and white(); when 16 px needs fewer parts, give those as the last argument. Judge it with contact-sheet.py
 beside this file; tests/shell/test_icons_theme.py checks the output.
 """
 import argparse
+import importlib.util
 import math
 import os
 import re
@@ -430,13 +432,22 @@ def alias(target, *names):
         ALIASES[(ndir, nname)] = (tdir, tname)
 
 
-# ───────────────────────────── symbolic set ─────────────────────────────
-SYM_COLOUR = "#2e3436"          # GTK replaces it with the text colour
+# ───────────────────────────── signs on coloured tiles ─────────────────────────────
+# Line drawings of 16 x 16 that coloured icons show in white on a tile (glyph() and G()
+# below). They were the symbolic icons until these became Fluent's (symbols.py,
+# 2026-12-23); the coloured set stayed as the owner likes it, so what it uses stays here.
+SIGNS = {}
 
 
-def dim(d, o=0.35):
-    """A part shown faintly (the bars a weak signal does not reach)."""
-    return ("dim", d, o)
+def sign(name, *layers):
+    SIGNS[name] = layers
+
+
+def sym_d(name):
+    """The plain path data of a sign (what cut() takes away is ignored)."""
+    def flat(x):
+        return x if isinstance(x, str) else "".join(flat(y) for y in (x[1] if x[:1] == ("cut",) else x))
+    return flat(SIGNS[name])
 
 
 def cut(layers, *cutters):
@@ -444,837 +455,77 @@ def cut(layers, *cutters):
     return ("cut", layers, cutters)
 
 
-def xf(layers, transform):
-    return ("xf", layers, transform)
-
-
-MIRROR = "matrix(-1 0 0 1 16 0)"
-
-
-def _sym_body(layer, defs):
-    if isinstance(layer, str):
-        return f'<path d="{layer}"/>' if layer else ""
-    if isinstance(layer, list):
-        return "".join(_sym_body(x, defs) for x in layer)
-    kind = layer[0]
-    if kind == "dim":
-        return f'<path d="{layer[1]}" opacity="{f(layer[2])}"/>'
-    if kind == "xf":
-        return f'<g transform="{layer[2]}">{_sym_body(layer[1], defs)}</g>'
-    if kind == "cut":
-        body = _sym_body(layer[1], defs)
-        for c in layer[2]:
-            cid = f"c{len(defs)}"
-            defs.append(f'<clipPath id="{cid}"><path clip-rule="evenodd" d="M-1-1H17V17H-1Z{c}"/></clipPath>')
-            body = f'<g clip-path="url(#{cid})">{body}</g>'
-        return body
-    raise ValueError(kind)
-
-
-SYM_LAYERS = {}                 # name (without -symbolic) -> its layers, so a tile can reuse the drawing
-
-
-def sym_d(name):
-    """The plain path data of a symbolic drawing (dim parts drawn in full, cuts ignored),
-    following aliases: for reusing a symbolic glyph in white on a coloured tile."""
-    def flat(x):
-        if isinstance(x, str):
-            return x
-        if isinstance(x, list):
-            return "".join(flat(y) for y in x)
-        return {"dim": lambda: x[1], "cut": lambda: flat(x[1])}.get(x[0], lambda: "")()
-    if name not in SYM_LAYERS:
-        key = (NAMES[name + "-symbolic"], name + "-symbolic")
-        while key in ALIASES:
-            key = ALIASES[key]
-        name = key[1][:-len("-symbolic")]
-    return flat(list(SYM_LAYERS[name]))
-
-
-def sym(directory, name, *layers):
-    SYM_LAYERS[name] = layers
-    defs = []
-    body = _sym_body(list(layers), defs)
-    head = f'<defs>{"".join(defs)}</defs>' if defs else ""
-    _add("symbolic/" + directory, name + "-symbolic",
-         '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
-         f'{head}<g fill="{SYM_COLOUR}">{body}</g></svg>\n')
-
-
-def salias(target, *names):
-    """alias() for symbolic names: "actions/go-home" stands for symbolic/actions/go-home-symbolic."""
-    def full(n):
-        return ("symbolic/" + n if "/" in n else n) + "-symbolic"
-    alias(full(target), *[full(n) for n in names])
-
-
-# Parts that several symbolic icons share.
-SLASH = line(2.6, 2.6, 13.4, 13.4)
-SLASH_GAP = line(2.6, 2.6, 13.4, 13.4, 3.7)
-
-
-def slashed(*layers):
-    return [cut(list(layers), SLASH_GAP), SLASH]
-
-
-def turn_on_centres(pts, a):
-    """PTS turned A degrees round the icon's centre (8, 8), staying on the same
-    pixel row or column as the unturned shape. A shape drawn on pixel centres
-    (x 8.5) lands on 7.5 after a half or three-quarter turn, so Back sat a row
-    above Forward and Down a column left of Up (owner, 2026-12-04): those two
-    turns move back by 1 px across the shape. The turned points are rounded
-    first: rotp gives 7.9999..., which snapped a whole pixel off."""
-    dx, dy = {180: (1, 0), 270: (0, 1)}.get(a % 360, (0, 0))
-    return [(round(x, 6) + dx, round(y, 6) + dy) for x, y in rotp(pts, a)]
-
-
-def s_arrow(a):
-    # Drawn on pixel centres (x 8.5) so the 1 px shaft and both arms of the head
-    # are symmetric after snapping (owner, 2026-12-04: the head was a pixel wider
-    # on one side).
-    return (pline(turn_on_centres([(8.5, 13.5), (8.5, 2.5)], a))
-            + pline(turn_on_centres([(4.5, 6.5), (8.5, 2.5), (12.5, 6.5)], a)))
-
-
-def s_chevron(a):
-    # on pixel centres, both arms 4 px (the snapped 4.25/11.75 gave arms of 4 and 3)
-    return pline(turn_on_centres([(4.5, 10.5), (8.5, 6.5), (12.5, 10.5)], a))
 
 
 def s_page():
     return rline([(3.25, 2.25), (9, 2.25), (12.75, 6), (12.75, 13.75), (3.25, 13.75)], 1.4, closed=True)
 
 
-S_FOLDER_PTS = [(1.75, 3), (6, 3), (7.75, 4.9), (14.25, 4.9), (14.25, 13), (1.75, 13)]
-
-
-def s_folder():
-    return rline(S_FOLDER_PTS, 1.5, closed=True)
-
-
-def s_home():
-    return (pline([(1.9, 7.9), (8, 2.4), (14.1, 7.9)])
-            + rline([(3.6, 7.2), (3.6, 13.5), (12.4, 13.5), (12.4, 7.2)], 1.2)
-            + rline([(6.6, 13.5), (6.6, 10.1), (9.4, 10.1), (9.4, 13.5)], 0.5, 1.3))
-
-
-def s_bin(full=False):
-    lid = line(2.6, 4.4, 13.4, 4.4) + rline([(6, 4.4), (6, 2.6), (10, 2.6), (10, 4.4)], 0.9)
-    if full:
-        return lid + rpoly([(3.6, 4.4), (12.4, 4.4), (11.8, 14.25), (4.2, 14.25)], [0.3, 0.3, 1.6, 1.6])
-    return (lid + rline([(4.1, 4.4), (4.65, 13.5), (11.35, 13.5), (11.9, 4.4)], 1.3)
-            + line(6.5, 7.5, 6.5, 10.5, 1) + line(9.5, 7.5, 9.5, 10.5, 1))
-
-
 def s_lens(r=4.4):
     return ring(6.9, 6.9, r) + line(10.35, 10.35, 13.6, 13.6)
 
 
-def s_refresh():
-    return arc(8, 8, 5.5, 85, 345) + poly([(10, 6), (15, 6), (15, 1)])
-
-
-def s_padlock(open_=False):
-    body = box(3, 6.9, 10, 7.6, 2) + line(8, 10, 8, 11.4, 1.6)
-    if open_:
-        return body + arc(8, 4.9, 2.75, -90, 90) + line(5.25, 4.9, 5.25, 7.2) + line(10.75, 4.9, 10.75, 5.4)
-    return body + arc(8, 5.4, 2.75, -90, 90) + line(5.25, 5.4, 5.25, 7.2) + line(10.75, 5.4, 10.75, 7.2)
-
-
-def s_wifi(lit=4):
-    parts = [circle(8, 12.6, 1.2)] + [arc(8, 12.8, r, -45, 45) for r in (3.5, 6.5, 9.5)]
-    on = "".join(parts[:lit])
-    off = "".join(parts[lit:])
-    return [on] + ([dim(off)] if off else [])
-
-
-def s_net(left=True, right=True, links=True):
-    """Three 1 px boxes on whole pixels joined by 1 px links (a box can be left out)."""
-    d = box(5, 1, 6, 5, 1.5, 1)
-    if left:
-        d += box(1, 10, 5, 5, 1.5, 1)
-    if right:
-        d += box(10, 10, 5, 5, 1.5, 1)
-    if links:
-        x0, x1 = (3 if left else 7), (13 if right else 8)
-        d += rrect(7, 6, 1, 2, 0) + rrect(x0, 8, x1 - x0, 1, 0)
-        d += (rrect(3, 9, 1, 1, 0) if left else "") + (rrect(12, 9, 1, 1, 0) if right else "")
-    return d
-
-
-S_SPEAKER = pline([(1.5, 5.5), (4.5, 5.5), (7.5, 2.5), (7.5, 13.5), (4.5, 10.5), (1.5, 10.5)], closed=True)
-
-
-def s_volume(level):
-    waves = [arc(6.2, 8, r, 48, 132, 1.4) for r in (3.9, 6.3, 8.7)]
-    on, off = "".join(waves[:level]), "".join(waves[level:])
-    return [S_SPEAKER + on] + ([dim(off)] if off else [])
-
-
-def s_mic():
-    return (rrect(5.6, 1.4, 4.8, 8.3, 2.4) + arc(8, 7.3, 4.6, 90, 270, 1.4)
-            + line(8, 11.9, 8, 13.9, 1.4) + line(5.6, 14.25, 10.4, 14.25, 1.4))
-
-
-def s_battery(level=None, charging=False):
-    # pixel plan: a 1 px case from x 0 to 14 and y 4 to 12, a 1 px gap, then
-    # the charge: up to 10 px wide (one for each 10 %) and 4 px high, in whole pixels
-    # Charging: a small bolt stands in the right half and the charge keeps the
-    # left half (up to 4 px), so 20 % and 80 % charging still differ at 16 px.
-    body = box(0, 4, 14, 8, 1.5) + rrect(14, 6, 1.5, 4)
-    room = 5 if charging else 10
-    if level:
-        body += rrect(2, 6, max(round(room * level / 100), 1), 4)
-    if charging:
-        return [cut([body], poly(inflate(S_BOLT_SMALL, 0.9))), rpoly(S_BOLT_SMALL, 0.3)]
-    return [body]
-
-
-S_BOLT_SMALL = [(11.9, 2.3), (8.6, 8.4), (10.4, 8.4), (9.7, 13.7), (12.9, 7.3), (11.1, 7.3)]
-
-
-def s_bell():
-    return (arc(8, 7, 4.5, -90, 90, cap=False) + line(3.5, 7.5, 3.5, 11.5) + line(12.5, 7.5, 12.5, 11.5) + line(2.5, 11.5, 13.5, 11.5)
-            + rrect(7, 1, 2, 1) + "M6 13H10A2 2 0 0 1 6 13Z")
-
-
-def s_shield():
-    return rline([(8, 1.9), (13.3, 3.9), (13.3, 8.2), (11.7, 11.6), (8, 14.2), (4.3, 11.6), (2.7, 8.2), (2.7, 3.9)],
-                 1.1, closed=True)
+def s_padlock():
+    return box(3, 6.9, 10, 7.6, 2) + line(8, 10, 8, 11.4, 1.6) + arc(8, 5.4, 2.75, -90, 90) + line(5.25, 5.4, 5.25, 7.2) + line(10.75, 5.4, 10.75, 7.2)
 
 
 def s_person(cx=8.0, k=1.0):
     return ring(cx, 4.9, 2.4 * k) + arc(cx, 15.2, 5.4 * k, -68, 68)
 
 
-def s_screen(y=2.5, h=8.75):
-    return box(1.5, y, 13, h, 1.9)
-
-
-def s_picture():
-    return (box(1.75, 2.5, 12.5, 11, 2.1) + circle(5.4, 6, 1.15)
-            + pline([(3.1, 12.1), (6.5, 8.7), (8.5, 10.6), (10.3, 8.9), (12.9, 11.5)], 1.3))
-
-
-def s_keyboard():
-    keys = "".join(rrect(x, 5, 2, 2, 0.5) for x in (3, 7, 11))
-    return box(0, 2, 16, 12, 2.5) + keys + rrect(5, 9, 6, 2, 0.8)
-
-
-def s_printer():
-    return (rline([(4.6, 6), (4.6, 2.5), (11.4, 2.5), (11.4, 6)], 0.9)
-            + rline([(4.6, 11.9), (2.4, 11.9), (2.4, 6.1), (13.6, 6.1), (13.6, 11.9), (11.4, 11.9)], 1.6)
-            + rline([(4.6, 9.6), (11.4, 9.6), (11.4, 13.6), (4.6, 13.6)], 0.9, closed=True))
-
-
-def s_globe():
-    east = arcp((2.4, 8), (8, 3), (8, 13), 1)
-    west = arcp((13.6, 8), (8, 13), (8, 3), 1)
-    return ring(8, 8, 6) + east + west + line(2.5, 8.5, 13.5, 8.5, 1)
-
-
-def s_clock():
-    return ring(8, 8, 5.75) + pline([(8, 4.7), (8, 8), (10.3, 9.5)], 1.4)
-
-
-def s_moon(cx=8.0, cy=8.0, r=5.6):
-    """A crescent opening to the top right: the outer rim of one circle, the
-    bite of another (both arcs run clockwise from p to q)."""
-    c1, c2, r2 = (cx - 0.4, cy + 0.4), (cx + 2.7, cy - 2.7), r * 0.82
-    p, q = circles_meet(c1, r, c2, r2)
-    return arcp(c1, p, q) + arcp(c2, p, q)
-
-
-def s_gear_ring():
-    """A gear in outline: a ring with eight teeth, those up, down, left and right on whole pixels."""
-    slant = "".join(poly(rotp([(7.1, 1.3), (8.9, 1.3), (8.9, 3.6), (7.1, 3.6)], a)) for a in (45, 135, 225, 315))
-    return ring(8, 8, 4.5, 1.6) + rrect(7, 1, 2, 2.4) + rrect(7, 12.6, 2, 2.4) + rrect(1, 7, 2.4, 2) + rrect(12.6, 7, 2.4, 2) + slant
-
-
-def s_gear():
-    return [s_gear_ring(), ring(8, 8, 2, 1)]
-
-
-def s_info(mark):
-    return ring(8, 8, 5.75) + mark
-
-
 def s_film():
     return box(1.5, 3.75, 9.5, 8.5, 2) + rpoly([(10.9, 7.3), (14.4, 4.9), (14.4, 11.1), (10.9, 8.7)], 0.7)
 
 
-def s_pencil():
-    return (rline([(10.6, 2.6), (13.4, 5.4), (5.5, 13.3), (2.7, 13.3), (2.7, 10.5)], 0.8, closed=True)
-            + line(8.6, 4.6, 11.4, 7.4, 1.3))
-
-
-# actions ---------------------------------------------------------------
-for _n, _a in (("go-up", 0), ("go-next", 90), ("go-down", 180), ("go-previous", 270)):
-    sym("actions", _n, s_arrow(_a))
-for _n, _a in (("pan-up", 0), ("pan-end", 90), ("pan-down", 180), ("pan-start", 270)):
-    sym("actions", _n, s_chevron(_a))
-sym("actions", "go-home", s_home())
-sym("actions", "list-add", line(8, 2.9, 8, 13.1) + line(2.9, 8, 13.1, 8))
-sym("actions", "list-remove", line(2.9, 8, 13.1, 8))
-sym("actions", "window-close", line(3.9, 3.9, 12.1, 12.1) + line(12.1, 3.9, 3.9, 12.1))
-# The caption glyphs share one 10 px box (3..13), as Windows 11's do: the
-# minimise line in its middle (not at its foot), the restore pair filling it.
-sym("actions", "window-minimize", line(3.5, 8, 12.5, 8))
-sym("actions", "window-maximize", box(3, 3, 10, 10, 2.1))
-sym("actions", "window-restore", box(3, 5, 8, 8, 1.6) + rline([(5.5, 3.5), (12.5, 3.5), (12.5, 10.5)], 1.6))
-sym("actions", "edit-copy", box(5.25, 5.25, 9, 9, 2) + rline([(10.4, 2.75), (2.75, 2.75), (2.75, 10.4)], 1.7))
-sym("actions", "edit-cut", ring(4.1, 11.9, 1.9) + ring(11.9, 11.9, 1.9)
+sign("edit-cut", ring(4.1, 11.9, 1.9) + ring(11.9, 11.9, 1.9)
     + line(5.3, 10.4, 11.4, 2.6) + line(10.7, 10.4, 4.6, 2.6))
-sym("actions", "edit-paste", box(2.75, 3, 10.5, 11.75, 2.1) + rrect(5.25, 1.6, 5.5, 3.4, 1.1)
-    + line(5.75, 8, 10.25, 8, 1.3) + line(5.75, 10.8, 8.75, 10.8, 1.3))
-sym("actions", "edit-delete", s_bin())
-sym("actions", "edit-find", s_lens())
-sym("actions", "edit-select-all",
-    "".join(rline(rotp([(2.5, 5.6), (2.5, 2.5), (5.6, 2.5)], a), 1.5) for a in (0, 90, 180, 270))
-    + pline([(5.4, 8.2), (7.2, 10), (10.7, 6.2)]))
-S_UNDO = (pline([(5.9, 9.2), (2.75, 6), (5.9, 2.8)]) + line(2.75, 6, 9.6, 6)
-          + arc(9.6, 9.65, 3.65, 0, 180) + line(9.6, 13.3, 7, 13.3))
-sym("actions", "edit-undo", S_UNDO)
-sym("actions", "edit-redo", xf(S_UNDO, MIRROR))
-sym("actions", "edit-clear", ring(8, 8, 5.75) + line(6, 6, 10, 10, 1.4) + line(10, 6, 6, 10, 1.4))
-sym("actions", "document-new", s_page() + line(8, 7.2, 8, 11.4, 1.3) + line(5.9, 9.3, 10.1, 9.3, 1.3))
-sym("actions", "document-open",
-    rline([(12.6, 7.4), (12.6, 4.9), (7.75, 4.9), (6, 3), (1.75, 3), (1.75, 13)], 1.5)
-    + rline([(4.4, 7.4), (15, 7.4), (12.9, 13), (1.75, 13)], 1.3, closed=True))
-sym("actions", "document-save",
-    rline([(2.4, 2.4), (10.6, 2.4), (13.6, 5.4), (13.6, 13.6), (2.4, 13.6)], 1.5, closed=True)
-    + rline([(5.2, 2.6), (5.2, 5.6), (9.6, 5.6), (9.6, 2.6)], 0.5, 1.3)
-    + rline([(5, 13.4), (5, 9.6), (11, 9.6), (11, 13.4)], 0.6, 1.3))
-sym("actions", "document-print", s_printer())
-sym("actions", "document-send",
-    rline([(2.3, 2.7), (14, 8), (2.3, 13.3), (4.6, 8)], 1, closed=True) + line(4.6, 8, 8.6, 8))
-sym("actions", "document-edit", s_pencil())
-sym("actions", "folder-new", s_folder() + line(8, 6.9, 8, 11.1, 1.3) + line(5.9, 9, 10.1, 9, 1.3))
-sym("actions", "view-grid", "".join(box(x, y, 5.4, 5.4, 1.6) for x in (1.9, 8.7) for y in (1.9, 8.7)))
-sym("actions", "view-list", "".join(circle(2.9, y, 1.05) + line(6, y, 13.2, y) for y in (3.75, 8, 12.25)))
-sym("actions", "view-refresh", s_refresh())
-sym("actions", "view-more", "".join(circle(8, y, 1.3) for y in (3, 8, 13)))
-sym("actions", "view-more-horizontal", "".join(circle(x, 8, 1.3) for x in (3, 8, 13)))
-sym("actions", "view-sort-ascending",
-    line(2.75, 3.75, 6, 3.75) + line(2.75, 8, 9.6, 8) + line(2.75, 12.25, 13.25, 12.25))
-sym("actions", "view-sort-descending",
-    line(2.75, 3.75, 13.25, 3.75) + line(2.75, 8, 9.6, 8) + line(2.75, 12.25, 6, 12.25))
-sym("actions", "view-fullscreen",
-    "".join(rline(rotp([(2.6, 6.2), (2.6, 2.6), (6.2, 2.6)], a), 1.4) for a in (0, 90, 180, 270)))
-sym("actions", "view-restore",
-    "".join(rline(rotp([(2.4, 6.3), (6.3, 6.3), (6.3, 2.4)], a), 1.4) for a in (0, 90, 180, 270)))
-sym("actions", "open-menu", "".join(line(2.75, y, 13.25, y) for y in (3.75, 8, 12.25)))
-sym("actions", "system-search", s_lens())
-sym("actions", "zoom-in", s_lens(4.6) + line(4.9, 6.9, 8.9, 6.9, 1.3) + line(6.9, 4.9, 6.9, 8.9, 1.3))
-sym("actions", "zoom-out", s_lens(4.6) + line(4.9, 6.9, 8.9, 6.9, 1.3))
-sym("actions", "zoom-fit-best",
-    "".join(rline(rotp([(2.4, 5.6), (2.4, 2.4), (5.6, 2.4)], a), 1.4) for a in (0, 90, 180, 270))
-    + rrect(5.6, 5.6, 4.8, 4.8, 1.2))
-sym("actions", "zoom-original", box(1.75, 3, 12.5, 10, 2.1) + line(5.4, 6.2, 5.4, 9.8, 1.3)
-    + line(10.6, 6.2, 10.6, 9.8, 1.3) + circle(8, 6.9, 0.7) + circle(8, 9.3, 0.7))
-S_ROTATE = arc(8, 9, 5, 95, 360) + pline([(8, 1.5), (10.5, 4), (8, 6.5)])
-sym("actions", "object-rotate-right", S_ROTATE)
-sym("actions", "object-rotate-left", xf(S_ROTATE, MIRROR))
-sym("actions", "object-select", pline([(2.9, 8.4), (6.4, 11.9), (13.1, 4.6)]))
-sym("actions", "media-playback-start", rpoly([(4.4, 2.6), (13.4, 8), (4.4, 13.4)], 1.4))
-sym("actions", "media-playback-pause", rrect(3, 3, 3, 10, 1) + rrect(10, 3, 3, 10, 1))
-sym("actions", "media-playback-stop", rrect(3, 3, 10, 10, 2))
-sym("actions", "media-record", circle(8, 8, 5))
-S_SKIP = rpoly([(2.9, 3.1), (10.2, 8), (2.9, 12.9)], 1.1) + rrect(11, 3, 2, 10, 1)
-sym("actions", "media-skip-forward", S_SKIP)
-sym("actions", "media-skip-backward", xf(S_SKIP, MIRROR))
-S_SEEK = rpoly([(1.6, 3.6), (8, 8), (1.6, 12.4)], 1) + rpoly([(8, 3.6), (14.4, 8), (8, 12.4)], 1)
-sym("actions", "media-seek-forward", S_SEEK)
-sym("actions", "media-seek-backward", xf(S_SEEK, MIRROR))
-sym("actions", "media-view-subtitles", box(1.5, 3, 13, 10, 2)                       # Video: subtitles menu
-    + line(4.5, 8.5, 8, 8.5, 1) + line(9.8, 8.5, 11.5, 8.5, 1) + line(4.5, 10.5, 6, 10.5, 1) + line(7.8, 10.5, 11.5, 10.5, 1))
-# Preview (kite-preview): its sidebar, markup tools and page actions.
-sym("actions", "kite-preview-sidebar", box(1.5, 2.5, 13, 11, 2) + line(6, 3, 6, 13))
-# Files' Sort and View menus (2026-12-15): one picture per layout, sort key and pane.
-sym("actions", "kite-files-view-xlarge", box(2, 2, 12, 12, 2.6))
-sym("actions", "kite-files-view-medium",
-    "".join(box(x, y, 3.6, 3.6, 1.1, 1) for x in (1.6, 6.2, 10.8) for y in (1.6, 6.2, 10.8)))
-sym("actions", "kite-files-view-details",
-    "".join(line(2.75, y, 7.5, y) + line(10, y, 13.25, y) for y in (3.75, 8, 12.25)))
-sym("actions", "kite-files-view-tiles",
-    "".join(box(1.5, y, 5, 5, 1.4, 1) + line(8.75, y + 1.5, 13.25, y + 1.5, 1) + line(8.75, y + 3.5, 11.5, y + 3.5, 1)
-            for y in (2, 9)))
-sym("actions", "kite-files-compact",
-    pline([(5, 2.5), (8, 5), (11, 2.5)], 1) + pline([(5, 13.5), (8, 11), (11, 13.5)], 1) + line(2.75, 8, 13.25, 8))
-sym("actions", "kite-files-preview-pane", box(1.5, 2.5, 13, 11, 2) + line(10, 3, 10, 13))
-sym("actions", "kite-files-check-boxes", box(2, 2, 12, 12, 2.6) + pline([(5, 8.2), (7.2, 10.4), (11.2, 5.9)], 1.3))
-sym("actions", "kite-files-extensions",
-    rline([(3.25, 2.25), (9, 2.25), (12.75, 6), (12.75, 13.75), (3.25, 13.75)], 1.4, closed=True)
-    + circle(5.9, 10.9, 0.85) + line(7.9, 10.9, 10.1, 10.9, 1))
-sym("actions", "kite-files-sort-name",
-    pline([(3.5, 13.5), (8, 2.5), (12.5, 13.5)]) + line(5.4, 9.5, 10.6, 9.5))
-sym("actions", "kite-files-sort-size", rrect(2, 9, 3, 5, 0.8) + rrect(6.5, 5.5, 3, 8.5, 0.8) + rrect(11, 2, 3, 12, 0.8))
-salias("actions/kite-preview-sidebar", "kite-files-navigation-pane")
-sym("actions", "kite-files-menu-dot", circle(8, 8, 3))   # the chosen one of a menu's choices
-sym("actions", "kite-preview-crop",
-    pline([(4.5, 1.5), (4.5, 11.5), (14.5, 11.5)]) + pline([(1.5, 4.5), (11.5, 4.5), (11.5, 14.5)]))
-# the pen and the highlighter are outlines like the other tools, with only the
-# tip filled (as the arrow's head is); audit 2026-12-03 item 30
-sym("actions", "kite-preview-select",                   # a marquee: the corners and a dash on each side
-    pline([(2.5, 5.5), (2.5, 2.5), (5.5, 2.5)]) + pline([(10.5, 2.5), (13.5, 2.5), (13.5, 5.5)])
-    + pline([(13.5, 10.5), (13.5, 13.5), (10.5, 13.5)]) + pline([(5.5, 13.5), (2.5, 13.5), (2.5, 10.5)])
-    + line(7.5, 2.5, 8.5, 2.5) + line(7.5, 13.5, 8.5, 13.5) + line(2.5, 7.5, 2.5, 8.5) + line(13.5, 7.5, 13.5, 8.5))
-sym("actions", "kite-preview-pen",
-    rline([(11.3, 1.6), (14.4, 4.7), (6.6, 12.5), (3.5, 9.4)], 0.6, closed=True)
-    + rpoly([(3.0, 10.4), (5.6, 13.0), (2.0, 14.0)], 0.4))
-sym("actions", "kite-preview-line", line(2.75, 13.25, 13.25, 2.75))
+sign("view-grid", "".join(box(x, y, 5.4, 5.4, 1.6) for x in (1.9, 8.7) for y in (1.9, 8.7)))
+sign("view-more-horizontal", "".join(circle(x, 8, 1.3) for x in (3, 8, 13)))
+sign("system-search", s_lens())
+sign("media-playback-start", rpoly([(4.4, 2.6), (13.4, 8), (4.4, 13.4)], 1.4))
+
+
 def ellipse_line(cx, cy, rx, ry, w=1.25):
     """An upright ellipse as a line; rx, ry reach to its outer edge."""
     a, b = rx - w, ry - w
     return ellipse(cx, cy, rx, ry) + (f"M{pt(cx - a, cy)}A{f(a)} {f(b)} 0 1 0 {pt(cx + a, cy)}A{f(a)} {f(b)} 0 1 0 {pt(cx - a, cy)}Z")
 
 
-def _drop_line(cx, cy, r, w):
-    """A drop of water as a line: a circle that runs up to a point."""
-    def one(r, top):
-        a = math.degrees(math.acos(r / (cy - top)))          # where the straight sides leave the circle
-        p, q = polar(cx, cy, r, 90 - (90 - a)), polar(cx, cy, r, -a)
-        return p, q
-    out = ""
-    for rr, top, way in ((r, cy - 1.95 * r, 1), (r - w, cy - 1.95 * r + 1.95 * w, 0)):
-        p, q = one(rr, top)
-        out += (f"M{pt(cx, top)}L{pt(*p)}A{f(rr)} {f(rr)} 0 1 1 {pt(*q)}Z" if way else f"M{pt(cx, top)}L{pt(*q)}A{f(rr)} {f(rr)} 0 1 0 {pt(*p)}Z")
-    return out
-
-
-sym("actions", "kite-preview-arrow",
-    line(2.75, 13.25, 10.5, 5.5) + rpoly([(14.2, 1.8), (12.9, 8.4), (7.6, 3.1)], 0.6))
-sym("actions", "kite-preview-rect", box(2, 3.5, 12, 9, 1.5))
-sym("actions", "kite-preview-ellipse", ellipse_line(8, 8, 7, 5))
-sym("actions", "kite-preview-note",
-    rline([(2, 2.5), (14, 2.5), (14, 11), (7.5, 11), (4.5, 13.8), (4.5, 11), (2, 11)], 1.2, closed=True)
-    + line(5, 5.5, 11, 5.5, 1.3) + line(5, 8, 9, 8, 1.3))
-sym("actions", "kite-preview-highlight",
-    rline([(10.5, 1.5), (14.5, 5.5), (9.5, 10.5), (5.5, 6.5)], 0.6, closed=True)
-    + rpoly([(4.6, 7.6), (8.4, 11.4), (5.4, 12.4), (3.6, 10.6)], 0.4) + line(1.5, 14.5, 14.5, 14.5))
-sym("actions", "kite-preview-textselect",
-    line(5.25, 2.75, 10.75, 2.75) + line(5.25, 13.25, 10.75, 13.25) + line(8, 2.75, 8, 13.25))
-sym("actions", "kite-preview-adjust",
-    "".join(line(2.25, y, 13.75, y, 1.3) for y in (4, 8, 12))
-    + circle(5, 4, 1.9) + circle(11, 8, 1.9) + circle(7, 12, 1.9))
-sym("actions", "kite-preview-resize",                   # a frame with a two-way arrow across it (not "open in a window")
-    box(1, 1, 14, 14, 2.5) + line(4.5, 11.5, 11.5, 4.5)
-    + pline([(4.5, 8.5), (4.5, 11.5), (7.5, 11.5)]) + pline([(8.5, 4.5), (11.5, 4.5), (11.5, 7.5)]))
-sym("actions", "kite-preview-slideshow",
-    box(1.5, 2.5, 13, 9, 2) + rpoly([(6.6, 5), (10.2, 7), (6.6, 9)], 0.4) + line(5.5, 14, 10.5, 14))
-# Paint (kite-paint, 2026-12-20): its tools, brushes, shapes and ribbon groups,
-# outlines like Preview's markup tools, with only a tip or a bristle filled.
-sym("actions", "kite-paint-pencil",
-    rline([(11.3, 1.6), (14.4, 4.7), (6.6, 12.5), (3.5, 9.4)], 0.6, closed=True)
-    + line(9.6, 3.4, 12.6, 6.4, 1) + rpoly([(3.0, 10.4), (5.6, 13.0), (2.0, 14.0)], 0.4))
-sym("actions", "kite-paint-brush",
-    line(14, 2, 8.6, 7.4) + rpoly([(7.4, 6.2), (9.8, 8.6), (8.6, 11.6), (5.2, 13.4), (2, 14),
-                                   (2.6, 10.8), (4.4, 7.4)], 0.9))
-sym("actions", "kite-paint-calligraphy",
-    rline([(8, 1.5), (12.5, 7), (8, 14.5), (3.5, 7)], 0.8, closed=True) + line(8, 7.5, 8, 14) + circle(8, 6.6, 1.2))
-sym("actions", "kite-paint-airbrush",
-    box(5, 6, 7, 9, 1.6) + rrect(7, 3.5, 3, 2.5, 0.6)
-    + circle(2.5, 2.5, 0.9) + circle(4.5, 1.5, 0.9) + circle(2, 5, 0.9) + circle(4.6, 4, 0.9))
-sym("actions", "kite-paint-marker",
-    rline([(10.4, 1.6), (14.4, 5.6), (8.6, 11.4), (4.6, 7.4)], 0.6, closed=True)
-    + rpoly([(4.4, 8.6), (7.4, 11.6), (4.6, 13.4), (2.6, 11.4)], 0.4) + line(1.5, 14.5, 4.5, 14.5))
-sym("actions", "kite-paint-natural",
-    rline([(11.3, 1.6), (14.4, 4.7), (8.2, 10.9), (5.1, 7.8)], 0.6, closed=True)
-    + rpoly([(4.6, 8.8), (7.2, 11.4), (3.8, 12.2)], 0.4)
-    + circle(2, 14, 0.75) + circle(4.4, 14.2, 0.75) + circle(6.8, 13.9, 0.75))
-sym("actions", "kite-paint-eraser",
-    rline([(9.4, 1.8), (14.2, 6.6), (7.6, 13.2), (2.8, 8.4)], 0.8, closed=True)
-    + rpoly([(2.8, 8.4), (5.2, 6), (10, 10.8), (7.6, 13.2)], 0.8) + line(7.5, 14, 14, 14, 1))
-sym("actions", "kite-paint-fill",
-    rline([(7, 2), (12.5, 7.5), (7.5, 12.5), (2, 7)], 0.8, closed=True) + line(4, 4.5, 10, 4.5, 1)
-    + "M13.6 9.8C14.6 11.3 15 12.2 15 12.9A1.5 1.5 0 0 1 12 12.9C12 12.2 12.5 11.3 13.6 9.8Z")
-sym("actions", "kite-paint-picker",
-    line(2.5, 13.5, 9, 7) + rpoly([(8.2, 4.6), (11.4, 7.8), (9.8, 9.4), (6.6, 6.2)], 0.5)
-    + circle(11.7, 4.3, 2.6))
-sym("actions", "kite-paint-text",
-    pline([(3, 14), (8, 2), (13, 14)]) + line(5.1, 9.5, 10.9, 9.5))
-sym("actions", "kite-paint-magnifier", ring(6.5, 6.5, 4.5) + line(10, 10, 14, 14, 2.8))
-salias("actions/kite-preview-select", "kite-paint-select")
-sym("actions", "kite-paint-select-free",               # a dashed loop with its lasso's tail
-    "".join(arc(8, 6.5, 5, a, a + 24) for a in range(0, 360, 45) if a != 225)
-    + pline([(4.2, 10), (4.2, 12), (2.5, 14.5)], 1))
-salias("actions/kite-preview-crop", "kite-paint-crop")
-salias("actions/kite-preview-resize", "kite-paint-resize")
-salias("actions/object-rotate-right", "kite-paint-rotate")
-salias("actions/object-flip-horizontal", "kite-paint-flip")
-salias("actions/kite-preview-line", "kite-paint-line")
-sym("actions", "kite-paint-curve",                    # a wave: the curve tool bends a line
-    arc(5, 9, 3, 270, 90) + arc(11, 9, 3, 90, 270) + line(1.5, 9, 2, 9) + line(14, 9, 14.5, 9))
-sym("actions", "kite-paint-rectangle", box(1.5, 3.5, 13, 9, 0.5))
-sym("actions", "kite-paint-rounded", box(1.5, 3, 13, 10, 3.5))
-salias("actions/kite-preview-ellipse", "kite-paint-ellipse")
-sym("actions", "kite-paint-triangle", rline([(8, 2.5), (14, 13.5), (2, 13.5)], 0.6, closed=True))
-sym("actions", "kite-paint-arrow",
-    rline([(1.5, 5.5), (8.5, 5.5), (8.5, 2), (14.5, 8), (8.5, 14), (8.5, 10.5), (1.5, 10.5)], 0.5, closed=True))
-sym("actions", "kite-paint-star",
-    rline([(8 + 6.6 * math.sin(math.radians(36 * i)) * (1 if i % 2 == 0 else 0.42),
-            8.6 - 6.6 * math.cos(math.radians(36 * i)) * (1 if i % 2 == 0 else 0.42)) for i in range(10)],
-          0.5, closed=True))
-sym("actions", "kite-paint-polygon",
-    rline([(5, 2), (13.5, 4), (14, 10.5), (7, 14), (2, 8.5)], 0.5, closed=True))
-sym("actions", "kite-paint-outline", box(2, 2, 12, 12, 2.5, 2) + line(5.5, 8, 10.5, 8, 1))
-sym("actions", "kite-paint-shape-fill", rrect(2, 2, 12, 12, 2.5))
-sym("actions", "kite-paint-size", rrect(2, 2, 12, 1, 0) + rrect(2, 5, 12, 2, 0) + rrect(2, 9, 12, 4, 0.6))
-salias("categories/preferences-desktop-appearance", "actions/kite-paint-colours")
-sym("actions", "kite-paint-image",
-    box(1.5, 2.5, 13, 11, 2) + circle(10.5, 6, 1.5)
-    + rpoly([(3, 12), (6.5, 7.5), (9.5, 11), (11, 9.5), (13, 12)], 0.6))
-sym("actions", "media-eject",rpoly([(8, 2.6), (13.4, 9), (2.6, 9)], 1.1) + rrect(3, 11, 10, 2, 1))
-sym("actions", "pin", line(5.1, 2.6, 10.9, 2.6)
+sign("pin", line(5.1, 2.6, 10.9, 2.6)
     + rline([(6.1, 2.6), (6.1, 6.6), (3.9, 9.6), (12.1, 9.6), (9.9, 6.6), (9.9, 2.6)], 0.7)
     + line(8, 9.6, 8, 14))
-sym("actions", "system-shutdown", arc(8, 8.5, 5.4, 35, 325) + line(8, 2.1, 8, 7.4))
-sym("actions", "system-reboot", xf(s_refresh(), MIRROR))
-sym("actions", "system-suspend", s_moon())
-sym("actions", "system-hibernate",
-    line(8, 2, 8, 14, 1.3) + line(2.8, 5, 13.2, 11, 1.3) + line(13.2, 5, 2.8, 11, 1.3)
-    + pline([(6.4, 2.6), (8, 4.2), (9.6, 2.6)], 1.2) + pline([(6.4, 13.4), (8, 11.8), (9.6, 13.4)], 1.2))
-sym("actions", "system-lock-screen", s_padlock())
-sym("actions", "system-log-out",
-    rline([(6.6, 2.6), (2.6, 2.6), (2.6, 13.4), (6.6, 13.4)], 1.7)
-    + line(6.6, 8, 13.4, 8) + pline([(10.3, 4.9), (13.4, 8), (10.3, 11.1)]))
-sym("actions", "system-switch-user",
-    ring(5.2, 5.4, 2.1) + arc(5.2, 14.4, 4.4, -66, 66)
-    + line(10.2, 6.3, 14.2, 6.3, 1.3) + pline([(12.5, 4.6), (14.2, 6.3), (12.5, 8)], 1.3))
-sym("actions", "system-run", s_gear_ring(), rpoly([(6.9, 6), (10.3, 8), (6.9, 10)], 0.4))
-sym("actions", "kite-start", "".join(circle(x, y, 1.6) for y in (3, 8, 13) for x in (3, 8, 13)))
-sym("actions", "kite-search", s_lens())
-sym("actions", "kite-taskview", box(1.5, 4.5, 9.5, 9.5, 2.1) + rline([(5.3, 2.4), (13.6, 2.4), (13.6, 10.7)], 1.9))
-sym("actions", "view-reveal",
-    arcp((8, 12.6), (1.9, 8), (14.1, 8)) + arcp((8, 3.4), (14.1, 8), (1.9, 8)) + ring(8, 8, 1.9, 1.4))
-sym("actions", "view-conceal",
-    slashed(arcp((8, 12.6), (1.9, 8), (14.1, 8)) + arcp((8, 3.4), (14.1, 8), (1.9, 8)) + ring(8, 8, 1.9, 1.4)))
-sym("apps", "applets-screenshooter",
-    "".join(rline(rotp([(2.4, 5.8), (2.4, 2.4), (5.8, 2.4)], a), 1.5) for a in (0, 90, 180, 270))
-    + ring(8, 8, 2.3))
-sym("actions", "document-properties",
-    "".join(line(2.75, y, 13.25, y, 1.3) for y in (4, 8, 12))
-    + "".join(circle(x, y, 1.75) for x, y in ((5.5, 4), (10.5, 8), (6.75, 12))))
-sym("actions", "bookmark-new", rline([(4, 2.4), (12, 2.4), (12, 13.7), (8, 10.6), (4, 13.7)], 1.1, closed=True))
-S_STAR = [polar(8, 8.4, r, a) for a, r in zip(range(0, 360, 36), [6.6, 2.9] * 5)]
-sym("actions", "starred", rpoly(S_STAR, 0.7))
-sym("actions", "non-starred", rline([polar(8, 8.4, r, a) for a, r in zip(range(0, 360, 36), [6.3, 3] * 5)],
-                                    0.6, 1.3, closed=True))
-salias("actions/edit-find", "edit-find-replace")
-salias("actions/list-add", "tab-new", "value-increase", "zoom-in-plain")
-salias("actions/list-remove", "value-decrease")
-salias("actions/window-close", "process-stop", "edit-delete-remove")
-salias("actions/view-grid", "view-app-grid")
-salias("actions/view-refresh", "emblems/emblem-synchronizing")
-salias("actions/document-edit", "edit-rename", "document-edit-sign")
-salias("actions/document-send", "mail-send", "send-to")
-salias("actions/document-save", "document-save-as")
-salias("actions/document-new", "kite-preview-page-insert")
-salias("actions/pin", "view-pin")
-# a map marker (Settings > Network > Wi-Fi channels: the country): a circle
-# line that runs into a point, lines tangent to it, and a dot in its middle
-_mc, _mr, _tip = (8, 6.4), 4.6, (8, 14.6)
-_mt = math.degrees(math.acos(_mr / math.hypot(_tip[0] - _mc[0], _tip[1] - _mc[1])))
-sym("actions", "mark-location", arc(*_mc, _mr, 180 + _mt, 180 - _mt)
-    + line(*polar(*_mc, _mr, 180 - _mt), *_tip) + line(*polar(*_mc, _mr, 180 + _mt), *_tip)
-    + circle(*_mc, 1.7))
-salias("actions/starred", "places/user-bookmarks")
-salias("apps/applets-screenshooter", "screenshooter", "kite-screenshot")
-
-# emblems ---------------------------------------------------------------
-sym("emblems", "emblem-ok", cut([circle(8, 8, 6.6)], line(4.9, 8.3, 7.1, 10.5, 1.5), line(7.1, 10.5, 11.2, 5.9, 1.5)))
-S_HEART = (arc(5.15, 5.9, 2.65, -128, 90) + arc(10.85, 5.9, 2.65, -90, 128)
-           + pline([polar(5.15, 5.9, 2.65, -128), (8, 13.2), polar(10.85, 5.9, 2.65, 128)]))
-sym("emblems", "emblem-favorite", S_HEART)
-sym("emblems", "emblem-system", s_gear())
-sym("emblems", "emblem-important", cut([circle(8, 8, 6.6)], line(8, 4.4, 8, 8.4, 1.6), circle(8, 11.2, 0.95)))
-sym("emblems", "emblem-shared",
+sign("kite-start", "".join(circle(x, y, 1.6) for y in (3, 8, 13) for x in (3, 8, 13)))
+SIGNS["kite-search"] = SIGNS["system-search"]
+sign("kite-taskview", box(1.5, 4.5, 9.5, 9.5, 2.1) + rline([(5.3, 2.4), (13.6, 2.4), (13.6, 10.7)], 1.9))
+sign("emblem-shared",
     circle(4, 8, 2.1) + circle(11.8, 3.9, 2.1) + circle(11.8, 12.1, 2.1)
     + line(4, 8, 11.8, 3.9, 1.3) + line(4, 8, 11.8, 12.1, 1.3))
-salias("emblems/emblem-ok", "emblem-default", "emblem-checked")
-
-# status ----------------------------------------------------------------
-for _i, _n in enumerate(("none", "weak", "ok", "good", "excellent")):
-    sym("status", "network-wireless-signal-" + _n, s_wifi(_i))
-sym("status", "network-wireless-offline",
-    cut([dim("".join(s_wifi(4)[:1]))], circle(11.9, 11.9, 3.9)),
-    line(10.2, 10.2, 13.6, 13.6, 1.4) + line(13.6, 10.2, 10.2, 13.6, 1.4))
-sym("status", "network-wireless-disabled", slashed(s_wifi(4)))
-sym("status", "network-wireless-encrypted",
-    cut(s_wifi(4), rrect(8.2, 6.3, 7.8, 9, 1)),
-    rrect(9.4, 10.6, 5.6, 4.2, 1.1) + arc(12.2, 9.6, 1.55, -90, 90, 1.2)
-    + line(10.65, 9.6, 10.65, 10.8, 1.2) + line(13.75, 9.6, 13.75, 10.8, 1.2))
-sym("status", "network-wireless-acquiring", dim("".join(s_wifi(4)[:1])))
-sym("status", "network-wired", s_net())
-sym("status", "network-wired-disconnected",
-    s_net(right=False) + line(10.5, 10.5, 14.5, 14.5) + line(14.5, 10.5, 10.5, 14.5))
-sym("status", "network-offline", box(5, 1, 6, 5, 1.5, 1) + rrect(7, 6, 1, 3, 0)
-    + line(5.5, 10.5, 9.5, 14.5) + line(9.5, 10.5, 5.5, 14.5))
-sym("status", "network-vpn", s_shield() + rrect(5.6, 7.3, 4.8, 3.7, 0.9)
-    + arc(8, 6.6, 1.4, -90, 90, 1.1) + line(6.6, 6.6, 6.6, 7.5, 1.1) + line(9.4, 6.6, 9.4, 7.5, 1.1))
 S_PLANE = [(8, 0.9), (9.1, 2.3), (9.1, 5.7), (14.9, 9.3), (14.9, 10.9), (9.1, 9.3), (9.1, 12.1), (10.9, 13.5),
            (10.9, 14.7), (8, 13.9), (5.1, 14.7), (5.1, 13.5), (6.9, 12.1), (6.9, 9.3), (1.1, 10.9), (1.1, 9.3),
            (6.9, 5.7), (6.9, 2.3)]
-sym("status", "airplane-mode", xf(rpoly(S_PLANE, 0.5), "rotate(45 8 8)"))
-# Rotation lock (quick settings, kiteshell/tablet.py; redrawn 2026-12-04, owner: the
-# tablet with an arrow over its corner looked odd): a phone between two turning arrows
-# that run over and under it (rotation allowed); the same arrows round a padlock (locked).
-def s_turn_arrow(a0, a1, r=6.5):
-    """A clockwise arc round the middle with an arrow head at its end."""
-    tip = polar(8, 8, r, a1)
-    t = math.radians(a1)
-    back = (-math.cos(t), -math.sin(t))          # against the clockwise direction
-    arms = []
-    for turn in (40, -40):
-        c, sn = math.cos(math.radians(turn)), math.sin(math.radians(turn))
-        d = (back[0] * c - back[1] * sn, back[0] * sn + back[1] * c)
-        arms.append((tip[0] + 2.3 * d[0], tip[1] + 2.3 * d[1]))
-    return arc(8, 8, r, a0, a1) + pline([arms[0], tip, arms[1]])
-
-
-S_TURN_ARROWS = s_turn_arrow(305, 50) + s_turn_arrow(125, 230)
-sym("status", "rotation-allowed", S_TURN_ARROWS + box(5, 4, 6, 8, 1.3) + line(7.3, 10.3, 8.7, 10.3))
-# the padlock in the middle of the arrows' rows 1-14: rows 4-11, as the phone above
-sym("status", "rotation-locked", S_TURN_ARROWS + box(5, 7, 6, 5, 1.1)
-    + arc(8, 6.0, 1.5, 270, 90) + line(6.5, 6.0, 6.5, 7.4) + line(9.5, 6.0, 9.5, 7.4))
-# Mobile hotspot (Settings > Network): a point sending out waves to both sides, as Windows 11's
-sym("status", "network-wireless-hotspot", circle(8, 8, 1.6),
-    arc(8, 8, 4.1, 225, 315), arc(8, 8, 4.1, 45, 135), arc(8, 8, 6.7, 232, 308), arc(8, 8, 6.7, 52, 128))
-S_RUNE = pline([(4.4, 4.9), (11.4, 10.9), (8, 13.9), (8, 2.1), (11.4, 5.1), (4.4, 11.1)], 1.4)
-sym("status", "bluetooth-active", S_RUNE)
-sym("status", "bluetooth-disabled", slashed(S_RUNE))
-sym("status", "audio-volume-muted", S_SPEAKER + line(10, 5.9, 14.2, 10.1, 1.4) + line(14.2, 5.9, 10, 10.1, 1.4))
-for _i, _n in enumerate(("low", "medium", "high"), 1):
-    sym("status", "audio-volume-" + _n, s_volume(_i))
-sym("status", "microphone-sensitivity-high", s_mic())
-sym("status", "microphone-sensitivity-muted", slashed(s_mic()))
-for _l in range(0, 101, 10):
-    sym("status", f"battery-level-{_l}", s_battery(_l))
-    sym("status", f"battery-level-{_l}-charging", s_battery(_l, True))
-sym("status", "battery-missing", s_battery(), line(5.5, 6.5, 8.5, 9.5, 1) + line(8.5, 6.5, 5.5, 9.5, 1))
-sym("status", "display-brightness",
-    ring(8, 8, 2.5) + rrect(7, 1, 2, 2) + rrect(7, 13, 2, 2) + rrect(1, 7, 2, 2) + rrect(13, 7, 2, 2)
-    + "".join(poly(rotp([(7.1, 1.4), (8.9, 1.4), (8.9, 3.2), (7.1, 3.2)], a)) for a in (45, 135, 225, 315)))
-# Automatic brightness (quick settings, owner 2026-12-04: it shared the sun with Light
-# mode): a bigger sun with an "A" in it, as phones mark it.
-sym("status", "kite-brightness-auto",
-    ring(8, 8, 4.6) + "".join(line(*polar(8, 8, 6.4, a), *polar(8, 8, 7.4, a)) for a in range(0, 360, 45))
-    + pline([(6.1, 10.7), (8, 5.3), (9.9, 10.7)]) + line(6.9, 9.0, 9.1, 9.0))
-_p, _q = circles_meet((7.2, 9), 5.4, (10.2, 6), 4.4)
-sym("status", "night-light", arcp((7.2, 9), _p, _q) + arcp((10.2, 6), _p, _q)
-    + line(12.9, 1.7, 12.9, 4.7, 1.2) + line(11.4, 3.2, 14.4, 3.2, 1.2))
-# Light, dark and mixed mode (quick settings' tile, Settings > Appearance):
-# the sun (an alias below), a crescent, and a ring half filled.
-sym("status", "kite-theme-dark", s_moon())
-sym("status", "kite-theme-mixed", ring(8, 8, 5.75), cut([circle(8, 8, 4.25)], poly([(2, 2), (8, 2), (8, 14), (2, 14)])))
-# The Layout switch in quick settings (kiteshell/tabletlayout.py): a screen
-# with the taskbar along its bottom, a tablet with the status bar along its
-# top, and Auto as the ring with an A of Auto brightness.
-sym("status", "kite-layout-desktop", s_screen() + line(4.5, 8.5, 11.5, 8.5) + line(8, 11.2, 8, 13.4)
-    + line(5.2, 13.6, 10.8, 13.6))
-sym("status", "kite-layout-tablet", box(1, 3, 14, 10, 2) + line(4, 5.5, 12, 5.5) + circle(8, 10.3, 0.75))
-sym("status", "kite-layout-auto", ring(8, 8, 6.25)
-    + pline([(6.1, 10.7), (8, 5.3), (9.9, 10.7)]) + line(6.9, 9.0, 9.1, 9.0))
-sym("status", "notifications", s_bell())
-sym("status", "notifications-disabled", slashed(s_bell()))
-sym("status", "power-profile-power-saver",
-    arcp((11.5, 11.5), (2.9, 12.6), (12.6, 2.9)) + arcp((4.3, 4.3), (12.6, 2.9), (2.9, 12.6))
-    + line(2.6, 13.4, 8.6, 7.4, 1.4))
-sym("status", "power-profile-balanced",
-    arc(8, 9.6, 6, -100, 100) + line(8, 9.6, 8, 6.6) + circle(8, 9.6, 1.3))
-# a full-size bolt in outline like the other two modes (owner, 2026-12-04: too small;
-# rpoly's rounding is for convex shapes and ate the bolt's two inner corners)
-S_BOLT_BIG = [(9.6, 1.5), (3.4, 9.2), (7.6, 9.2), (6.4, 14.5), (12.6, 6.8), (8.4, 6.8)]
-sym("status", "power-profile-performance", rline(S_BOLT_BIG, 0.5, closed=True))
-sym("status", "changes-prevent", s_padlock())
-sym("status", "changes-allow", s_padlock(True))
-# The warning triangle off the grid, so its point stays on the middle line
-# (snapping moves it half a pixel and bends the "!"); the "!" 2 px wide and
-# centred, the triangle filling the box from 2 to 14 (Camera, Video, dialogs).
-GRID = False
-sym("status", "dialog-warning",
-    rline([(8, 2.0), (14.5, 13.5), (1.5, 13.5)], 1.3, 1.0, closed=True) + line(8, 6.3, 8, 9.2, 2.0)
-    + circle(8, 11.85, 1.0))
-GRID = True
-sym("status", "dialog-error", s_info(line(6, 6, 10, 10) + line(10, 6, 6, 10)))
-sym("status", "dialog-information", s_info(line(8, 7.5, 8, 11) + circle(8, 5.1, 0.9)))
-sym("status", "dialog-question",
-    s_info(arc(8, 6.4, 1.8, -90, 130, 1.4) + line(*polar(8, 6.4, 1.8, 130), 8, 8.9, 1.4) + circle(8, 11.1, 0.85)))
-sym("status", "dialog-password",
-    ring(4.9, 11.1, 2.6) + line(6.8, 9.2, 13.3, 2.7) + line(10.6, 5.4, 12.3, 7.1) + line(12.4, 3.6, 13.6, 4.8))
-sym("status", "avatar-default", s_person())
-sym("status", "caps-lock",
-    rline([(8, 1.9), (13.4, 7.4), (10.4, 7.4), (10.4, 10.6), (5.6, 10.6), (5.6, 7.4), (2.6, 7.4)], 0.8, closed=True)
-    + line(5.6, 13.5, 10.4, 13.5))
-sym("status", "content-loading", dim(circle(3, 8, 1.5), 0.35), dim(circle(8, 8, 1.5), 0.65), circle(13, 8, 1.5))
-sym("status", "software-update-available",
-    ring(8, 8, 5.75) + line(8, 10.9, 8, 5.4) + pline([(5.6, 7.6), (8, 5.2), (10.4, 7.6)]))
-sym("status", "security-high", s_shield() + pline([(5.5, 8), (7.3, 9.8), (10.6, 6.2)], 1.4))
-sym("status", "security-medium", s_shield() + line(5.7, 8, 10.3, 8, 1.4))
-sym("status", "security-low", s_shield() + line(8, 5.2, 8, 8.4, 1.4) + circle(8, 10.6, 0.85))
-sym("status", "user-available", cut([circle(8, 8, 6.6)], line(4.9, 8.3, 7.1, 10.5, 1.5), line(7.1, 10.5, 11.2, 5.9, 1.5)))
-sym("status", "printer-printing", s_printer())
-salias("status/network-wireless-signal-excellent", "network-wireless", "network-wireless-connected")
-salias("status/network-wireless-signal-none", "network-wireless-no-route")
-salias("status/network-wired", "network-idle", "network-transmit-receive", "places/network-workgroup")
-salias("status/network-offline", "network-error", "network-wired-offline", "network-wired-no-route")
-salias("status/network-wired-disconnected", "network-wired-unavailable")
-salias("status/network-wireless-offline", "network-wireless-hardware-disabled")
-salias("status/network-vpn", "network-vpn-acquiring")
-salias("status/bluetooth-active", "bluetooth", "bluetooth-connected", "bluetooth-paired",
-       "categories/preferences-system-bluetooth")
-salias("status/bluetooth-disabled", "bluetooth-hardware-disabled")
-salias("status/audio-volume-high", "audio-volume-overamplified", "categories/preferences-desktop-sound",
-       "apps/multimedia-volume-control")
-salias("status/microphone-sensitivity-high", "microphone-sensitivity-medium", "microphone-sensitivity-low",
-       "devices/audio-input-microphone")
-salias("status/microphone-sensitivity-muted", "microphone-disabled")
-salias("status/battery-level-100", "battery", "battery-full")
-salias("status/battery-level-100-charging", "battery-full-charging", "battery-full-charged",
-       "battery-level-100-charged")
-salias("status/battery-level-70", "battery-good")
-salias("status/battery-level-70-charging", "battery-good-charging")
-salias("status/battery-level-30", "battery-low")
-salias("status/battery-level-30-charging", "battery-low-charging")
-salias("status/battery-level-10", "battery-caution")
-salias("status/battery-level-10-charging", "battery-caution-charging")
-salias("status/battery-level-0", "battery-empty")
-salias("status/battery-level-0-charging", "battery-empty-charging")
-salias("status/battery-level-60", "categories/preferences-system-power")
-salias("status/display-brightness", "display-brightness-high", "display-brightness-medium",
-       "display-brightness-low", "weather-clear", "kite-theme-light")
-salias("status/night-light", "night-light-disabled", "weather-clear-night")
-salias("status/notifications", "notification",
-       "categories/preferences-system-notifications")
-salias("status/notifications-disabled", "notification-disabled", "notifications-disabled-dnd")
-salias("status/changes-prevent", "locked")
-salias("status/dialog-information", "actions/help-about", "actions/help-contents", "apps/help-browser")
-salias("status/dialog-question", "actions/help-faq")
-salias("status/dialog-password", "apps/preferences-desktop-user-password", "key")
-salias("status/avatar-default", "user-info", "places/user-identity")
-salias("status/content-loading", "process-working")
-salias("status/software-update-available", "software-update-urgent", "apps/system-software-update")
-
-# places and devices ----------------------------------------------------
-sym("places", "folder", s_folder())
-sym("places", "user-home", s_home())
-sym("places", "user-desktop", box(1, 2, 14, 12, 2.5) + rrect(3, 9, 10, 1, 0))
-sym("places", "folder-documents", s_page() + line(5.9, 8.3, 10.1, 8.3, 1.3) + line(5.9, 11, 10.1, 11, 1.3))
-sym("places", "folder-download",
-    line(8, 2.4, 8, 10.2) + pline([(4.6, 6.9), (8, 10.3), (11.4, 6.9)])
-    + rline([(2.6, 10.9), (2.6, 13.5), (13.4, 13.5), (13.4, 10.9)], 1.2))
-sym("places", "folder-music",
-    circle(4.5, 11.9, 2.15) + circle(11.3, 10.3, 2.15)
-    + line(5.9, 11.9, 5.9, 4.3) + line(12.7, 10.3, 12.7, 2.7) + line(5.9, 4.4, 12.7, 2.8, 1.9))
-sym("places", "folder-pictures", s_picture())
-sym("places", "folder-videos", s_film())
-sym("places", "folder-templates", s_page() + rline([(5.8, 11.2), (5.8, 8.2), (10.2, 8.2), (10.2, 11.2)], 0.4, 1.2, closed=True))
-sym("places", "folder-publicshare",
-    circle(4, 8, 2.1) + circle(11.8, 3.9, 2.1) + circle(11.8, 12.1, 2.1)
-    + line(4, 8, 11.8, 3.9, 1.3) + line(4, 8, 11.8, 12.1, 1.3))
-sym("places", "folder-remote", s_globe())
-sym("places", "user-trash", s_bin())
-sym("places", "user-trash-full", s_bin(True))
-S_SERVER = (rrect(1, 2, 14, 5, 1.6) + rrect(1, 9, 14, 5, 1.6)
-            + circle(4, 4.5, 1, hole=True) + circle(4, 11.5, 1, hole=True)
-            + rrect(7, 4, 5, 1, 0.5, hole=True) + rrect(7, 11, 5, 1, 0.5, hole=True))
-sym("places", "network-server", S_SERVER)
-sym("places", "start-here",
-    rline([(8, 1.5), (12.9, 6.4), (8, 13.6), (3.1, 6.4)], 0.9, closed=True)
-    + line(3.4, 6.4, 12.6, 6.4, 1.2) + line(8, 2, 8, 13, 1.2))
-sym("devices", "drive-harddisk", box(1, 4, 14, 8, 2.5) + circle(11, 8, 1) + rrect(4, 7.5, 4, 1, 0.5))
-sym("devices", "drive-removable-media",
-    box(4, 5.6, 8, 8.9, 1.9) + rline([(5.75, 5.6), (5.75, 2.25), (10.25, 2.25), (10.25, 5.6)], 0.6)
-    + circle(8, 10, 1))
-sym("devices", "media-optical", ring(8, 8, 5.75) + ring(8, 8, 1.6, 1.3))
-sym("devices", "media-flash",
-    rline([(3.75, 2.25), (9.6, 2.25), (12.25, 4.9), (12.25, 13.75), (3.75, 13.75)], 1.4, closed=True)
-    + line(6.1, 4.9, 6.1, 6.6, 1.2) + line(8.4, 4.9, 8.4, 6.6, 1.2))
-sym("devices", "computer", box(2.75, 2.75, 10.5, 8, 1.9) + line(1.4, 12.9, 14.6, 12.9))
-sym("devices", "phone", box(4, 1.25, 8, 13.5, 2.2) + line(7, 12, 9, 12, 1.2))
-sym("devices", "printer", s_printer())
-sym("devices", "input-keyboard", s_keyboard())
-sym("devices", "input-mouse", box(4.1, 1.5, 7.8, 13, 3.9) + line(8, 4.4, 8, 6.6, 1.4))
-sym("devices", "input-touchpad", box(1.5, 2.5, 13, 11, 2.1) + line(2.3, 9.6, 13.7, 9.6, 1.2) + line(8, 9.6, 8, 12.9, 1.2))
-sym("devices", "video-display", s_screen() + line(8, 11.2, 8, 13.4) + line(5.2, 13.6, 10.8, 13.6))
-# "Your screen is being shared" (kiteshell/screenshare.py, drawn red in the tray): the
-# screen with an arrow going up out of its middle, as Windows' share-screen sign
-sym("status", "kite-screen-share", s_screen() + line(8, 11.2, 8, 13.4) + line(5.2, 13.6, 10.8, 13.6)
-    + pline([(8.5, 8.5), (8.5, 5.5)]) + pline([(6.5, 7.5), (8.5, 5.5), (10.5, 7.5)]))
-# The microphone and the camera in use (kiteshell/privacy.py, red in the tray beside
-# it, as Windows 11's): the plain microphone, and a video camera (a body and its
-# lens cone) where the camera's own icon is a still camera
-# Cast (kiteshell/castui.py: the Quick settings tile, Super+K, the tray while
-# casting), as Windows' cast glyph: a screen whose bottom-left corner is open,
-# with a dot and two waves coming out of that corner
-# (the waves' ends on pixel centres, so they meet the edges crisply)
-S_CAST_WAVES = circle(2, 13, 1.0) + arc(1.5, 13.5, 3, 0, 90) + arc(1.5, 13.5, 6, 0, 90)
-sym("status", "kite-cast", rline([(1.5, 5.5), (1.5, 2.5), (14.5, 2.5), (14.5, 13.5), (9.5, 13.5)], 1.9)
-    + S_CAST_WAVES)
-# Its projection modes, as Windows' Win+P: two screens, one in front of the
-# other (Duplicate: both alike; Second screen only: the one behind faint), and
-# one wide screen in two halves (Extend: one picture across both)
-S_SCREEN_FRONT = box(1, 6, 10, 8, 1.4)
-S_SCREEN_BEHIND = cut([box(5, 2, 10, 8, 1.4)], rrect(0, 5, 12, 10, 1.4))
-sym("status", "kite-cast-duplicate", S_SCREEN_BEHIND, S_SCREEN_FRONT)
-sym("status", "kite-cast-extend", box(0, 3, 16, 9, 1.4) + line(8, 4, 8, 11) + line(5, 13.5, 11, 13.5))
-sym("status", "kite-cast-second", cut([dim(box(5, 2, 10, 8, 1.4))], rrect(0, 5, 12, 10, 1.4)), S_SCREEN_FRONT)
-sym("status", "kite-microphone-in-use", s_mic())
-sym("status", "kite-camera-in-use", box(1, 3.5, 9.5, 9, 2)
-    + poly([(11.5, 6.6), (15, 4.4), (15, 11.6), (11.5, 9.4)]))
-sym("devices", "audio-speakers", box(3, 1, 10, 14, 2.5) + circle(8, 10, 2) + circle(8, 5, 1))
-sym("devices", "audio-headphones",
+sign("changes-prevent", s_padlock())
+sign("avatar-default", s_person())
+sign("folder-documents", s_page() + line(5.9, 8.3, 10.1, 8.3, 1.3) + line(5.9, 11, 10.1, 11, 1.3))
+sign("folder-videos", s_film())
+SIGNS["camera-video"] = SIGNS["folder-videos"]
+sign("computer", box(2.75, 2.75, 10.5, 8, 1.9) + line(1.4, 12.9, 14.6, 12.9))
+SIGNS["computer-laptop"] = SIGNS["computer"]
+sign("phone", box(4, 1.25, 8, 13.5, 2.2) + line(7, 12, 9, 12, 1.2))
+SIGNS["call-start"] = SIGNS["phone"]
+sign("input-mouse", box(4.1, 1.5, 7.8, 13, 3.9) + line(8, 4.4, 8, 6.6, 1.4))
+sign("audio-headphones",
     arc(8, 8.6, 5.35, -90, 90) + rrect(1.9, 8.4, 3.3, 5.6, 1.4) + rrect(10.8, 8.4, 3.3, 5.6, 1.4))
-sym("devices", "camera",
-    rline([(1.5 + 0.75, 4.75), (5, 4.75), (6.2, 2.9), (9.8, 2.9), (11, 4.75), (13.75, 4.75), (13.75, 12.75),
-           (2.25, 12.75)], 1.4, closed=True) + ring(8, 8.6, 2.2, 1.4))
-sym("devices", "fingerprint",
+sign("fingerprint",
     arc(8, 9, 6.5, -58, 58, 1) + arc(8, 9, 4, -90, 90, 1)
     + line(4.5, 9, 4.5, 12.5, 1) + line(11.5, 9, 11.5, 13.5, 1)
     + arc(8, 9, 1.5, -90, 90, 1) + line(6.5, 9, 6.5, 14.5, 1) + line(9.5, 9, 9.5, 12.5, 1))
-salias("places/folder", "folder-open", "mimetypes/inode-directory", "folder-drag-accept")
-salias("places/user-home", "actions/go-home-alt")
-salias("places/folder-download", "folder-downloads", "actions/document-save-download")
-salias("places/folder-pictures", "apps/image-viewer", "mimetypes/image-x-generic",
-       "categories/preferences-desktop-wallpaper", "actions/insert-image")
-salias("places/folder-videos", "mimetypes/video-x-generic", "devices/camera-video", "devices/camera-web")
-salias("places/folder-music", "mimetypes/audio-x-generic")
-salias("places/folder-documents", "mimetypes/text-x-generic", "mimetypes/x-office-document")
-salias("places/folder-remote", "categories/preferences-system-network")
-salias("places/start-here", "apps/kiteos", "distributor-logo")
-salias("devices/drive-harddisk", "drive-harddisk-solidstate", "drive-harddisk-system", "drive-multidisk")
-salias("devices/drive-removable-media", "drive-removable-media-usb", "media-removable")
-salias("devices/media-optical", "drive-optical", "media-optical-cd-audio")
-salias("devices/computer", "computer-laptop")
-salias("devices/phone", "phone-apple-iphone", "smartphone")
-salias("devices/video-display", "display", "categories/preferences-desktop-display")
-salias("devices/input-keyboard", "categories/preferences-desktop-keyboard")
-salias("devices/input-mouse", "categories/preferences-desktop-peripherals")
-salias("devices/audio-speakers", "audio-card")
-salias("devices/audio-headphones", "audio-headset")
-salias("devices/camera", "camera-photo")
-salias("devices/fingerprint", "auth-fingerprint")
-salias("devices/printer", "printer-network")
-
-# Settings pages and apps -----------------------------------------------
-sym("categories", "preferences-system-time", s_clock())
-# Region and language: a globe (outline, one meridian, the equator)
-sym("categories", "preferences-desktop-locale", ring(8, 8, 6.2),
-    cut([ellipse(8, 8, 3.0, 6.2)], ellipse(8, 8, 1.6, 4.8)), line(2.2, 8, 13.8, 8))
-salias("categories/preferences-desktop-locale", "globe")
-# A calendar page with two rings and two days marked (Region > Short date)
-sym("apps", "office-calendar", box(2, 2.5, 12, 11.5, 2), line(2.6, 6.3, 13.4, 6.3),
-    line(5, 1.3, 5, 3.6), line(11, 1.3, 11, 3.6), rrect(4.6, 8.6, 2, 2, 0.5), rrect(9.4, 8.6, 2, 2, 0.5))
-sym("categories", "preferences-system-users",
-    ring(5.6, 5.2, 2.2) + arc(5.6, 14.6, 4.9, -64, 64)
-    + arc(11.1, 5.2, 2.2, -20, 200) + arc(11.1, 14.6, 4.9, 8, 64))
-sym("categories", "preferences-desktop-apps",
-    "".join(box(x, y, 5.4, 5.4, 1.6) for x, y in ((1.9, 1.9), (8.7, 1.9), (1.9, 8.7)))
-    + line(11.4, 9, 11.4, 13.8, 1.4) + line(9, 11.4, 13.8, 11.4, 1.4))
-sym("categories", "preferences-system-drivers",
+sign("preferences-system-drivers",
     box(3.6, 3.6, 8.8, 8.8, 1.9) + rrect(6.4, 6.4, 3.2, 3.2, 0.7)
     + "".join(line(*a, *b, 1.3) for v in (6.25, 9.75)
               for a, b in (((v, 1.5), (v, 3.2)), ((v, 12.8), (v, 14.5)), ((1.5, v), (3.2, v)), ((12.8, v), (14.5, v)))))
+SIGNS["cpu"] = SIGNS["preferences-system-drivers"]
+
+
 def s_palette():
     """A painter's palette: a round board with a thumb notch at the lower right."""
     p, q = polar(8, 8, 5.75, 112), polar(8, 8, 5.75, 168)
@@ -1287,391 +538,30 @@ def s_palette():
             + circle(5.1, 8.6, 1) + circle(6.3, 5.3, 1) + circle(9.7, 5.1, 1))
 
 
-sym("categories", "preferences-desktop-appearance", s_palette())
-sym("categories", "applications-system", s_gear())
-salias("categories/applications-system", "apps/kite-shell-settings")
-sym("apps", "utilities-terminal",
+sign("preferences-desktop-appearance", s_palette())
+sign("utilities-terminal",
     box(1.25, 2.5, 13.5, 11, 2.1) + pline([(4.2, 6), (6.4, 8), (4.2, 10)], 1.3) + line(8, 10.2, 11.2, 10.2, 1.3))
-sym("apps", "accessories-text-editor",
-    xf(s_pencil(), "translate(0.6 -1.2)") , line(2.6, 14.1, 13.4, 14.1, 1.3))
-sym("apps", "accessories-calculator",
+sign("accessories-calculator",
     box(2.9, 1.5, 10.2, 13, 2.1) + rrect(5.2, 3.9, 5.6, 2.5, 0.7)
     + "".join(circle(x, y, 0.85) for x in (6, 10) for y in (8.9, 11.6)))
-sym("apps", "utilities-system-monitor",
-    box(1.25, 2.5, 13.5, 11, 2.1) + pline([(3.6, 8.6), (5.6, 8.6), (7, 5.6), (9, 10.6), (10.3, 8.6), (12.4, 8.6)], 1.2))
-sym("apps", "system-software-install",
-    rline([(3.2, 5.4), (12.8, 5.4), (12.1, 13.6), (3.9, 13.6)], 1.4, closed=True)
-    + arc(8, 5.4, 2.6, -90, 90, 1.3) + line(8, 7.6, 8, 11.2, 1.2) + pline([(6.4, 9.7), (8, 11.3), (9.6, 9.7)], 1.2))
-salias("categories/preferences-system-time", "actions/document-open-recent", "apps/clock")
-salias("categories/preferences-system-users", "apps/system-users")
-salias("categories/applications-system", "apps/preferences-system", "preferences-other",
-       "apps/preferences-desktop")
-salias("categories/preferences-desktop-appearance", "apps/preferences-desktop-theme")
-salias("apps/utilities-terminal", "kite-terminal", "terminal")
-salias("apps/accessories-text-editor", "kite-text", "text-editor")
-salias("apps/accessories-calculator", "kite-calc")
-salias("apps/utilities-system-monitor", "kite-tasks")
-salias("apps/system-software-install", "kite-apps", "categories/applications-other")
-salias("categories/preferences-system-drivers", "apps/kite-drivers", "devices/cpu")
-
-# symbolic file types (compact lists)
-sym("mimetypes", "package-x-generic",
-    rline([(8, 1.9), (13.5, 4.8), (13.5, 11.2), (8, 14.1), (2.5, 11.2), (2.5, 4.8)], 0.9, closed=True)
-    + pline([(2.9, 5), (8, 7.8), (13.1, 5)], 1.3) + line(8, 7.8, 8, 13.6, 1.3))
-sym("mimetypes", "application-x-executable", s_gear())
-sym("mimetypes", "text-x-script", s_page() + pline([(5.7, 8.3), (7.5, 9.9), (5.7, 11.5)], 1.2) + line(8.6, 11.6, 10.4, 11.6, 1.2))
-sym("mimetypes", "application-pdf", s_page() + line(5.9, 8.3, 10.1, 8.3, 1.3) + line(5.9, 11, 8.4, 11, 1.3))
-salias("mimetypes/package-x-generic", "application-x-archive", "application-zip")
-
-
-# ───────────────────────── symbolic: the rest of the standard set ─────────────────────────
-# Names from the freedesktop Icon Naming Specification and GTK 3 that KiteOS did
-# not draw yet (see COVERAGE.md). Same hand: 1 px lines on the pixel grid.
-
-def s_calendar():
-    return box(1.5, 2.5, 13, 12, 2) + line(2, 6, 14, 6, 1) + line(5, 1, 5, 3.5, 1) + line(11, 1, 11, 3.5, 1)
-
-
-def s_mail():
-    return box(1, 3, 14, 10, 2) + pline([(2.5, 4.5), (8, 9), (13.5, 4.5)])
-
-
-def s_phone():
-    return box(4, 1, 8, 14, 2) + line(7, 12, 9, 12, 1)
-
-
-def s_cloud(ox=0.0, oy=0.0):
-    """A cloud outline: three bumps on a flat base (base y = 12.5 + oy)."""
-    lc, tc, rc = (4.5 + ox, 10 + oy), (8.5 + ox, 7.5 + oy), (11.8 + ox, 10 + oy)
-    lr, tr, rr = 2.5, 3.6, 2.5
-    lt = min(circles_meet(lc, lr, tc, tr), key=lambda p: p[1])
-    trp = min(circles_meet(tc, tr, rc, rr), key=lambda p: p[1])
-    base_l, base_r = (lc[0], lc[1] + lr), (rc[0], rc[1] + rr)
-    return (arcp(lc, base_l, lt, 1) + arcp(tc, lt, trp, 1) + arcp(rc, trp, base_r, 1)
-            + _capsule(base_l[0], base_l[1], base_r[0], base_r[1], 1))
-
-
-def s_lines(rows):
-    """Text lines: rows of (x0, x1) at y 3.5, 6.5, 9.5, 12.5."""
-    return "".join(line(a, y, b, y, 1) for (a, b), y in zip(rows, (3.5, 6.5, 9.5, 12.5)))
-
-
-# actions
-sym("actions", "contact-new", s_person(6.5, 0.9) + line(12.5, 2.5, 12.5, 7.5, 1) + line(10, 5, 15, 5, 1))
-sym("actions", "appointment-new", s_calendar() + line(8, 8.5, 8, 12.5, 1) + line(6, 10.5, 10, 10.5, 1))
-sym("actions", "window-new", box(1.5, 2.5, 13, 11, 2) + line(2, 5.5, 14, 5.5, 1)
-    + line(8, 7.5, 8, 11.5, 1) + line(6, 9.5, 10, 9.5, 1))
-sym("actions", "document-print-preview", s_page() + ring(7.5, 9, 2.2, 1) + line(9.2, 10.7, 11, 12.5, 1))
-sym("actions", "folder-move", s_folder() + line(5, 9, 10.5, 9, 1) + pline([(8.5, 7), (10.5, 9), (8.5, 11)], 1))
-sym("actions", "folder-copy", s_folder() + line(8, 7, 8, 11, 1) + line(6, 9, 10, 9, 1))
-for _n, _rows in (("format-justify-left", [(2, 14), (2, 10), (2, 14), (2, 9)]),
-                  ("format-justify-center", [(2, 14), (4, 12), (2, 14), (5, 11)]),
-                  ("format-justify-right", [(2, 14), (6, 14), (2, 14), (7, 14)]),
-                  ("format-justify-fill", [(2, 14), (2, 14), (2, 14), (2, 14)])):
-    sym("actions", _n, s_lines(_rows))
-sym("actions", "format-indent-more", s_lines([(2, 14), (7, 14), (7, 14), (2, 14)])
-    + pline([(2.5, 6), (4.5, 8), (2.5, 10)], 1))
-sym("actions", "format-indent-less", s_lines([(2, 14), (7, 14), (7, 14), (2, 14)])
-    + pline([(4.5, 6), (2.5, 8), (4.5, 10)], 1))
-sym("actions", "format-text-direction-ltr", line(3, 3.5, 13, 3.5, 1) + line(3, 7, 10, 7, 1)
-    + line(3, 11.5, 13, 11.5, 1) + pline([(11, 9.5), (13, 11.5), (11, 13.5)], 1))
-sym("actions", "format-text-direction-rtl", line(3, 3.5, 13, 3.5, 1) + line(6, 7, 13, 7, 1)
-    + line(3, 11.5, 13, 11.5, 1) + pline([(5, 9.5), (3, 11.5), (5, 13.5)], 1))
-sym("actions", "format-text-bold", box(3, 2, 8, 6.5, 2.5, 3) + box(3, 7, 9.5, 7, 2.5, 3))
-sym("actions", "format-text-italic", line(9.5, 3, 6.5, 13, 1) + line(7, 2.5, 12, 2.5, 1) + line(4, 13.5, 9, 13.5, 1))
-sym("actions", "format-text-underline", line(4.5, 2, 4.5, 8, 1) + line(11.5, 2, 11.5, 8, 1)
-    + arc(8, 8, 3.5, 90, 270, 1) + line(3, 14.5, 13, 14.5, 1))
-sym("actions", "format-text-strikethrough", arc(8, 5.25, 2.75, 180, 420, 1) + arc(8, 10.75, 2.75, 0, 240, 1)
-    + line(2.5, 8, 13.5, 8, 1))
-sym("actions", "go-top", line(2.5, 2.5, 13.5, 2.5, 1) + line(8, 5, 8, 14, 1) + pline([(4, 9), (8, 5), (12, 9)], 1))
-sym("actions", "go-bottom", line(2.5, 13.5, 13.5, 13.5, 1) + line(8, 2, 8, 11, 1) + pline([(4, 7), (8, 11), (12, 7)], 1))
-sym("actions", "go-first", line(2.5, 2.5, 2.5, 13.5, 1) + line(5, 8, 14, 8, 1) + pline([(9, 4), (5, 8), (9, 12)], 1))
-sym("actions", "go-last", line(13.5, 2.5, 13.5, 13.5, 1) + line(2, 8, 11, 8, 1) + pline([(7, 4), (11, 8), (7, 12)], 1))
-sym("actions", "insert-link", xf(box(0.5, 5.5, 8.5, 5, 2.5) + box(7, 5.5, 8.5, 5, 2.5), "rotate(-45 8 8)"))
-sym("actions", "insert-object", box(2, 2, 12, 12, 2) + line(8, 5, 8, 11, 1) + line(5, 8, 11, 8, 1))
-sym("actions", "insert-text", line(3, 3, 13, 3, 1) + line(8, 3, 8, 13.5, 1) + line(6, 13.5, 10, 13.5, 1))
-sym("actions", "mail-message-new", s_mail())
-sym("actions", "mail-send-receive", line(5, 2.5, 5, 13.5, 1) + pline([(2.5, 5), (5, 2.5), (7.5, 5)], 1)
-    + line(11, 2.5, 11, 13.5, 1) + pline([(8.5, 11), (11, 13.5), (13.5, 11)], 1))
-sym("actions", "mail-reply-all", xf(S_UNDO, "translate(2 0)"), pline([(4.5, 9.5), (1.5, 6), (4.5, 2.5)], 1))
-salias("actions/edit-delete", "mail-mark-junk")
-sym("actions", "object-flip-horizontal", rline([(6.5, 3), (6.5, 13), (1.5, 13)], 0.5, 1, closed=True)
-    + rpoly([(9.5, 3), (9.5, 13), (14.5, 13)], 0.5) + "".join(rrect(7.5, y, 1, 1, 0) for y in (2, 5, 8, 11, 14)))
-# upside down: a wedge and its mirror image across the dotted line, their long
-# sides away from it. Turning the drawing above a quarter, as before, made the
-# two halves one big "play" arrow (audit 2026-12-03 item 30).
-sym("actions", "object-flip-vertical", rline([(2.5, 1.5), (13.5, 1.5), (2.5, 6.5)], 0.5, 1, closed=True)
-    + rpoly([(2, 15), (14, 15), (2, 9)], 0.5) + "".join(rrect(x, 7.5, 1, 1, 0) for x in (2, 5, 8, 11, 14)))
-sym("actions", "tools-check-spelling", pline([(1.5, 10), (4.5, 2), (7.5, 10)], 1) + line(2.7, 7, 6.3, 7, 1)
-    + pline([(7.5, 12), (9.5, 14), (14.5, 8.5)], 1))
-salias("actions/contact-new", "address-book-new")
-salias("actions/system-log-out", "application-exit")
-salias("devices/phone", "actions/call-start")
-sym("actions", "call-stop", slashed(s_phone()))
-salias("actions/document-properties", "document-page-setup")
-salias("actions/edit-undo", "document-revert", "mail-reply-sender", "status/mail-replied")
-salias("actions/edit-redo", "go-jump", "mail-forward")
-salias("emblems/emblem-important", "actions/mail-mark-important")
-salias("emblems/emblem-ok", "actions/mail-mark-notjunk")
-
-# status
-sym("status", "mail-unread", cut([s_mail()], circle(13, 3.5, 3.4)), circle(13, 3.5, 2.2))
-sym("status", "mail-read", rline([(1.5, 7), (8, 2.5), (14.5, 7), (14.5, 13.5), (1.5, 13.5)], 1.5, 1, closed=True)
+sign("go-bottom", line(2.5, 13.5, 13.5, 13.5, 1) + line(8, 2, 8, 11, 1) + pline([(4, 7), (8, 11), (12, 7)], 1))
+sign("mail-read", rline([(1.5, 7), (8, 2.5), (14.5, 7), (14.5, 13.5), (1.5, 13.5)], 1.5, 1, closed=True)
     + pline([(2.5, 7.5), (8, 11), (13.5, 7.5)], 1))
-sym("status", "mail-attachment", rline([(11.5, 4.5), (11.5, 11), (11.5, 14.5), (4.5, 14.5), (4.5, 1.5), (9.5, 1.5), (9.5, 11.5), (6.5, 11.5), (6.5, 5)], 1.5))
-salias("status/mail-unread", "actions/mail-mark-unread")
-salias("status/mail-read", "actions/mail-mark-read")
-salias("status/security-high", "mail-signed", "mail-signed-verified")
-sym("status", "appointment-missed", s_calendar() + line(6, 8.5, 10, 12.5, 1) + line(10, 8.5, 6, 12.5, 1))
-sym("status", "appointment-soon", s_calendar() + pline([(8, 8), (8, 10.5), (10, 11.5)], 1))
-sym("status", "task-due", s_calendar() + pline([(5, 10.5), (7, 12.5), (11, 8.5)], 1))
-sym("status", "task-past-due", s_calendar() + line(8, 8, 8, 10.5, 1) + circle(8, 12.6, 0.8))
-sym("status", "media-playlist-repeat", rline([(2.5, 9), (2.5, 4.5), (12.5, 4.5)], 2, 1)
-    + pline([(10.5, 2.5), (12.5, 4.5), (10.5, 6.5)], 1)
-    + rline([(13.5, 7), (13.5, 11.5), (3.5, 11.5)], 2, 1) + pline([(5.5, 9.5), (3.5, 11.5), (5.5, 13.5)], 1))
-sym("status", "media-playlist-repeat-song", *SYM_LAYERS["media-playlist-repeat"],    # Music: repeat this song
-    pline([(6.8, 7.2), (8.2, 6.2), (8.2, 9.8)], 1))
-sym("status", "media-playlist-shuffle", pline([(1.5, 4.5), (4.5, 4.5), (10.5, 11.5), (13.5, 11.5)], 1)
-    + pline([(1.5, 11.5), (4.5, 11.5), (10.5, 4.5), (13.5, 4.5)], 1)
-    + pline([(11.5, 2.5), (13.5, 4.5), (11.5, 6.5)], 1) + pline([(11.5, 9.5), (13.5, 11.5), (11.5, 13.5)], 1))
-salias("actions/go-down", "status/network-receive")
-salias("actions/go-up", "status/network-transmit")
-sym("status", "network-wired-acquiring", dim(s_net()))
-sym("status", "bluetooth-acquiring", dim(S_RUNE))
-sym("status", "printer-error", cut([s_printer()], circle(12.5, 12.5, 3.6)),
-    line(11, 11, 14, 14, 1) + line(14, 11, 11, 14, 1))
-salias("actions/view-refresh", "status/sync-synchronizing")
-salias("status/dialog-error", "sync-error")
-sym("status", "user-away", cut([circle(8, 8, 6.5)], pline([(8, 4.5), (8, 8.5), (10.5, 10)], 1.4)))
-salias("status/user-away", "user-idle")
-sym("status", "user-offline", ring(8, 8, 5.5, 1))
-sym("status", "image-missing", slashed(s_picture()))
-salias("status/content-loading", "image-loading")
-salias("places/folder", "status/folder-visiting")
-salias("status/dialog-warning", "weather-severe-alert")
-sym("status", "weather-overcast", s_cloud(0, 0))
-sym("status", "weather-few-clouds", cut([ring(5.5, 5.5, 2.5, 1)
-                                         + "".join(line(*polar(5.5, 5.5, 4, a), *polar(5.5, 5.5, 5, a), 1)
-                                                   for a in (270, 315, 0, 45))], circle(10, 10.5, 5)),
-    s_cloud(1.5, 1))
-sym("status", "weather-few-clouds-night", cut([s_moon(5, 5, 3.6)], circle(10, 10.5, 5)), s_cloud(1.5, 1))
-sym("status", "weather-fog", line(2, 4.5, 14, 4.5, 1) + line(3.5, 8, 12.5, 8, 1) + line(2, 11.5, 14, 11.5, 1))
-sym("status", "weather-showers", s_cloud(0, -3) + "".join(line(x, 12.5, x - 1, 14.5, 1) for x in (5.5, 8.5, 11.5)))
-sym("status", "weather-showers-scattered", s_cloud(0, -3) + line(6.5, 12.5, 5.5, 14.5, 1)
-    + line(10.5, 12.5, 9.5, 14.5, 1))
-sym("status", "weather-snow", s_cloud(0, -3) + "".join(circle(x, y, 0.8) for x, y in ((4.5, 13.5), (8, 14.5), (11.5, 13.5))))
-sym("status", "weather-storm", s_cloud(0, -3) + rpoly([(8.5, 10.5), (6.5, 13), (8, 13), (7, 15.5), (10, 12.3), (8.5, 12.3)],
-                                                       0.2))
-
-# devices
-sym("devices", "input-gaming", box(0.5, 4, 15, 8.5, 4) + line(3.5, 8.5, 6.5, 8.5, 1) + line(5, 7, 5, 10, 1)
+sign("input-gaming", box(0.5, 4, 15, 8.5, 4) + line(3.5, 8.5, 6.5, 8.5, 1) + line(5, 7, 5, 10, 1)
     + circle(10.5, 7.5, 0.8) + circle(12, 9.5, 0.8))
-sym("devices", "input-tablet", box(1, 3, 14, 10, 2) + line(9, 10, 13.5, 1.5, 1) + line(4, 10, 7.5, 10, 1))
-sym("devices", "media-floppy", rline([(2.5, 2.5), (11, 2.5), (13.5, 5), (13.5, 13.5), (2.5, 13.5)], 1.5, 1, closed=True)
+sign("media-floppy", rline([(2.5, 2.5), (11, 2.5), (13.5, 5), (13.5, 13.5), (2.5, 13.5)], 1.5, 1, closed=True)
     + box(5, 2, 5, 4, 0.5) + box(4.5, 9, 7, 5, 0.5))
-sym("devices", "media-tape", box(1, 3.5, 14, 9, 2) + ring(5.5, 7.5, 1.5, 1) + ring(10.5, 7.5, 1.5, 1)
-    + line(4, 10.5, 12, 10.5, 1))
-sym("devices", "modem", box(1, 7.5, 14, 6, 2) + "".join(circle(x, 10.5, 0.8) for x in (4.5, 7, 9.5))
-    + line(12.5, 7.5, 12.5, 2.5, 1))
-sym("devices", "scanner", box(1, 7.5, 14, 6, 2) + line(1.5, 5.5, 13.5, 2.5, 1) + line(4, 10.5, 9, 10.5, 1))
-salias("devices/phone", "pda", "multimedia-player")
-sym("devices", "auth-face", "".join(rline(rotp([(1.5, 5), (1.5, 1.5), (5, 1.5)], a), 1.5, 1) for a in (0, 90, 180, 270))
+sign("auth-face", "".join(rline(rotp([(1.5, 5), (1.5, 1.5), (5, 1.5)], a), 1.5, 1) for a in (0, 90, 180, 270))
     + circle(6, 6.5, 0.8) + circle(10, 6.5, 0.8) + arc(8, 8, 3.5, 115, 245, 1))
-
-# emblems
-sym("emblems", "emblem-symbolic-link", box(1.5, 1.5, 13, 13, 2) + line(5, 11, 11, 5, 1) + pline([(6.5, 5), (11, 5), (11, 9.5)], 1))
-sym("emblems", "emblem-unreadable", ring(8, 8, 6, 1) + line(4, 12, 12, 4, 1))
-salias("places/folder-documents", "emblems/emblem-documents")
-salias("places/folder-download", "emblems/emblem-downloads")
-salias("actions/mail-message-new", "emblems/emblem-mail")
-salias("places/folder-pictures", "emblems/emblem-photos")
-salias("status/changes-prevent", "emblems/emblem-readonly")
-salias("actions/view-refresh", "emblems/emblem-synchronized")
-
-# categories and apps (also the white glyphs of the coloured tiles)
-sym("categories", "applications-engineering", pline([(3.5, 14), (8, 4), (12.5, 14)], 1) + ring(8, 3.5, 1.5, 1)
+sign("applications-engineering", pline([(3.5, 14), (8, 4), (12.5, 14)], 1) + ring(8, 3.5, 1.5, 1)
     + line(4.5, 10.5, 11.5, 10.5, 1))
-sym("categories", "applications-science", rline([(6, 2), (6, 6.5), (2.5, 13.5), (13.5, 13.5), (10, 6.5), (10, 2)], 1, 1)
+sign("applications-science", rline([(6, 2), (6, 6.5), (2.5, 13.5), (13.5, 13.5), (10, 6.5), (10, 2)], 1, 1)
     + line(5, 2, 11, 2, 1) + line(4.5, 10, 11.5, 10, 1))
-sym("categories", "accessories-dictionary", box(2.5, 1.5, 11, 13, 1.5) + line(5.5, 2, 5.5, 14, 1)
+sign("accessories-dictionary", box(2.5, 1.5, 11, 13, 1.5) + line(5.5, 2, 5.5, 14, 1)
     + line(7.5, 5, 11, 5, 1) + line(7.5, 7.5, 11, 7.5, 1))
-sym("categories", "preferences-desktop-accessibility", circle(8, 3, 1.5) + line(2.5, 6, 13.5, 6, 1)
-    + line(8, 6, 8, 10, 1) + line(8, 10, 5, 14, 1) + line(8, 10, 11, 14, 1))
-salias("categories/preferences-desktop-appearance", "categories/applications-graphics")
-
-sym("categories", "emoji-people", ring(8, 8, 6, 1) + circle(6, 6.5, 0.8) + circle(10, 6.5, 0.8)
-    + arc(8, 8.5, 3, 115, 245, 1))
-sym("categories", "emoji-food", rline([(3, 5), (3, 11), (5, 13.5), (9, 13.5), (11, 11), (11, 5)], 1.5, 1, closed=True)
-    + arc(11, 8.5, 2, 0, 180, 1))
-sym("categories", "emoji-objects", arc(8, 6.5, 4.5, 225, 495, 1) + line(6, 10, 6, 12, 1) + line(10, 10, 10, 12, 1)
-    + line(6, 12.5, 10, 12.5, 1) + line(7, 14.5, 9, 14.5, 1))
-sym("categories", "emoji-flags", line(3.5, 2, 3.5, 14.5, 1)
-    + rline([(3.5, 2.5), (12.5, 2.5), (10.5, 5.5), (12.5, 8.5), (3.5, 8.5)], 0.5, 1, closed=True))
-salias("categories/preferences-system-time", "categories/emoji-recent")
-salias("status/avatar-default", "categories/emoji-body")
-salias("status/power-profile-power-saver", "categories/emoji-nature")
-salias("status/airplane-mode", "categories/emoji-travel")
-salias("places/folder-remote", "categories/emoji-activities")
-salias("emblems/emblem-favorite", "categories/emoji-symbols")
-
-
-# ───────────────────── symbolic: nothing left to another theme ─────────────────────
-# Owner, 2026-12-22: complete the icons, with Windows' icon list to see what is missing.
-# First every symbol Adwaita has and KiteOS had not (an app that asked for one got
-# Adwaita's, in another hand), then the subjects of Windows' own symbol list (the names in
-# Microsoft's documentation of Segoe Fluent Icons, not its pictures) that neither had.
-S_TOUCHPAD = box(1, 2, 14, 12, 2) + line(1.5, 9.5, 14.5, 9.5) + line(8, 10, 8, 13.5)
-S_SIM = rline([(3.5, 1.5), (9, 1.5), (12.5, 5), (12.5, 14.5), (3.5, 14.5)], 1, closed=True)
-S_DISPLAY = box(1, 2, 14, 10, 1.5) + line(5, 14, 11, 14)
-S_CROSS = line(6, 5, 10, 9) + line(10, 5, 6, 9)
-S_PLUS_BR = line(12.5, 9.5, 12.5, 14.5) + line(10, 12, 15, 12)
-S_HAND = rline([(6.5, 10), (6.5, 2.5), (8.5, 2.5), (8.5, 7.5), (13.5, 8.5), (12.5, 14.5), (7, 14.5), (3.5, 10.5), (4.5, 9.5), (6.5, 11)], 0.8)
-S_HANDSET = _outline([(4, 2.2), (3, 4.5), (5, 8.5), (8, 11.4), (11.6, 13), (13.8, 12)], 1.2, 2) + _outline([(4, 2.2), (6.4, 5), (5.4, 7)], 1.2) + _outline([(13.8, 12), (11, 9.6), (9, 10.6)], 1.2)
-S_LOCATION = _outline([(2, 7.4), (14, 2), (8.6, 14), (7.4, 8.6)], 1.2, 0, True)
-
-
-def s_face(mouth, eyes=None):
-    """A face: a circle, two eyes, a mouth."""
-    return ring(8, 8, 6.5) + (rrect(5, 6, 1.5, 1.5) + rrect(9.5, 6, 1.5, 1.5) if eyes is None else eyes) + mouth
-
-
-_smile, _frown = arc(8, 8.4, 3.2, 110, 250), arc(8, 13, 3.2, -55, 55)
-_flat = line(5.5, 10.5, 10.5, 10.5)
-_shut = arc(5.7, 7.4, 1.3, -80, 80) + arc(10.3, 7.4, 1.3, -80, 80)
-_big = "M4.6 9H11.4A3.4 3.4 0 0 1 4.6 9Z"
-_glasses = ring(5.4, 7, 1.6) + ring(10.6, 7, 1.6) + rrect(7, 6.5, 2, 1)
-for _n, _mouth, _eyes in (
-        ("smile", _smile, None), ("smile-big", _big, None), ("laugh", _big, _shut), ("sad", _frown, None), ("plain", _flat, None),
-        ("angel", _smile + line(5, 0.5, 11, 0.5), None), ("angry", _frown, _outline([(4.2, 5), (7, 6.8)], 1.3) + _outline([(11.8, 5), (9, 6.8)], 1.3)),
-        ("confused", _outline([(5, 11.2), (7, 10), (9, 11.2), (11, 10)], 1.15), None), ("cool", _smile, rrect(3.5, 5.5, 4, 2.5, 0.8) + rrect(8.5, 5.5, 4, 2.5, 0.8) + rrect(3, 5.5, 10, 1)),
-        ("crying", _frown + circle(5, 9.6, 1.1), None), ("devilish", _smile, _outline([(4.2, 5), (7, 6.8)], 1.3) + _outline([(11.8, 5), (9, 6.8)], 1.3)),
-        ("embarrassed", _flat + rrect(3.4, 8.5, 2, 1) + rrect(10.6, 8.5, 2, 1), None), ("glasses", _smile, _glasses), ("kiss", circle(8, 10.8, 1.5), None),
-        ("monkey", ring(8, 10.4, 2.6), None), ("raspberry", _flat + rrect(7.5, 10.5, 3, 2.6, 1.2), None), ("shutmouth", line(5.5, 10.5, 10.5, 10.5) + "".join(line(x, 9.5, x, 11.5) for x in (6, 8, 10)), None),
-        ("sick", _outline([(5, 11), (6.5, 10), (8, 11), (9.5, 10), (11, 11)], 1.15), line(4.4, 6.5, 7, 6.5) + line(9, 6.5, 11.6, 6.5)), ("smirk", _outline([(6, 11), (9.6, 11), (11.4, 9.6)], 1.2), None),
-        ("surprise", ring(8, 11, 1.3), None), ("tired", _frown, _shut), ("uncertain", _outline([(5.6, 11.4), (10.6, 10)], 1.2), None),
-        ("wink", _smile, rrect(5, 6, 1.5, 1.5) + line(9, 7, 12, 7)), ("worried", _frown, rrect(5, 6.6, 1.5, 1.5) + rrect(9.5, 6.6, 1.5, 1.5) + _outline([(4, 5.4), (6.4, 4.2)], 1.1) + _outline([(12, 5.4), (9.6, 4.2)], 1.1)),
-        ("yawn", rrect(6.2, 9, 3.6, 4, 1.8), _shut)):
-    sym("status", "face-" + _n, s_face(_mouth, _eyes))
-
-# mobile networks: four bars, those out of reach faint; the kind of network in letters
-_BARS = [rrect(1 + 4 * i, 11 - 3 * i, 2, 3 + 3 * i) for i in range(4)]
-for _n, _i in (("none", 0), ("weak", 1), ("ok", 2), ("good", 3), ("excellent", 4)):
-    sym("status", "network-cellular-signal-" + _n, *([ "".join(_BARS[:_i])] if _i else []), *([dim("".join(_BARS[_i:]))] if _i < 4 else []))
-salias("status/network-cellular-signal-excellent", "network-cellular-connected", "network-cellular")
-sym("status", "network-cellular-acquiring", dim("".join(_BARS)))
-sym("status", "network-cellular-disabled", slashed("".join(_BARS)))
-salias("status/network-cellular-disabled", "network-cellular-hardware-disabled")
-sym("status", "network-cellular-offline", "".join(_BARS[:2]), dim(_BARS[2]), line(12, 10.5, 15, 13.5) + line(15, 10.5, 12, 13.5))
-salias("status/network-cellular-offline", "network-cellular-no-route")
-_GLYPHS = {"2": [[(0, 1), (0, 0), (4, 0), (4, 4), (0, 4), (0, 8), (4, 8)]], "3": [[(0, 0), (4, 0), (4, 8), (0, 8)], [(1, 4), (4, 4)]], "4": [[(0, 0), (0, 5), (4, 5)], [(3, 2), (3, 8)]],
-           "5": [[(4, 0), (0, 0), (0, 4), (4, 4), (4, 8), (0, 8)]], "G": [[(4, 0), (0, 0), (0, 8), (4, 8), (4, 4), (2.4, 4)]], "E": [[(4, 0), (0, 0), (0, 8), (4, 8)], [(0, 4), (3, 4)]],
-           "H": [[(0, 0), (0, 8)], [(4, 0), (4, 8)], [(0, 4), (4, 4)]], "1": [[(1, 1), (2, 0), (2, 8)]]}
-
-
-def s_text(text, x, y=4.5):
-    """Thin letters and digits, 5 px wide and 9 high."""
-    return "".join(pline([(x + 6 * i + px, y + py) for px, py in s]) for i, c in enumerate(text) for s in _GLYPHS[c])
-
-
-for _n, _t in (("2g", "2G"), ("3g", "3G"), ("4g", "4G"), ("5g", "5G"), ("edge", "E"), ("gprs", "G"), ("hspa", "H")):
-    sym("status", "network-cellular-" + _n, s_text(_t, 2.5 if len(_t) == 2 else 5.5))
-
-# status and devices
-sym("devices", "ac-adapter", line(5.5, 1.5, 5.5, 4.5) + line(10.5, 1.5, 10.5, 4.5) + rline([(3.5, 4.5), (12.5, 4.5), (12.5, 8), (10, 10.5), (6, 10.5), (3.5, 8)], 1, closed=True) + line(8, 11, 8, 14.5))
-sym("devices", "auth-sim", S_SIM + box(6, 7, 5, 5, 0.6))
-sym("devices", "auth-sim-missing", slashed(S_SIM))
-sym("devices", "auth-sim-locked", S_SIM + rrect(5.5, 8.5, 5, 4) + arc(8, 8.5, 1.6, -90, 90))
-sym("devices", "auth-smartcard", box(1, 3, 14, 10, 1.5) + box(3, 5, 4, 4, 0.5) + line(9.5, 10.5, 12.5, 10.5))
-sym("devices", "computer-fail", S_DISPLAY + S_CROSS)
-sym("devices", "display-projector", box(1, 4, 14, 8, 1.5) + ring(10.5, 8, 2) + line(3.5, 8.5, 5.5, 8.5) + rrect(3, 12, 2, 2) + rrect(11, 12, 2, 2))
-sym("devices", "input-dialpad", "".join(rrect(x, y, 2, 2) for x in (3, 7, 11) for y in (1, 5, 9)) + rrect(7, 13, 2, 2))
-sym("devices", "tablet", box(2, 1, 12, 14, 1.5) + line(7, 12.5, 9, 12.5))
-sym("devices", "tv", box(1, 2, 14, 10, 1) + _outline([(4.4, 14.6), (6, 12)], 1.15) + _outline([(11.6, 14.6), (10, 12)], 1.15))
-sym("devices", "phone-old", S_HANDSET)
-sym("devices", "uninterruptible-power-supply", box(3, 1, 10, 14, 1.5) + poly([(8.8, 3.6), (5.4, 8.6), (7.6, 8.6), (7, 12.2), (10.6, 7.2), (8.4, 7.2)]))
-sym("devices", "keyboard-brightness", box(1, 8, 14, 7, 1.5) + rrect(4, 10, 1, 1) + rrect(7, 10, 2, 1) + rrect(11, 10, 1, 1) + rrect(5, 12, 6, 1) + line(8, 2, 8, 5) + line(3.5, 4, 5, 5.5) + line(12.5, 4, 11, 5.5))
-sym("status", "touchpad-disabled", slashed(S_TOUCHPAD))
-sym("status", "touch-disabled", slashed(S_HAND))
-sym("status", "airplane-mode-disabled", slashed(xf(rpoly(S_PLANE, 0.7), "rotate(45 8 8)")))
-sym("status", "daytime-sunrise", line(1.5, 13.5, 14.5, 13.5) + "M4 12A4 4 0 0 1 12 12Z" + line(8, 1.5, 8, 5.5) + pline([(6, 3.5), (8, 1.5), (10, 3.5)]) + line(2.5, 7.5, 3.5, 8.5) + line(13.5, 7.5, 12.5, 8.5))
-sym("status", "daytime-sunset", line(1.5, 13.5, 14.5, 13.5) + "M4 12A4 4 0 0 1 12 12Z" + line(8, 1.5, 8, 5.5) + pline([(6, 3.5), (8, 5.5), (10, 3.5)]) + line(2.5, 7.5, 3.5, 8.5) + line(13.5, 7.5, 12.5, 8.5))
-sym("status", "location-services-active", S_LOCATION)
-sym("status", "location-services-disabled", slashed(S_LOCATION))
-sym("status", "network-vpn-disabled", slashed(s_shield()))
-salias("status/network-vpn-disabled", "network-vpn-no-route")
-salias("status/network-vpn-acquiring", "network-vpn-disconnected")
-for _n, _d in (("landscape", box(1, 3, 14, 10, 1.5) + line(13, 7, 13, 9)), ("landscape-inverse", box(1, 3, 14, 10, 1.5) + line(3, 7, 3, 9)),
-               ("portrait-right", box(3, 1, 10, 14, 1.5) + line(7, 13, 9, 13)), ("portrait-left", box(3, 1, 10, 14, 1.5) + line(7, 3, 9, 3))):
-    sym("status", "orientation-" + _n, _d)
-sym("status", "thunderbolt-acquiring", dim(rline(S_BOLT_BIG, 0.5, closed=True)))
-salias("status/power-profile-performance", "devices/thunderbolt")
-sym("status", "user-busy", cut([circle(8, 8, 6.5)], rrect(4, 7, 8, 2)))
-_star = [polar(8, 8.4, r, a) for a, r in zip(range(0, 360, 36), [6.6, 2.9] * 5)]
-sym("status", "semi-starred", _outline(_star, 1.15, 0, True) + poly([p for p in _star if p[0] <= 8.01] + [(8, 11.3)]))
-sym("status", "weather-tornado", line(2, 2.5, 14, 2.5) + line(4, 5.5, 12.5, 5.5) + line(5.5, 8.5, 11, 8.5) + line(7, 11.5, 10, 11.5) + line(8, 14.5, 9, 14.5))
-sym("status", "weather-windy", line(1.5, 6.5, 9.5, 6.5) + arc(9.5, 4.25, 2.25, -80, 180, cap=False) + line(1.5, 9.5, 12, 9.5) + arc(12, 11.5, 2, 0, 250, cap=False) + line(3.5, 12.5, 7.5, 12.5))
-# file types
-sym("mimetypes", "application-certificate", ring(8, 5.5, 4) + pline([(5.5, 9.5), (5.5, 14), (8, 12), (10.5, 14), (10.5, 9.5)]))
-sym("mimetypes", "application-rss+xml", circle(3.25, 12.75, 1.75) + arc(1.5, 14.5, 6.5, 0, 90, cap=False) + arc(1.5, 14.5, 11.5, 0, 90, cap=False))
-sym("mimetypes", "application-x-addon", cut([rrect(2, 5, 9, 9, 0.6) + circle(6.5, 4, 2.2) + circle(12, 9.5, 2.2)], circle(2.4, 9.5, 1.7), circle(6.5, 13.6, 1.7)))
-sym("mimetypes", "x-office-address-book", box(3, 1, 11, 14, 1.5) + line(1.5, 4.5, 4, 4.5) + line(1.5, 8, 4, 8) + line(1.5, 11.5, 4, 11.5) + ring(8.5, 5.75, 1.75) + arc(8.5, 12.5, 3, -80, 80, cap=False))
-sym("mimetypes", "x-office-drawing", ring(5.5, 5.5, 4) + box(7, 7, 8, 8, 0))
-sym("mimetypes", "x-office-presentation", box(1, 2, 14, 9, 1) + line(8, 11, 8, 14.5) + line(5, 14.5, 11, 14.5) + rrect(4, 7, 2, 2) + rrect(7, 5, 2, 4) + rrect(10, 4, 2, 5))
-sym("mimetypes", "x-office-spreadsheet", box(1, 2, 14, 12, 1) + line(1.5, 5.5, 14.5, 5.5) + line(1.5, 9.5, 14.5, 9.5) + line(5.5, 5.5, 5.5, 13.5) + line(10.5, 5.5, 10.5, 13.5))
-# actions
-for _n, _in in (("incoming", pline([(12.5, 1.5), (9.5, 4.5)]) + pline([(9.5, 1.5), (9.5, 4.5), (12.5, 4.5)])), ("outgoing", pline([(10, 5), (13.5, 1.5)]) + pline([(10.5, 1.5), (13.5, 1.5), (13.5, 4.5)])), ("missed", line(9.5, 1.5, 13, 5) + line(13, 1.5, 9.5, 5))):
-    sym("actions", "call-" + _n, S_HANDSET + _in)
+sign("weather-windy", line(1.5, 6.5, 9.5, 6.5) + arc(9.5, 4.25, 2.25, -80, 180, cap=False) + line(1.5, 9.5, 12, 9.5) + arc(12, 11.5, 2, 0, 250, cap=False) + line(3.5, 12.5, 7.5, 12.5))
+sign("application-x-addon", cut([rrect(2, 5, 9, 9, 0.6) + circle(6.5, 4, 2.2) + circle(12, 9.5, 2.2)], circle(2.4, 9.5, 1.7), circle(6.5, 13.6, 1.7)))
 S_BUBBLE = rline([(1.5, 2.5), (14.5, 2.5), (14.5, 11.5), (7.5, 11.5), (4.5, 14.5), (4.5, 11.5), (1.5, 11.5)], 1, closed=True)
-sym("actions", "chat-message-new", S_BUBBLE + line(8, 4.5, 8, 9.5) + line(5.5, 7, 10.5, 7))
-sym("actions", "checkbox", box(2, 2, 12, 12, 1.5))
-sym("actions", "checkbox-mixed", box(2, 2, 12, 12, 1.5) + rrect(5, 7, 6, 2))
-sym("actions", "radio", ring(8, 8, 5.5))
-sym("actions", "radio-checked", ring(8, 8, 5.5) + circle(8, 8, 3))
-sym("actions", "radio-mixed", ring(8, 8, 5.5) + rrect(5, 7, 6, 2))
-sym("actions", "find-location", ring(8, 8, 4.5) + circle(8, 8, 1.5) + rrect(7.5, 0.5, 1, 3) + rrect(7.5, 12.5, 1, 3) + rrect(0.5, 7.5, 3, 1) + rrect(12.5, 7.5, 3, 1))
-sym("actions", "folder-saved-search", s_folder() + ring(7.5, 8.5, 1.75) + line(9, 10, 10.5, 11.5))
-sym("actions", "format-text-rich", _outline([(1.6, 10.6), (4.5, 2.6), (7.4, 10.6)], 1.2) + line(3, 7.5, 6, 7.5) + line(9.5, 4.5, 14.5, 4.5) + line(9.5, 7.5, 14.5, 7.5) + line(9.5, 10.5, 14.5, 10.5) + line(1.5, 13.5, 14.5, 13.5))
-sym("actions", "list-drag-handle", "".join(rrect(x, y, 2, 2) for x in (5, 9) for y in (3, 7, 11)))
-sym("actions", "selection-end", line(4.5, 2, 4.5, 14) + rrect(5, 9, 6, 5, 2.4))
-sym("actions", "selection-start", line(11.5, 2, 11.5, 14) + rrect(5, 9, 6, 5, 2.4))
-sym("actions", "selection-mode", ring(8, 8, 6.5) + pline([(5, 8.5), (7, 10.5), (11, 6)]))
-sym("actions", "star-new", _outline([(x * 0.8 + 0.4, y * 0.8 + 0.2) for x, y in _star], 1.15, 0, True) + S_PLUS_BR)
-sym("actions", "view-continuous", pline([(3.5, 1), (3.5, 6.5), (12.5, 6.5), (12.5, 1)]) + pline([(3.5, 15), (3.5, 9.5), (12.5, 9.5), (12.5, 15)]))
-sym("actions", "view-dual", box(1, 2, 7, 12, 1) + box(8, 2, 7, 12, 1))
-sym("actions", "view-list-ordered", line(6.5, 3.5, 14, 3.5) + line(6.5, 8.5, 14, 8.5) + line(6.5, 13.5, 14, 13.5) + rrect(3, 2, 1, 4) + rrect(2, 2, 1, 1) + pline([(2.5, 7.5), (4, 7.5), (4, 8.5), (2.5, 9.5), (4.5, 9.5)]) + pline([(2.5, 12.5), (4, 12.5), (4, 14.5), (2.5, 14.5)]))
-sym("actions", "view-paged", box(3, 1, 10, 14, 1) + line(5.5, 12.5, 10.5, 12.5))
-sym("actions", "view-wrapped", line(2, 3.5, 14, 3.5) + rline([(2, 8), (13.5, 8), (13.5, 12), (8.5, 12)], 1.5) + poly([(9, 9.6), (9, 14.4), (6, 12)]) + line(2, 12.5, 4, 12.5))
-# settings and kinds of app
-sym("categories", "accessories-character-map", arc(8, 7, 4.5, 205, 515) + line(2.5, 13.5, 6, 13.5) + line(10, 13.5, 13.5, 13.5) + rrect(5, 11, 1, 2) + rrect(10, 11, 1, 2))
-sym("categories", "applications-multimedia", box(1, 3, 14, 10, 1.5) + poly([(6.5, 5.5), (6.5, 10.5), (11, 8)]))
-sym("categories", "applications-utilities", box(1, 5, 14, 9, 1.5) + pline([(5.5, 5), (5.5, 2.5), (10.5, 2.5), (10.5, 5)]) + line(1.5, 9.5, 14.5, 9.5) + rrect(7, 8, 2, 3))
-sym("categories", "preferences-desktop-multitasking", box(1, 2, 7, 12, 1) + box(9, 2, 6, 5, 1) + box(9, 9, 6, 5, 1))
-sym("categories", "preferences-desktop-remote-desktop", S_DISPLAY + pline([(4.5, 4.5), (6.5, 6.5), (4.5, 8.5)]) + pline([(11.5, 5.5), (9.5, 7.5), (11.5, 9.5)]))
-sym("categories", "preferences-desktop-screensaver", S_DISPLAY, cut([circle(8, 7, 3)], circle(9.6, 6, 2.6)))
-sym("apps", "system-file-manager", s_folder() + line(5.5, 10.5, 10.5, 10.5))
-sym("status", "focus-windows", box(1, 5, 9, 9, 1) + rrect(6, 2, 9, 9, 1))
-sym("status", "focus-top-bar", box(1, 2, 14, 12, 1.5) + rrect(3, 4, 10, 2))
-salias("status/focus-top-bar", "focus-legacy-systray")
-for _to, _names in (
-        ("actions/kite-clock-alarm", "status/alarm"), ("emblems/emblem-unreadable", "actions/action-unavailable"), ("mimetypes/package-x-generic", "application-x-appliance"), ("devices/cpu", "mimetypes/application-x-firmware"),
-        ("mimetypes/application-x-executable", "application-x-sharedlib"), ("devices/input-gaming", "categories/applications-games"), ("status/battery-good-charging", "battery-action"), ("status/bluetooth-acquiring", "bluetooth-disconnected"),
-        ("status/camera-disabled", "camera-hardware-disabled"), ("actions/kite-camera-switch", "camera-switch"), ("status/changes-allow", "channel-insecure"), ("status/changes-prevent", "channel-secure"),
-        ("actions/kite-files-check-boxes", "checkbox-checked"), ("actions/kite-paint-picker", "color-select"), ("actions/kite-paint-colours", "devices/colorimeter-colorhug categories/preferences-color"), ("devices/tablet", "computer-apple-ipad"),
-        ("devices/drive-harddisk", "drive-harddisk-ieee1394 drive-harddisk-usb"), ("actions/kite-paint-eraser", "edit-clear-all"), ("actions/kite-preview-select", "edit-select"), ("emblems/emblem-favorite", "actions/emote-love"),
-        ("actions/tools-check-spelling", "error-correct"), ("actions/kite-paint-text", "font-select mimetypes/font-x-generic categories/preferences-desktop-font"), ("actions/format-text-direction-ltr", "format-text-direction"),
-        ("actions/format-justify-left", "format-text-plaintext"), ("categories/preferences-system-power", "apps/gnome-power-manager"), ("status/weather-overcast", "apps/goa-panel"), ("actions/edit-clear", "list-remove-all"),
-        ("devices/media-optical", "media-optical-bd media-optical-cd media-optical-dvd"), ("actions/go-last", "media-playlist-consecutive"), ("mimetypes/application-x-archive", "devices/media-zip"), ("status/microphone-disabled", "microphone-hardware-disabled"),
-        ("devices/multimedia-player", "multimedia-player-apple-ipod-touch"), ("status/network-wired-no-route", "network-no-route"), ("categories/preferences-desktop-keyboard", "preferences-desktop-keyboard-shortcuts"), ("actions/help-about", "categories/preferences-system-details"),
-        ("categories/preferences-desktop-peripherals", "preferences-system-devices"), ("categories/globe", "preferences-system-network-proxy apps/web-browser"), ("categories/preferences-system-users", "preferences-system-parental-controls"),
-        ("status/security-high", "categories/preferences-system-privacy"), ("actions/system-search", "categories/preferences-system-search"), ("emblems/emblem-shared", "categories/preferences-system-sharing"), ("status/printer-error", "printer-warning"),
-        ("status/kite-screen-share", "screen-shared"), ("actions/kite-files-navigation-pane", "sidebar-show"), ("actions/kite-files-preview-pane", "sidebar-show-right"), ("actions/help-faq", "apps/system-help"),
-        ("status/user-offline", "user-invisible user-not-tracked"), ("status/user-away", "user-status-pending"), ("status/kite-cast-extend", "devices/video-joined-displays"), ("devices/video-display", "video-single-display"),
-        ("actions/view-list", "view-list-bullet"), ("actions/object-flip-horizontal", "view-mirror"), ("apps/office-calendar", "mimetypes/x-office-calendar")):
-    salias(_to, *_names.split())
-
-# the everyday subjects of Windows' symbol list; the names are the plain words apps use
-S_CLOUD = s_cloud()
-S_CLOUD_UP = s_cloud(0, -3)
 
 
 def s_spark(cx, cy, r):
@@ -1679,70 +569,27 @@ def s_spark(cx, cy, r):
     return ("M" + pt(cx, cy - r) + f"Q{pt(cx + r * .16, cy - r * .16)} {pt(cx + r, cy)}Q{pt(cx + r * .16, cy + r * .16)} {pt(cx, cy + r)}"
             f"Q{pt(cx - r * .16, cy + r * .16)} {pt(cx - r, cy)}Q{pt(cx - r * .16, cy - r * .16)} {pt(cx, cy - r)}Z")
 
-
 S_CAR = rline([(1.5, 11.5), (1.5, 8), (3.5, 7), (5, 3.5), (11, 3.5), (12.5, 7), (14.5, 8), (14.5, 11.5)], 1, closed=True) + line(3.5, 7, 12.5, 7) + rrect(3, 12, 2, 2) + rrect(11, 12, 2, 2)
-S_THUMB = rline([(5.5, 7), (8, 1.5), (9.5, 2.5), (9.5, 6), (14, 6), (12.5, 13.5), (5.5, 13.5)], 0.8, closed=True) + box(1, 7, 3, 7, 0.4)
-S_HEAD = box(3, 4, 10, 8, 1.5)
-for _ctx, _n, *_d in (
-        # cloud and network
-        ("status", "cloud", S_CLOUD), ("status", "cloud-upload", S_CLOUD_UP, line(8, 9, 8, 14.5) + pline([(6, 10.5), (8, 8.5), (10, 10.5)])),
-        ("status", "cloud-download", S_CLOUD_UP, line(8, 8.5, 8, 14) + pline([(6, 12.5), (8, 14.5), (10, 12.5)])), ("status", "cloud-offline", slashed(S_CLOUD)),
-        ("status", "cloud-synchronized", S_CLOUD + pline([(6, 9.5), (7.5, 11), (10.5, 8)])), ("status", "cloud-error", S_CLOUD + line(6.5, 8, 9.5, 11) + line(9.5, 8, 6.5, 11)),
-        ("status", "nfc", arc(2, 8, 4, 55, 125) + arc(2, 8, 7.5, 50, 130) + arc(2, 8, 11, 48, 132) + circle(3, 8, 1.2)),
-        ("devices", "usb", line(8, 3.5, 8, 14) + poly([(8, 1), (10.2, 4.4), (5.8, 4.4)]) + pline([(8, 11), (4.5, 8.5), (4.5, 7)]) + pline([(8, 9), (11.5, 6.5), (11.5, 5.5)]) + circle(4.5, 6.5, 1.3) + rrect(10, 3.5, 2.6, 2.6) + circle(8, 14, 1.4)),
-        ("devices", "network-switch", box(1, 5, 14, 6, 1) + "".join(rrect(x, 7, 2, 2) for x in (3, 6, 9)) + rrect(12, 7, 1, 1)), ("devices", "router", box(1, 8, 14, 6, 1.5) + line(4.5, 11, 6.5, 11) + line(11.5, 8, 11.5, 5) + arc(11.5, 5, 3, -60, 60)),
-        # writing, drawing, pictures
-        ("actions", "sparkle", s_spark(6.5, 9, 6) + s_spark(12.5, 3.5, 3)), ("actions", "translate", line(1.5, 3.5, 8.5, 3.5) + line(5, 1.5, 5, 3.5) + _outline([(7, 4), (5.4, 7.4), (2, 9.8)], 1.15) + _outline([(3, 5), (5, 7.6), (7.6, 9.4)], 1.15) + _outline([(7.6, 14.4), (11, 6.4), (14.4, 14.4)], 1.2) + line(9, 11.5, 13, 11.5)),
-        ("actions", "signature", _outline([(1.6, 11), (4, 5), (6, 3.4), (6.4, 6), (4.6, 10.4), (7.4, 7.6), (8, 10.4), (10, 8.6), (11, 10.4), (14.4, 9.6)], 1.15, 1) + line(1.5, 13.5, 14.5, 13.5)), ("actions", "ruler", box(1, 5, 14, 6, 0.8) + "".join(line(x, 5.5, x, 8 if i % 2 else 7) for i, x in enumerate((3.5, 5.5, 8.5, 10.5, 12.5)))),
-        ("actions", "layers", _outline([(8, 1.8), (14.4, 5.2), (8, 8.6), (1.6, 5.2)], 1.15, 0, True) + _outline([(1.6, 8.2), (8, 11.6), (14.4, 8.2)], 1.15) + _outline([(1.6, 11.2), (8, 14.6), (14.4, 11.2)], 1.15)),
-        ("actions", "cube", _outline([(8, 1.6), (13.5, 4.7), (13.5, 11.3), (8, 14.4), (2.5, 11.3), (2.5, 4.7)], 1, 0, True) + _outline([(2.5, 4.7), (8, 7.8), (13.5, 4.7)], 1) + line(8, 8, 8, 14)),
-        ("actions", "picture-in-picture", box(1, 2, 14, 11, 1.5) + rrect(8, 7, 5, 4, 0.5)), ("actions", "gif", box(1, 3, 14, 10, 1.5) + pline([(6, 6.5), (3.5, 6.5), (3.5, 9.5), (6, 9.5), (6, 8.5)]) + line(8, 6.5, 8, 9.5) + pline([(12.5, 6.5), (10.5, 6.5), (10.5, 9.5)]) + line(10.5, 8.5, 12, 8.5)),
-        ("actions", "sticker", rline([(2.5, 2.5), (13.5, 2.5), (13.5, 9), (9, 13.5), (2.5, 13.5)], 1.5, closed=True) + pline([(9, 13.5), (9, 9), (13.5, 9)])), ("actions", "film", box(1, 3, 14, 10, 1) + line(4.5, 3.5, 4.5, 12.5) + line(11.5, 3.5, 11.5, 12.5) + "".join(rrect(x, y, 1, 1) for x in (2, 13) for y in (5, 8, 10)))
-        , ("actions", "podcast", ring(8, 6.5, 1.5) + arc(8, 6.5, 3.75, 225, 495) + arc(8, 6.5, 6, 215, 505) + rrect(7, 9.5, 2, 5, 0.9)), ("actions", "radio-antenna", circle(8, 7, 1.6) + arc(8, 7, 3.75, 40, 140) + arc(8, 7, 3.75, 220, 320) + arc(8, 7, 6.5, 45, 135) + arc(8, 7, 6.5, 225, 315) + line(8, 8, 8, 14.5)),
-        # lists, tables, figures
-        ("actions", "view-filter", rline([(1.8, 2.5), (14.2, 2.5), (9.5, 8.5), (9.5, 13.5), (6.5, 11.5), (6.5, 8.5)], 0.6, closed=True)), ("actions", "tag", rline([(1.5, 1.5), (8, 1.5), (14.4, 8), (8, 14.4), (1.5, 8)], 0.8, closed=True) + circle(5, 5, 1.3)),
-        ("actions", "table", box(1, 2, 14, 12, 1) + line(1.5, 6.5, 14.5, 6.5) + line(6.5, 6.5, 6.5, 13.5)), ("actions", "kanban", box(1, 2, 4, 12, 0.8) + box(6, 2, 4, 7, 0.8) + box(11, 2, 4, 10, 0.8)),
-        ("actions", "checklist", pline([(1.5, 4), (3, 5.5), (5.5, 2.5)]) + pline([(1.5, 11), (3, 12.5), (5.5, 9.5)]) + line(8, 4.5, 14.5, 4.5) + line(8, 11.5, 14.5, 11.5)), ("actions", "chart-line", pline([(1.5, 1.5), (1.5, 14.5), (14.5, 14.5)]) + _outline([(3.6, 11), (6.6, 7.4), (9.4, 9.4), (14, 3.6)], 1.2)),
-        ("actions", "chart-pie", ring(8, 8, 6.5) + line(8, 8, 8, 1.5) + line(8, 8, 14.5, 8)), ("actions", "database", ellipse(8, 3.6, 5.5, 2.1) + line(3, 4, 3, 12) + line(13, 4, 13, 12) + _outline([(8 - 5 * math.cos(math.pi * i / 12), 8 + 2 * math.sin(math.pi * i / 12)) for i in range(13)], 1.15) + _outline([(8 - 5 * math.cos(math.pi * i / 12), 12.2 + 2 * math.sin(math.pi * i / 12)) for i in range(13)], 1.15)),
-        ("actions", "bug", rrect(5, 4, 6, 10, 3) + rrect(6, 2, 4, 2, 1) + line(2, 5.5, 4.5, 6.5) + line(14, 5.5, 11.5, 6.5) + line(1.5, 9.5, 4.5, 9.5) + line(14.5, 9.5, 11.5, 9.5) + line(2, 13.5, 4.5, 12) + line(14, 13.5, 11.5, 12)),
-        ("actions", "code", pline([(5, 4), (1.5, 8), (5, 12)]) + pline([(11, 4), (14.5, 8), (11, 12)]) + _outline([(9.4, 2.6), (6.6, 13.4)], 1.15)), ("actions", "qr-code", box(1, 1, 6, 6, 0) + box(9, 1, 6, 6, 0) + box(1, 9, 6, 6, 0) + rrect(3, 3, 2, 2) + rrect(11, 3, 2, 2) + rrect(3, 11, 2, 2) + rrect(9, 9, 2, 2) + rrect(13, 9, 2, 2) + rrect(11, 11, 2, 2) + rrect(9, 13, 2, 2) + rrect(13, 13, 2, 2)),
-        ("actions", "barcode", "".join(rrect(x, 3, w, 10) for x, w in ((1, 1), (3, 2), (6, 1), (8, 1), (10, 2), (13, 1), (15, 1)))), ("actions", "link-broken", pline([(6, 4.5), (3.5, 4.5), (1.5, 6.5), (1.5, 9.5), (3.5, 11.5), (6, 11.5)]) + pline([(10, 4.5), (12.5, 4.5), (14.5, 6.5), (14.5, 9.5), (12.5, 11.5), (10, 11.5)]) + line(9.5, 2, 6.5, 14, 1)),
-        ("actions", "import", pline([(8, 2.5), (13.5, 2.5), (13.5, 13.5), (8, 13.5)]) + line(1.5, 8, 10, 8) + pline([(7, 5), (10, 8), (7, 11)])), ("actions", "export", pline([(8, 2.5), (2.5, 2.5), (2.5, 13.5), (8, 13.5)]) + line(6, 8, 14.5, 8) + pline([(11.5, 5), (14.5, 8), (11.5, 11)])),
-        # mail and people
-        ("places", "mail-inbox", rline([(1.5, 9.5), (3.5, 2.5), (12.5, 2.5), (14.5, 9.5), (14.5, 13.5), (1.5, 13.5)], 1, closed=True) + pline([(2, 9.5), (5.5, 9.5), (6.5, 11.5), (9.5, 11.5), (10.5, 9.5), (14, 9.5)])),
-        ("places", "mail-outbox", pline([(4, 7.5), (1.5, 9.5), (1.5, 13.5), (14.5, 13.5), (14.5, 9.5), (12, 7.5)]) + line(8, 1.5, 8, 10) + pline([(5, 4.5), (8, 1.5), (11, 4.5)])), ("places", "mail-archive", box(1, 2, 14, 4, 0.6) + pline([(2.5, 6), (2.5, 13.5), (13.5, 13.5), (13.5, 6)]) + line(6, 8.5, 10, 8.5)),
-        ("actions", "comment", S_BUBBLE + line(4.5, 5.5, 11.5, 5.5) + line(4.5, 8.5, 9.5, 8.5)), ("actions", "comments", cut([box(1, 1, 10, 8, 1.5) + poly([(3, 8.5), (3, 12), (6.4, 8.5)])], rrect(4.4, 4.4, 12, 11)) , box(5, 5, 10, 7, 1.5) + poly([(13, 11.5), (13, 15), (9.6, 11.5)])),
-        ("actions", "megaphone", rline([(2.5, 6.5), (6, 6.5), (13.5, 2.5), (13.5, 12.5), (6, 9.5), (2.5, 9.5)], 0.6, closed=True) + pline([(5, 10), (5, 13.5), (7.5, 13.5), (7.5, 10.5)])), ("actions", "thumbs-up", S_THUMB), ("actions", "thumbs-down", xf(S_THUMB, "rotate(180 8 8)")),
-        ("actions", "robot", S_HEAD + rrect(5, 7, 2, 2) + rrect(9, 7, 2, 2) + line(8, 2, 8, 4) + rrect(1, 7, 1, 3) + rrect(14, 7, 1, 3) + line(5, 14, 11, 14)), ("status", "passkey", ring(5.5, 5, 3) + arc(5.5, 13.5, 4.5, -90, 30) + ring(12, 8, 2) + line(12.5, 10.5, 12.5, 14.5) + line(12.5, 12.5, 14.5, 12.5)),
-        ("status", "private-browsing", line(1.5, 7.5, 14.5, 7.5) + rline([(4, 7), (5, 2.5), (11, 2.5), (12, 7)], 0.8) + ring(4.5, 11, 2) + ring(11.5, 11, 2) + line(7, 11, 9, 11)), ("status", "snooze", pline([(2.5, 7.5), (8.5, 7.5), (2.5, 14.5), (8.5, 14.5)]) + pline([(10.5, 2.5), (14.5, 2.5), (10.5, 7.5), (14.5, 7.5)])),
-        # places and ways to get there
-        ("places", "map", _outline([(1.6, 3.6), (5.6, 1.8), (10.4, 3.8), (14.4, 2), (14.4, 12.4), (10.4, 14.2), (5.6, 12.2), (1.6, 14)], 1.15, 0, True) + line(5.5, 2.5, 5.5, 12) + line(10.5, 4, 10.5, 13.5)), ("places", "compass", ring(8, 8, 6.5) + poly([(11.6, 4.4), (9, 9), (4.4, 11.6), (7, 7)])),
-        ("places", "shop", pline([(2.5, 7), (2.5, 13.5), (13.5, 13.5), (13.5, 7)]) + rline([(2.5, 2.5), (13.5, 2.5), (14.5, 6.5), (1.5, 6.5)], 0.4, closed=True) + pline([(6.5, 13.5), (6.5, 9.5), (9.5, 9.5), (9.5, 13.5)])), ("places", "bank", _outline([(1.6, 6), (8, 1.8), (14.4, 6)], 1.15, 0, True) + "".join(line(x, 7.5, x, 11) for x in (3.5, 6.5, 9.5, 12.5)) + line(1.5, 13.5, 14.5, 13.5)),
-        ("places", "building", box(3, 1, 10, 14, 0.6) + "".join(rrect(x, y, 2, 2) for x in (5, 9) for y in (3, 6, 9)) + rrect(7, 12, 2, 2)), ("places", "briefcase", box(1, 4, 14, 10, 1.5) + pline([(5.5, 4), (5.5, 1.5), (10.5, 1.5), (10.5, 4)]) + line(1.5, 8.5, 14.5, 8.5) + rrect(7, 7, 2, 3)),
-        ("places", "school", _outline([(8, 2.6), (15, 6), (8, 9.4), (1, 6)], 1.15, 0, True) + pline([(4.5, 8.5), (4.5, 12), (8, 13.5), (11.5, 12), (11.5, 8.5)]) + line(14.5, 6.5, 14.5, 11)), ("places", "hospital", box(1, 2, 14, 12, 1.5) + rrect(7, 5, 2, 6) + rrect(5, 7, 6, 2)),
-        ("categories", "car", S_CAR), ("categories", "bus", box(2, 1, 12, 12, 1.5) + line(2.5, 8.5, 13.5, 8.5) + rrect(4, 10, 2, 1) + rrect(10, 10, 2, 1) + rrect(3, 13, 2, 2) + rrect(11, 13, 2, 2)), ("categories", "train", box(3, 1, 10, 11, 2) + line(3.5, 6.5, 12.5, 6.5) + rrect(5, 8, 2, 2) + rrect(9, 8, 2, 2) + line(5, 12.5, 3, 14.5) + line(11, 12.5, 13, 14.5)),
-        ("categories", "bicycle", ring(4, 10.5, 2.5) + ring(12, 10.5, 2.5) + _outline([(4, 10.5), (6.4, 5.6), (10.4, 5.6), (7.8, 10.5), (4, 10.5)], 1.1) + _outline([(12, 10.5), (9.8, 3.6), (11.6, 3.6)], 1.1) + _outline([(7.8, 10.5), (5.8, 4), (4.8, 4), (7, 4)], 1.1)),
-        ("categories", "ship", rline([(1.5, 9.5), (14.5, 9.5), (12.5, 13.5), (3.5, 13.5)], 0.6, closed=True) + pline([(3.5, 9.5), (3.5, 6.5), (12.5, 6.5), (12.5, 9.5)]) + line(8, 2, 8, 6.5) + line(8, 2.5, 11.5, 2.5)), ("categories", "walking", circle(9, 2.4, 1.5) + _outline([(8.4, 5), (7.6, 9), (10.4, 11), (10.8, 14.6)], 1.3) + _outline([(7.8, 9.6), (6.6, 12), (4.4, 14.4)], 1.3) + _outline([(4.6, 8.6), (6, 6), (8.4, 5), (10, 7.4), (12.4, 7.8)], 1.2)),
-        # everyday things
-        ("actions", "shopping-cart", pline([(1, 2.5), (3.5, 2.5), (5.5, 10.5), (12.5, 10.5), (14.5, 4.5), (4.5, 4.5)]) + circle(6, 13.2, 1.4) + circle(12, 13.2, 1.4)), ("actions", "payment-card", box(1, 3, 14, 10, 1.5) + rrect(1, 5, 14, 2) + line(3.5, 10.5, 6.5, 10.5)),
-        ("actions", "ticket", rline([(1.5, 3.5), (14.5, 3.5), (14.5, 6.5), (13.5, 8), (14.5, 9.5), (14.5, 12.5), (1.5, 12.5), (1.5, 9.5), (2.5, 8), (1.5, 6.5)], 0.6, closed=True) + "".join(rrect(9.5, y, 1, 1.4) for y in (5, 7.5, 10))), ("actions", "gift", box(2, 7, 12, 8, 0.8) + box(1, 4, 14, 4, 0.8) + line(8, 4.5, 8, 14.5) + _outline([(8, 4), (5, 1.6), (4, 3), (5.6, 4)], 1.1) + _outline([(8, 4), (11, 1.6), (12, 3), (10.4, 4)], 1.1)),
-        ("actions", "trophy", rline([(4.5, 1.5), (11.5, 1.5), (11.5, 6), (8, 9.5), (4.5, 6)], 1.2, closed=True) + pline([(4.5, 2.5), (1.5, 2.5), (1.5, 5), (4.5, 6.5)]) + pline([(11.5, 2.5), (14.5, 2.5), (14.5, 5), (11.5, 6.5)]) + line(8, 9.5, 8, 13.5) + line(4.5, 14.5, 11.5, 14.5)), ("categories", "dice", box(2, 2, 12, 12, 2) + "".join(circle(x, y, 1.2) for x, y in ((5, 5), (11, 5), (8, 8), (5, 11), (11, 11)))),
-        ("categories", "food", line(4, 1.5, 4, 14.5) + pline([(2, 1.5), (2, 5.5), (6, 5.5), (6, 1.5)]) + rline([(12, 14.5), (12, 1.5), (10, 3), (10, 8.5), (12, 8.5)], 0.6)), ("categories", "paw", ellipse(8, 11, 3.6, 3) + ellipse(3, 7.2, 1.5, 2) + ellipse(6, 3.8, 1.5, 2.1) + ellipse(10, 3.8, 1.5, 2.1) + ellipse(13, 7.2, 1.5, 2)),
-        ("categories", "tree", _outline([(8, 1.6), (12, 7), (10, 7), (13, 11.4), (3, 11.4), (6, 7), (4, 7)], 1.15, 0, True) + line(8, 11.5, 8, 14.5)), ("categories", "umbrella", arc(8, 8, 6.5, -90, 90, cap=False) + line(1.5, 8, 14.5, 8) + rline([(8, 8), (8, 13.5), (10.5, 13.5), (10.5, 12)], 1.2)),
-        ("status", "temperature", rline([(6.5, 9), (6.5, 1.5), (9.5, 1.5), (9.5, 9)], 1.4) + arc(8, 11.6, 2.8, 32, 328, cap=False) + circle(8, 11.6, 1.5) + rrect(7.5, 5, 1, 6)), ("status", "humidity", _drop_line(8, 10, 4.5, 1.2)),
-        ("categories", "pill", xf(box(1, 5, 14, 6, 3) + rrect(1, 5, 7, 6, 2.6), "rotate(-45 8 8)")), ("categories", "eyeglasses", ring(4, 9.5, 3) + ring(12, 9.5, 3) + line(6.5, 9.5, 9.5, 9.5) + line(1.5, 8, 3.5, 3.5) + line(14.5, 8, 12.5, 3.5)),
-        ("devices", "printer-3d", box(1, 1, 14, 14, 1) + line(1.5, 4.5, 14.5, 4.5) + poly([(6.4, 4.5), (9.6, 4.5), (8, 7.4)]) + rrect(5, 9, 6, 3) + line(3.5, 12.5, 12.5, 12.5)), ("devices", "game-console", box(1, 5, 9, 9, 1) + rrect(3, 7, 5, 1) + box(11, 3, 4, 11, 1) + rrect(12.5, 5, 1, 2)),
-        ("devices", "headset-vr", box(1, 4, 14, 8, 2) + pline([(6, 12), (8, 9.5), (10, 12)]) + rrect(4, 7, 2, 1) + rrect(10, 7, 2, 1)), ("devices", "server", box(3, 1, 10, 14, 1) + line(5.5, 4.5, 10.5, 4.5) + line(5.5, 6.5, 10.5, 6.5) + rrect(7, 11, 2, 2)), ("devices", "power-strip", box(1, 5, 14, 6, 1.5) + "".join(ring(x, 8, 1.3) for x in (4.5, 11.5)) + rrect(7.5, 7, 1, 2)),
-        ("actions", "calendar-day", s_calendar() + rrect(4, 8, 3, 3)), ("actions", "calendar-week", s_calendar() + rrect(4, 9, 8, 2)), ("actions", "window-snap", box(1, 2, 14, 12, 1.5) + rrect(3, 4, 5, 8) + line(10, 4.5, 13, 4.5) + line(10, 7.5, 13, 7.5)), ("actions", "scale", line(8, 2, 8, 13.5) + line(4.5, 14.5, 11.5, 14.5) + line(2.5, 3.5, 13.5, 3.5) + _outline([(1.2, 9), (3, 4), (4.8, 9)], 1.1) + _outline([(11.2, 9), (13, 4), (14.8, 9)], 1.1) + line(1, 9.5, 5, 9.5) + line(11, 9.5, 15, 9.5))):
-    sym(_ctx, _n, *_d)
-salias("actions/view-filter", "filter")
-salias("actions/bug", "tools-report-bug")
-salias("actions/import", "document-import")
-salias("actions/export", "document-export")
-salias("status/passkey", "auth-passkey")
-salias("status/cloud-synchronized", "cloud-ok")
-salias("status/snooze", "alarm-snooze")
-salias("actions/checklist", "view-task")
+sign("sparkle", s_spark(6.5, 9, 6) + s_spark(12.5, 3.5, 3))
+sign("translate", line(1.5, 3.5, 8.5, 3.5) + line(5, 1.5, 5, 3.5) + _outline([(7, 4), (5.4, 7.4), (2, 9.8)], 1.15) + _outline([(3, 5), (5, 7.6), (7.6, 9.4)], 1.15) + _outline([(7.6, 14.4), (11, 6.4), (14.4, 14.4)], 1.2) + line(9, 11.5, 13, 11.5))
+sign("sticker", rline([(2.5, 2.5), (13.5, 2.5), (13.5, 9), (9, 13.5), (2.5, 13.5)], 1.5, closed=True) + pline([(9, 13.5), (9, 9), (13.5, 9)]))
+sign("film", box(1, 3, 14, 10, 1) + line(4.5, 3.5, 4.5, 12.5) + line(11.5, 3.5, 11.5, 12.5) + "".join(rrect(x, y, 1, 1) for x in (2, 13) for y in (5, 8, 10)))
+sign("view-filter", rline([(1.8, 2.5), (14.2, 2.5), (9.5, 8.5), (9.5, 13.5), (6.5, 11.5), (6.5, 8.5)], 0.6, closed=True))
+sign("kanban", box(1, 2, 4, 12, 0.8) + box(6, 2, 4, 7, 0.8) + box(11, 2, 4, 10, 0.8))
+sign("checklist", pline([(1.5, 4), (3, 5.5), (5.5, 2.5)]) + pline([(1.5, 11), (3, 12.5), (5.5, 9.5)]) + line(8, 4.5, 14.5, 4.5) + line(8, 11.5, 14.5, 11.5))
+sign("chart-line", pline([(1.5, 1.5), (1.5, 14.5), (14.5, 14.5)]) + _outline([(3.6, 11), (6.6, 7.4), (9.4, 9.4), (14, 3.6)], 1.2))
+sign("code", pline([(5, 4), (1.5, 8), (5, 12)]) + pline([(11, 4), (14.5, 8), (11, 12)]) + _outline([(9.4, 2.6), (6.6, 13.4)], 1.15))
+sign("comment", S_BUBBLE + line(4.5, 5.5, 11.5, 5.5) + line(4.5, 8.5, 9.5, 8.5))
+sign("comments", cut([box(1, 1, 10, 8, 1.5) + poly([(3, 8.5), (3, 12), (6.4, 8.5)])], rrect(4.4, 4.4, 12, 11)), box(5, 5, 10, 7, 1.5) + poly([(13, 11.5), (13, 15), (9.6, 11.5)]))
+sign("megaphone", rline([(2.5, 6.5), (6, 6.5), (13.5, 2.5), (13.5, 12.5), (6, 9.5), (2.5, 9.5)], 0.6, closed=True) + pline([(5, 10), (5, 13.5), (7.5, 13.5), (7.5, 10.5)]))
+sign("map", _outline([(1.6, 3.6), (5.6, 1.8), (10.4, 3.8), (14.4, 2), (14.4, 12.4), (10.4, 14.2), (5.6, 12.2), (1.6, 14)], 1.15, 0, True) + line(5.5, 2.5, 5.5, 12) + line(10.5, 4, 10.5, 13.5))
+sign("shop", pline([(2.5, 7), (2.5, 13.5), (13.5, 13.5), (13.5, 7)]) + rline([(2.5, 2.5), (13.5, 2.5), (14.5, 6.5), (1.5, 6.5)], 0.4, closed=True) + pline([(6.5, 13.5), (6.5, 9.5), (9.5, 9.5), (9.5, 13.5)]))
+sign("school", _outline([(8, 2.6), (15, 6), (8, 9.4), (1, 6)], 1.15, 0, True) + pline([(4.5, 8.5), (4.5, 12), (8, 13.5), (11.5, 12), (11.5, 8.5)]) + line(14.5, 6.5, 14.5, 11))
+sign("car", S_CAR)
+sign("bicycle", ring(4, 10.5, 2.5) + ring(12, 10.5, 2.5) + _outline([(4, 10.5), (6.4, 5.6), (10.4, 5.6), (7.8, 10.5), (4, 10.5)], 1.1) + _outline([(12, 10.5), (9.8, 3.6), (11.6, 3.6)], 1.1) + _outline([(7.8, 10.5), (5.8, 4), (4.8, 4), (7, 4)], 1.1))
+sign("payment-card", box(1, 3, 14, 10, 1.5) + rrect(1, 5, 14, 2) + line(3.5, 10.5, 6.5, 10.5))
+sign("gift", box(2, 7, 12, 8, 0.8) + box(1, 4, 14, 4, 0.8) + line(8, 4.5, 8, 14.5) + _outline([(8, 4), (5, 1.6), (4, 3), (5.6, 4)], 1.1) + _outline([(8, 4), (11, 1.6), (12, 3), (10.4, 4)], 1.1))
+sign("game-console", box(1, 5, 9, 9, 1) + rrect(3, 7, 5, 1) + box(11, 3, 4, 11, 1) + rrect(12.5, 5, 1, 2))
 
 
 # ───────────────────────────── coloured sets ─────────────────────────────
@@ -3296,8 +2143,7 @@ alias("scalable/apps/system-users", "preferences-system-users")
 
 
 # Camera (kite-camera, 2026-12-03): the body in front of its paler finder, a
-# white lens ring. Its symbolic set: the shutter bar's timer and camera switch, and
-# the no-camera page's crossed-out camera.
+# white lens ring.
 _top48, _body48 = R(14, 6, 34, 18, 2.5), R(2, 12, 46, 42, 4)
 
 
@@ -3311,50 +2157,6 @@ def camera(tone="slate"):
 
 
 app("kite-camera", camera()[0], "48", camera()[1])
-# The symbolic set is drawn on the pixel grid like the rest of it (the
-# coloured set above turned GRID off): 1 px lines.
-GRID, CORNERS = True, 1.0
-_CAM_SYM = rline([(2.25, 4.75), (5, 4.75), (6.2, 2.9), (9.8, 2.9), (11, 4.75), (13.75, 4.75), (13.75, 12.75),
-                  (2.25, 12.75)], 1.4, closed=True)
-
-
-def _cam_turn(a0, a1, c=(8, 9), r=2.75, w=1.2, tip=1.6, half=1.45):
-    """One of the switch's two turning arrows: an arc clockwise from a0 to
-    a1 and a large head."""
-    e = polar(c[0], c[1], r, a1)
-    t = math.radians(a1)
-    d, n = (math.cos(t), math.sin(t)), (math.sin(t), -math.cos(t))
-    head = [(e[0] + tip * d[0], e[1] + tip * d[1]), (e[0] + half * n[0], e[1] + half * n[1]),
-            (e[0] - half * n[0], e[1] - half * n[1])]
-    return arc(c[0], c[1], r, a0, a1 - 6, w) + poly(head)
-
-
-# Switch camera, as phones and Windows draw it: a camera body (a little
-# taller than the plain one, for room) with two turning arrows inside it.
-# Shown at 20 px beside the shutter.
-_CAM_TALL = rline([(1.75, 4.25), (4.75, 4.25), (5.95, 2.25), (10.05, 2.25), (11.25, 4.25), (14.25, 4.25),
-                   (14.25, 13.75), (1.75, 13.75)], 1.4, closed=True)
-sym("actions", "kite-camera-switch", _CAM_TALL + _cam_turn(300, 75) + _cam_turn(120, 255))
-sym("actions", "kite-camera-timer",
-    ring(8, 9, 4.9, 1.4) + line(8, 9, 8, 6.3, 1.4) + line(6.2, 1.5, 9.8, 1.5, 1.6) + line(8, 1.5, 8, 3.4, 1.4)
-    + line(12.2, 4.3, 13.2, 5.3, 1.4))
-sym("status", "camera-disabled", slashed(_CAM_SYM + ring(8, 8.6, 2.2, 1.4)))
-# Clock's tabs (as Windows 11's Clock): an hourglass for Timer, an alarm clock
-# with its two bells for Alarm, the camera's stopwatch for Stopwatch (the
-# globe is World clock), and a flag for a stopwatch's lap.
-sym("actions", "kite-clock-timer",
-    line(3.5, 1.75, 12.5, 1.75, 1.5) + line(3.5, 14.25, 12.5, 14.25, 1.5)
-    + rline([(4.75, 2.5), (4.75, 4.6), (8, 8), (11.25, 4.6), (11.25, 2.5)], 1.2, 1.3)
-    + rline([(4.75, 13.5), (4.75, 11.4), (8, 8), (11.25, 11.4), (11.25, 13.5)], 1.2, 1.3)
-    + poly([(6.2, 12.75), (9.8, 12.75), (8, 10.9)]))
-sym("actions", "kite-clock-alarm",
-    ring(8, 8.9, 5.1, 1.4) + pline([(8, 6.2), (8, 8.9), (9.9, 10.1)], 1.4)
-    + arc(3.1, 3.4, 2.1, 285, 75, 1.4) + arc(12.9, 3.4, 2.1, 285, 75, 1.4)
-    + line(4.6, 13.2, 3.6, 14.4, 1.4) + line(11.4, 13.2, 12.4, 14.4, 1.4))
-salias("actions/kite-camera-timer", "actions/kite-clock-stopwatch")
-sym("actions", "kite-clock-lap",
-    line(3.75, 1.75, 3.75, 14.25, 1.5) + rpoly([(3.75, 2.25), (12.75, 2.25), (10.5, 5.6), (12.75, 8.9), (3.75, 8.9)], 0.6))
-GRID, CORNERS = False, 0.55
 
 # The KiteOS mark, flat and calm: the logo's four facets and tail (artwork/logo.svg), in its 512 units.
 KITE_FACETS = [
@@ -5199,118 +4001,111 @@ alias("scalable/devices/drive-harddisk-encrypted", "drive-harddisk-locked")
 alias("scalable/apps/kite-inbox", "mail-folder-inbox")
 
 
-# ───────────────────── symbols other packages carry ─────────────────────
-# The extras (Notes, Machines, Phone) bring symbols of their own, and hicolor holds the
-# taskbar's three for other icon themes. Those made of lines are drawn here, in step with
-# the rest; the solid ones (pens, eraser, clouds) are drawn by hand in their packages.
-# "kite-icons.py --extras" writes them.
-GRID, CORNERS = True, 1.0
-EXTRAS = {}                                # path in packages/ -> SVG text
+# ───────────────────────────── symbols ─────────────────────────────
+# The one-colour icons of bars, buttons and lists are Microsoft's Fluent System Icons; which
+# one stands behind which name, and what is put together from their parts, is symbols.py.
+# A line there is 1 px of 16 (or of 20), but often in the middle of the icon, half on one pixel
+# and half on the next: right at scale 2 (a screen at 125 % or more), grey at 100 %. So there are two
+# forms of a symbol: Microsoft's own, untouched, and one that hinted() has moved onto the pixels:
+#   symbolic/        the drawing for 16 px as it is: for scale 2, and for every size without a folder
+#   symbolic-16/     fitted, for 100 %, where that differs
+#   symbolic-20/     the drawing for 20 px, fitted, and symbolic-20@2x/ as it is: the taskbar's status
+#                    icons (STATUS_ICON in panel.py), Quick settings, Settings' rows
+#   symbolic-24/     the drawing for 24 px as it is (its lines are 1.5 px): what is shown large
+SYM_COLOUR = "#2e3436"          # GTK replaces it with the text colour
+SYM_20 = ("status", "categories")
+NOT_20 = ("face-", "weather-", "orientation-", "appointment-", "task-", "mail-", "network-cellular-")     # not shown there: no file for them
+_spec = importlib.util.spec_from_file_location("kite_symbols", os.path.join(os.path.dirname(os.path.abspath(__file__)), "symbols.py"))
+symbols = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(symbols)
+FLUENT = symbols.load()
+EXTRAS = {}                                # symbols other packages carry: path in packages/ -> SVG text
+EXTRA_FOLDERS = {
+    "notes": "kite-notes/usr/share/kite/notes/icons", "machines": "kite-machines/usr/share/kite/machines/icons",
+    "phone": "kite-phone/usr/lib/kite/phone/icons", "hicolor": "kite-shell/usr/share/icons/hicolor/scalable/actions",
+    "shell": "kite-shell/usr/share/kite/shell/icons", "ui": "kite-shell/usr/share/kite/ui/assets",
+}
 
 
-def extra(folder, name, *layers):
-    defs = []
-    body = _sym_body(list(layers), defs)
-    head = f'<defs>{"".join(defs)}</defs>' if defs else ""
-    EXTRAS[f"{folder}/{name}-symbolic.svg"] = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
-        f'{head}<g fill="{SYM_COLOUR}">{body}</g></svg>\n')
+def symbol(drawing, n, grid=None):
+    """The SVG text of a symbol in its box of n pixels, moved onto a grid of so many pixels if one is
+    given; None when Microsoft's own drawing is on that grid already."""
+    own = symbols.native(drawing, n, FLUENT)
+    if own and not grid:
+        body = f'<path d="{own}"/>'
+    else:
+        moved_ = grid == n and symbols.by_hand(drawing, n, FLUENT)
+        parts = moved_ or symbols.layers(drawing, n, FLUENT)
+        flat = [moved(cs, (48 / n, 0, 0, 48 / n, 0, 0)) for contours_, _o, out in parts for cs in (contours_, out or [])]
+        fitted = hinted(flat, grid, range(len(flat)) if drawing in symbols.FREE else ()) if grid and not moved_ else flat
+        if own and not moved_ and all(abs(p - q) < 0.09 for a, b in zip(flat, fitted) if a for p, q in zip(_numbers(a), _numbers(b))):
+            return None
+        data = [path(moved(cs, (n / 48, 0, 0, n / 48, 0, 0))) for cs in fitted]
+        clips, body = "", ""
+        for i, (_cs, opacity, out) in enumerate(parts):
+            shape = f'<path d="{data[2 * i]}"' + (f' opacity="{f(opacity)}"/>' if opacity != 1 else "/>")
+            if out:
+                clips += f'<clipPath id="c{i}"><path clip-rule="evenodd" d="M-1-1H{n + 1}V{n + 1}H-1Z{data[2 * i + 1]}"/></clipPath>'
+                shape = f'<g clip-path="url(#c{i})">{shape}</g>'
+            body += shape
+        body = (f"<defs>{clips}</defs>" if clips else "") + f'<g fill="{SYM_COLOUR}">{body}</g>'
+        return f'<svg xmlns="http://www.w3.org/2000/svg" width="{n}" height="{n}" viewBox="0 0 {n} {n}">{body}</svg>\n'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{n}" height="{n}" viewBox="0 0 {n} {n}"><g fill="{SYM_COLOUR}">{body}</g></svg>\n'
 
 
-def _bowl(y, rx=5.5, ry=2.2):
-    """The front half of an ellipse, as a line: a ring round a drum."""
-    return _outline([(8 - rx * math.cos(math.pi * i / 12), y + ry * math.sin(math.pi * i / 12)) for i in range(13)], 1.15)
+def notice():
+    """The licence of Microsoft's drawings, which goes with them into every package that has some."""
+    with open(os.path.join(symbols.HERE, "fluent", "LICENSE"), encoding="utf-8") as fh:
+        return ("The one-colour icons here (names that end in -symbolic, and the marks of ticked boxes) are Microsoft's\n"
+                f"Fluent System Icons {symbols.VERSION}, some of them fitted to pixels or put together from parts of them:\n"
+                f"{symbols.SOURCE}\n\n" + fh.read())
 
 
-_MACHINES, _NOTES = "kite-machines/usr/share/kite/machines/icons", "kite-notes/usr/share/kite/notes/icons"
-_HICOLOR = "kite-shell/usr/share/icons/hicolor/scalable/actions"
-_display = box(1, 2, 14, 10, 1.5) + line(5.5, 13.5, 10.5, 13.5)
-extra(_MACHINES, "kite-machines-container", box(1, 3, 14, 10, 1.5) + "".join(line(x, 5.5, x, 10.5) for x in (3.5, 6.5, 9.5, 12.5)))
-extra(_MACHINES, "kite-machines-image", _outline([(8, 1.6), (14.4, 5), (8, 8.4), (1.6, 5)], 1.15, 0, True) + _outline([(1.6, 8), (8, 11.4), (14.4, 8)], 1.15)
-      + _outline([(1.6, 11), (8, 14.4), (14.4, 11)], 1.15))
-extra(_MACHINES, "kite-machines-memory", box(1, 3, 14, 8, 1) + "".join(rrect(x, 5, 2, 4) for x in (3, 7, 11)) + "".join(rrect(x, 12, 1, 2) for x in (2, 5, 7, 8, 10, 13)))
-extra(_MACHINES, "kite-machines-overview", "".join(box(x, y, 6, 6, 1) for x in (1, 9) for y in (1, 9)))
-extra(_MACHINES, "kite-machines-pull", sym_d("go-bottom"))
-extra(_MACHINES, "kite-machines-screen", _display + poly([(6.5, 4.5), (6.5, 9.5), (11, 7)]))
-extra(_MACHINES, "kite-machines-vm", _display + box(5, 5, 6, 4, 0))
-extra(_MACHINES, "kite-machines-volume", ellipse_line(8, 3.9, 6, 2.9) + line(2.5, 4.5, 2.5, 11.5) + line(13.5, 4.5, 13.5, 11.5) + _bowl(7.9) + _bowl(11.9))
-extra(_NOTES, "kite-notes-arrow", line(2.5, 13.5, 13, 3) + pline([(6.5, 2.5), (13.5, 2.5), (13.5, 9.5)]))
-extra(_NOTES, "kite-notes-line", line(2.5, 13.5, 13.5, 2.5))
-extra(_NOTES, "kite-notes-rectangle", box(1, 3, 14, 10, 0))
-extra(_NOTES, "kite-notes-ellipse", ellipse_line(8, 8, 7, 5))
-extra(_NOTES, "kite-notes-triangle", _outline([(8, 2.5), (14.2, 13.5), (1.8, 13.5)], 1.15, 0, True))
-extra(_NOTES, "kite-notes-shapes", box(1, 1, 7, 7, 0) + ring(11.5, 11.5, 3))
-extra(_NOTES, "kite-notes-notebook", box(3, 1, 11, 14, 1.5) + line(6.5, 1.5, 6.5, 14.5) + "".join(line(1.5, y, 4.5, y) for y in (4.5, 7.5, 11.5))
-      + line(8.5, 4.5, 11.5, 4.5) + line(8.5, 7.5, 10.5, 7.5))
-extra(_NOTES, "kite-notes-paper", sym_d("folder-documents"))
-extra(_NOTES, "kite-notes-text", pline([(2.5, 5), (2.5, 2.5), (13.5, 2.5), (13.5, 5)]) + rrect(7, 2, 2, 12) + line(5.5, 13.5, 10.5, 13.5))
-extra(_NOTES, "kite-notes-local", sym_d("computer-laptop"))
-extra(_NOTES, "kite-notes-lock", sym_d("changes-prevent"))
-extra("kite-phone/usr/lib/kite/phone/icons", "kite-phone-vibrate", box(5, 1, 6, 14, 1.5) + line(2.5, 5, 2.5, 11) + line(13.5, 5, 13.5, 11)
-      + line(0.5, 7, 0.5, 9) + line(15.5, 7, 15.5, 9))
-for _n in ("kite-search", "kite-start", "kite-taskview"):
-    extra(_HICOLOR, _n, sym_d(_n))
-GRID, CORNERS = False, 0.55
+def _numbers(cs):
+    return [v for start, segs in cs for pt_ in [start] + [s[-1] for s in segs] for v in pt_]
 
 
-# ───────────────────── symbols at 18 and 20 px ─────────────────────
-# The 16-pixel plan of a symbol goes soft at another size, and two others are in daily
-# sight: 18 (the tray, STATUS_ICON in panel.py) and 20 (Settings' rows, the volume and
-# brightness pop-up). For those the same drawing is fitted to their own grid.
-SYM_FITTED = {18: ("status",), 20: ("status", "categories")}
-NOT_FITTED = ("face-", "applications-", "orientation-", "weather-", "appointment-", "task-", "mail-")     # not shown there: no file for them
+def draw_symbols():
+    for drawing, names_ in symbols.table():
+        plain = symbol(drawing, 16) if symbols.native(drawing, 16, FLUENT) else symbol(drawing, 16, 32)
+        for folder, name in (n.split("/") for n in names_):
+            if folder == "ui":               # a picture of CSS, not a symbolic icon: its colour is in the file
+                mark = (symbol(drawing, 16, 16) or plain)
+                for tail, colour in (("", "#FFFFFF"), ("-dark", "#000000")):
+                    EXTRAS[f"{EXTRA_FOLDERS[folder]}/{name}{tail}.svg"] = mark.replace(SYM_COLOUR, colour)
+            elif folder in EXTRA_FOLDERS:
+                # (the shell's own one is the floating keyboard button's, 24 px)
+                EXTRAS[f"{EXTRA_FOLDERS[folder]}/{name}-symbolic.svg"] = symbol(drawing, 24) if folder == "shell" else plain
+        at = [tuple(n.split("/")) for n in names_ if n.split("/")[0] not in EXTRA_FOLDERS]
+        if not at:
+            continue
+        (folder, name), others = at[0], at[1:]
+        _add("symbolic/" + folder, name + "-symbolic", plain)
+        for other in others:
+            alias(f"symbolic/{folder}/{name}-symbolic", f"symbolic/{other[0]}/{other[1]}-symbolic")
+
+        def small(size, svg):
+            if svg:
+                SMALLS[(f"symbolic-{size}/{folder}", name + "-symbolic")] = svg
+        small("16", symbol(drawing, 16, 16))
+        if any(c in SYM_20 and not n.startswith(NOT_20) or f"{c}/{n}" in symbols.AT_20 for c, n in at):
+            small("20", symbol(drawing, 20, 20) or symbol(drawing, 20))
+            small("20@2x", symbol(drawing, 20) if symbols.native(drawing, 20, FLUENT) else symbol(drawing, 20, 40))
+        if any(f"{c}/{n}" in symbols.AT_24 or n.startswith(symbols.TRAY) for c, n in at):
+            small("24", symbol(drawing, 24) if symbols.native(drawing, 24, FLUENT) else symbol(drawing, 24, 48))
 
 
-def sym_fitted(name, s):
-    """The SVG text of a symbol fitted to a grid of s pixels."""
-    parts, groups = [], []                 # parts: (group, opacity, [groups that cut it])
-
-    def walk(x, m, opacity, cutters):
-        if isinstance(x, str):
-            if x:
-                groups.append(moved(contours(x), m))
-                parts.append((len(groups) - 1, opacity, cutters))
-        elif isinstance(x, list):
-            for y in x:
-                walk(y, m, opacity, cutters)
-        elif x[0] == "dim":
-            walk(x[1], m, x[2], cutters)
-        elif x[0] == "xf":
-            walk(x[1], _times(m, matrix(x[2])), opacity, cutters)
-        else:
-            mine = []
-            for c in x[2]:
-                groups.append(moved(contours(c), m))
-                mine.append(len(groups) - 1)
-            walk(x[1], m, opacity, cutters + mine)
-    walk(list(SYM_LAYERS[name]), (3, 0, 0, 3, 0, 0), 1, [])
-    fitted = [path(moved(g, (1 / 3, 0, 0, 1 / 3, 0, 0))) for g in hinted(groups, s)]
-    defs, body = [], ""
-    for i, opacity, cutters in parts:
-        el = f'<path d="{fitted[i]}"' + (f' opacity="{f(opacity)}"/>' if opacity != 1 else "/>")
-        for c in cutters:
-            defs.append(f'<clipPath id="c{len(defs)}"><path clip-rule="evenodd" d="M-1-1H17V17H-1Z{fitted[c]}"/></clipPath>')
-            el = f'<g clip-path="url(#c{len(defs) - 1})">{el}</g>'
-        body += el
-    head = f'<defs>{"".join(defs)}</defs>' if defs else ""
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
-            f'{head}<g fill="{SYM_COLOUR}">{body}</g></svg>\n')
-
-
-def fit_symbols():
-    """The drawings behind every name of those folders (a name may lead to another folder)."""
-    for s, contexts in SYM_FITTED.items():
-        for d, n in {resolve(k) for k in list(FILES) + list(ALIASES)
-                     if k[0].startswith("symbolic/") and k[0][9:] in contexts and not k[1].startswith(NOT_FITTED)}:
-            SMALLS[(f"{s}x{s}/{d[9:]}", n)] = sym_fitted(n[:-len("-symbolic")], s)
+draw_symbols()
+for _folder in ("notes", "machines", "phone"):          # (hicolor, shell and ui are in one package with the theme)
+    EXTRAS[EXTRA_FOLDERS[_folder] + "/LICENSE"] = notice()
 
 
 # ───────────────────────────── writing the theme ─────────────────────────────
 
 def index_theme():
     used = sorted({d for d, _ in FILES} | {d for d, _ in ALIASES})
-    fitted = sorted({d for d, _ in SMALLS})
-    twice = [d.replace("/", "@2x/") for d in fitted]
+    fitted = sorted({d for d, _ in SMALLS if "@" not in d})
+    twice = sorted({d.replace("/", "@2x/") for d in fitted if not d.startswith("symbolic-16")})     # links, but for symbolic-20@2x
     out = ["[Icon Theme]", f"Name={THEME}", "Comment=The KiteOS icon theme: the family look of the KiteOS apps",
            f"Inherits={INHERITS}", "Example=folder",
            "X-Kite-Dark=ready",             # drawn for dark surfaces too: kitedarkicons.py leaves it alone
@@ -5318,7 +4113,7 @@ def index_theme():
     # Fixed: GTK takes these for exactly their size, at a screen scale of 1 or 2 (125 % is
     # 2 to GTK), and the scalable ones for every other. They must be listed first.
     for d, scale in [(d, 1) for d in fitted] + [(d, 2) for d in twice]:
-        size, ctx = d.split("x")[0], next(v[0] for k, v in DIRS.items() if k.endswith("/" + d.split("/")[1]))
+        size, ctx = re.search(r"\d+", d)[0], next(v[0] for k, v in DIRS.items() if k.endswith("/" + d.split("/")[1]))
         out += [f"[{d}]", f"Context={ctx}", f"Size={size}"] + ([f"Scale={scale}"] if scale > 1 else []) + ["Type=Fixed", ""]
     for d in used:
         ctx, size, smallest = DIRS[d]
@@ -5337,8 +4132,6 @@ def resolve(key):
     return key
 
 
-fit_symbols()
-
 
 def names():
     """Every "directory/name" the theme provides (pictures and aliases)."""
@@ -5346,7 +4139,7 @@ def names():
 
 
 def write_theme(target, copies=False):
-    wanted = {"index.theme"}
+    wanted = {"index.theme", "LICENSE"}
     os.makedirs(target, exist_ok=True)
 
     def put(rel, text):
@@ -5362,6 +4155,7 @@ def write_theme(target, copies=False):
             fh.write(text)
 
     put("index.theme", index_theme())
+    put("LICENSE", notice())
     for (d, n), svg in sorted(FILES.items()):
         rel = f"{d}/{n}.svg"
         wanted.add(rel)
@@ -5389,7 +4183,7 @@ def write_theme(target, copies=False):
                     os.symlink(f"{tn}.svg", path)
                 except OSError:
                     put(rel, SMALLS[(there, tn)])
-        for size in sorted({d.split("/")[0] for d, _ in SMALLS}):
+        for size in sorted({d.split("/")[0] for d, _ in SMALLS if "@" not in d} - {"symbolic-16", "symbolic-20"}):
             twice = os.path.join(target, size + "@2x")
             if not os.path.lexists(twice):
                 try:
@@ -5442,7 +4236,7 @@ def main(argv=None):
         for rel, svg in sorted(EXTRAS.items()):
             with open(os.path.join(args.target, rel), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(svg)
-        print(f"{THEME}: {len(EXTRAS)} symbols in {args.target}")
+        print(f"{THEME}: {len(EXTRAS)} files in {args.target}")
         return 0
     drawn, aliased = write_theme(args.target, args.copies)
     print(f"{THEME}: {drawn} icons and {aliased} aliases in {args.target}")
