@@ -11,9 +11,9 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 
 | status | names |
 |---|---|
-| alias | 171 |
-| left to the app | 2 |
-| present | 437 |
+| alias | 168 |
+| left to the app | 1 |
+| present | 441 |
 
 | name | status | wanted by |
 |---|---|---|
@@ -115,7 +115,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `camera-disabled-symbolic` | present | (a) kite-shell |
 | `camera-photo` | present | (d) spec devices |
 | `camera-photo-symbolic` | alias | (a) kite-shell, (d) spec devices |
-| `camera-video` | alias | (d) spec devices |
+| `camera-video` | present | (d) spec devices |
 | `camera-video-symbolic` | alias | (a) kite-shell, (d) spec devices |
 | `camera-web` | alias | (d) spec devices |
 | `camera-web-symbolic` | alias | (a) kite-shell, (d) spec devices |
@@ -138,7 +138,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `dialog-warning` | present | (c) GTK 3, (d) spec status |
 | `dialog-warning-symbolic` | present | (a) kite-shell, (a) kite-storage, (a) kite-system, (c) GTK 3, (d) spec status |
 | `display-brightness-symbolic` | present | (a) kite-shell |
-| `display-im7.q16` | left to the app | (b) rig image: display-im7.q16.desktop |
+| `display-im7.q16` | alias | (b) rig image: display-im7.q16.desktop |
 | `document-edit-symbolic` | present | (a) kite-shell |
 | `document-new-symbolic` | present | (a) kite-shell, (c) GTK 3, (d) spec actions |
 | `document-open-recent-symbolic` | alias | (a) kite-shell, (c) GTK 3, (d) spec actions |
@@ -153,7 +153,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `document-send-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `drive-harddisk` | present | (d) spec devices |
 | `drive-harddisk-symbolic` | present | (a) kite-shell, (a) kite-storage, (c) GTK 3, (d) spec devices |
-| `drive-optical` | alias | (d) spec devices |
+| `drive-optical` | present | (d) spec devices |
 | `drive-optical-symbolic` | alias | (d) spec devices |
 | `drive-removable-media` | present | (d) spec devices |
 | `drive-removable-media-symbolic` | present | (a) kite-shell, (d) spec devices |
@@ -418,7 +418,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `microphone-sensitivity-muted-symbolic` | present | (a) kite-shell |
 | `modem` | present | (d) spec devices |
 | `modem-symbolic` | present | (d) spec devices |
-| `multimedia-player` | alias | (d) spec devices |
+| `multimedia-player` | present | (d) spec devices |
 | `multimedia-player-symbolic` | alias | (a) kite-shell, (d) spec devices |
 | `multimedia-volume-control` | present | (b) ISO list: pavucontrol, (d) spec apps |
 | `network-error-symbolic` | alias | (d) spec status |
@@ -560,7 +560,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `text-x-python` | present | (e) .py |
 | `text-x-python3` | alias | (e) .py |
 | `text-x-script` | present | (d) spec mimetypes |
-| `text-xml` | alias | (e) .xml |
+| `text-xml` | present | (e) .xml |
 | `tools-check-spelling-symbolic` | present | (d) spec actions |
 | `user-available-symbolic` | present | (d) spec status |
 | `user-away-symbolic` | present | (d) spec status |
@@ -602,7 +602,7 @@ Before the completeness pass (2026-12-01) the same audit found 192 present, 88 a
 | `view-sort-descending-symbolic` | present | (a) kite-shell, (d) spec actions |
 | `vscode` | present | (b) ISO list: code (brand) |
 | `weather-clear-night-symbolic` | alias | (a) kite-shell, (d) spec status |
-| `weather-clear-symbolic` | alias | (a) kite-shell, (d) spec status |
+| `weather-clear-symbolic` | alias | (d) spec status |
 | `weather-few-clouds-night-symbolic` | present | (d) spec status |
 | `weather-few-clouds-symbolic` | present | (d) spec status |
 | `weather-fog-symbolic` | present | (d) spec status |

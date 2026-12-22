@@ -259,13 +259,13 @@ fit"; "more pop in dark mode"). GTK 3 has no icon filter in CSS
 theme is in use, `~/.cache/kite/icons/Kite-Dark-Icons` (Hidden, inherits the
 theme, so every symbolic icon falls through unchanged): only coloured icons
 (Applications, Places, MimeTypes, Devices, Categories, Status), each one SVG
-that draws the original through an SVG filter: saturation x 1.12,
-brightness x 1.06; near-white icons (average lightness over 0.78: file
+that draws the original through an SVG filter: saturation x 1.22,
+brightness x 1.10; near-white icons (average lightness over 0.78: file
 pages) saturation only, no glare; dark icons (under 0.36) also a soft light
 glow outside and a light rim just inside the outline. `kitetheme.Follower`
 makes it in the background (`Gio.Subprocess`, a lock file, a stamp of the
-themes' folders: made again only when the theme or an app's icons change;
-0.45 s for KiteOS + Adwaita + hicolor's 372 icons in the rig) and then uses
+themes' folders: made again only when the theme or an app's icons change)
+and then uses
 it as the process's icon theme where the surface is dark: the shell
 (taskbar, Start, quick settings, notifications, Task view, the desktop) in
 dark and mixed mode, apps in dark mode. In mixed mode an app's content keeps
@@ -276,6 +276,10 @@ symbolic today). The process follows the account's icon theme itself
 own. Not done: third-party apps in dark mode (would mean changing the
 account's icon theme, which Settings shows) and the compositor's previews
 (kite-peek, switcher), which read the icon files directly.
+Since 2026-12-22 KiteOS's own theme is drawn for dark surfaces as well and says
+so (`X-Kite-Dark=ready` in its index.theme): its icons are not copied but show
+as drawn, so the copy only holds what apps bring themselves (92 icons and
+0.9 MB in the rig, were 3.9 MB). Another icon pack still goes through the filter.
 
 **The accent on a dark base** (`thememode.dark_accent`, as Windows' dark-mode
 accent, its "light 2" shade): the light-base accent (desktop.json's own or the

@@ -24,10 +24,15 @@ filter:
 Only coloured icons of the Applications, Places, MimeTypes, Devices,
 Categories and Status folders are copied; symbolic ones never are.
 
+A theme that is drawn for dark surfaces as well says X-Kite-Dark=ready in its
+index.theme (KiteOS's own does since 2026-12-22). Its icons are not copied:
+they show as drawn, also their fitted drawings for small sizes, and the copy
+then only holds the icons apps bring themselves.
+
     kitedarkicons.py [--theme NAME] [--out DIR] [--force]   make it if stale
 Prints the folder it was made in. Cost: nothing while idle; one run per icon
-theme change or app install, about a second for KiteOS's ~300 icons on a
-desktop CPU (the classification renders each picture once at 24 px).
+theme change or app install (the classification renders each picture once at
+24 px), short with KiteOS's theme, which needs no copies of its own.
 """
 import base64
 import configparser
@@ -40,7 +45,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 VARIANT = "Kite-Dark-Icons"
-VERSION = "6"                     # bump when the filter changes: every copy is made again
+VERSION = "7"                     # bump when the filter changes: every copy is made again
 SATURATE = 1.22
 BRIGHTEN = 1.10
 DARK_BELOW = 0.36                 # average lightness of an icon's opaque pixels
@@ -131,10 +136,12 @@ def colour_dirs(index):
 def sources(themes):
     """{name: (path, context)}: for every coloured icon name, the picture GTK
     would take (the first theme that has it; in it, an SVG first, else the
-    biggest PNG up to BIGGEST_PNG)."""
-    found = {}
+    biggest PNG up to BIGGEST_PNG). Not the names a theme ready for dark
+    surfaces has: those fall through to it."""
+    found, ready = {}, set()
     for _name, folders, index in themes:
         here = {}
+        as_drawn = index["Icon Theme"].get("X-Kite-Dark") == "ready"
         for sub, context, size in colour_dirs(index):
             for folder in folders:
                 try:
@@ -143,12 +150,15 @@ def sources(themes):
                     continue
                 for f in files:
                     stem, ext = os.path.splitext(f)
-                    if ext not in (".svg", ".png") or stem.endswith("-symbolic") or stem in found:
+                    if ext not in (".svg", ".png") or stem.endswith("-symbolic") or stem in found or stem in ready:
                         continue
                     rank = 10000 if ext == ".svg" else (size if size <= BIGGEST_PNG else BIGGEST_PNG - size / 10000)
                     old = here.get(stem)
                     if old is None or rank > old[2]:
                         here[stem] = (os.path.join(folder, sub, f), context, rank)
+        if as_drawn:
+            ready.update(here)
+            continue
         for stem, (path, context, _rank) in here.items():
             found[stem] = (path, context)
     return found

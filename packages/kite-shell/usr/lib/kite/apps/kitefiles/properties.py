@@ -1133,19 +1133,36 @@ def theme_icons(context):
                              "folder-videos", "folder-publicshare", "folder-templates", "folder-remote",
                              "user-home", "user-desktop") if n in found or theme.has_icon(n)]
         found = first + [n for n in found if n not in first]
-    out, files = [], set()
-    for n in found:                       # one of each picture: a theme names many twice (aliases)
-        info = theme.lookup_icon(n, 48, 0)
-        f = n
-        if info is not None and info.get_filename():
-            try:
-                with open(info.get_filename(), "rb") as icon_file:
-                    f = hashlib.sha1(icon_file.read()).hexdigest()   # copies count once too
-            except OSError:
-                pass
-        if f not in files:
-            files.add(f)
-            out.append(n)
+    return found
+
+
+# the whole library, as Windows' Change Icon shows it: these folders of the theme one
+# after another, the one that fits (folders, or apps) first
+CONTEXTS = ("Places", "Devices", "Applications", "MimeTypes", "Emblems", "Status", "Categories")
+
+
+def library_icons(context):
+    """Every full-colour icon of the theme, those of CONTEXT first, each picture
+    once: {its name: all its names, for the search} (a theme has many pictures
+    under several names: links, or copies)."""
+    theme = Gtk.IconTheme.get_default()
+    out, seen = {}, {}
+    for c in (context,) + tuple(c for c in CONTEXTS if c != context):
+        for n in theme_icons(c):
+            info = theme.lookup_icon(n, 48, 0)
+            path = info.get_filename() if info is not None else None
+            if not path or "-symbolic" in n or 0 < info.get_base_size() < 32:
+                continue                       # nothing there, or too small to look good on a folder
+            key = os.path.realpath(path)
+            if key not in seen:
+                try:
+                    with open(path, "rb") as icon_file:
+                        picture = hashlib.sha1(icon_file.read()).hexdigest()
+                except OSError:
+                    continue
+                seen[key] = seen.setdefault(picture, n)
+            first = seen[key]
+            out[first] = f"{out[first]} {n}" if first in out else n
     return out
 
 
@@ -1155,15 +1172,15 @@ def search_words(text):
 
 
 def icon_matches(name, words):
-    """Every word is somewhere in the icon's name ("whats app" finds
+    """Every word is somewhere in the icon's name, or names ("whats app" finds
     "whatsapp", "doc fold" finds "folder-documents"); no words: all."""
     flat = name.lower()
     return all(w in flat for w in words)
 
 
 def pick_icon(parent, context, current):
-    """Windows' Change Icon: a grid of the theme's icons in CONTEXT, or a
-    picture of your own. Returns ("name", icon name), ("file", uri) or
+    """Windows' Change Icon: a grid of the theme's icons, those of CONTEXT
+    first, or a picture of your own. Returns ("name", icon name), ("file", uri) or
     None."""
     d = Gtk.Dialog(transient_for=parent, modal=True, title="Change icon")
     kiteui.add_class(d, "kite-files-dialog")
@@ -1180,32 +1197,47 @@ def pick_icon(parent, context, current):
     grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True, max_children_per_line=6,
                        min_children_per_line=6, row_spacing=4, column_spacing=4, activate_on_single_click=False)
     kiteui.add_class(grid, "kite-files-icon-grid")
-    chosen = None
-    for name in theme_icons(context):
-        image = kiteui.icon_image(name, 40)
-        image.set_tooltip_text(name)
-        image.set_size_request(56, 56)
-        child = Gtk.FlowBoxChild()
-        child.add(image)
-        child.icon_name = name
-        grid.add(child)
-        if name == current:
-            chosen = child
+    words = []                                 # what is being searched for
+    library = library_icons(context)
+    names = [n for n in library if n != current]
+    if current and Gtk.IconTheme.get_default().has_icon(current):
+        names.insert(0, current)               # what it has now is in sight, and chosen
+        library.setdefault(current, current)
+    place = {n: i for i, n in enumerate(names)}
+    waiting = list(names)                      # not in the grid yet: drawing them all takes seconds on a slow computer
+    grid.set_sort_func(lambda a, b: place[a.icon_name] - place[b.icon_name])
+
+    def add_icons(count):
+        """The next COUNT icons, those that are being searched for first."""
+        batch = [n for n in waiting if icon_matches(library[n], words)][:count] if words else waiting[:count]
+        batch = batch or waiting[:count]
+        for name in batch:
+            waiting.remove(name)
+            image = kiteui.icon_image(name, 40)
+            image.set_tooltip_text(name)
+            image.set_size_request(56, 56)
+            child = Gtk.FlowBoxChild()
+            child.add(image)
+            child.icon_name = name
+            child.show_all()
+            grid.add(child)
+
+    def add_more():
+        add_icons(6)
+        return bool(waiting)
     search = kiteui.search_entry("Search icons")
     area.pack_start(search, False, False, 0)
     none = kiteui.label("No icons match.", "kite-muted", xalign=0.5)
     none.set_no_show_all(True)
     none.set_vexpand(True)
-    words = []
 
     def visible(child):
-        return icon_matches(child.icon_name, words)
+        return icon_matches(library[child.icon_name], words)
 
     def refilter(_entry):
         words[:] = search_words(search.get_text())
         grid.invalidate_filter()
-        shown = [c for c in grid.get_children() if visible(c)]
-        none.set_visible(not shown)
+        none.set_visible(not any(icon_matches(library[n], words) for n in names))
         for c in grid.get_selected_children():     # a hidden icon can't stay the choice
             if not visible(c):
                 grid.unselect_child(c)
@@ -1214,10 +1246,12 @@ def pick_icon(parent, context, current):
         """Enter in the search: the icon already chosen, or else the first
         one the search shows."""
         if not grid.get_selected_children():
-            shown = [c for c in grid.get_children() if visible(c)]
-            if not shown:
+            found = [n for n in names if icon_matches(library[n], words)]
+            if not found:
                 return
-            grid.select_child(shown[0])
+            if found[0] in waiting:
+                add_icons(1)
+            grid.select_child(next(c for c in grid.get_children() if c.icon_name == found[0]))
         d.response(Gtk.ResponseType.OK)
     grid.set_filter_func(visible)
     search.connect("search-changed", refilter)
@@ -1236,7 +1270,7 @@ def pick_icon(parent, context, current):
     ok = d.add_button("OK", Gtk.ResponseType.OK)
     kiteui.add_class(ok, "suggested-action")
     d.set_default_response(Gtk.ResponseType.OK)
-    ok.set_sensitive(chosen is not None)
+    ok.set_sensitive(False)
     grid.connect("selected-children-changed", lambda g: ok.set_sensitive(bool(g.get_selected_children())))
     grid.connect("child-activated", lambda *_: d.response(Gtk.ResponseType.OK))
     result = {}
@@ -1253,11 +1287,15 @@ def pick_icon(parent, context, current):
             d.response(Gtk.ResponseType.OK)
         chooser.destroy()
     picture.connect("clicked", browse)
+    add_icons(48)                              # what fits in the window, and a bit
     d.show_all()
-    if chosen is not None:
-        grid.select_child(chosen)
+    if current and names and names[0] == current:
+        grid.select_child(grid.get_child_at_index(0))
     search.grab_focus()
+    filling = GLib.idle_add(add_more)
     r = d.run()
+    if waiting:
+        GLib.source_remove(filling)
     selected = grid.get_selected_children()
     d.destroy()
     if r != Gtk.ResponseType.OK:
