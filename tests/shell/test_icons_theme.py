@@ -539,10 +539,9 @@ def test_import_refuses_another_version(tmp_path):
 
 def test_keys_are_not_blank_with_another_icon_pack():
     """Settings > Appearance offers other packs; Adwaita has no kite-osk-*. Those are in hicolor, where every pack ends."""
-    import re
-    with open(os.path.join(REPO, "packages/kite-shell/usr/lib/kite/shell/kiteshell/oskview.py"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "packages/kite-shell/usr/lib/kite/shell/kiteshell/oskview.py"), encoding="utf-8") as f:
         names = set(re.findall(r'"(kite-osk-[a-z-]+-symbolic)"', f.read()))
     assert len(names) == 6
-    folder = os.path.join(REPO, "packages/kite-shell/usr/share/icons/hicolor/scalable/actions")
+    folder = os.path.join(ROOT, "packages/kite-shell/usr/share/icons/hicolor/scalable/actions")
     for name in names | {"kite-text-size-symbolic"}:
         assert os.path.isfile(os.path.join(folder, name + ".svg")), name
