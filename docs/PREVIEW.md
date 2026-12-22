@@ -248,5 +248,5 @@ already on the ISO for cups-filters).
 - Icons, in the KiteOS theme (`artwork/icons/kite-icons.py`):
   - `kite-preview`: a page behind a coral picture. `kite-images`, `image-viewer` and
     `org.xfce.ristretto` are now aliases of it.
-  - The `kite-preview-*-symbolic` tool icons, drawn on the 16-pixel grid like the rest.
+  - The `kite-preview-*-symbolic` tool icons (Fluent System Icons since 2026-12-23, `artwork/icons/symbols.py`).
 - `tests/shell/test_apps_preview.py`: tests for all of the above.

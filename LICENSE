@@ -23,3 +23,5 @@ SOFTWARE.
 Vendored third-party files keep their own licences:
 - packages/kite-chromebook/usr/share/kite/chromebook/alsa-ucm-conf-cros (BSD-3-Clause)
 - packages/kite-chromebook/etc/wireplumber/wireplumber.conf.d/51-*.conf (BSD-3-Clause)
+- artwork/icons/fluent (Microsoft's Fluent System Icons, MIT, Copyright (c) 2020 Microsoft Corporation), and the
+  symbolic icons made from it in kite-shell, kite-notes, kite-machines and kite-phone

@@ -7,6 +7,7 @@ GTK (fills of one colour, no strokes).
 """
 import configparser
 import filecmp
+import functools
 import importlib.util
 import os
 import re
@@ -72,7 +73,9 @@ image-viewer""".split()
 SYMBOLIC += [f"battery-level-{n}{c}" for n in range(0, 101, 10) for c in ("", "-charging")]
 
 
+@functools.lru_cache(maxsize=None)
 def load_generator():
+    """The generator as a module: read only once, it draws the whole set as it loads."""
     spec = importlib.util.spec_from_file_location("kite_icons", GENERATOR)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -129,7 +132,8 @@ def test_svgs_parse_and_have_the_right_box(theme):
             continue
         root = ET.parse(path).getroot()
         assert root.tag == SVG + "svg", rel
-        want = "0 0 16 16" if rel.endswith("-symbolic.svg") else "0 0 48 48"
+        size = re.match(r"symbolic-(\d+)", rel)          # a symbol for one size has Microsoft's box for it
+        want = "0 0 48 48" if not rel.endswith("-symbolic.svg") else "0 0 {0} {0}".format(size.group(1) if size else 16)
         assert root.get("viewBox") == want, rel
         text = open(path, encoding="utf-8").read()
         assert "<image" not in text and "<filter" not in text and "data:" not in text, rel
@@ -193,16 +197,18 @@ def test_index_theme_lists_every_directory(theme):
     assert head["Inherits"] == "Adwaita,hicolor"
     listed = head["Directories"].split(",")
     on_disk = sorted({rel.rsplit("/", 1)[0] for rel in files_of(theme) if rel.endswith(".svg")})
-    assert sorted(d for d in listed if "@2x" not in d) == on_disk      # @2x: links, only made in the package
+    # @2x: links, only made in the package, but for the symbols of 20 px, which have a form of their own there
+    assert sorted(d for d in listed if "@2x" not in d or d.startswith("symbolic-20")) == on_disk
     assert head["X-Kite-Dark"] == "ready"
     # the fitted folders first, or GTK stops at a scalable one before it reaches them
-    fitted = [d for d in listed if d[0].isdigit()]
+    fitted = [d for d in listed if re.search(r"\d", d)]
     assert listed[:len(fitted)] == fitted and {d.split("/")[0] for d in fitted} == {
-        "16x16", "18x18", "20x20", "42x42", "16x16@2x", "18x18@2x", "20x20@2x", "42x42@2x"}
+        "16x16", "42x42", "16x16@2x", "42x42@2x",
+        "symbolic-16", "symbolic-20", "symbolic-24", "symbolic-20@2x", "symbolic-24@2x"}       # (16 at scale 2: symbolic)
     for d in fitted:
         sec = cfg[d]
         assert sec["Type"] == "Fixed" and sec["Context"]
-        assert sec["Size"] == d.split("x")[0] and sec.get("Scale", "1") == ("2" if "@2x" in d else "1")
+        assert sec["Size"] == re.search(r"\d+", d).group() and sec.get("Scale", "1") == ("2" if "@2x" in d else "1")
     for d in listed[len(fitted):]:
         sec = cfg[d]
         assert sec["Type"] == "Scalable"
@@ -247,25 +253,26 @@ def test_package_form_has_every_name_at_the_fitted_sizes(tmp_path):
     out = tmp_path / "KiteOS"
     if run(out).returncode or not os.path.islink(out / "16x16@2x"):
         pytest.skip("no symlinks here")
-    for size in ("16x16", "18x18", "20x20", "42x42"):
+    for size in ("16x16", "42x42", "symbolic-24"):
         assert os.readlink(out / (size + "@2x")) == size
+    assert not os.path.islink(out / "symbolic-20@2x") and not (out / "symbolic-16@2x").exists()
     assert os.readlink(out / "16x16/apps/system-file-manager.svg") == "kite-files.svg"
     assert (out / "16x16@2x/places/folder.svg").is_file()
-    assert os.path.islink(out / "18x18/status/network-wireless-symbolic.svg")
+    assert os.path.islink(out / "symbolic-20/status/network-wireless-symbolic.svg")
     gen = load_generator()
     small = {name for d in os.listdir(out / "16x16") for name in os.listdir(out / "16x16" / d)}
     for d in ("apps", "places", "devices", "mimetypes", "emblems", "categories"):
         assert not set(os.listdir(out / "scalable" / d)) - small, d
     # every name of the tray and of Settings' pages has a symbol fitted to its size
-    for size, contexts in gen.SYM_FITTED.items():
-        have = {name for d in os.listdir(out / f"{size}x{size}") for name in os.listdir(out / f"{size}x{size}" / d)}
-        for c in contexts:
-            shown = {n for n in os.listdir(out / "symbolic" / c) if not n.startswith(gen.NOT_FITTED)}
-            assert not shown - have, (size, c)
+    for folder in ("symbolic-20", "symbolic-20@2x"):
+        have = {name for d in os.listdir(out / folder) for name in os.listdir(out / folder / d)}
+        for c in gen.SYM_20:
+            shown = {n for n in os.listdir(out / "symbolic" / c) if not n.startswith(gen.NOT_20)}
+            assert not shown - have, (folder, c)
 
 
 def test_gtk_takes_the_fitted_drawings(tmp_path):
-    """16, 18 and 20 px at scale 1 and 2 (125 % is scale 2 to GTK), with and without a cache."""
+    """16, 20 and 24 px at scale 1 and 2 (125 % is scale 2 to GTK), with and without a cache."""
     gi = pytest.importorskip("gi")
     try:
         gi.require_version("Gtk", "3.0")
@@ -290,9 +297,11 @@ def test_gtk_takes_the_fitted_drawings(tmp_path):
             assert folder("kite-files", 16, scale) == "16x16" + tail
             assert folder("kite-files", 42, scale) == "42x42" + tail
             assert folder("folder", 24, scale) == "scalable" and folder("folder", 48, scale) == "scalable"
-            assert folder("network-wireless-symbolic", 18, scale) == "18x18" + tail
-            assert folder("preferences-system-network-symbolic", 20, scale) == "20x20" + tail
-            assert folder("network-wireless-symbolic", 16, scale) == "symbolic"
+            assert folder("network-wireless-symbolic", 20, scale) == "symbolic-20" + tail
+            assert folder("preferences-system-network-symbolic", 20, scale) == "symbolic-20" + tail
+            assert folder("system-shutdown-symbolic", 24, scale) == "symbolic-24" + tail
+            assert folder("network-wireless-symbolic", 16, scale) == ("symbolic-16" if scale == 1 else "symbolic")
+            assert folder("folder-symbolic", 16, scale) == "symbolic"       # Microsoft's is on the pixels as it is
     look()
     if subprocess.run(["sh", "-c", "command -v gtk-update-icon-cache"], capture_output=True, check=False).returncode == 0:
         subprocess.run(["gtk-update-icon-cache", "-q", "-f", str(tmp_path / "KiteOS")], check=True)
@@ -390,7 +399,7 @@ def test_symbols_of_other_packages_equal_a_fresh_run(tmp_path):
     assert len(gen.EXTRAS) > 20
     for rel, svg in gen.EXTRAS.items():
         with open(os.path.join(ROOT, "packages", rel), encoding="utf-8") as fh:
-            assert fh.read() == svg, f"{rel}: run artwork/icons/kite-icons.py packages --extras"
+            assert fh.read().replace("\r\n", "\n") == svg, f"{rel}: run artwork/icons/kite-icons.py packages --extras"
         assert "stroke" not in svg
 
 
@@ -424,3 +433,105 @@ def test_coverage_audit_is_up_to_date():
     spec.loader.exec_module(mod)
     missing = [n for n, st, _ in mod.classify() if st == "MISSING"]
     assert not missing, f"names KiteOS asks for that the theme lacks: {missing}"
+
+
+# ── the symbols are Microsoft's Fluent System Icons (owner, 2026-12-23) ──
+
+def test_symbols_at_scale_2_are_microsofts_own_drawings():
+    """Untouched: the path data of the pinned package, letter by letter, wherever Fluent has that size."""
+    gen = load_generator()
+    seen = 0
+    for drawing, names in gen.symbols.table():
+        own = gen.symbols.native(drawing, 16, gen.FLUENT)
+        folder, name = names[0].split("/")
+        if own and folder not in gen.EXTRA_FOLDERS:
+            assert f'd="{own}"' in gen.FILES[(f"symbolic/{folder}", name + "-symbolic")], drawing
+            seen += 1
+    assert seen > 300
+
+
+def test_what_is_not_fluent_is_written_down():
+    """Nothing is drawn by hand but what DRAWN lists, and every entry there and in FREE is used."""
+    gen = load_generator()
+    drawings = [d for d, _names in gen.symbols.table()]
+    assert len(drawings) == len(set(drawings))
+    assert {d for d in drawings if d.startswith("=")} == set(gen.symbols.DRAWN)
+    assert gen.symbols.FREE <= set(drawings)
+    assert gen.symbols.wanted() == set(gen.FLUENT), "run artwork/icons/fluent-import.py"
+
+
+def test_a_name_never_shows_something_else_for_want_of_a_symbol():
+    """What Fluent has nothing for is drawn (owner, 2026-12-23: "if the symbol kite os have now not available in windows,
+    please generate one in same theme as others"), not replaced by an icon that means another thing."""
+    gen = load_generator()
+    of = {n: d for d, names in gen.symbols.table() for n in names}
+    for name in """devices/media-tape devices/colorimeter-colorhug devices/game-console devices/modem devices/auth-smartcard devices/input-tablet
+devices/scanner devices/multimedia-player devices/drive-multidisk devices/audio-card devices/camera-web devices/display-projector devices/computer
+status/printer-warning status/network-wired-disconnected places/network-workgroup places/hospital places/folder-templates actions/view-dual
+actions/podcast actions/radio-antenna actions/media-playlist-consecutive status/focus-legacy-systray status/face-smirk""".split():
+        assert of[name].startswith("="), name
+    assert of["actions/radio"] != of["actions/radio-checked"] and of["places/user-desktop"] != of["devices/computer"]
+    # a printer that has failed and one that wants attention, a cable in and out: not the same picture
+    for a, b in (("status/printer-error", "status/printer-warning"), ("status/network-wired", "status/network-wired-disconnected")):
+        assert of[a] != of[b]
+
+
+def test_names_in_the_code_have_a_form_for_20_px():
+    """A row of any KiteOS app shows its symbol at 20 px (kiteui.Row)."""
+    gen = load_generator()
+    code = ""
+    for top in ("packages", os.path.join("live", "config", "includes.chroot")):
+        for folder, _dirs, files in os.walk(os.path.join(ROOT, top)):
+            for f in files if "icons" not in folder.split(os.sep) else ():
+                if not f.endswith((".svg", ".png", ".json")):
+                    with open(os.path.join(folder, f), "rb") as fh:
+                        code += fh.read().decode("utf-8", "replace")
+    used = set(re.findall(r"([a-z][a-z0-9+._-]*-symbolic)", code))
+    have = {n for d, n in gen.SMALLS if d.startswith("symbolic-20/")}
+    lacking = [n for d, n in list(gen.FILES) + list(gen.ALIASES) if d.startswith("symbolic/") and n in used
+               and gen.resolve((d, n))[1] not in have and not n.startswith(gen.NOT_20)]
+    assert not lacking, f"add to AT_20 in artwork/icons/symbols.py: {lacking}"
+
+
+def test_signal_levels_differ_and_keep_their_place():
+    """The levels of one signal are the same shape with more or less of it faint."""
+    gen = load_generator()
+    for levels in ([f"network-wireless-signal-{n}" for n in ("none", "weak", "ok", "good", "excellent")],
+                   ["audio-volume-low", "audio-volume-medium", "audio-volume-high"],
+                   [f"network-cellular-signal-{n}" for n in ("none", "weak", "ok", "good", "excellent")]):
+        svgs = [gen.FILES[("symbolic/status", n + "-symbolic")] for n in levels]
+        assert len(set(svgs)) == len(svgs)
+        assert all('opacity="0.35"' in s for s in svgs[:-1]) and "opacity" not in svgs[-1]
+
+
+def test_lines_are_on_whole_pixels_at_100_percent():
+    """What GTK draws at 16 and 20 px at scale 1: long straight edges between pixels are grey."""
+    gen = load_generator()
+    for size in (16, 20):
+        for name in ("actions/list-add", "actions/go-next", "actions/edit-rename", "actions/edit-cut", "status/battery-level-50",
+                     "status/microphone-sensitivity-high", "status/notifications", "actions/kite-paint-text", "status/changes-prevent"):
+            folder, n = name.split("/")
+            drawing = next(d for d, ns in gen.symbols.table() if name in ns)
+            svg = gen.symbol(drawing, size, size) or gen.symbol(drawing, size)
+            for c in gen.symbols.contours(re.search(r' d="([^"]+)"', svg).group(1)):
+                edges = gen._edges(gen.moved([c], (48 / size, 0, 0, 48 / size, 0, 0))[0])
+                for axis in edges:
+                    for v, weight in axis.items():
+                        if weight >= 0.75:
+                            assert abs(v * size / 48 - round(v * size / 48)) < 0.17, (name, size, v * size / 48)
+
+
+def test_microsofts_licence_goes_with_the_symbols(theme):
+    gen = load_generator()
+    places = [os.path.join(theme, "LICENSE")] + [os.path.join(ROOT, "packages", gen.EXTRA_FOLDERS[k], "LICENSE") for k in ("notes", "machines", "phone")]
+    for place in places:
+        with open(place, encoding="utf-8") as fh:
+            text = fh.read()
+        assert "Copyright (c) 2020 Microsoft Corporation" in text and "Permission is hereby granted" in text and gen.symbols.VERSION in text
+
+
+def test_import_refuses_another_version(tmp_path):
+    other = tmp_path / "svg-icons.tgz"
+    other.write_bytes(b"not it")
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "artwork", "icons", "fluent-import.py"), str(other)], capture_output=True, text=True, check=False)
+    assert r.returncode and "checksum" in r.stderr

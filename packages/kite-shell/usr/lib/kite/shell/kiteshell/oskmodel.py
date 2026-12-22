@@ -487,18 +487,11 @@ PHONE_DIAG_MM, TABLET_DIAG_MM = 190.0, 300.0   # screen diagonal (mm) up to whic
 POPUP_BELOW_MM = 8.0         # a key narrower than this gets the pop-up preview (phones); wider ones do not
 POPUP_FONT_RATIO = 2.2       # size unknown: pop-up when a key is narrower than this many font heights
 FONT_SHARE = 0.42            # the key font's size as a share of the key height
-STROKE_SHARE = 0.085         # a line's width, as a share of the font size (the font's own stems), for the key icons
 
 
 def side_margin(gap):
     """px between the board's edge and the first and last key, each side."""
     return max(4, gap)
-
-
-def stroke_width(key_h):
-    """Line width of the Shift, Backspace, Enter and Hide icons: as thin as
-    the key font's strokes (both follow the key height)."""
-    return max(1.2, key_h * FONT_SHARE * STROKE_SHARE)
 
 
 def physical(screen_w, screen_h, mm_w=0, mm_h=0):

@@ -116,7 +116,7 @@ def font_families(widget):
 class Page(BasePage):
     id = "appearance"
     title = "Appearance"
-    icon = "preferences-desktop-wallpaper-symbolic"
+    icon = "preferences-desktop-appearance-symbolic"
     keywords = ("wallpaper", "background", "picture", "theme", "colour", "color", "accent", "font", "fonts",
                 "text size",
                 "cursor", "pointer", "icons", "look", "personalise", "personalize", "slideshow", "taskbar",

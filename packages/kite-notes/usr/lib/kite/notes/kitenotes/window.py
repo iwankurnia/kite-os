@@ -357,7 +357,7 @@ class NotesWindow(kiteui.Window):
                 ("Open", lambda: self.open_notebook(nb), True, "document-open-symbolic"),
                 ("Rename…", lambda: self.rename_notebook(nb), True, "document-edit-symbolic"),
                 ("Paper and cover…", lambda: self.notebook_settings(nb), True, "kite-notes-paper-symbolic"),
-                ("Export…", lambda: self.export(nb), True, "document-send-symbolic"),
+                ("Export…", lambda: self.export(nb), True, "document-export-symbolic"),
                 None] + self._encryption_items(nb) + [
                 None,
                 ("Delete…", lambda: self.delete_notebook(nb), True, "user-trash-symbolic"),
@@ -669,7 +669,7 @@ class NotesWindow(kiteui.Window):
             ("Move up", lambda: self.move_page(pid, index - 1), index > 0, "go-up-symbolic"),
             ("Move down", lambda: self.move_page(pid, index + 1), index < last, "go-down-symbolic"),
             None] + patterns + [None,
-            ("Export this page…", lambda: self.export(nb, [pid]), True, "document-send-symbolic"),
+            ("Export this page…", lambda: self.export(nb, [pid]), True, "document-export-symbolic"),
             ("Delete page…", lambda: self.delete_page(pid), last > 0, "user-trash-symbolic"),
         ]
 
@@ -1512,7 +1512,7 @@ class NotesWindow(kiteui.Window):
             items = [("Insert a picture…", self.insert_picture, True, "insert-image-symbolic"),
                      ("Redo", self.canvas.redo, self.canvas.can_redo(), "edit-redo-symbolic", "Ctrl+Shift+Z"),
                      None,
-                     ("Export…", lambda: self.export(), True, "document-send-symbolic", "Ctrl+E"),
+                     ("Export…", lambda: self.export(), True, "document-export-symbolic", "Ctrl+E"),
                      ("Paper and cover…", lambda: self.notebook_settings(), True, "kite-notes-paper-symbolic"),
                      ("Add page", lambda: self.add_page(), True, "list-add-symbolic"),
                      ("Rename…", lambda: self.rename_notebook(self.nb), True, "document-edit-symbolic"),

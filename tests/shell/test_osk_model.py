@@ -188,11 +188,10 @@ def test_the_popup_shows_on_a_small_key_and_not_on_a_big_one():
     assert not M.popup_wanted(M.POPUP_FONT_RATIO * M.FONT_SHARE * 60 + 1, 60)
 
 
-def test_icon_strokes_follow_the_font_not_the_key_size_alone():
-    for key_h in (40, 55, 64, 90):
-        font = key_h * M.FONT_SHARE
-        assert abs(M.stroke_width(key_h) - max(1.2, font * M.STROKE_SHARE)) < 1e-9
-        assert M.stroke_width(key_h) <= font * 0.1                # as thin as a font's stems (about 0.085 em)
+def test_key_symbols_have_a_size_they_are_drawn_for():
+    from kiteshell import symbolsize
+    assert [symbolsize.nearest(key_h * 0.5) for key_h in (28, 40, 44, 46, 58, 64, 90)] == [16, 20, 20, 24, 32, 32, 48]
+    assert symbolsize.nearest(18) == 16 and symbolsize.nearest(500) == 48
 
 
 def test_keys_have_side_margins_inside_the_board():
