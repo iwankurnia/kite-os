@@ -4754,7 +4754,7 @@ and what KiteOS took, changed and left: `docs/notes/gnome-task-view.md` (behavio
 - **Search** goes by the title and the app's own name; the old one also looked into the ids, where "te" is in every "kite-...".
 - **Battery:** nothing runs while it is shut: no timer, one comparison per touchpad swipe or touch, one look at the list of
   windows when one opens, closes or changes desktop. Counted in the rig (compositor's frame hooks and processor time, 4 s
-  each): open and still 0.0 frames, 0.0 wake-ups a second, 0.0 % processor. A window that keeps drawing (60 frames a second)
+  each): shut, and open and still: 0.0 frames and 0.0 wake-ups a second, 0.0 % processor when open. A window that keeps drawing (60 frames a second)
   goes on drawing while Task view is up; in Battery saver it rests and draws 4 times a second. The movements are shorter
   steps at the screen's own rate; Reduce motion has none. Not measured on the N4020 or any real graphics chip.
 - **Transitions audited** frame by frame, 24 times slower (`KITE_OVERVIEW_SLOW=24` in the compositor's environment): open, close,
@@ -4763,10 +4763,10 @@ and what KiteOS took, changed and left: `docs/notes/gnome-task-view.md` (behavio
   the way: soft first and last frames, a window that jumped when another program moved it, a window that flew over the
   neighbour before it landed on a thumbnail, the blue frame showing over the card's edge before its thumbnail.
 - **Reviewed** by a second agent that had not written it: one blocker (a screen plugged in put all windows on one desktop and lost
-  the desktops' names) and seven lesser faults, all mended; then random use for 7 x 25 s under AddressSanitizer, with screens
+  the desktops' names) and seven lesser faults, all mended; then random use for 10 x 20 s under AddressSanitizer, with screens
   plugged and pulled, without a report.
-- **Checked** in the rig on `kite-wayfire` 0.9.0-5+kite1, with the new icons and kite-cover: 1, 2, 5, 12 and 40 windows; 100,
-  125, 150 and 200 %; light and dark; touch, mouse, keys, touchpad swipes sent by a test plug-in; X11 windows, minimised and
+- **Checked** in the rig on `kite-wayfire` 0.9.0-5+kite1, with the new icons and kite-cover, all of it once more on the finished
+  code: no window, 1, 2, 5, 12 and 40; 100, 125, 150, 175 and 200 %; light and dark; touch, mouse, keys, touchpad swipes sent by a test plug-in; X11 windows, minimised and
   full-screen ones, hidden taskbar, tablet layout; two and three screens, plugged, pulled and pulled in the middle of a
   movement or a drag; locking while it is open. Meson tests 20 of 20 (`overview-layout`, `overview-rules` are new);
   tests/shell: 3,583 passed, 138 skipped (they want a display or a library).
