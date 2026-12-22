@@ -67,6 +67,17 @@ def test_copy_of_a_third_party_theme(icons):
     assert 'values="%s"' % kdi.SATURATE in page
 
 
+def test_a_theme_ready_for_dark_is_left_as_drawn(icons):
+    """X-Kite-Dark=ready: no copies of its icons, nor of another theme's under
+    the same names; what only an app brings itself is still filtered."""
+    root, cache = icons
+    index = root / "Third" / "index.theme"
+    index.write_text(index.read_text().replace("Name=Third", "Name=Third\nX-Kite-Dark=ready"))
+    out = kdi.build("Third", str(cache), dirs=[str(root)])
+    names = {f for _d, _s, fs in os.walk(out) for f in fs if f.endswith(".svg")}
+    assert names == {"brand.svg"}
+
+
 def test_a_drawing_goes_in_as_it_is():
     """An embedded <image> is drawn at 48 px and stretched: blurred at 144 px."""
     out = kdi.inline_svg((SQUARE % "#e08020").encode())

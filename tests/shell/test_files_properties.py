@@ -311,3 +311,13 @@ def test_icon_dialog_has_the_search():
     body = text[text.index("def pick_icon("):]
     assert 'search_entry("Search icons")' in body
     assert "set_filter_func" in body and "No icons match" in body
+
+
+def test_icon_dialog_offers_the_whole_library():
+    """Not only folders for a folder (owner, 2026-12-22, with Windows' Change Icon beside it), and
+    filled a row at a time so that it opens at once."""
+    with open(os.path.join(LIB, "apps", "kitefiles", "properties.py"), encoding="utf-8") as f:
+        text = f.read()
+    body = text[text.index("def pick_icon("):]
+    assert "library_icons(context)" in body
+    assert "GLib.idle_add(add_more)" in body and "GLib.source_remove(filling)" in body

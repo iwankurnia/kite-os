@@ -129,7 +129,7 @@ def test_svgs_parse_and_have_the_right_box(theme):
             continue
         root = ET.parse(path).getroot()
         assert root.tag == SVG + "svg", rel
-        want = "0 0 16 16" if rel.startswith("symbolic/") else "0 0 64 64"
+        want = "0 0 16 16" if rel.endswith("-symbolic.svg") else "0 0 48 48"
         assert root.get("viewBox") == want, rel
         text = open(path, encoding="utf-8").read()
         assert "<image" not in text and "<filter" not in text and "data:" not in text, rel
@@ -174,9 +174,9 @@ def test_web_app_ids_are_the_hash_of_their_address():
 def test_symbolic_icons_are_one_colour_and_fills_only(theme):
     gen = load_generator()
     for rel, path in files_of(theme).items():
-        if not rel.startswith("symbolic/"):
+        if not rel.endswith("-symbolic.svg"):
+            assert not rel.startswith("symbolic/"), rel
             continue
-        assert rel.endswith("-symbolic.svg"), rel
         text = open(path, encoding="utf-8").read()
         assert "stroke" not in text, rel
         assert "Gradient" not in text, rel
@@ -193,8 +193,17 @@ def test_index_theme_lists_every_directory(theme):
     assert head["Inherits"] == "Adwaita,hicolor"
     listed = head["Directories"].split(",")
     on_disk = sorted({rel.rsplit("/", 1)[0] for rel in files_of(theme) if rel.endswith(".svg")})
-    assert sorted(listed) == on_disk
-    for d in listed:
+    assert sorted(d for d in listed if "@2x" not in d) == on_disk      # @2x: links, only made in the package
+    assert head["X-Kite-Dark"] == "ready"
+    # the fitted folders first, or GTK stops at a scalable one before it reaches them
+    fitted = [d for d in listed if d[0].isdigit()]
+    assert listed[:len(fitted)] == fitted and {d.split("/")[0] for d in fitted} == {
+        "16x16", "18x18", "20x20", "42x42", "16x16@2x", "18x18@2x", "20x20@2x", "42x42@2x"}
+    for d in fitted:
+        sec = cfg[d]
+        assert sec["Type"] == "Fixed" and sec["Context"]
+        assert sec["Size"] == d.split("x")[0] and sec.get("Scale", "1") == ("2" if "@2x" in d else "1")
+    for d in listed[len(fitted):]:
         sec = cfg[d]
         assert sec["Type"] == "Scalable"
         assert sec["Context"]
@@ -231,6 +240,158 @@ def test_symlinks_mode_points_at_real_files(tmp_path):
     for rel, path in files_of(out).items():
         if os.path.islink(path):
             assert os.path.isfile(os.path.realpath(path)), rel
+
+
+def test_package_form_has_every_name_at_the_fitted_sizes(tmp_path):
+    """Without --copies: the other names of a fitted drawing, and scale 2, are links."""
+    out = tmp_path / "KiteOS"
+    if run(out).returncode or not os.path.islink(out / "16x16@2x"):
+        pytest.skip("no symlinks here")
+    for size in ("16x16", "18x18", "20x20", "42x42"):
+        assert os.readlink(out / (size + "@2x")) == size
+    assert os.readlink(out / "16x16/apps/system-file-manager.svg") == "kite-files.svg"
+    assert (out / "16x16@2x/places/folder.svg").is_file()
+    assert os.path.islink(out / "18x18/status/network-wireless-symbolic.svg")
+    gen = load_generator()
+    small = {name for d in os.listdir(out / "16x16") for name in os.listdir(out / "16x16" / d)}
+    for d in ("apps", "places", "devices", "mimetypes", "emblems", "categories"):
+        assert not set(os.listdir(out / "scalable" / d)) - small, d
+    # every name of the tray and of Settings' pages has a symbol fitted to its size
+    for size, contexts in gen.SYM_FITTED.items():
+        have = {name for d in os.listdir(out / f"{size}x{size}") for name in os.listdir(out / f"{size}x{size}" / d)}
+        for c in contexts:
+            shown = {n for n in os.listdir(out / "symbolic" / c) if not n.startswith(gen.NOT_FITTED)}
+            assert not shown - have, (size, c)
+
+
+def test_gtk_takes_the_fitted_drawings(tmp_path):
+    """16, 18 and 20 px at scale 1 and 2 (125 % is scale 2 to GTK), with and without a cache."""
+    gi = pytest.importorskip("gi")
+    try:
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+    except (ValueError, ImportError):
+        pytest.skip("no GTK 3")
+    if Gtk.init_check()[0] is False:
+        pytest.skip("no display")
+    assert run(tmp_path / "KiteOS").returncode == 0
+    if not os.path.islink(tmp_path / "KiteOS/16x16@2x"):
+        pytest.skip("no symlinks here")
+
+    def folder(name, size, scale):
+        icons = Gtk.IconTheme()
+        icons.set_search_path([str(tmp_path)])
+        icons.set_custom_theme("KiteOS")
+        path = icons.lookup_icon_for_scale(name, size, scale, 0).get_filename()
+        return os.path.relpath(path, tmp_path / "KiteOS").split(os.sep)[0]
+
+    def look():
+        for scale, tail in ((1, ""), (2, "@2x")):
+            assert folder("kite-files", 16, scale) == "16x16" + tail
+            assert folder("kite-files", 42, scale) == "42x42" + tail
+            assert folder("folder", 24, scale) == "scalable" and folder("folder", 48, scale) == "scalable"
+            assert folder("network-wireless-symbolic", 18, scale) == "18x18" + tail
+            assert folder("preferences-system-network-symbolic", 20, scale) == "20x20" + tail
+            assert folder("network-wireless-symbolic", 16, scale) == "symbolic"
+    look()
+    if subprocess.run(["sh", "-c", "command -v gtk-update-icon-cache"], capture_output=True, check=False).returncode == 0:
+        subprocess.run(["gtk-update-icon-cache", "-q", "-f", str(tmp_path / "KiteOS")], check=True)
+        look()
+
+
+def test_no_symbol_is_left_to_adwaita(theme):
+    """Every symbol Adwaita has, KiteOS has (its mirror images for right-to-left text apart): another
+    hand's drawing would stand out (owner, 2026-12-22)."""
+    adwaita = "/usr/share/icons/Adwaita/symbolic"
+    if not os.path.isdir(adwaita):
+        pytest.skip("no Adwaita here")
+    theirs = {n[:-4] for _r, _d, fs in os.walk(adwaita) for n in fs if n.endswith("-symbolic.svg") and "-rtl-" not in n}
+    assert not theirs - set(by_name(theme))
+
+
+def test_the_file_types_people_have_get_their_own_picture(theme):
+    """Not the plain page: the names shared-mime-info gives these files (checked in the rig)."""
+    names = by_name(theme)
+    wanted = """text-rust text-x-scala text-x-haskell text-x-scss text-x-patch text-x-tex application-x-powershell application-x-bat
+application-java-archive application-x-bzip2 application-gpx+xml application-vnd.comicbook+zip application-x-ipynb+json application-x-ms-shortcut
+application-vnd.apple.pages application-vnd.ms-excel.sheet.macroEnabled.12 image-x-canon-cr2 application-x-vmdk-disk application-mbox font-woff2""".split()
+    assert not [n for n in wanted if n not in names]
+
+
+def test_a_library_as_large_as_windows_offers(theme):
+    """Files' Change icon lists the coloured drawings (SHELL32.dll, which Windows' window opens with, has some 330)."""
+    gen = load_generator()
+    assert len([k for k in gen.FILES if k[0].startswith("scalable/")]) > 800
+
+
+def test_start_gets_drawings_of_its_own_size(theme):
+    """Start draws its apps at 42 px, which no other size scales to without soft edges."""
+    gen = load_generator()
+    with open(os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "shell", "kiteshell", "start.py"), encoding="utf-8") as f:
+        assert re.search(rf"(?m)^APP_ICON = {gen.START}$", f.read())
+    drawn = {n for d, n in gen.FILES if d == "scalable/apps"}
+    assert drawn == {n for d, n in gen.SMALLS if d == f"{gen.START}x{gen.START}/apps"}
+
+
+def test_equal_parts_stay_equal():
+    """Each edge rounded by itself made equal bars, keys and dots unequal (owner, 2026-12-22: "some icon just looks weird")."""
+    gen = load_generator()
+
+    def boxes(shapes, size):
+        fitted = gen.hinted([gen.contours("".join(shapes))], size)[0]
+        return [gen._bounds([c]) for c in fitted]
+    for size in (16, 24, 42):
+        dots = boxes([gen.circle(x, y, 5) for x in (8, 24, 40) for y in (8, 24, 40)], size)
+        assert len({(round(b[2] - b[0], 2), round(b[3] - b[1], 2)) for b in dots}) == 1, size
+        for axis in (0, 1):
+            at = sorted({round(b[axis], 2) for b in dots})
+            assert len(at) == 3 and abs((at[1] - at[0]) - (at[2] - at[1])) < 0.02, (size, at)
+        bars = boxes([gen.R(x, 24 - h, x + 3.4, 24 + h) for x, h in ((9, 5), (15.7, 11), (22.4, 15), (29.1, 9), (35.8, 6))], size)
+        assert len({round(b[2] - b[0], 2) for b in bars}) == 1, size
+
+
+def test_drawings_are_fitted_to_pixels():
+    """hint(): straight edges on whole pixels of the grid, circles round, no part under a pixel."""
+    gen = load_generator()
+    for s in (gen.SMALL, gen.MASTER):
+        px = 48 / s
+        bar, ball = gen.contours(gen.R(7.3, 11.1, 9.6, 30.2)), gen.contours(gen.circle(30.4, 20.9, 6.3))
+        bar, ball = gen.hinted([bar, ball], s)
+        for x0, x1 in ((gen._bounds(bar)[0], gen._bounds(bar)[2]), (gen._bounds(bar)[1], gen._bounds(bar)[3])):
+            assert abs(x0 / px - round(x0 / px)) < 1e-6 and abs(x1 / px - round(x1 / px)) < 1e-6 and x1 - x0 >= px - 1e-6
+        x0, y0, x1, y1 = gen._bounds(ball)
+        assert abs((x1 - x0) - (y1 - y0)) < 1e-6 and abs(x0 / px - round(x0 / px)) < 1e-6
+    # an edge that is on a pixel already stays there
+    page = gen.contours(gen.R(8, 2, 40, 46, 2))
+    assert gen.path(gen.hinted([page], gen.MASTER)[0]) == gen.path(page)
+
+
+def test_main_edges_of_the_everyday_icons_are_sharp(theme):
+    """Rendered at 16, 24 and 48 px, the folder and the page have a solid pixel right inside their left edge
+    and nothing outside it."""
+    gi = pytest.importorskip("gi")
+    try:
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+    except (ValueError, ImportError):
+        pytest.skip("no GdkPixbuf")
+    for name, sizes in (("places/folder", (16, 24, 48)), ("mimetypes/application-pdf", (16, 24, 48)), ("apps/kite-terminal", (16, 24, 48))):
+        for size in sizes:
+            top = "16x16" if size == 16 else "scalable"
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_size(str(theme / top / (name + ".svg")), size, size)
+            row = pb.get_pixels()[(size * 5 // 8) * pb.get_rowstride():]
+            alpha = [row[x * 4 + 3] for x in range(size)]
+            first = next(i for i, a in enumerate(alpha) if a)
+            assert alpha[first] == 255, (name, size, alpha[:6])
+
+
+def test_symbols_of_other_packages_equal_a_fresh_run(tmp_path):
+    gen = load_generator()
+    assert len(gen.EXTRAS) > 20
+    for rel, svg in gen.EXTRAS.items():
+        with open(os.path.join(ROOT, "packages", rel), encoding="utf-8") as fh:
+            assert fh.read() == svg, f"{rel}: run artwork/icons/kite-icons.py packages --extras"
+        assert "stroke" not in svg
 
 
 def test_list_prints_names_without_writing(tmp_path):

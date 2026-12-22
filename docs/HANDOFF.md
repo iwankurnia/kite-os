@@ -4544,3 +4544,78 @@ weird", "the toolbar in paint looks a bit blurry", "make tab more compact and ro
 - **Not tried:** the installed desktop, Screenshot and Launcher editor with the new pill, the Chromebook.
   tests/shell was not run locally (no pytest here); CI's test job ran before the tag.
 - **Battery:** nothing new while idle; the world faces redraw once a minute only while the page is in sight.
+
+## A new icon set: Depth (2026-12-22, for KiteOS 2026.12.11: kite-shell 2.1.80, kite-notes 1.1.1, kite-machines 1.0.1, kite-phone 1.3.22, kite-qt-style 1.0.1)
+
+Owner: "lets redefine kite os whole icon, I want it look more professional and sharp like windows". Three directions were
+drawn for 16 icons (A Depth, B Plate, C Facet) and compared at 100 % and 125 %, light and dark; he chose **A Depth**.
+- **The look:** the real object seen from the front, in layers; light from above with a fine rim on top; what lies behind is
+  darker (it was paler); a shadow only where one part covers another (there was a white gap, and a grey shadow under every
+  icon); corners 3 to 4 of 48 units, square line ends. All artwork is KiteOS's own; nothing was copied or traced.
+- **Drawn anew:** KiteOS's apps, every folder (a small coloured object on its front), the file types (a small picture, or a
+  coloured label with a word: PDF, JSON, PY), many devices, emblems, and the speaker, battery, bell, sun, gear and refresh
+  symbols. The other drawings (more app kinds, Settings pages, other makers' apps) keep their composition and get the new
+  finish through the shared `front()`, `behind()`, `gap()` and `white()`.
+- **Names:** all 1,852 of before are still there (compared list by list) and there are 3,140 now: 868 coloured drawings, 536
+  symbols and 1,736 second names. See "Completed and audited" below.
+- **Sharpness is worked out** (`hinted()` in artwork/icons/kite-icons.py): straight edges, tops of curves and circles go to
+  whole pixels, lines are never under one. Once for 16 px (`16x16/`), once for 24 (`scalable/`, exact at 24, 48, 96) and, for
+  apps, once for the 42 px at which Start draws them (`42x42/`; a test compares it with start.py's APP_ICON).
+  Symbols of the tray (18 px) and of Settings' rows (20 px) have their own too (`18x18/`, `20x20/`): scaled from 16 they
+  were soft. In index.theme these folders are `Fixed` and come first; `@2x` folders (links) serve 125 and 150 %, which GTK
+  draws at scale 2. Symbols keep fills of one colour.
+- **Committed copy and package:** the committed theme holds each fitted drawing under its own name only; build-packages.sh
+  adds the links (other names, `@2x`). **Eight names differ only in capitals** (Nextcloud, OneDriveGUI, WeChat, Zoom, GIMP,
+  Tweaks, Thunderbird, VLC): a Windows checkout holds one file of each pair, and `git add` there keeps the other one as it
+  was. Commit the theme from Linux, or put the list a Linux run gives into the index (`git update-index --index-info`), and
+  check that `git ls-files` lists 1,671 under scalable/apps.
+- **Dark mode:** KiteOS's icons no longer go through kitedarkicons.py's filter (VERSION 7, `X-Kite-Dark=ready`); icons apps
+  bring themselves still do, and so does another icon pack.
+- **Extras:** `kite-icons.py packages --extras` writes 23 line symbols of kite-notes, kite-machines, kite-phone and hicolor; their
+  solid ones are still drawn by hand. The tick and dash of check boxes have square ends. Qt: 682 links (was 605; icons.py only
+  learnt to skip the fitted folders; five names are a coloured picture now instead of a symbol).
+- **Footprint:** the theme takes 13.1 MB on disk (was 3.9: 3,084 small files of which each fills at least 4 KB; 3.8 MB of SVG;
+  Start's own size is 2.4 MB of it), the kite-shell package is 272 KB more to download (4.00 MB, was 3.73); the dark-mode
+  copy in each user's cache was 0.9 MB when last measured, before the additions (was 3.9).
+- **Battery:** nothing runs. Icons are drawn once per size and kept, as before; not measured on the N4020.
+- **Checked:** see "Checked for the release" at the end of this section.
+- **At the update:** an open session shows the new icons after signing out and in.
+
+**Completed and audited (the same day).** Owner: "tambahkan icon2 3rd party apps, lengkapi icon2 lain gunakan icon library
+windows untuk melihat apa yang kurang", then, with Windows' Change Icon window (SHELL32.dll): "there is so many icon in here,
+please complete that in kite os", then "do icon audit and fix, some icon just looks weird".
+- **What was missing** was found by name only: Microsoft's published lists of symbols and stock icons, Flathub's popular and
+  trending apps, Adwaita's symbols, shared-mime-info's types, and what that window shows. No picture of anyone's was opened as a
+  source or traced. Added: 152 coloured drawings of KiteOS's own (36 folders, 26 devices, 35 file types, 12 emblems, and 43
+  everyday things and kinds of app such as a car, a gift, a globe, chess), 147 for other makers' apps, 194 symbols (every one
+  Adwaita has but its mirror images for right-to-left text). 29 lesser-known apps of Flathub's popular and trending lists still show their own icon.
+- **Other makers' apps:** the subject and the colours of the app, not its logo redrawn; where a first drawing had come out as
+  the logo it was replaced (Surfshark, RStudio, Adobe Reader, Scratch). Long-standing ones (Firefox, Brave, WhatsApp) keep
+  the shape people look for, drawn by KiteOS.
+- **Files > Properties > Customise > Change icon**, and the launcher editor's: the whole library now (858 pictures), folders
+  first, or apps first for a launcher; it was one kind only. The search goes by every name a picture has ("game" finds the
+  controller). The window opens with the first 48 and fills by rows while idle: 0.19 s to open and 1.0 s for all in the rig
+  at 125 %; not measured on the N4020. The icon in use now comes first and is chosen.
+- **The audit:** every coloured drawing at 120, 72, 24 and 16 px and every symbol at 48 and 16. The main fault was in
+  `hinted()`: each edge was rounded by itself, so equal bars, keys and dots came out unequal (the nine dots of Start too).
+  Now equal shapes in one drawing step stay equal and evenly spaced (`_alike`, `_row`), slanted parts move as a whole, and
+  clouds are one line. All tiles have one size. About 80 drawings were made anew or corrected: globe, pipette, stopwatch,
+  turning arrows, question mark, capital A, telephone, Wi-Fi, blocks, piano, projector, pen, tornado and others.
+- **To know when drawing:** a slanted or free-form sign wants `free=True`; use `turning()`, `cloud()`, `question()`, `bolt()`,
+  `letter_a()`, `globe()` and `globe_lines()` rather than drawing those again; a row of equal things belongs in one shape.
+- **Checked for the release**, on a tree exported through git: the parts of tests/run-all.sh in a clean Debian 13 with the
+  release build's own test tools: lint, system 458, hardware 176, bios 46, graphics 188, howdy 32, storage 42, flavour 23,
+  firewall 28, notes 12, machines 15, installer 77, installer-app 26, setup 5, the package build, and tests/shell in six parts:
+  3,550 passed; one, test_powerd_bus's screensaver test, failed with everything running at once and passed in three runs alone.
+  The display tests ran in the rig. New tests: no symbol left to Adwaita, file types that must have a picture, the size of the
+  library, the picker, Start's size, equal parts stay equal.
+  - GTK was asked for all 3,140 names at 16, 18, 20, 24, 32, 42 and 48 px, at scales 1 and 2, in the normal look and in high
+    contrast (43,960 answers each): none missing, none from another theme; every symbol takes the colour of the text.
+  - The four sides of every drawing at its own size and at 48: none lies between pixels, but for symbols that are faint on
+    purpose (weak signal) or curved there.
+  - Pictures from the rig: Files with 40 kinds of file, Settings, the picker, Quick settings, Start; light, dark and high
+    contrast at 100 or 125 %. Qt 5 and Qt 6 windows with kite-qt-style 1.0.1: no name missing in light, dark or high contrast.
+- **What stays a little soft:** at 125 and 150 % GTK draws at twice the size and the compositor shrinks the window, so no icon
+  can be exact there; at 100 % app icons at 32 and 36 px (the dock, an open folder in Start, a taskbar of another height).
+- **Not tried:** a real screen (the Fujitsu, the Chromebook), how fast the picker fills on the N4020, the installer's pictures, a
+  KDE app, Enter in the picker's search by a real key (the rig's stand-in keyboard does not deliver it; by signal it works).

@@ -52,8 +52,9 @@ def names(theme):
             if ext not in EXT:
                 continue
             if base.endswith("-symbolic"):
-                if ext == ".svg":
-                    symbolic.setdefault(base[:-9], os.path.join(folder, f))
+                # KiteOS also has some fitted to 18 and 20 px (18x18/status): not those
+                if ext == ".svg" and (base[:-9] not in symbolic or os.path.basename(os.path.dirname(folder)) == "symbolic"):
+                    symbolic[base[:-9]] = os.path.join(folder, f)
             elif not base.endswith("-rtl"):
                 colour.add(base)
     return colour, symbolic

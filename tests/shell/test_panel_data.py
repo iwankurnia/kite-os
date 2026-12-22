@@ -457,7 +457,8 @@ def test_pick_icon_falls_back_in_order():
     with open(os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "share", "icons", "KiteOS",
                            "scalable", "apps", "kite-launcher.svg")) as f:
         icon = f.read()
-    assert "linearGradient" in icon and icon.count("A12 12") >= 6           # three dots in the blue to violet
+    assert "linearGradient" in icon and icon.count("A9 9") >= 6             # three dots (two arcs each) and the magnifier
+    assert icon.count("A8 8") >= 2
 
 
 # ---------------------------------------------------------------- the choosers --

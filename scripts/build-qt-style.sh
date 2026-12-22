@@ -57,7 +57,7 @@ Priority: optional
 Architecture: $arch
 Installed-Size: $size
 Depends: libc6, libstdc++6, libgcc-s1, librsvg2-2 (>= 2.48), libcairo2, libglib2.0-0t64, adwaita-icon-theme
-Recommends: kite-shell (>= 2.1.58)
+Recommends: kite-shell (>= 2.1.80)
 Maintainer: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Description: KiteOS's look for Qt apps
  A Qt style (Qt 6 and Qt 5) that draws buttons, fields, lists, tabs, menus
