@@ -4545,7 +4545,7 @@ weird", "the toolbar in paint looks a bit blurry", "make tab more compact and ro
   tests/shell was not run locally (no pytest here); CI's test job ran before the tag.
 - **Battery:** nothing new while idle; the world faces redraw once a minute only while the page is in sight.
 
-## X11 apps sharp at 125 %: kite-wayfire (2026-12-22, kite-wayfire 0.9.0-5+kite1, kite-shell 2.1.80, kite-system 1.5.20; not committed, not released)
+## X11 apps sharp at 125 %: kite-wayfire (2026-12-22, KiteOS 2026.12.11: kite-wayfire 0.9.0-5+kite1, kite-shell 2.1.80, kite-system 1.5.20)
 
 The part left open on 2026-12-18 ("Windows on whole screen pixels"). The owner chose this route over
 `xwayland-satellite` after seeing both measured.
@@ -4592,15 +4592,15 @@ The part left open on 2026-12-18 ("Windows on whole screen pixels"). The owner c
 - **Battery:** no new process, timer or wake-up. X11 apps draw 1.56 times the pixels at 125 %, as Wayland apps do;
   the compositor no longer enlarges them. Not measured on a battery.
 
-## From the login page to the desktop and back without a black screen (2026-12-22, kite-wayfire-plugins 0.5.40, kite-wayfire 0.9.0-5+kite1, kite-cage 0.2.0-2+kite1, kite-shell 2.1.80, kite-system 1.5.20)
+## From the login page to the desktop and back without a black screen (2026-12-22, KiteOS 2026.12.11: kite-wayfire-plugins 0.5.40, kite-wayfire 0.9.0-5+kite1, kite-cage 0.2.0-2+kite1, kite-shell 2.1.80, kite-system 1.5.20)
 
 Owner: "I want transition between login page and desktop smooth, make sure desktop is render correctly before login
 page dismiss. put some loading while waiting. do the same for login/logout, lock/unlock".
 - **Before, filmed from outside a virtual machine** (KVM, virtio-gpu, drawing by the processor): signing in was a
   flash of cage's error text, then 5.2 s of black, then the wallpaper, then the icons; signing out 1.0 s of black.
   **Now:** no black frame either way; the page turns into "Welcome" with a spinner, which fades (250 ms) into the
-  finished desktop 2.9 s after Enter (5.5 s before, because the parts of the shell that cannot be seen now start after
-  the desktop is shown). Signing out fades into "Signing out" and that into the login page. What is left: a
+  finished desktop 1.6 s after Enter, 3.0 s the first time after a start (5.5 s before, first time; the parts of the
+  shell that cannot be seen now start after the desktop is shown). Signing out fades into "Signing out" and that into the login page. What is left: a
   frame or two of one colour when the console has the screen (below), more when signing in than when signing out.
 - **The picture** is made by the login page (`kitelock/cover.py`) from its own widgets, one file per screen size in
   `/var/cache/kite-cover` (format: `kite-cover-file.h`; about 4 bytes a pixel, written again only when the person, the
@@ -4784,3 +4784,18 @@ and what KiteOS took, changed and left: `docs/notes/gnome-task-view.md` (behavio
 - **To follow up, not done:** `kite-gestures.service` (root, reads the touchpad a second time) has nothing left to do in this
   session now that the plug-ins read up, down and sideways themselves: a small saving on battery if it is taken out; wlroots 0.18 stops with an assertion when a *virtual* screen is switched off and on again
   (`wlr-randr --off`, then `--on`; it does so without this plug-in too, real screens were not seen to do it).
+
+## KiteOS 2026.12.11: what to try first on a real computer (2026-12-22)
+
+Everything in it was built and tried in containers and virtual machines only (drawing by the processor, no real touchpad,
+touch screen, pen, second screen or graphics chip). On the Fujitsu, before the others:
+1. Update, restart, sign in: "Welcome" until the desktop is there; no black screen (one short one is possible at the very
+   first sign-out after the update, before the console knows the picture's colour). If the screen stays covered for 12 s and
+   then shows the desktop, look for `kiteshell.cover` in `~/.local/state/kite/session.log`.
+2. Lock, unlock, close the lid and open it again: the lock screen is what shows on waking.
+3. Task view with three fingers up, down and sideways, slowly and quickly; with a finger on the screen; with a second screen,
+   and that one unplugged while it is open.
+4. ONLYOFFICE and Cloud Tunnel Manager at 125 %; dragging a file into one.
+5. Battery with nothing going on: the numbers should be what they were (`powertop`, the compositor at rest).
+If something is badly wrong: Settings > Troubleshoot > Go back to the previous version (rehearsed: it puts Debian's wayfire and
+cage back too, without the internet), or Ctrl+Alt+Delete.
