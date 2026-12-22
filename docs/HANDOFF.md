@@ -4814,7 +4814,7 @@ cage back too, without the internet), or Ctrl+Alt+Delete.
 - **Checked:** on the released 2026.12.11 ISO, 598 of 599 files match and the start-up check fails; on a corrected copy all 599
   match, 64 bytes differ from the release, and the start-up check says "Verification successfull" (live-boot's spelling). Both
   started in QEMU with the menu entry's own kernel line. Tests: `tests/test-bios.sh` makes a small ISO (xorriso is new on the
-  CI test job's list). **Not done:** a whole ISO build with the new step.
+  CI test job's list). A whole ISO built on GitHub with the new step (run 51154374683): 599 files as listed, VM test 109 passed, 0 failed.
 - **Rufus:** its "ISO image" mode copies the files to a FAT32 stick and changes "KiteOS" to the stick's label "KITEOS" in
   `grub.cfg` (only the live account's full name), so the check still fails on such a stick. INSTALL.md now says to use DD mode.
 
@@ -4896,4 +4896,7 @@ byte (3,699 drawings and names compared before and after).
 - **Not tried:** a real screen; GTK 4 and Qt apps on screen (the container has neither; both draw the same files, GTK 4 as before
   from `symbolic/`; the Qt links are tested); the build of kite-qt-style; the installer's pages; the lock and login screens' keyboard; the
   ISO; `kite-update` from a release. At the update an open session shows the new symbols after signing out and in.
+- **Another icon pack** (found at the merge): Settings > Appearance offers Adwaita, which has no `kite-osk-*`: Shift, Backspace and
+  Enter would have been blank, on the lock screen too, now that they come from the theme. They are in hicolor as well
+  (symbols.py, `hicolor/`), where every pack ends, with a test.
 - **To look at on the Fujitsu first:** the tray at 125 %, Quick settings, Files' toolbar, and the size of the tray's icons.

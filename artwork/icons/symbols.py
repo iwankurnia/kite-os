@@ -7,6 +7,8 @@ TABLE has a line for each drawing: "drawing: names". A drawing is
 and a name is its folder and the name without "-symbolic" ("actions/go-up"). The first name holds the
 picture, the others lead to it. The folders notes, machines, phone, hicolor, shell and ui are those of
 the packages that bring symbols of their own (kite-icons.py, EXTRAS).
+hicolor is what every icon pack falls back to: a symbol that only KiteOS's theme has, on something that is
+blank without it (the on-screen keyboard's keys), is there too, for whoever picks another pack in Settings.
 
 fluent-import.py takes what is named here out of the pinned Fluent package; kite-icons.py writes it.
 Each size has Microsoft's own drawing for it (16, 20, 24). Where there is none, fit() moves the
@@ -140,7 +142,7 @@ paint_bucket: actions/kite-paint-fill
 eyedropper: actions/kite-paint-picker actions/color-select
 text_t: actions/kite-paint-text notes/kite-notes-text
 text_font: categories/preferences-desktop-font actions/font-select mimetypes/font-x-generic
-text_font_size: actions/kite-text-size
+text_font_size: actions/kite-text-size hicolor/kite-text-size
 text_add_t: actions/insert-text
 lasso: actions/kite-paint-select-free notes/kite-notes-lasso
 =curve: actions/kite-paint-curve
@@ -319,11 +321,11 @@ window_multiple: status/focus-windows
 window_header_horizontal: status/focus-top-bar
 
 # the on-screen keyboard's own keys (oskview.py)
-keyboard_shift: actions/kite-osk-shift
-keyboard_shift*: actions/kite-osk-shift-lock
-backspace: actions/kite-osk-backspace
-arrow_enter_left: actions/kite-osk-enter
-keyboard_layout_split: actions/kite-osk-split
+keyboard_shift: actions/kite-osk-shift hicolor/kite-osk-shift
+keyboard_shift*: actions/kite-osk-shift-lock hicolor/kite-osk-shift-lock
+backspace: actions/kite-osk-backspace hicolor/kite-osk-backspace
+arrow_enter_left: actions/kite-osk-enter hicolor/kite-osk-enter
+keyboard_layout_split: actions/kite-osk-split hicolor/kite-osk-split
 
 # safety and people
 shield_checkmark: status/security-high categories/preferences-system-privacy
@@ -383,7 +385,7 @@ laptop: devices/computer-laptop notes/kite-notes-local
 laptop_dismiss: devices/computer-fail
 phone: devices/phone devices/phone-apple-iphone devices/smartphone devices/pda
 call: devices/phone-old actions/call-start
-keyboard: devices/input-keyboard actions/kite-osk-join categories/preferences-desktop-keyboard categories/preferences-desktop-keyboard-shortcuts
+keyboard: devices/input-keyboard actions/kite-osk-join categories/preferences-desktop-keyboard categories/preferences-desktop-keyboard-shortcuts hicolor/kite-osk-join
 keyboard*: shell/keyboard-filled
 =keyboard-light: devices/keyboard-brightness
 =mouse: devices/input-mouse categories/preferences-desktop-peripherals categories/preferences-system-devices
