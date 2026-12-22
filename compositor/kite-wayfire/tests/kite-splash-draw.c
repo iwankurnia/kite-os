@@ -410,8 +410,9 @@ static void ends(void)
 	expect(shows_soon(1, step) >= 0, "the spinner goes on until the compositor's first frame");
 	expect(ended(child, 3000) >= 0, "ends after the compositor has the screen");
 
-	/* somebody goes to another terminal */
+	/* somebody goes to another terminal (blank first: what the last one drew must not count as this one's) */
 	kernel->master = 0;
+	blank(0xee);
 	child = start("a", 10);
 	expect(shows_soon(1, -1) >= 0, "drawn");
 	front("tty2\n");
