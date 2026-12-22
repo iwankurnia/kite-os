@@ -152,9 +152,16 @@ if ls "$REPO"/patches/*/*.patch >/dev/null 2>&1; then
     check "every patch says what it does (Description, for the changelog)" bash -c \
         "for f in '$REPO'/patches/*/*.patch; do grep -q '^Description: ' \"\$f\" || exit 1; done"
 else
-    check "no patched Debian packages: build-patched.sh builds nothing (the XFCE ones left in 2.0)" \
-        bash -c "grep -qx 'PATCHED=(' '$REPO/scripts/build-patched.sh' && ! grep -v '^#' '$REPO/scripts/build-patched.sh' | grep -q 'kite-docklike|'"
+    bad "patches/ is empty, but scripts/build-patched.sh builds kite-wayfire from it"
 fi
+check "kite-wayfire: Debian's Wayfire, patched, built for the release and the ISO" bash -c \
+    "grep -qE '^\"wayfire\|0\.9\.0-[0-9]+\|[0-9]+\|kite-wayfire\"\$' '$REPO/scripts/build-patched.sh' && grep -q '^scripts/build-patched.sh ' '$REPO/scripts/build-debs.sh' && grep -q '^build_slow patched scripts/build-patched.sh patches ' '$REPO/build.sh'"
+check "kite-wayfire: plug-ins keep loading (of the public classes only two methods Wayfire's nodes already have are overridden)" bash -c \
+    "[ \"\$(sed -n '/^+++ b\/src\/api\//,/^--- /p' '$REPO'/patches/wayfire/*.patch | grep '^[+-]' | grep -v '^+++\|^---')\" = \"\$(printf '+    wf::pointf_t %s(const wf::pointf_t& point) override;\n' to_local to_global)\" ]"
+check "X11 apps are drawn at the screen's own resolution (the option KiteOS switches on is the one the patch adds)" bash -c \
+    "sed -n '/^\[workarounds\]/,/^\[/p' '$REPO/packages/kite-shell/usr/share/kite/shell/wayfire.ini' | grep -qx 'force_xwayland_scaling = true' && grep -q '^+.*option name=\"force_xwayland_scaling\" type=\"bool\"' '$REPO'/patches/wayfire/*.patch"
+check "kite-shell only Recommends kite-wayfire (an older kite-update could not bring it, and a Depends would stop the update)" bash -c \
+    "grep -q '^Recommends:.*kite-wayfire' '$REPO/packages/kite-shell/DEBIAN/control' && ! awk '/^[^ ]/ { d = /^Depends:/ } d' '$REPO/packages/kite-shell/DEBIAN/control' | grep -qE '(^| |,)kite-wayfire( |,|\$)'"
 
 echo "== EC event masks (lid after hibernate)"
 EC=$REPO/packages/kite-chromebook/usr/lib/kite/chromebook/kite-ec-events
@@ -250,9 +257,9 @@ check "kite-shell depends on nothing of XFCE, LightDM or X11 tools" bash -c \
 check "ISO: no XFCE, LightDM, X server or the XFCE apps" bash -c \
     "! cat '$LISTS'/*.list.chroot | grep -v '^#' | grep -Eqx 'xfce4.*|xfwm4|xfdesktop4|xfconf|thunar.*|lightdm.*|picom|ristretto|mousepad|xarchiver|exo-utils|xserver-xorg.*|kite-docklike|kite-screensaver|kite-power-manager-plugins|kite-desktop|blueman'"
 check "ISO: the Wayland desktop and its login screen" bash -c \
-    "for p in kite-shell wayfire xwayland kite-wayfire-plugins greetd cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
+    "for p in kite-shell kite-wayfire xwayland kite-wayfire-plugins greetd cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
 check "ISO: Mesa's GLX listed before Wayfire (else NVIDIA's from non-free)" bash -c \
-    "[ \$(grep -nx libglx-mesa0 '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) -lt \$(grep -nx wayfire '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) ]"
+    "[ \$(grep -nx libglx-mesa0 '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) -lt \$(grep -nx kite-wayfire '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) ]"
 check "ISO apps: VS Code (Microsoft repo, pinned key) and git" bash -c "grep -qx code '$LISTS/kite-apps.list.chroot' && grep -qx git '$LISTS/kite-apps.list.chroot' && grep -q '^\"vscode|https://packages.microsoft.com/keys/microsoft.asc|EB3E94ADBE1229CF|deb \[arch=amd64\] https://packages.microsoft.com/repos/code stable main\"' '$REPO/scripts/fetch-vendor-keys.sh'"
 H=$REPO/live/config/hooks/normal/0500-kite-live-session.hook.chroot
 check "live system: greetd logs the live account in without a password, through its own greetd.toml" bash -c \
@@ -750,6 +757,10 @@ assert [(x[0], x[1]) for x in p] == [("kite-desktop", "1.4.13"), ("kite-shell", 
 check "new packages are offered only to a system that needs them (kite-howdy never)" ku_py \
     'release["assets"] += [{"name": "kite-shell_2.0.0_all.deb"}, {"name": "kite-wayfire-plugins_0.1.0_amd64.deb"}, {"name": "kite-howdy_3.0.2+kite1_amd64.deb"}]
 assert ku.plan(release, {}.get, newer) == []'
+check "KiteOS's build of the compositor takes the place of Debian's, once; nobody without Wayfire gets it" ku_py \
+    'release["assets"] = [{"name": "kite-wayfire_0.9.0-5+kite1_amd64.deb"}]
+assert [(x[0], x[1], x[2]) for x in ku.plan(release, {"wayfire": "0.9.0-5"}.get, newer)] == [("kite-wayfire", "wayfire 0.9.0-5", "0.9.0-5+kite1")]
+assert ku.plan(release, {"kite-wayfire": "0.9.0-5+kite1"}.get, lambda a, b: a != b) == [] and ku.plan(release, {}.get, newer) == []'
 check "the XFCE packages KiteOS patched are no longer offered" bash -c "! grep -q 'kite-docklike\": \|kite-screensaver\": \|kite-power-manager-plugins\": ' '$KU'"
 ku_lines='
 import json, contextlib, io
@@ -976,7 +987,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     assert ku.extra("kite-phone", False) == 0
 assert ran and ran[-1][-1] == "libfoo1" and not any(c[-1] == "kite-phone" for c in ran), ran'
 check "the Android Subsystem is gone from KiteOS (owner, 2026-12-10, again 2026-12-18): no package, no --add, no App Centre entry, no held builds" bash -c \
-    "[ ! -e '$REPO/packages/kite-android' ] && [ ! -e '$REPO/patches' ] && [ ! -e '$REPO/scripts/android-packages.list' ] && ! grep -q 'kite-android' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && ! grep -rqi --exclude-dir=__pycache__ 'waydroid' '$REPO/packages/kite-phone' '$REPO/build.sh' && [ ! -e '$REPO/packages/kite-shell/usr/share/icons/KiteOS/scalable/apps/waydroid.svg' ]"
+    "[ ! -e '$REPO/packages/kite-android' ] && [ -z \"\$(ls '$REPO/patches' | grep -vx wayfire)\" ] && [ ! -e '$REPO/scripts/android-packages.list' ] && ! grep -q 'kite-android' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && ! grep -rqi --exclude-dir=__pycache__ 'waydroid' '$REPO/packages/kite-phone' '$REPO/build.sh' && [ ! -e '$REPO/packages/kite-shell/usr/share/icons/KiteOS/scalable/apps/waydroid.svg' ]"
 check "an update takes the retired Android Subsystem off a computer: purged, then what --add brought, then the backports source" ku_py '
 import contextlib, io, os
 assert "kite-android" not in ku.EXTRAS and "kite-android" in ku.RETIRED
@@ -1143,6 +1154,57 @@ undo = json.load(open(os.path.join(prev, "undo.json")))
 assert undo == {"release": "v2.0.15", "from": None, "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
 assert open(ku.cached_deb(prev, "kite-shell", "2.0.14"), "rb").read() == b"shell 2.0.14 from the cache"
 assert open(ku.cached_deb(prev, "kite-system", "1.4.0"), "rb").read() == b"v2.0.14/kite-system_1.4.0_all.deb" and err == "", err'
+check "update: the Debian package a kite-* one takes the place of is kept too, and --previous puts it back (offline)" ku_py "$ku_rec"'
+rels = [rel("v2.0.14", ["kite-shell_2.0.14_all.deb"]), rel("v2.0.15", ["kite-shell_2.0.15_all.deb", "kite-wayfire_0.9.0-5+kite1_amd64.deb"])]
+prev = os.path.join(CACHE, "previous")
+def run(cmd, capture=False, cwd=None):
+    calls.append(cmd)
+    if cmd[:2] == ["apt-get", "download"]: open(os.path.join(cwd, "wayfire_0.9.0-5_amd64.deb"), "wb").write(b"from Debian")
+    return ku.subprocess.CompletedProcess(cmd, 0, stdout="Remv kite-wayfire [0.9.0-5+kite1]\nInst wayfire\n" if cmd[1] == "-s" else "")
+ku.run = run
+# the first pass updates kite-shell and kite-update itself, the --again one brings kite-wayfire
+out_err(ku.keep_previous, [("kite-shell", "2.0.14", "2.0.15", None)], rels, ku.Downloads(getter(rels)), "v2.0.15")
+offline = ku.Downloads(lambda *a, **k: 1 / 0)
+todo = [("kite-wayfire", "wayfire 0.9.0-5", "0.9.0-5+kite1", None)]
+for again in (1, 2):
+    rc, out, err = out_err(ku.keep_previous, todo, [], offline, "v2.0.15")
+    undo = json.load(open(os.path.join(prev, "undo.json")))
+    assert undo == {"release": "v2.0.15", "from": None, "packages": {"kite-shell": "2.0.14"}, "debian": {"kite-wayfire": "wayfire_0.9.0-5_amd64.deb"}} and err == "", (undo, err)
+assert [c for c in calls if c[1] == "download"] == [["apt-get", "download", "-q", "wayfire=0.9.0-5"]], calls
+ku.recover = lambda: True; ku.fetch = lambda *a, **k: 1 / 0
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.15"), "kite-desktop": ("ii", "2.0.0"), "kite-wayfire": ("ii", "0.9.0-5+kite1")}
+rc, out, err = out_err(ku.main, ["--previous"])
+last = [c for c in calls if c[:2] == ["apt-get", "install"]][-1]
+assert rc == 0 and [os.path.basename(p) for p in last if p.endswith(".deb")] == ["wayfire_0.9.0-5_amd64.deb", "kite-shell_2.0.14_all.deb"], (rc, last, err)
+assert "Debian" in out and "kite-wayfire" in out, out
+ku.run = fake_run({"apt-get -s": (0, "Remv kite-wayfire [1]\nRemv someapp [1]\n")})
+assert out_err(ku.install, [os.path.join(prev, "wayfire_0.9.0-5_amd64.deb")])[0] == ku.REFUSED'
+check "update: a newer kite-* build in the same release does not change that; Debian's is what going back means" ku_py "$ku_rec"'
+prev = os.path.join(CACHE, "previous"); offline = ku.Downloads(lambda *a, **k: 1 / 0)
+put("previous", "wayfire_0.9.0-5_amd64.deb", b"from Debian"); put("current", "kite-wayfire_0.9.0-5+kite1_amd64.deb", b"build 1")
+json.dump({"release": "v2.0.15", "packages": {}, "debian": {"kite-wayfire": "wayfire_0.9.0-5_amd64.deb"}}, open(os.path.join(prev, "undo.json"), "w"))
+out_err(ku.keep_previous, [("kite-wayfire", "0.9.0-5+kite1", "0.9.0-5+kite2", None)], [], offline, "v2.0.15")
+undo = json.load(open(os.path.join(prev, "undo.json")))
+assert undo["packages"] == {} and undo["debian"] == {"kite-wayfire": "wayfire_0.9.0-5_amd64.deb"} and ku.whole(prev, "wayfire_0.9.0-5_amd64.deb"), undo'
+check "--previous: a Debian package that was not kept is fetched last; offline it says so, and a second run finishes" ku_py "$ku_rec"'
+online = [False]
+def run(cmd, capture=False, cwd=None):
+    calls.append(cmd)
+    if cmd[:2] == ["apt-get", "install"] and cmd[-1] == "wayfire" and not online[0]: return ku.subprocess.CompletedProcess(cmd, 100, stdout="")
+    return ku.subprocess.CompletedProcess(cmd, 0, stdout="Remv kite-wayfire [1]\n" if cmd[1] == "-s" and cmd[-1] == "wayfire" else "")
+ku.run = run; prev = os.path.join(CACHE, "previous")
+put("current", "kite-shell_2.0.14_all.deb", b"old shell")
+rc, out, err = out_err(ku.keep_previous, [("kite-shell", "2.0.14", "2.0.15", None), ("kite-wayfire", "wayfire 0.9.0-5", "0.9.0-5+kite1", None)], [], ku.Downloads(lambda *a, **k: 1 / 0), "v2.0.15")
+assert "Not kept for going back" in err and json.load(open(os.path.join(prev, "undo.json")))["debian"] == {"kite-wayfire": ""}, err
+ku.recover = lambda: True; ku.fetch = lambda *a, **k: 1 / 0
+have = {"kite-shell": ("ii", "2.0.15"), "kite-desktop": ("ii", "2.0.0"), "kite-wayfire": ("ii", "0.9.0-5+kite1")}
+ku.installed_kite = lambda: have
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 1 and "kite-wayfire is still there" in err and "run “kite-update --previous” again" in err, (rc, err)
+assert [c[-1].split("/")[-1] for c in calls if c[:2] == ["apt-get", "install"]] == ["kite-shell_2.0.14_all.deb", "wayfire"], calls
+have["kite-shell"] = ("ii", "2.0.14"); online[0] = True
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 0 and calls[-1][-1] == "wayfire" and ku.undo_record() is None, (rc, err, calls[-1])'
 check "update: a damaged cached package is never used (checksum), a missing one is only a note" ku_py "$ku_rec"'
 put("current", "kite-shell_2.0.14_all.deb", b"good"); open(os.path.join(CACHE, "current", "kite-shell_2.0.14_all.deb"), "wb").write(b"bad")
 assert ku.cached_deb(os.path.join(CACHE, "current"), "kite-shell", "2.0.14") is None

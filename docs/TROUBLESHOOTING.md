@@ -212,3 +212,20 @@ In Battery saver and Balanced, idle I2C and SPI devices may sleep. `kite-power`
 lists them under "Idle devices". Put the name of the one that misbehaves in
 `IDLE_DEVICES_SKIP` in `/etc/kite/power.conf` (or `IDLE_DEVICES=0` for none at
 all), then plug the charger in and out once.
+
+## An older app is too small, or X11 apps misbehave
+
+Apps that use X11 (ONLYOFFICE, some older apps and games) draw at the screen's
+own resolution, so they are sharp at 125 % and the like. They learn the size to
+use from the X resource `Xft.dpi`; one that ignores it (some Wine programs, very
+old apps) comes out small. Look in the app's own settings for a scale first.
+To go back to enlarging every X11 app (soft, but never small):
+
+```bash
+kite-shell-config set workarounds force_xwayland_scaling false    # true again to undo
+```
+
+It counts at once for open windows; start the app again if its text keeps the
+old size. If the desktop itself misbehaves since the update that brought
+`kite-wayfire`, Settings > Troubleshoot > Go back to the previous version puts
+Debian's Wayfire back as well (or `sudo apt-get install wayfire`).

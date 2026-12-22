@@ -6,8 +6,9 @@
 # Compositor, XWayland for X11 apps, KiteOS's plug-ins (window animations).
 # Mesa's GLX before Wayfire: Wayfire asks for "a GLX vendor", and without
 # this apt picks NVIDIA's Tesla 535 libraries from non-free (about 130 MB installed).
+# kite-wayfire is Debian's Wayfire with KiteOS's patches (patches/wayfire).
 libglx-mesa0
-wayfire
+kite-wayfire
 xwayland
 kite-wayfire-plugins
 # Login screen: greetd shows KiteOS's login screen in cage

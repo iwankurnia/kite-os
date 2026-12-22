@@ -73,11 +73,12 @@ DEFAULT_REPO = "iwankurnia/kite-os"
 DEB = re.compile(r"^(kite-[a-z0-9-]+)_([^_]+)_(all|amd64)\.deb$")
 # KiteOS packages that take the place of a Debian one (scripts/build-patched.sh
 # builds them patched under a kite-* name): offered when the Debian one is
-# installed, so a system installed before the switch gets them too. None at
-# the moment: the three XFCE ones (kite-docklike, kite-screensaver,
-# kite-power-manager-plugins) left with the XFCE desktop in KiteOS 2.0, and
-# the release no longer carries them.
-TAKES_PLACE_OF = {}
+# installed, so a system installed before the switch gets them too.
+# kite-wayfire (kite-system 1.5.20): the compositor, with X11 apps drawn at the
+# screen's own resolution. kite-shell only Recommends it, for the reason given
+# at NEEDED_BY. (The three XFCE ones, kite-docklike, kite-screensaver and
+# kite-power-manager-plugins, left with the XFCE desktop in KiteOS 2.0.)
+TAKES_PLACE_OF = {"kite-wayfire": "wayfire"}
 # What a retired part ran on: KiteOS's own builds of Debian packages that
 # came with it (KiteOS 2.4.0-2.4.2: kite-android's Waydroid, lxc, bindfs and
 # their libraries, each in the place of Debian's of that name), purged with it
@@ -156,7 +157,10 @@ NO_LINE = ("Cannot tell which KiteOS line this computer is on: neither kite-desk
            "nor kite-shell is installed.")
 # The packages kite-update installed (current) and what the last update
 # replaced (previous), each with a kite-packages.sha256 of its own; previous
-# also has undo.json: {"release": tag updated to, "packages": {name: version}}.
+# also has undo.json: {"release": tag updated to, "packages": {name: version}}
+# and, for a package that took the place of a Debian one in that update
+# (TAKES_PLACE_OF), "debian": {name: the Debian package's file, kept there too,
+# or "" when it could not be kept}.
 CACHE = "/var/cache/kite-update"
 UNDO = "undo.json"
 DPKG_LOCKS = ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock")
@@ -591,6 +595,17 @@ def forget_cached(pkg, folder=None):
     return gone
 
 
+def whole(folder, name):
+    """Path of the file NAME in a cache folder while its checksum still
+    matches, else None (cached_deb for files that are not kite-* packages)."""
+    path, digest = os.path.join(folder, name), cache_sums(folder).get(name)
+    try:
+        with open(path, "rb") as f:
+            return path if digest and hashlib.sha256(f.read()).hexdigest() == digest else None
+    except OSError:
+        return None
+
+
 def remember_current(paths):
     """Keep the packages just installed in the current cache, one version
     per package (the one installed now)."""
@@ -630,16 +645,23 @@ def keep_previous(todo, releases, downloads, tag):
     run after kite-system was updated) finds some packages updated already:
     the record of that release is added to, never replaced, and for each
     package the version from before the first try is kept (with its file
-    from the previous cache), so --previous still puts everything back."""
+    from the previous cache), so --previous still puts everything back.
+
+    A Debian package whose place a kite-* one takes is kept as well (from
+    Debian, by apt), or going back would leave the kite-* one there."""
     replaced = {pkg: have for pkg, have, _, _ in todo if have and re.match(r"^\d", have)}
-    if not replaced:
+    debian = {pkg: have.split(" ", 1) for pkg, have, _, _ in todo
+              if pkg in TAKES_PLACE_OF and have and have.startswith(TAKES_PLACE_OF[pkg] + " ")}
+    if not replaced and not debian:
         return
     folder, new = cache_dir("previous"), cache_dir("previous.new")
+    kept = {}
     rec = undo_record()
     came_from = installed_release()
     if rec and rec.get("release") == tag:
         replaced.update(rec["packages"])          # the earlier try's versions win
         came_from = rec.get("from") or came_from
+        kept = dict(rec.get("debian") or {})
     try:
         shutil.rmtree(new, ignore_errors=True)
         os.makedirs(new, mode=0o755)
@@ -663,9 +685,34 @@ def keep_previous(todo, releases, downloads, tag):
             with open(os.path.join(new, name), "wb") as f:
                 f.write(data)
             sums[name] = digest
+        for pkg, name in list(kept.items()):      # kept by an earlier try
+            path = whole(folder, name) if name else None
+            if path:
+                shutil.copyfile(path, os.path.join(new, name))
+                sums[name] = cache_sums(folder)[name]
+            else:
+                kept[pkg] = ""
+        for pkg, (deb, version) in sorted(debian.items()):
+            if kept.get(pkg):
+                continue
+            run(["apt-get", "download", "-q", "%s=%s" % (deb, version)], capture=True, cwd=new)
+            got = [n for n in os.listdir(new) if n.startswith(deb + "_") and n.endswith(".deb")]
+            if not got:
+                warn("Not kept for going back: Debian's %s %s. If KiteOS's (%s) ever has to go: "
+                     "“sudo apt-get install %s”." % (deb, version, pkg, deb))
+                kept[pkg] = ""
+                continue
+            kept[pkg] = got[0]
+            with open(os.path.join(new, got[0]), "rb") as f:
+                sums[got[0]] = hashlib.sha256(f.read()).hexdigest()
+        for pkg in kept:       # going back is to Debian's, not to an earlier build of KiteOS's
+            replaced.pop(pkg, None)
         write_sums(new, sums)
+        record = {"release": tag, "from": came_from, "packages": replaced}
+        if kept:
+            record["debian"] = kept
         with open(os.path.join(new, UNDO), "w") as f:
-            json.dump({"release": tag, "from": came_from, "packages": replaced}, f, indent=1, sort_keys=True)
+            json.dump(record, f, indent=1, sort_keys=True)
         shutil.rmtree(folder, ignore_errors=True)
         os.rename(new, folder)
         if missing:
@@ -714,10 +761,10 @@ def env_noninteractive():
     return dict(os.environ, DEBIAN_FRONTEND="noninteractive")
 
 
-def run(cmd, capture=False):
+def run(cmd, capture=False, cwd=None):
     """Run a command; its output goes straight to ours unless captured."""
     try:
-        return subprocess.run(cmd, env=env_noninteractive(), text=True,
+        return subprocess.run(cmd, env=env_noninteractive(), text=True, cwd=cwd,
                               stdout=subprocess.PIPE if capture else None,
                               stderr=subprocess.STDOUT if capture else None)
     except OSError as e:
@@ -767,12 +814,15 @@ def recover():
 
 def expected_removals(paths):
     """The Debian packages the .deb files at PATHS take the place of
-    (TAKES_PLACE_OF): apt removes those on purpose."""
+    (TAKES_PLACE_OF), and the other way round when going back puts a Debian
+    one back: apt removes those on purpose."""
     out = set()
     for path in paths:
         m = DEB.match(os.path.basename(path))
         if m and m.group(1) in TAKES_PLACE_OF:
             out.add(TAKES_PLACE_OF[m.group(1)])
+        out.update(kite for kite, debian in TAKES_PLACE_OF.items()
+                   if path == debian or os.path.basename(path).startswith(debian + "_"))
     return out
 
 
@@ -995,16 +1045,21 @@ def previous(get=None, is_newer=newer):
         return 1
     downloads, releases, rel = Downloads(get), None, None
     targets = []     # (package, version installed, version to put back, cached path or None)
+    debian = []      # (package, version installed, the Debian one it took the place of, cached path or None)
     rec = undo_record()
     if rec:
+        for pkg, name in sorted((rec.get("debian") or {}).items()):
+            if pkg in packages and pkg in TAKES_PLACE_OF:
+                debian.append((pkg, packages[pkg][1], TAKES_PLACE_OF[pkg],
+                               whole(cache_dir("previous"), name) if name else None))
         for pkg, version in sorted(rec["packages"].items()):
             have = packages.get(pkg, (None, None))[1]
             if have and have != version:
                 targets.append((pkg, have, version, cached_deb(cache_dir("previous"), pkg, version)))
-        if targets:
+        if targets or debian:
             say("Going back to the KiteOS packages installed before the update to %s:" % rec.get("release", "?"))
-    from_record = bool(targets)
-    if not targets:
+    from_record = bool(targets or debian)
+    if not from_record:
         try:
             releases = all_releases(get)
             tag, rel = release_before(releases, packages, major)
@@ -1027,8 +1082,10 @@ def previous(get=None, is_newer=newer):
         say("Going back from KiteOS %s to %s:" % (tag, rel.get("tag_name")))
     for pkg, have, version, _ in targets:
         say("  %-20s %s -> %s" % (pkg, have, version))
+    for pkg, have, name, _ in debian:
+        say("  %-20s %s -> Debian's %s" % (pkg, have, name))
     with tempfile.TemporaryDirectory(prefix="kite-update.") as tmp:
-        paths = []
+        paths = [path for _, _, _, path in debian if path]
         for pkg, have, version, path in targets:
             if path is None:
                 try:
@@ -1049,13 +1106,22 @@ def previous(get=None, is_newer=newer):
                     f.write(data)
             paths.append(path)
         say("Installing the earlier packages…")
-        rc = install(paths, downgrade=True)
+        rc = install(paths, downgrade=True) if paths else 0
         ok = recover()
         if rc != 0 or not ok:
             warn("Going back did not work (status %d). %s"
                  % (rc, "Nothing was changed." if rc == REFUSED else REPAIR_HINT))
             return 1
         remember_current(paths)
+    # Debian packages that could not be kept come from Debian now, one by one
+    # and last, so that being offline does not stop the rest.
+    left = [(pkg, name) for pkg, _, name, path in debian
+            if not path and (install([name]) != 0 or not recover())]
+    if left:
+        warn("Everything else went back, but KiteOS's %s is still there: Debian's %s could not be fetched. "
+             "Connect to the internet and run “kite-update --previous” again."
+             % (", ".join(p for p, _ in left), ", ".join(n for _, n in left)))
+        return 1
     # the release now installed: the one before the update (as the update
     # noted it), or the release gone back to; unknown otherwise
     record_release(rec.get("from") if from_record else (rel.get("tag_name") if rel else None))

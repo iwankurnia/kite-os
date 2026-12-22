@@ -63,6 +63,10 @@ else
     dpkg-deb --root-owner-group --build "$d" "$CH/tmp/debs/stub-kite-wayfire-plugins.deb" >/dev/null
     echo "  stand-in: kite-wayfire-plugins (no built one in ${KITE_DEBS:-$REPO/out/debs})"
 fi
+# kite-wayfire (Debian's Wayfire with KiteOS's patches, scripts/build-patched.sh)
+# from the same place when it was built; without it Debian's own comes.
+kw=$(find "${KITE_DEBS:-$REPO/out/debs}" -maxdepth 1 -name "kite-wayfire_*.deb" 2>/dev/null | head -n1 || true)
+if [ -n "$kw" ]; then cp "$kw" "$CH/tmp/debs/"; else echo "  no kite-wayfire in ${KITE_DEBS:-$REPO/out/debs}: Debian's wayfire"; fi
 echo "== installing KiteOS packages and their dependencies"
 if in_ch bash -c 'apt-get install -y -q --no-install-recommends /tmp/debs/*.deb' > "$W/install.log" 2>&1; then
     ok "all packages installed"

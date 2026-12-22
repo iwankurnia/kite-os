@@ -4544,3 +4544,50 @@ weird", "the toolbar in paint looks a bit blurry", "make tab more compact and ro
 - **Not tried:** the installed desktop, Screenshot and Launcher editor with the new pill, the Chromebook.
   tests/shell was not run locally (no pytest here); CI's test job ran before the tag.
 - **Battery:** nothing new while idle; the world faces redraw once a minute only while the page is in sight.
+
+## X11 apps sharp at 125 %: kite-wayfire (2026-12-22, kite-wayfire 0.9.0-5+kite1, kite-shell 2.1.80, kite-system 1.5.20; not committed, not released)
+
+The part left open on 2026-12-18 ("Windows on whole screen pixels"). The owner chose this route over
+`xwayland-satellite` after seeing both measured.
+- **Why not satellite 0.8.3:** just as sharp, but it has no drag and drop at all (upstream #133), so files could no
+  longer be dragged into or between X11 apps; its clipboard gets stuck when something else sets the clipboard while an
+  X11 window has the focus (#485; Super+V does that); open problems with Steam, Wine and games; +41 MB.
+- **What it is:** `patches/wayfire/01-xwayland-scaling.patch`, Wayfire 0.11's `workarounds/force_xwayland_scaling`
+  written anew for Debian's 0.9.0-5. The patch header says what differs from upstream's. Xwayland alone sees each
+  output's size in pixels (an xdg-output manager of its own, behind a registry filter); sizes and places are converted
+  in one file, `src/view/xwayland/xwayland-scaling.cpp`; apps get `Xft.dpi` = 96 x the largest scale, written before
+  the app that started Xwayland is let in.
+- **Public classes untouched** (two overrides of methods nodes already have), so kite-wayfire-plugins needs no rebuild
+  and loads into both. A test holds that. With the option off, screenshots of an X11 window and its menus were
+  pixel-identical to Debian's.
+- **Three faults of 0.9 mended, with the option on or off:** an X11 app that resizes itself is fitted into the work
+  area with its title bar; it no longer moves up by a title bar each time; and nothing is sent to an Xwayland that is
+  going away (seen in a stress run: the whole session waited on the closed connection for good).
+- **Package:** `scripts/build-patched.sh` builds it (Provides, Conflicts, Replaces wayfire); it takes about 3 minutes
+  on 14 cores. `kite-update`: `TAKES_PLACE_OF`, so a computer with Debian's gets it on the second pass, after
+  kite-update has updated itself; kite-shell therefore only Recommends it. The ISO's list names it.
+- **Going back:** an update now also keeps the Debian package whose place a kite-* one takes (`undo.json`: `debian`),
+  and `--previous` puts it back, offline too. Without that the new compositor would have stayed.
+- **Debian updates Wayfire:** the build stops on purpose (pinned version); check the patch, raise the version there.
+- **Checks:** `tests/x11/check.py` in the desktop rig (its header says how), 25 of 25 with the real package: sharp at
+  100, 125, 150 and 200 % (every pixel of a one-pixel checkerboard pure; 0 % before), text size on ten cold starts,
+  too-tall windows, size kept when the scale changes (also covered and drawing), apps that resize themselves, full
+  screen, menus, clipboard both ways up to 1.5 MB, dragging. By hand: two screens with different scales, a turned
+  screen, moving between them, "Not responding", ONLYOFFICE, Cloud Tunnel Manager. Install test in a clean Debian 13
+  46 of 46, system tests 467 of 467, the other suites green, in a debian:trixie container.
+- **Independent review** (2026-12-22): eight findings, all fixed; the size ones have tests that fail on the version
+  before. Not testable in the rig: a real screen that is unplugged and comes back (preserve-output leaves headless
+  screens alone); by reading, the window now waits unchanged until it has a screen again.
+- **Stress**, built with AddressSanitizer: 48 screens plugged in, 83 scale changes, 35 switches of the option and 73
+  windows at random in 75 s, no memory fault. With Xwayland killed at random as well Wayfire ends in
+  `wl_event_loop_dispatch`; Debian's does so at the same step of the same sequence, so it is wlroots' or Wayfire
+  0.9's own. Not looked into further. Switching off the rig's only screen ends both versions as well.
+- **Known:** 175 % on 1920 x 1080 and 125 % on 1366 x 768 stay soft, as for Wayland apps (the scale does not divide the
+  screen). The pointer over X11 apps is as before (apps load it at 24). GTK 3 apps under X11 scale their text, not
+  their spacing (GTK's way). Avalonia apps open at 100 % and correct themselves within about 0.3 s, so a dialog
+  opened in that moment sits a little off-centre. Dragging from an X11 app into a Wayland one does not work, with
+  Debian's Wayfire either (wlroots 0.18).
+- **Not tried:** any real computer (graphics chips, power, a real second screen, touch and pen in X11 apps), Steam,
+  Wine, Java, a real `kite-update` from a release, the ISO.
+- **Battery:** no new process, timer or wake-up. X11 apps draw 1.56 times the pixels at 125 %, as Wayland apps do;
+  the compositor no longer enlarges them. Not measured on a battery.

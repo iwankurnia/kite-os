@@ -3,7 +3,8 @@ name: Build compositor plug-ins
 # Compiles KiteOS's own Wayfire plug-ins (compositor/kite-wayfire) into
 # kite-wayfire-plugins_<version>_amd64.deb in a Debian 13 container, runs
 # their meson tests, and attaches the package to the run, so a plug-in change
-# can be compiled and tried on a computer without making a release.
+# can be compiled and tried on a computer without making a release. Also
+# kite-wayfire, Debian's Wayfire with KiteOS's patches.
 # Started by hand only (Actions > Build compositor plug-ins > Run workflow).
 on:
   workflow_dispatch:
@@ -24,6 +25,8 @@ jobs:
         run: bash scripts/build-compositor.sh out
       - name: Build the look for Qt apps
         run: bash scripts/build-qt-style.sh out
+      - name: Build KiteOS's Wayfire (patches/wayfire)
+        run: bash scripts/build-patched.sh out
       - name: Attach the package
         uses: actions/upload-artifact@v4
         with:

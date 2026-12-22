@@ -19,10 +19,12 @@ OUT=$(cd "$OUT" && pwd)
 
 # Debian source | its version the patches are made for | KiteOS revision | KiteOS package name
 # [| the Debian binary package it replaces, when that is not named after the source]
-# None since KiteOS 2.0: the three XFCE packages it patched (kite-docklike,
-# kite-screensaver, kite-power-manager-plugins) left with the XFCE desktop.
-# The machinery stays for the next Debian package that needs a patch.
+# kite-wayfire (2026-12-22): the compositor with sharp X11 apps at 125 % and the
+# like; its plug-ins (kite-wayfire-plugins) are built against Debian's headers
+# and load into both, so the patch must leave Wayfire's public classes alone.
+# (The three XFCE packages patched here before KiteOS 2.0 left with XFCE.)
 PATCHED=(
+"wayfire|0.9.0-5|1|kite-wayfire"
 )
 if [ ${#PATCHED[@]} -eq 0 ]; then
     echo "no patched Debian packages to build"

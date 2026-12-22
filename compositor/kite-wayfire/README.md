@@ -572,8 +572,9 @@ because it must also guard windows that draw their own title bar.
   Measured 2026-12-18 in a headless Wayfire, 1920 x 1080 at 125 %, Brave
   showing a checkerboard of single pixels (share of them still pure black or
   white): 0 to 1 % before, 100 % after opening, moving, dragging, resizing
-  and changing desktop; the same at 150 % and on a turned screen. An X11 app
-  under Wayfire's own XWayland stays soft: it is drawn at 100 % and enlarged.
+  and changing desktop; the same at 150 % and on a turned screen. X11 apps are
+  sharp too with kite-wayfire (`patches/wayfire`, 2026-12-22); with Debian's
+  Wayfire they are drawn at 100 % and enlarged.
 
 Found in the rig: Wayfire 0.9 with GTK already fits an app that only asks
 for a big default size; what kite-place adds is the case of a minimum size
