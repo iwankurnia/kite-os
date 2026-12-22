@@ -43,6 +43,10 @@ export GTK_THEME="${GTK_THEME:-Fluent-Light}"
 # the page has drawn. Without the files, or with Debian's cage, nothing changes.
 COVERS=${KITE_COVER_DIR:-/var/cache/kite-cover}
 export KITE_COVER="$COVERS/login-%ux%u.cover"
+# Not of somebody whose account is gone.
+if [ -f "$COVERS/person" ] && ! getent passwd -- "$(head -n 1 "$COVERS/person")" >/dev/null 2>&1; then
+    rm -f "$COVERS"/*.cover "$COVERS/index.json" "$COVERS/person"
+fi
 SPLASH=/usr/lib/kite/compositor/kite-splash
 
 if [ "${1:-}" = --print ]; then

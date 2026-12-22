@@ -567,7 +567,7 @@ class Daemon:
             self.release_delay(gen, fd)
             return False
 
-        if self.spawn_lock(finished) is None:
+        if self.spawn_lock(finished, at_once=True) is None:
             self.release_delay(gen, fd)
             return
         self.delay_backstop = GLib.timeout_add(limit, backstop)
@@ -708,15 +708,17 @@ class Daemon:
         log("lock (%s)" % why)
         self.spawn_lock()
 
-    def spawn_lock(self, done=None):
+    def spawn_lock(self, done=None, at_once=False):
         """Start kite-lock (or join the one already starting); DONE(ok) when
-        it returns. One child watch per process, with a list of callers."""
+        it returns. One child watch per process, with a list of callers.
+        AT_ONCE: it does not fade in (before sleep every moment counts)."""
         if done is not None:
             self.lock_waiters.append(done)
         if self.lock_pid is not None:
             return self.lock_pid
         try:
-            pid, *_ = GLib.spawn_async([LOCK], flags=GLib.SpawnFlags.DO_NOT_REAP_CHILD
+            env = ["%s=%s" % pair for pair in os.environ.items()] + (["KITE_LOCK_AT_ONCE=1"] if at_once else [])
+            pid, *_ = GLib.spawn_async([LOCK], envp=env, flags=GLib.SpawnFlags.DO_NOT_REAP_CHILD
                                        | GLib.SpawnFlags.STDOUT_TO_DEV_NULL | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
         except GLib.Error as e:
             log("kite-lock: %s" % e.message)

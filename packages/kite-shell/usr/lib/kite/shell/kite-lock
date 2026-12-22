@@ -501,8 +501,10 @@ def screen(notify_fd, ping_fd=None):
             self.keyboard_auto = self.keyboard_mode.start(self.on_keyboard_mode)
             self.lock.connect("locked", self.on_locked)
             self.lock.connect("finished", self.on_finished)
-            # the desktop's picture stays until the lock screen has drawn
-            self.held = cover.hold(limit=int(covered.LIMIT * 1000) + 300)
+            # The desktop's picture stays until the lock screen has drawn. Not before sleep: there the lock screen
+            # must be what is on the screen as soon as can be, and the computer may sleep before it is drawn.
+            self.held = not os.environ.get("KITE_LOCK_AT_ONCE") and \
+                cover.hold(limit=int(covered.LIMIT * 1000) + 300)
             self.lock.lock_lock()
             for i in range(self.display.get_n_monitors()):
                 self.add_monitor(self.display.get_monitor(i))
@@ -566,10 +568,18 @@ def screen(notify_fd, ping_fd=None):
                 self.held = False
                 fade = FADE_IN if how == "drawn" else 0
                 cover.release(0, fade)
-                if fade:
-                    GLib.timeout_add(fade + 30, self.announce, how)
-                    return
+                GLib.timeout_add(fade + 30, self.when_seen, how, time.monotonic() + 3)
+                return
             self.announce(how)
+
+        def when_seen(self, how, end):
+            """Only the lock screen itself counts, not the desktop's picture over it."""
+            if not cover.gone() and time.monotonic() < end:
+                cover.release(0, 0)
+                GLib.timeout_add(30, self.when_seen, how, end)
+            else:
+                self.announce(how)
+            return GLib.SOURCE_REMOVE
 
         def announce(self, how):
             # Only now may the caller (kite-powerd, before sleep) let the

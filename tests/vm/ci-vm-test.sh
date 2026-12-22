@@ -247,6 +247,7 @@ sleep 8; shot 10-live-desktop
 # helper in /usr/lib/kite/shell.
 has   "live: login screen is greetd (KiteOS login screen chosen)" 'echo "greetd=$(systemctl is-active greetd) switch=$(/usr/sbin/kite-session-switch status | cut -d: -f1)"' '^greetd=active switch=wayland$'
 has   "live: logged in without a password through greetd, a Wayland session" 'for s in $(loginctl list-sessions --no-legend | awk '"'"'$3 == "kite" { print $1 }'"'"'); do loginctl show-session "$s" -p Service -p Type --value | tr "\n" " "; echo; done' 'greetd wayland'
+lacks "live: no second seat manager on the image (seatd beside logind)" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}\n" seatd 2>/dev/null' '^ii '
 has   "live: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "live: the taskbar is on screen (layer surface kite-panel)" "$GUI"' kite-wf call window-rules/list-views | grep -c "\"kite-panel\""' '^[1-9]'
 has   "live: the shell's polkit agent answers password prompts" 'grep -h "polkitagent: registered" ~/.cache/kite/shell.log' 'registered for session'

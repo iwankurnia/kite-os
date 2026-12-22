@@ -58,6 +58,12 @@ def release(delay=0, fade=FADE):
     return ask("release", {"delay": delay, "fade": fade}) is not None
 
 
+def gone():
+    """Whether nothing is over the screen any more (True without the plug-in, too)."""
+    state = ask("state")
+    return state is None or not state.get("active")
+
+
 # ------------------------------------------------------------ signing in --
 class Settle:
     """Calls DONE() once: when every window in WINDOWS has drawn SETTLE_FRAMES frames, or after LIMIT ms."""
@@ -108,6 +114,8 @@ def ready(done=None):
     never is, when there is no picture to take away."""
     try:
         state = ask("state")
+        if state is None:
+            release()                   # no answer: no plug-in, or a compositor that is busy; this may still arrive
         if not state or not state.get("active"):
             return None                 # the shell started again in a running session, or no cover
         from gi.repository import Gtk
@@ -131,6 +139,8 @@ def goodbye_files(word=WORD):
     from kitelock import cover as pictures
     folder = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "kite", "cover")
     made = False
+    if not pictures.person_is_there():
+        return None                     # of somebody whose account is gone
     try:
         names = [n for n in os.listdir(pictures.FOLDER) if n.startswith("login-") and n.endswith(".cover")]
         os.makedirs(folder, mode=0o700, exist_ok=True)

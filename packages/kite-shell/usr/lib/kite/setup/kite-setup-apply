@@ -764,6 +764,12 @@ def cmd_cleanup(args):
             if re.search(r"^uuid=%s$" % re.escape(value), read(rel) or "", re.M):
                 remove(rel)
             recs["wifi"].remove(value)
+    # The login page's pictures show the last person who signed in (kitelock/cover.py).
+    pictures = path("var/cache/kite-cover")
+    if os.path.isdir(pictures) and not os.path.islink(pictures):
+        for name in os.listdir(pictures):
+            if name.endswith(".cover") or name in ("index.json", "person", "tone"):
+                remove(os.path.join("var/cache/kite-cover", name))
     if todo:
         save_records(recs)
         remove(REMOVE)

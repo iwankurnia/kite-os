@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,8 @@ class cover_output_t : public wf::per_output_plugin_instance_t
     wf::wl_idle_call idle_end;
 
   public:
+    static std::function<void()> on_gone;      // a cover went by itself: faded away, or its limit
+
     void init() override
     {}
 
@@ -108,11 +111,7 @@ class cover_output_t : public wf::per_output_plugin_instance_t
         begin(what_t::PICTURE, fade, limit);
         spinner.set_timeout(file.head ? std::max(16u, file.head->spin_ms) : 200, [this] ()
         {
-            state.tick(wf::get_current_time());
-            if (state.leave >= 0)
-            {
-                redraw();
-            } else
+            if (!over())
             {
                 turn();
             }
@@ -128,12 +127,7 @@ class cover_output_t : public wf::per_output_plugin_instance_t
         begin(what_t::SCREEN, 0, limit);
         spinner.set_timeout(100, [this] ()        // only for the limit
         {
-            state.tick(wf::get_current_time());
-            if (state.leave >= 0)
-            {
-                redraw();
-            }
-
+            over();
             return true;
         });
     }
@@ -184,6 +178,37 @@ class cover_output_t : public wf::per_output_plugin_instance_t
 
         always(state.fade_in > 0);
         redraw();
+    }
+
+    // Whether it is on its way out. A screen that is off draws no frame in which it could go, so it goes from here.
+    bool over()
+    {
+        const auto now = wf::get_current_time();
+        state.tick(now);
+        if (state.gone(now))
+        {
+            go();
+            return true;
+        }
+
+        if (state.leave >= 0)
+        {
+            redraw();
+        }
+
+        return state.leave >= 0;
+    }
+
+    void go()
+    {
+        idle_end.run_once([this] ()       // hooks and timers cannot be removed from inside themselves
+        {
+            end();
+            if (on_gone)
+            {
+                on_gone();
+            }
+        });
     }
 
     void redraw()
@@ -331,7 +356,7 @@ class cover_output_t : public wf::per_output_plugin_instance_t
 
         if (state.gone(now))
         {
-            idle_end.run_once([this] () { end(); });        // hooks cannot be removed from inside themselves
+            go();
             return;
         }
 
@@ -386,6 +411,8 @@ class cover_output_t : public wf::per_output_plugin_instance_t
     }
 };
 
+std::function<void()> cover_output_t::on_gone;
+
 class kite_cover_t : public wf::plugin_interface_t, private wf::per_output_tracker_mixin_t<cover_output_t>
 {
     wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
@@ -404,6 +431,7 @@ class kite_cover_t : public wf::plugin_interface_t, private wf::per_output_track
             hide_cursor(true);
         }
 
+        cover_output_t::on_gone = [this] () { hide_cursor(cursor_hidden && any()); };
         init_output_tracking();
         ipc->register_method("kite-cover/show", show);
         ipc->register_method("kite-cover/hold", hold);
@@ -418,6 +446,7 @@ class kite_cover_t : public wf::plugin_interface_t, private wf::per_output_track
             ipc->unregister_method(std::string("kite-cover/") + name);
         }
 
+        cover_output_t::on_gone = {};
         fini_output_tracking();
         hide_cursor(false);
     }
@@ -429,7 +458,16 @@ class kite_cover_t : public wf::plugin_interface_t, private wf::per_output_track
         if (!start.empty() && (now < start_end))
         {
             output_instance[output]->show(start, 0, start_end - now, true);
+        } else
+        {
+            hide_cursor(cursor_hidden && any());
         }
+    }
+
+    void handle_output_removed(wf::output_t *output) override
+    {
+        per_output_tracker_mixin_t::handle_output_removed(output);
+        hide_cursor(cursor_hidden && any());
     }
 
   private:

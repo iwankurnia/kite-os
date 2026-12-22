@@ -105,10 +105,10 @@ def test_the_console_s_colour_is_the_picture_s_average(tmp_path):
 
 
 def test_only_the_pictures_in_use_are_kept(tmp_path):
-    for name in ("login-1x1.cover", "login-2x2.cover", "x.123.new", "index.json", "tone"):
+    for name in ("login-1x1.cover", "login-2x2.cover", "x.123.new", "index.json", "tone", "person"):
         (tmp_path / name).write_text("x")
     pictures.tidy({"login-1x1.cover", "index.json", "tone"}, str(tmp_path))
-    assert sorted(os.listdir(str(tmp_path))) == ["index.json", "login-1x1.cover", "tone"]
+    assert sorted(os.listdir(str(tmp_path))) == ["index.json", "login-1x1.cover", "person", "tone"]
 
 
 # ------------------------------------------------------- the login screen --
@@ -125,6 +125,9 @@ def cage_wrapper(tmp_path, tone=None, **more):
     covers.mkdir()
     if tone is not None:
         (covers / "tone").write_text(tone)
+    if "person" in more:
+        (covers / "person").write_text(more["person"] + "\n")
+        (covers / "login-1x1.cover").write_text("x")
     env = {"PATH": "%s:%s" % (bin_, os.environ["PATH"]), "KITE_KEYBOARD_FILE": str(tmp_path / "none"),
            "KITE_COVER_DIR": str(covers)}
     command = ["sh", os.path.join(SHELL, "kite-greeter-cage")]
@@ -139,6 +142,17 @@ def test_the_login_screen_s_compositor_is_given_the_picture(tmp_path):
     assert said == "systemd-cat -t kite-greeter cage -s -d -- /usr/lib/kite/shell/kite-greeter " \
                    "KITE_COVER=%s/login-%%ux%%u.cover\n" % covers
     assert out == b""                                                # no terminal: nothing for the console
+
+
+@pytest.mark.parametrize("person, stays", [("root", True), ("nobody-of-that-name", False), ("", False),
+                                           ("--help", False), ("$(touch x)", False)])
+def test_nobody_whose_account_is_gone_is_shown(tmp_path, person, stays):
+    if not shutil.which("getent"):
+        pytest.skip("no getent")
+    _said, _out, covers = cage_wrapper(tmp_path, "7a7585\n", person=person)
+    assert ("login-1x1.cover" in os.listdir(covers)) is stays
+    assert pictures.person_is_there(covers) is stays
+    assert "tone" in os.listdir(covers) and not os.path.exists("x")
 
 
 def test_without_a_journal_the_login_screen_still_comes(tmp_path):
@@ -205,6 +219,7 @@ def test_without_the_plug_in_nothing_waits(monkeypatch):
     Plugin(monkeypatch)
     assert cover.hold() is False
     assert cover.release() is False
+    assert cover.gone() is True
     assert cover.goodbye() is False
     assert cover.ready(lambda: pytest.fail("must not be called")) is None
 
@@ -222,6 +237,7 @@ def test_signing_out_shows_the_login_page_s_picture_with_its_own_words(monkeypat
     os.makedirs(str(tmp_path / "run"))
     still, spin = picture(400, 300), (180, 100, 40, 40)
     pictures.write(pictures.path("login", 400, 300), 400, 300, still, spin, pictures.ring_frames(still, spin, 1.0))
+    pictures.save_person("root", str(tmp_path / "covers"))
     said = []
     monkeypatch.setattr(pictures, "words", lambda s, p, scale, text: said.append((p, scale, text)))
     plugin = Plugin(monkeypatch, OPEN, COVERED)
@@ -230,6 +246,8 @@ def test_signing_out_shows_the_login_page_s_picture_with_its_own_words(monkeypat
     shown = [data for what, data in plugin.asked if what == "show"][0]
     assert shown["file"] == str(tmp_path / "run" / "kite" / "cover" / "goodbye-%ux%u.cover")
     assert os.path.isfile(shown["file"].replace("%ux%u", "400x300"))
+    pictures.save_person("nobody-of-that-name", str(tmp_path / "covers"))
+    assert cover.goodbye() is False
 
 
 def test_the_last_picture_of_a_session_outlives_it(monkeypatch, tmp_path):
@@ -269,6 +287,14 @@ def test_the_plug_in_is_loaded_described_and_required():
     assert version >= tuple(map(int, wants.split("."))) >= (0, 5, 40)
 
 
+def test_the_pointer_comes_back_when_a_cover_goes_by_itself():
+    code = re.sub(r"//.*", "", read(SRC, "src", "kite-cover.cpp"))
+    going = code[code.index("void go()"):code.index("void redraw()")]
+    assert going.index("end();") < going.index("on_gone();")
+    assert "on_gone = [this] () { hide_cursor(cursor_hidden && any()); };" in code
+    assert code.count("hide_cursor(cursor_hidden && any());") == 3      # and with a screen that comes or goes
+
+
 def test_no_cover_stays_for_ever():
     code = re.sub(r"//.*", "", read(SRC, "src", "kite-cover.cpp"))
     longest = int(re.search(r"LONGEST\s*=\s*(\d+)", code).group(1))
@@ -294,8 +320,15 @@ def test_the_arithmetic():
 
 def test_the_lock_screen_holds_fades_and_only_then_says_it_covers():
     text = read(SHELL, "kite-lock")
-    assert text.index("self.held = cover.hold(") < text.index("self.lock.lock_lock()")
+    assert text.index("self.held = not os.environ.get(") < text.index("self.lock.lock_lock()")
     said = text[text.index("def on_covered("):text.index("def announce(")]
-    assert "GLib.timeout_add(fade + 30, self.announce, how)" in said and "tell(" not in said
+    assert "GLib.timeout_add(fade + 30, self.when_seen," in said and "tell(" not in said
+    assert "if not cover.gone() and time.monotonic() < end:" in said
+    # before sleep nothing is held: the lock screen is what the computer sleeps and wakes with
+    assert "not os.environ.get(\"KITE_LOCK_AT_ONCE\") and" in text[:text.index("self.lock.lock_lock()")]
+    powerd = read(SHELL, "kiteshell", "powerd.py")
+    assert "KITE_LOCK_AT_ONCE=1" in powerd
+    before = powerd[powerd.index("def lock_before_sleep("):powerd.index("def watch_upower(")]
+    assert "self.spawn_lock(finished, at_once=True)" in before
     leaving = text[text.index("held = cover.hold(limit=1500)"):]
     assert leaving.index("unlock_and_destroy()") < leaving.index("display.sync()") < leaving.index("cover.release(")

@@ -15,6 +15,10 @@ mesa-vulkan-drivers
 # Core system
 systemd-sysv
 systemd-timesyncd
+# logind for the compositor's library (libseat1 wants "seatd | logind"). Named
+# here because apt took the first, a second seat manager that always runs, when
+# it met kite-wayfire before anything that brings this (2026-12-22).
+libpam-systemd
 # hwclock, used by the installer to set the hardware clock (not in util-linux on Debian 13)
 util-linux-extra
 dbus-user-session

@@ -244,6 +244,27 @@ def save_tone(still, folder=None):
         print("kitelock.cover: %s" % e)
 
 
+def save_person(name, folder=None):
+    """Whose pictures these are. Nobody's any more when the account is removed (person_is_there, kite-greeter-cage)."""
+    target = os.path.join(folder or FOLDER, "person")
+    try:
+        with open(target + ".new", "w", encoding="utf-8") as f:
+            f.write(name + "\n")
+        os.replace(target + ".new", target)
+    except OSError as e:
+        print("kitelock.cover: %s" % e)
+
+
+def person_is_there(folder=None):
+    import pwd
+    try:
+        with open(os.path.join(folder or FOLDER, "person"), encoding="utf-8") as f:
+            pwd.getpwnam(f.readline().strip())
+        return True
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def stamp(*things):
     """Changes when any of THINGS does; a file's path counts with its time and size."""
     out = [str(VERSION)]

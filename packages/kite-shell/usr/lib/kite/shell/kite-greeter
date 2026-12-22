@@ -177,6 +177,7 @@ def run(windowed):
             self.broken = False         # greetd went away: the card offers Restart
             self.cover_timer = 0        # the chosen person's pictures are still to be made
             self.cover_for = None       # whose are there
+            self.cover_tried = set()    # the frosted backgrounds that were started
             self.session = self.pick_session(self.state.get("session"))
 
         def pick_session(self, ident):
@@ -503,7 +504,7 @@ def run(windowed):
                 mark = cover.stamp(background, self.person, person.full_name if person else "", face, scale,
                                    self.view.get_allocated_width(), self.view.get_allocated_height())
                 names = [os.path.basename(cover.path(kind, width, height)) for kind in ("login", "welcome")]
-                names.append("tone")
+                names += ["tone", "person"]
                 keep.update(names)
                 key = "%dx%d" % (width, height)
                 if index.get(key) == mark and all(os.path.isfile(os.path.join(cover.FOLDER, n)) for n in names):
@@ -511,7 +512,9 @@ def run(windowed):
                 frosted = wallpaper.load_cached(background, width, height) if background else None
                 if background and frosted is None:
                     whole = False
-                    if not now:                 # a second or two in a thread, once per background and size
+                    if not now and (background, width, height) not in self.cover_tried:
+                        # A second or two in a thread, once: a picture that cannot be read or kept is not tried again.
+                        self.cover_tried.add((background, width, height))
                         wallpaper.make_async(background, width, height, lambda _s: self.cover_soon())
                     continue
                 still, spin = cover.compose(self.view, frosted, width, height, scale)
@@ -521,6 +524,7 @@ def run(windowed):
                 good = cover.write(cover.path("welcome", width, height), width, height, still, spin, frames) and good
                 if good:
                     cover.save_tone(still)
+                    cover.save_person(self.person)
                     index[key] = mark
                     cover.save_index(index)
                 whole = whole and good
@@ -532,12 +536,12 @@ def run(windowed):
         def leave(self):
             """Signed in. The page turns into its picture, kite-splash takes it over, and this program goes."""
             picture = None
-            if self.cover_for == self.person and self.person:
-                area = self.view.get_allocated_width() * 1.0 / max(1, self.view.get_allocated_height())
-                best = min(screens(), key=lambda s: abs(s[0] / float(s[1]) - area), default=None)
-                picture = cover.read(cover.path("welcome", best[0], best[1])) if best else None
+            found = screens()
+            if self.cover_for == self.person and self.person and len(found) == 1:
+                # (with more screens the page is one window over them all; each has its picture from the next step on)
+                picture = cover.read(cover.path("welcome", found[0][0], found[0][1]))
             if picture is None:
-                Gtk.main_quit()
+                self.gone()
                 return
             shown = Picture(picture)
             self.view.add_overlay(shown)
@@ -548,7 +552,7 @@ def run(windowed):
             GLib.timeout_add(COVER_SHOWN, self.gone)
 
         def gone(self):
-            if os.access(SPLASH, os.X_OK):      # goes into the background by itself
+            if self.cover_for == self.person and os.access(SPLASH, os.X_OK):    # goes into the background by itself
                 try:
                     subprocess.run([SPLASH, cover.pattern("welcome")], timeout=2, stdin=subprocess.DEVNULL)
                 except (OSError, subprocess.SubprocessError) as e:

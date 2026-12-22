@@ -158,8 +158,12 @@ check "kite-wayfire: Debian's Wayfire, patched, built for the release and the IS
     "grep -qE '^\"wayfire\|0\.9\.0-[0-9]+\|[0-9]+\|kite-wayfire\"\$' '$REPO/scripts/build-patched.sh' && grep -q '^scripts/build-patched.sh ' '$REPO/scripts/build-debs.sh' && grep -q '^build_slow patched scripts/build-patched.sh patches ' '$REPO/build.sh'"
 check "kite-wayfire: plug-ins keep loading (of the public classes only two methods Wayfire's nodes already have are overridden)" bash -c \
     "[ \"\$(sed -n '/^+++ b\/src\/api\//,/^--- /p' '$REPO'/patches/wayfire/*.patch | grep '^[+-]' | grep -v '^+++\|^---')\" = \"\$(printf '+    wf::pointf_t %s(const wf::pointf_t& point) override;\n' to_local to_global)\" ]"
+check "frames drawn by the processor are finished before they are shown, and only those" bash -c \
+    "p='$REPO/patches/wayfire/03-software-frames.patch'; grep -q '^+.*llvmpipe' \"\$p\" && [ \"\$(grep -c '^+.*glFinish()' \"\$p\")\" = 1 ]"
 check "X11 apps are drawn at the screen's own resolution (the option KiteOS switches on is the one the patch adds)" bash -c \
     "sed -n '/^\[workarounds\]/,/^\[/p' '$REPO/packages/kite-shell/usr/share/kite/shell/wayfire.ini' | grep -qx 'force_xwayland_scaling = true' && grep -q '^+.*option name=\"force_xwayland_scaling\" type=\"bool\"' '$REPO'/patches/wayfire/*.patch"
+check "ISO: logind gives the compositor the screen, no seatd beside it (libseat1 wants 'seatd | logind'; apt takes the first unless the other is named)" bash -c \
+    "grep -qx libpam-systemd '$REPO/live/config/package-lists/kite-base.list.chroot' && ! cat '$REPO'/live/config/package-lists/*.list.chroot | grep -qx seatd"
 check "kite-cage: Debian's cage, patched, built beside it, and on the ISO in its place" bash -c \
     "grep -qE '^\"cage\|0\.2\.0-[0-9]+\|[0-9]+\|kite-cage\"\$' '$REPO/scripts/build-patched.sh' && grep -qx kite-cage '$REPO/live/config/package-lists/kite-desktop.list.chroot' && ! grep -qx cage '$REPO/live/config/package-lists/kite-desktop.list.chroot' && grep -q '^Recommends:.*kite-cage' '$REPO/packages/kite-shell/DEBIAN/control'"
 check "the picture's file format is one and the same in the plug-in, kite-splash, kite-wayfire and kite-cage" bash -c \

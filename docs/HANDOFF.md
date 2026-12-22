@@ -4618,14 +4618,27 @@ page dismiss. put some loading while waiting. do the same for login/logout, lock
   5 ms; and `kite-greeter-cage` sets that console's black to the picture's average colour (`tone`), so the frame in
   between is a soft grey. `_greetd` is in the group video for `/dev/fb0` (postinst).
 - **Lock and unlock:** kite-lock asks the plug-in to hold the screen as it is, locks (or unlocks) under it and has it
-  fade (200 and 220 ms). "Locked and covered" is told only after the fade, so a computer never sleeps with the desktop
-  still showing through.
+  fade (200 and 220 ms). "Locked and covered" is told only once the plug-in says nothing is over the lock screen any
+  more. Before sleep nothing is held at all (`KITE_LOCK_AT_ONCE`, set by kite-powerd): the lock screen has to be what
+  the computer sleeps and wakes with.
 - **Nothing can stay covered:** every cover has a limit in the plug-in itself (12 s at the start, 8 s signing out,
   2.3 s locking, 1.5 s unlocking, 20 s whatever is asked) after which it goes, also when the program that asked for it
-  has died. It is only drawn: input, windows and the lock are what they are without it. Without the plug-in, the files,
+  has died; the pointer, hidden meanwhile, comes back with it. It is only drawn: input, windows and the lock are what they are without it. Without the plug-in, the files,
   kite-cage or kite-wayfire each step is skipped and looks as it did before.
-- **In software** (virtual machines) nothing waits for a frame to be finished, so half-drawn ones were seen: the
-  plug-in and the first frame call glFinish() there, only while a cover is up.
+- **Whose picture:** `/var/cache/kite-cover/person`. When that account is gone, kite-greeter-cage throws the pictures
+  away; a computer set up for a new owner loses them in `kite-setup-apply cleanup`.
+- **In software** (virtual machines without 3D) nothing waited for a frame to be finished, so half-drawn ones went to
+  the screen and stayed there, also before this: `patches/wayfire/03-software-frames.patch` waits, with llvmpipe and
+  softpipe only. Ten changes of the screen compared with what the compositor drew: up to 134,500 wrong pixels in five of
+  ten with Debian's Wayfire, none in ten with ours.
+- **The image nearly got seatd:** libseat1 depends on `seatd | logind`, and apt took the first when it met kite-wayfire
+  before anything that brings logind. A second seat manager would always have run and given the compositor the screen;
+  the CI VM test saw it by the live session's type ("tty"). `libpam-systemd` is in kite-base.list.chroot now, and both the
+  system tests and the VM test look for seatd. Computers that update have logind already.
+- **Reviewed** by a second agent that had not written it: six findings, all mended (the pointer hidden for good after a
+  cover that nobody took away; the desktop on the screen of a sleeping computer; the previous owner's name after a
+  reset; ten wake-ups a second for a cover on a screen that is off; the login page trying an unreadable background again
+  and again; "Welcome" at double size across two screens).
 - **Battery:** nothing runs except during these seconds. Then: the spinner's 44 x 44 pixels 30 times a second (the
   desktop behind an opaque cover is not drawn again for it), and a check of eight pixels every 5 ms by kite-splash (0.1 s of
   processor time in 5 s).
