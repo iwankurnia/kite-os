@@ -1,17 +1,24 @@
-"""Several desktops, as in Windows 11, on the compositor's workspaces.
+"""Several desktops in one row, on the compositor's workspaces.
 
-KiteOS keeps its desktops in one row: Wayfire's workspace grid is
-`vwidth` x 1, and `vwidth` follows the number of desktops (it is set
-through `kite-shell-config set core vwidth N`; Wayfire 0.9 applies a new
-grid at once and keeps the windows). Switching is the `vswitch` plug-in
-(its own short slide); windows move between desktops through
-`window-rules/configure-view`, whose coordinates are relative to the
-desktop on screen, one screen width per desktop.
+They are dynamic, as GNOME's (owner, 2026-12-22): there is always one empty
+desktop at the end, and an empty one in between goes when it is left; one with
+a name stays. The compositor's Task view plug-in (kite-overview) does that: it
+knows every window. The shell tells it the desktops' names and hears on
+`kite-overview/watch` (kiteshell/taskview.py hands the events on) how the row
+has changed: `on_plan`. Switching is the `vswitch` plug-in's short slide;
+windows move between desktops through `window-rules/configure-view`, whose
+coordinates are relative to the desktop on screen, one screen width per
+desktop.
+
+Without that plug-in the number of desktops is the user's to choose, as it
+was before: Wayfire's grid is `vwidth` x 1, set through `kite-shell-config set
+core vwidth N` (Wayfire 0.9 applies a new grid at once and keeps the windows).
 
 ~/.config/kite/desktop.json, key "desktops": a list with one entry per
 desktop, the name the user gave it or null for the default ("Desktop 2"),
-so default names renumber when a desktop closes, as in Windows. Every other
-key of the file is kept; the file is written whole and renamed into place.
+so default names renumber when a desktop goes. Every other key of the file is
+kept; the file is written whole and renamed into place, and only when a name
+changes or moves, never for a desktop that merely comes or goes.
 
 For the taskbar (kiteshell/taskbar.py):
 
@@ -34,7 +41,8 @@ import tempfile
 
 from . import wf
 
-MAX_DESKTOPS = 8           # what the strip in Task view shows at 1366 px
+MAX_DESKTOPS = 9           # eight in use and the empty one (kite-overview-rules.hpp, MOST_DESKTOPS)
+PLUGIN = "kite-overview/"
 SWITCH_MS = 180            # vswitch's slide ([vswitch] duration)
 RELOAD_MS = 150            # Wayfire applies a rewritten wayfire.ini within this
 
@@ -134,17 +142,25 @@ def close_plan(where, closing):
     return plan
 
 
+def follow_plan(entries, plan):
+    """The names after the compositor changed the row of desktops: PLAN has,
+    for each desktop now, the number it had before, or None for a new one."""
+    out = [entries[old] if isinstance(old, int) and 0 <= old < len(entries) else None for old in plan]
+    return out[:MAX_DESKTOPS] or [None]
+
+
+def named(entries):
+    """ENTRIES up to the last one with a name: what is worth keeping."""
+    out = list(entries or [])
+    while out and out[-1] is None:
+        out.pop()
+    return out
+
+
 def current_after_close(current, closing):
     if current < closing:
         return current
     return max(current - 1, 0)
-
-
-def match(view, text):
-    """Task view's search rule (the same as Wayfire's scale-title-filter):
-    the text inside the title or the app id, any case."""
-    text = text.lower()
-    return text in (view.get("title") or "").lower() or text in (view.get("app-id") or "").lower()
 
 
 def pick_here(windows, here):
@@ -191,6 +207,7 @@ class Desktops:
         self.listeners = []
         self.event_listeners = []
         self.entries = load(self.path)
+        self.dynamic = False               # the compositor keeps the row (kite-overview): asked at start
         self.shrink_source = 0
         self.busy = False                  # in the middle of a close
 
@@ -264,14 +281,56 @@ class Desktops:
     def views_on(self, index):
         return [v for v, d in self.placed_views() if d in (index, -1)]
 
+    # ---- the compositor's row of desktops (kite-overview) ----
+    def ask(self, method, data=None):
+        """One call to the plug-in; None when it cannot be had."""
+        try:
+            return wf.call(PLUGIN + method, data or {})
+        except wf.Error as e:
+            print("kiteshell.desktops: %s" % e)
+            return None
+
+    def adopt(self, answer):
+        """What the plug-in says there is ("names", one per desktop)."""
+        if isinstance(answer, dict) and isinstance(answer.get("names"), list):
+            self.entries = normalise(answer["names"])
+            return True
+        return False
+
+    def start_dynamic(self):
+        """Hands the names over and takes the row as it is; True when the
+        plug-in is there."""
+        try:
+            there = PLUGIN + "desktops" in wf.methods()
+        except wf.Error:
+            there = False
+        self.dynamic = there and self.adopt(self.ask("desktops", {"names": named(load(self.path))}))
+        return self.dynamic
+
+    def on_plan(self, event):
+        """{"event": "kite-overview/desktops", "map", "names"}: desktops came,
+        went or moved."""
+        before = named(self.entries)
+        if isinstance(event.get("map"), list):
+            self.entries = follow_plan(self.entries or [None], event["map"])
+        self.adopt(event)
+        if named(self.entries) != before:
+            self.store()
+        self.changed()
+
     # ---- start-up ----
     def sync_grid(self):
-        """desktop.json says how many desktops there are and what they are
-        called; the compositor's grid follows. Without the key, the grid
-        says. Read again before every change and when Task view opens, so a
-        change made by another program (Settings, a second shell) is never
-        overwritten with an old list."""
+        """desktop.json says what the desktops are called and, without the
+        plug-in, how many there are; the compositor follows. Without the key,
+        the grid says. Read again before every change and when Task view
+        opens, so a change made by another program (Settings, a second shell)
+        is never overwritten with an old list."""
         if self.busy:
+            return
+        if self.dynamic:
+            on_file = named(load(self.path))
+            if on_file != named(self.entries):
+                self.adopt(self.ask("desktops", {"names": on_file}))
             return
         entries = load(self.path)
         grid = self.grid()
@@ -291,7 +350,7 @@ class Desktops:
 
     def store(self):
         try:
-            save(self.entries, self.path)
+            save((named(self.entries) or [None]) if self.dynamic else self.entries, self.path)
         except OSError as e:
             print("kiteshell.desktops: %s" % e)
 
@@ -301,6 +360,8 @@ class Desktops:
         grid has grown, the compositor may not know the new desktop yet: then
         it is tried again a few times, 40 ms apart."""
         index = max(0, min(index, self.count - 1))
+        if self.dynamic:
+            return self.ask("go", {"desktop": index}) is not None
         ok = True
         for o in self.outputs() or [{"id": None}]:
             data = {"x": index, "y": 0}
@@ -319,7 +380,13 @@ class Desktops:
         self.switch(self.current() + delta)
 
     def add(self, then_switch=False):
+        """A new desktop: the empty one at the end is always there."""
         self.reload()
+        if self.dynamic:
+            index = self.count - 1
+            if then_switch:
+                self.switch(index)
+            return index
         if self.count >= MAX_DESKTOPS:
             return None
         self.entries = (self.entries or [None]) + [None]
@@ -337,6 +404,9 @@ class Desktops:
             self.entries = list(self.entries)
             self.entries[index] = entry_for(index, name)
             self.store()
+            if self.dynamic:
+                # a name keeps a desktop; without one an empty one goes
+                self.adopt(self.ask("desktops", {"names": self.entries}))
             self.changed()
 
     def move_view(self, view, index, current=None, width=None):
@@ -362,6 +432,11 @@ class Desktops:
         """Close desktop INDEX: its windows go to its neighbour, the ones
         after it move one place left, then the grid shrinks."""
         self.reload()
+        if self.dynamic:
+            ok = self.can_close(index) and self.ask("desktops", {"close": index}) is not None
+            if done:
+                done()
+            return ok
         if self.count <= 1 or not 0 <= index < self.count or self.busy:
             if done:
                 done()
@@ -400,6 +475,10 @@ class Desktops:
         else:
             shrink()
         return True
+
+    def can_close(self, index):
+        """Not the last one there is, nor the empty one at the end."""
+        return 0 <= index < self.count - (1 if self.dynamic else 0) and self.count > 1
 
     # ---- for the taskbar ----
     def windows_here(self, windows):
@@ -453,7 +532,8 @@ class Desktops:
 
     def targets(self, app_ids, title):
         """[(index, name)] for a window's "Move to" menu: every other
-        desktop, then "New desktop" (index == count) while there is room."""
+        desktop, then "New desktop" (the empty one at the end; without the
+        plug-in index == count, while there is room)."""
         self.reload()
         view = self.find_view(app_ids, title)
         mine = None
@@ -462,7 +542,11 @@ class Desktops:
                 if v["id"] == view["id"]:
                     mine = d
         out = [(i, n) for i, n in enumerate(self.names()) if i != mine]
-        if self.count < MAX_DESKTOPS:
+        if self.dynamic:
+            last = self.count - 1
+            if out and out[-1][0] == last and self.entries[last] is None and not self.views_on(last):
+                out[-1] = (last, "New desktop")
+        elif self.count < MAX_DESKTOPS:
             out.append((self.count, "New desktop"))
         return out
 

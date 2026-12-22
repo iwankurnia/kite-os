@@ -189,7 +189,7 @@ def keyboard_layer():
 
 # What the compositor draws with text of its own (Alt+Tab, hover previews,
 # Task view's labels, title bars): their fonts follow the text scale.
-FONT_SECTIONS = ("kite-switcher", "kite-peek", "kite-scale-titles", "kite-decor")
+FONT_SECTIONS = ("kite-switcher", "kite-peek", "kite-overview", "kite-decor")
 FONT_FAMILY = "Inter"
 FONT_SIZE = 10
 
@@ -234,6 +234,8 @@ def look_layer(accent=None, scale=None, scheme="light"):
         tm = thememode()
         page = "\\#%sFF" % tm.hexc(tm.page(tm.parse(rgb)))[1:].upper()
         layer["kite-decor"] = {"active_color": page, "inactive_color": page}
+        # and what Task view's cards lie on, a step darker
+        layer["kite-overview"] = {"backdrop_color": "\\#%sFF" % tm.hexc(tm.backdrop(tm.parse(rgb)))[1:].upper()}
     if rgb and scheme == "dark":
         tm = thememode()
         rgb = tm.hexc(tm.dark_accent(tm.parse(rgb)))[1:].upper()
@@ -263,7 +265,7 @@ OWN_PLUGINS = (("kite-animate", "animate", True),
 # KiteOS's own plug-ins that work beside a stock one (they replace nothing):
 # added right after it when installed, taken out when not.
 OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
-              ("kite-scale-titles", "scale"),      # Task view's window labels
+              ("kite-overview", "scale"),          # Task view (scale stays for a shell without it)
               ("kite-peek", "scale"),              # taskbar hover previews and peek
               ("kite-keyboard", "ipc-rules"),      # the taskbar's keyboard layout
               ("kite-drag-raise", "move"),         # a drag held over a window brings it up
@@ -323,8 +325,6 @@ def own_plugins(config):
         if have:
             where = plugins.index(after) + 1 if after in plugins else len(plugins)
             plugins.insert(where, ours)
-            if ours == "kite-scale-titles":            # ours draw the labels, not scale's
-                config.setdefault("scale", {})["title_overlay"] = "never"
     seen, unique = set(), []
     for p in plugins:
         if p not in seen:

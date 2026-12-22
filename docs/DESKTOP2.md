@@ -97,7 +97,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   modifier_binding_timeout`), as do Super+Space and Super+R (Windows' Run:
   Start, ready to type); Super+A quick settings, Super+N notifications and
   the calendar, Super+T the taskbar on the keyboard (arrows, Enter, Escape),
-  Super+W Task view, Ctrl+Super+Left/Right/D/F4 desktops, Super+L lock,
+  Super+W or Super+Tab Task view, Ctrl+Super+Left/Right/D/F4 desktops, Super+L lock,
   Super+E Files, Super+I Settings, Ctrl+Alt+T Terminal, Ctrl+Shift+Esc Task
   Manager, Print and Shift+Print screenshots.
 - **Compositor settings** (keys, touchpad, displays, animations): never edit
@@ -305,7 +305,8 @@ plug-ins read them live; `\#RRGGBBAA`):
 | | `border_color` | #000000 at 10 % | #FFFFFF at 8 % |
 | `kite-switcher` | `card_color`, `text_color` | #F3F3F3, #1B1B1B | #2C2C2C, #FFFFFF |
 | `kite-peek` | `card_color`, `text_color` | #ECECEC, #1B1B1B | #2C2C2C, #FFFFFF |
-| `kite-scale-titles` | `bg_color`, `text_color` | #FFFFFF, #1B1B1B | #2C2C2C, #FFFFFF |
+| `kite-overview` | `backdrop_color` | `thememode.backdrop(accent)`: the window colour, a step darker | #181818 |
+| | `pill_color`, `text_color` | #FFFFFF, #1B1B1B | #2C2C2C, #FFFFFF |
 
 **Where it is chosen**: Settings > Appearance, first row "Choose your mode"
 (Light / Dark / Mixed, with a line saying what the choice does; it follows a
@@ -346,6 +347,22 @@ Limitations: libadwaita apps take a change of accent or of mixed mode at their
 next start (GTK 4 reads the user style sheet once); apps that draw their own title bars (Chromium/Brave, Qt) keep them light in
 mixed mode; Qt 5 apps other than VLC stay light; the lock screen's picture
 circle takes the accent of the theme in use (the dark one in dark mode).
+
+## Task view (2026-12-22): KiteOS's own, as GNOME's overview
+
+Owner: "please do research how gnome task viewer look and behave, please implement the same to our task viewer". What
+GNOME does, what KiteOS takes from it and where it differs: `docs/notes/gnome-task-view.md`. Everything about Task view
+further down in this file (scale, its labels, the desktop strip at the foot, the backdrop, the drop zones) is history.
+
+- **The compositor's half**, plug-in `kite-overview` (compositor/kite-wayfire/README.md): the picture itself, the pointer,
+  a finger, the touchpad, dragging, the number of desktops.
+- **The shell's half** (`kiteshell/taskview.py`): the search field, the keyboard, a desktop's name, bringing a hidden
+  taskbar up, taking the desktop's icons off the wallpaper while it is open.
+- **Contract:** the top of `kite-overview.cpp` lists the calls and events; `tests/shell/test_taskview_keyboard.py` checks
+  that the plug-in answers every one the shell makes. The field's namespace `kite-taskview-search` and its place (12 px from the top, 36 px
+  high) are known to both.
+- **Desktops** (`kiteshell/desktops.py`): dynamic. `desktop.json` keeps only names; `[core] vwidth` counts only without
+  the plug-in.
 
 ## One look for every toolkit (2026-12-17)
 
@@ -1861,7 +1878,7 @@ workspace switch and maximised snap-off work with a finger. Order matters:
 Compile- and unit-checked only; the feel needs the Fujitsu (no touch device in
 the VM test bed).
 
-## Dragging a tile to another desktop in Task view (2026-12-04)
+## Dragging a tile to another desktop in Task view (2026-12-04; replaced 2026-12-22, see "Task view")
 
 Owner: "in Task view, when I drag a window tile to another workspace, it moves
 to that workspace." Drag a tile (mouse, touch or pen) and let it go on a

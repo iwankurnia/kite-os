@@ -37,7 +37,7 @@
 //   in init, so they keep their place before kite-hang's; with the shield
 //   down each costs one comparison.
 // - While the shield is up a flag on core says so and a signal tells when it
-//   changes (kite-touch-mark.hpp): kite-scale-titles shows no hover from the
+//   changes (kite-touch-mark.hpp): kite-overview shows no hover from the
 //   hidden cursor's position then.
 // - The cursor picture: Wayfire already hides it while touch is used and
 //   shows it at the first pointer or pen event (cursor.cpp,

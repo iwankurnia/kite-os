@@ -7,6 +7,12 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Task view like GNOME's overview (0.5.40, owner 2026-12-22)
+
+Owner: "please do research how gnome task viewer look and behave, please implement the same to our task viewer". What GNOME
+does and what KiteOS takes from it: `docs/notes/gnome-task-view.md`. `kite-overview` is new and takes the place of Wayfire's
+`scale` and of `kite-scale-titles` (gone; its history is in git): see "kite-overview" below.
+
 ## A dot for the pen (0.5.38, owner 2026-12-19)
 
 Owner: "make pen cursor become dot instead of mouse cursor ... I mean everywhere". `kite-pen-dot`: while a pen is in use
@@ -99,15 +105,13 @@ is still; one timer per GTK commit while it resizes or the editor is open.
 
 ## Task view close buttons for a finger (0.5.31, 2026-12-13)
 
-`kite-scale-titles` gives every window in Task view its close button while a
-finger is in use (kite-touch's shield is up, the cursor hidden), as a
-tablet's task switcher does; a tap on one closes that window (`tv_tap`, before
-scale sees the tap). As soon as the mouse moves the shield goes down, the
-buttons go, and only the window under the pointer shows one, on hover, as
-before (owner, 2026-12-13). The buttons are close-only label nodes
-(`label_node_t` with `close_only`), kept by `sync_touch_closes` and placed by
-the same frame hook as the labels. Battery: nothing new while Task view is
-closed; while it is open one node per window, drawn once.
+Every window in Task view has its close button while a finger is in use
+(kite-touch's shield is up, the cursor hidden), as a tablet's task switcher
+does; a tap on one closes that window. As soon as the mouse moves the shield
+goes down, the buttons go, and only the window under the pointer shows one, on
+hover (owner, 2026-12-13; asked for again 2026-12-22: "make sure close button
+always show on touch"). In `kite-overview` it is `for_finger()`: the buttons
+come with the picture as it opens and stay through a slide between desktops.
 
 ## Top-edge swipe over full-screen apps (0.5.30, 2026-12-13)
 
@@ -131,7 +135,7 @@ KiteOS's wayfire.ini (kite-shell 2.1.28) turns on
 behind others gets no frame callbacks and does not make the screen repaint
 (a browser animating behind another window had kept the screen at 60 frames
 a second). A preview (`kite-preview.hpp`: kite-peek, kite-switcher,
-kite-scale-titles) makes its own render instances, so `refresh()` now
+and, in its own form, kite-overview) makes its own render instances, so `refresh()` now
 computes the whole window as visible for them: the window keeps drawing,
 and its damage reaches the preview, for as long as the preview lives. No
 cost while no preview is shown.
@@ -184,17 +188,12 @@ cost while no preview is shown.
   the finger (`longpress_t`, `tests/touchpad-gesture.cpp`). A touch another
   plug-in has taken (`kite-touch-mark.hpp` `taken()`, Task view) is left
   alone.
-- Task view (`kite-scale-titles`, `kite-taskview-touch.hpp`,
-  `tests/taskview-touch.cpp`): a touch on scale's input grab (a window) is
-  taken from scale. A tap is replayed to scale's grab node as finger 0, so
-  scale picks the window as for a click; a sideways swipe goes to the next
-  or previous desktop (`{"event": "swipe"}` on the drop watch for the shell,
-  else its own switch); touch and hold grabs the window through scale's
-  `core_drag_t` without snap-off, lifted by 4 %, shrinking to a desktop tile
-  under the finger (`drop_zones_t::zone_at`, `shrink_factor`) and dropped by
-  the drag's own done signal (a tile moves it to that desktop). Held and
-  lifted in place: it goes back, no menu. Empty space is the shell's backdrop,
-  which has the same swipe (kiteshell/taskview.py `backdrop_touch`).
+- Task view (`kite-overview`, `kite-taskview-touch.hpp`,
+  `tests/taskview-touch.cpp`): a tap is a click; a sideways swipe takes the
+  desktops along; touch and hold picks the window up (it flashes and lifts by
+  4 %), it follows the finger, shrinks over a desktop's thumbnail and is
+  dropped there or on a neighbour. Held and lifted in place: it goes back, no
+  menu.
 - Battery: no timers but the existing 500 ms one-shot per touch (long press,
   Task view hold); a few comparisons per touch event; one small IPC message
   per motion only while a right- or left-edge swipe follows the finger. The
@@ -235,8 +234,8 @@ tooltip, the taskbar's hover previews.
   `kite-hang` looks up what a touch or a click on a frozen window lands on
   with it (so taps after the first, and a click with no motion before it,
   are still swallowed and ask to close, whatever the plug-in order);
-  `kite-scale-titles` shows no whole-title label or hot close button from
-  the hidden cursor's position while the shield is up; `kite-peek` works
+  `kite-overview` shows no title or hot close button from the hidden
+  cursor's position while the shield is up; `kite-peek` works
   out its hovered tile only while the card has the pointer.
 - `kite-decor`: the cursor it puts under the finger for the move plugin's
   grab point goes back where it was in the post-event signal of the same
@@ -276,7 +275,7 @@ wlroots' fixed 10 s for X11) marks every window of that program (a Wayland
 connection, or an X11 pid; kite-apphost's apps share one):
 
 - a veil over the window, white at 50 % (light) or black at 40 % (dark and
-  mixed, read from `[kite-scale-titles] bg_color`), and a "Not responding"
+  mixed, read from `[kite-overview] pill_color`), and a "Not responding"
   pill near the top in Task view's pill colours and font; it fades in over
   150 ms, at once with `[kite-animate] reduce_motion`;
 - kite-decor's title reads "Title (Not responding)" and its close button
@@ -326,9 +325,8 @@ fade.
 - `kite-decor`: a finger drag of a title bar no longer jumps to the old mouse
   position; the hidden cursor is put under the finger before Wayfire's move
   plug-in records the grab point (left alone in Touchpad mode).
-- `kite-scale-titles`: dropping a Task view tile on a desktop thumbnail moves
-  the window there (`drop-zones` and `drop-watch` IPC calls from the shell;
-  hit-testing in `src/kite-drop-zones.hpp`, checked by `tests/drop-zones.cpp`).
+- Dropping a window on a desktop's thumbnail in Task view moves it there (now
+  `kite-overview`'s own doing).
 
 ## A drag raises the window under it (0.5.10)
 
@@ -358,7 +356,7 @@ app content light):
 | `[kite-decor] border_color` | #000 at 10 % | #FFF at 8 % |
 | `[kite-switcher] card_color` / `text_color` (+ `accent_color`) | #F3F3F3 / #1B1B1B | #2C2C2C / #FFFFFF |
 | `[kite-peek] card_color` / `text_color` | #ECECEC / #1B1B1B | #2C2C2C / #FFFFFF |
-| `[kite-scale-titles] bg_color` / `text_color` | #FFFFFF / #1B1B1B | #2C2C2C / #FFFFFF |
+| `[kite-overview] backdrop_color` / `pill_color` / `text_color` | the window colour a step darker, #FFFFFF, #1B1B1B | #181818, #2C2C2C, #FFFFFF |
 
 Colours in wayfire.ini are written `\#RRGGBBAA`: an unescaped `#` starts a
 comment and Wayfire keeps the old value.
@@ -582,92 +580,58 @@ bigger than the screen (a GTK window with a 1000 x 900 minimum opened at
 y = -101 without it, y = 0 with it), and every later move or resize that
 would lift the title bar off the screen.
 
-## kite-scale-titles
+## kite-overview
 
-Task view's window labels, through the signals scale emits for plug-ins
-that extend it (`scale_transformer_added` / `removed`), with
-`[scale] title_overlay = never`. Chosen over a copy of scale: 400 lines of
-our own instead of 1 500 copied, and scale keeps its own updates. A white
-pill (radius = half its height), 16 px padding at the sides, Inter 10
-regular in #1b1b1b, a soft shadow (2 px down, about 8 px, black at 18 %),
-across the bottom edge of the picture. A label may be wider than its
-picture: up to 12 px short of the next picture's centre line in its row, at
-most 280 px (with 40 windows scale makes pictures of about 60 px but leaves
-wide gaps, so titles read "Rindfle... ction 1" instead of "D..."). A cut
-title loses its middle, so the end that tells windows of one app apart
-stays. The window under the pointer gets a second label, over everything,
-with its whole title (up to 560 px, kept on the screen); the pointer is
-listened to only while scale is active. Each label is drawn once when Task
-view opens, again on a title change or when its room changes by more than a
-tenth; damage is pushed only when it moves. Options: `font`, `bg_color`,
-`text_color`.
+Task view. Sources: `kite-overview.cpp` (the plug-in), `-layout.hpp` (where
+everything is: `tests/overview-layout.cpp`), `-rules.hpp` (motion, swipes,
+dynamic desktops, search: `tests/overview-rules.cpp`), `-draw.hpp` (the shader),
+`-picture.hpp` (the windows' and the wallpaper's pictures), `-parts.hpp` (icons,
+titles, the scene node), `-mark.hpp` (kite-edge's finger).
 
-Since 0.5.3 it also serves the shell's Task view over IPC (built when
-nlohmann-json3-dev is there):
+**Nothing real is moved.** Per screen one node at the front of the WORKSPACE
+layer, under the taskbar (TOP) and the shell's search field (OVERLAY), paints
+the whole picture. It is opaque: Wayfire draws nothing below it and the windows
+under it rest. Every window's surfaces (shadow and title bar too) are rendered
+once into a texture, then only where they changed; the texture is cut on the
+screen's pixel grid (`kite-pixel-grid.hpp`), so with Task view 0 % open the
+picture is the desktop pixel for pixel and it comes and goes unseen. Pictures
+are made smaller by averaging (the shader, up to 8 x 8 readings), so small text
+stays legible. A desktop is switched for real (`set_workspace`) when its slide
+begins; the windows below jump unseen.
 
-- **Keyboard selection (A3-7).** `kite-scale-titles/select {"direction":
-  left|right|up|down|next|prev, "start": id}` shows an accent ring (3 px,
-  8 px outer radius, 3 px outside the picture, a 1 px light line inside,
-  under the label's pill; the accent is `kite-switcher/accent_color`) on
-  the window Enter would open, then moves it: Left/Right in reading order,
-  Up/Down to the nearest picture in the next row, Tab/Shift+Tab round.
-  `state` answers `{"selected", "keyboard", "views"}`; `close-selected`
-  closes the ringed window and the ring goes to its neighbour. Moving the
-  pointer hides the ring (last input wins). scale-title-filter adds the
-  control character of Tab, Delete or Ctrl+W to its text; the plug-in takes
-  it off again with a BackSpace given to the filter alone.
-- **Desktops with Task view open.** `workspace {"x", "y", "output-id"}`
-  switches with vswitch's slide while scale stays on: one window scale shows
-  is sticky while Wayfire moves the others (scale ends the moment its
-  desktop is empty) and goes back straight after; the old desktop's windows
-  are filtered out of scale once the new desktop is current, so scale's own
-  choice (where it goes when it ends) is on the new desktop. A desktop
-  without windows ends scale; the shell then shows its strip alone.
-- **The slide between desktops** (0.5.4). The labels are placed in a damage
-  hook (`OUTPUT_EFFECT_DAMAGE`, run after every pre-render hook, so after
-  scale has moved its pictures for that frame) of each output Task view is
-  open on, so they move in the same frame as their pictures instead of one
-  frame behind; the hook runs only when the output draws a frame and goes
-  when the last label goes. The old desktop's windows keep the picture they
-  had (size, place, opacity) and their labels, and slide out with their
-  desktop: scale would send a window it hides back to full size while
-  fading it, so their transforms are put back before each frame until
-  vswitch's slide ends (only while vswitch slides). The new desktop's
-  windows arrive already in their tiles: for the switch scale's duration is
-  1 ms (put back once its own duration has passed), so scale lays them out
-  before the first frame of the slide instead of shrinking them from their
-  real places. Coming back to a desktop, its tiles slide in as tiles too.
-  A hidden label's box is an empty box at its picture, no longer at (0, 0):
-  Wayfire joins children's boxes by their corners, so the old box stretched
-  a window of the desktop just left over the whole screen after a switch to
-  the left, and the shell's click catcher then let every click through.
-- **Tiles to and from an empty desktop** (0.5.6). `switch {"x", "y",
-  "output-id"}` (`workspace` is the same call) answers `{"scale", "windows",
-  "parked"}`, and the windows are only ever shown as tiles. To a desktop
-  without windows, the anchor stays sticky and hidden ("parked", its picture
-  moved with its own desktop) until vswitch's slide is over, so scale stays
-  on and the old tiles slide out as tiles; then it goes home and scale ends
-  with the old desktop off the screen. From a desktop without windows (scale
-  off, the shell showing the empty desktop), the slide starts and scale is
-  switched on for the new desktop in the same call (its duration 1 ms), so
-  its windows arrive as tiles. No desktop picture shows the parked window.
-- **Close button on the tiles** (0.5.7). The window under the pointer, or
-  the one the keyboard chose, gets a close button at its picture's top right
-  corner, 6 px inside: a 30 px circle, light (#F3F3F3) with a soft shadow and
-  a dark X, red (#C42B1C, the title bar's close) with a white X under the
-  pointer, darker while pressed. It is drawn by the whole-title label, so it
-  is over every picture. A left click on it closes that window, as Delete
-  and a middle click do: the press and the release are taken from scale
-  (`input_event_signal` with mode IGNORE), so the click never opens the
-  window; Task view stays open and the others flow again (the last one
-  closed: the shell shows the empty desktop). The button lies inside the
-  picture, so the shell's click catcher already lets its clicks through.
-  Pointer buttons are heard only while scale runs.
-- **Desktop pictures.** `desktop-picture {"x", "y", "width", "height",
-  "output-id"}` renders that desktop's windows laid out the way scale lays
-  them out (minimised ones faded) on a clear background into
-  `$XDG_RUNTIME_DIR/kite-taskview/desktop-OUTPUT-X-Y.png`, for the shell's
-  strip of desktops. Only when called.
+**One progress value** (0 the desktop, 1 Task view) and one scroll value (which
+desktop is in the middle) place everything; keys animate them, three fingers on
+the touchpad, two fingers sideways, a finger on the screen and a finger from the
+bottom edge set them directly. The plug-in listens to the touchpad's swipes
+itself; sideways with Task view shut is `vswipe`'s.
+
+**Desktops are dynamic** (`tidy()`): one empty at the end, two at least, nine at
+most; an empty one in between goes when it is left; a name keeps one. Runs on
+the idle after a window opened, closed or changed desktop and after a switch,
+never while something slides. The grid is set with `set_workspace_grid_size`,
+so `[core] vwidth` counts only without the plug-in.
+
+**Several screens** share one row of desktops, and it is the plug-in's (`desks`),
+never read back from a screen: every set of windows is made as wide as the row,
+also that of a screen which was unplugged (preserve-output keeps it until the
+screen returns). A new screen starts with as many desktops as the others, on the
+same one. When something else changes one screen's desktop, the others follow. A
+screen that comes or goes shuts Task view.
+
+**Pictures' memory:** at most about 96 MB (`PIXEL_BUDGET`); beyond that the
+windows that are only seen small are kept small.
+
+IPC: the top of `kite-overview.cpp`. Options (`[kite-overview]`): `font`,
+`backdrop_color`, `pill_color`, `text_color`; they apply live, and are read as
+plain text when a running compositor loads the plug-in without its metadata (an
+update under way). `KITE_OVERVIEW_SLOW=20` in the compositor's environment makes
+every movement 20 times slower, to look at its frames.
+
+Battery: shut, one comparison per touchpad swipe and touch, and one look at the
+window list when a window opens, closes or changes desktop. Open and still, no
+frame is drawn; a window whose contents change repaints its own place. In
+Battery saver such a window rests (nothing of it counts as visible) and gets its
+next turn 200 ms later: a film draws about four times a second instead of sixty.
 
 ## kite-magnifier
 

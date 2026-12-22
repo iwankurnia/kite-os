@@ -1,5 +1,5 @@
 """Touch and touchpad gestures (owner, 2026-12-07): one-finger swipes in from
-the touch screen's edges (kite-edge), a finger in Task view (kite-scale-titles:
+the touch screen's edges (kite-edge), a finger in Task view (kite-overview:
 tap picks, swipe changes the desktop, hold grabs and a tile shrinks the
 window), three fingers sideways on the touchpad (vswipe), the notification
 centre that fills the screen's height and slides in from the right, and the
@@ -52,7 +52,8 @@ def test_taskview_touch_rules(tmp_path):
 
 
 def test_rule_headers_have_no_wayfire():
-    for name in ("kite-edge-swipe.hpp", "kite-taskview-touch.hpp"):
+    for name in ("kite-edge-swipe.hpp", "kite-taskview-touch.hpp", "kite-overview-layout.hpp",
+                 "kite-overview-rules.hpp"):
         assert "#include <wayfire" not in read(SRC, "src", name), name
 
 
@@ -62,7 +63,7 @@ def test_kite_edge_plugin_is_built_and_listed():
     for what in ("wlr_touch_down_event", "wlr_touch_motion_event", "wlr_touch_up_event",
                  "input_event_processing_mode_t::IGNORE", "cancel_client_touch(id)",
                  '"kite-edge/watch"', "KEY_BACK", "wlr_seat_keyboard_notify_key",
-                 'is_plugin_active("scale")', "layer::LOCK", "kite-touchpad/mode",
+                 'is_plugin_active("kite-overview")', "layer::LOCK", "kite-touchpad/mode",
                  "kite-shell-action task-view", "kite-shell-action calendar"):
         assert what in code, what
     assert "BTN_SIDE" not in code                    # one Back signal only: never twice
@@ -112,7 +113,7 @@ def test_kite_edge_comes_after_kite_touch(tmp_path, monkeypatch):
     import importlib.util
     plugins = tmp_path / "wayfire"
     plugins.mkdir()
-    for name in ("kite-touch", "kite-edge", "kite-hang", "kite-scale-titles"):
+    for name in ("kite-touch", "kite-edge", "kite-hang", "kite-overview"):
         (plugins / ("lib%s.so" % name)).write_bytes(b"")
     monkeypatch.setenv("KITE_WAYFIRE_PLUGINS", str(plugins))
     loader = importlib.machinery.SourceFileLoader("ksc_edge", os.path.join(PKG, "usr", "bin", "kite-shell-config"))
@@ -138,19 +139,42 @@ def test_touch_cancel_is_shared_and_keeps_the_menu_grab_fix():
     assert body.index("wlr_seat_touch_send_cancel(") < body.index("wlr_seat_touch_notify_cancel(")
 
 
-def test_taskview_takes_window_touches_from_scale():
-    code = read(SRC, "src", "kite-scale-titles.cpp")
-    for what in ("on_tv_down", "on_tv_motion", "on_tv_up", '"scale-input-grab"',
+def test_taskview_takes_its_touches_before_wayfire_hands_them_on():
+    code = read(SRC, "src", "kite-overview.cpp")
+    for what in ("on_touch_down", "on_touch_motion", "on_touch_up", "input_event_processing_mode_t::IGNORE",
                  "kite::touch::set_taken(true)", "kite::touch::set_taken(false)",
-                 "handle_touch_down(now, 0,", "handle_touch_up(now, 0,",
-                 "opts.enable_snap_off = false", "drag_helper->set_scale(", "shrink_factor(",
-                 '"swipe"', "handle_input_released()", '#include "kite-taskview-touch.hpp"'):
+                 '#include "kite-taskview-touch.hpp"'):
         assert what in code, what
     # connected once in init (before kite-touchpad's listener: it must see the IGNORE)
     init = code[code.index("void init() override"):code.index("void fini() override")]
-    assert "connect(&on_tv_down)" in init
-    zones = read(SRC, "src", "kite-drop-zones.hpp")
-    assert "zone_at(" in zones
+    assert "core.connect(&on_touch_down)" in init
+
+
+def test_bottom_edge_swipe_takes_task_view_along():
+    """The shell decides (a hidden taskbar comes up first), then the two
+    plug-ins talk to each other: no message per movement goes to the shell."""
+    edge = read(SRC, "src", "kite-edge.cpp")
+    for phase in ("MOVE", "END", "CANCEL"):
+        assert "edge_swipe_signal::%s" % phase in edge, phase
+    assert "wf::signal::connection_t<edge_swipe_signal> on_edge" in read(SRC, "src", "kite-overview.cpp")
+    gestures = read(SHELL, "kiteshell", "gestures.py")
+    assert "task_view(True, follow=True)" in gestures and "autohide.reveal_by_touch()" in gestures
+
+
+def test_three_fingers_up_and_down_are_the_compositors(tmp_path, monkeypatch):
+    from kiteshell import gestures
+    g = gestures.Gestures.__new__(gestures.Gestures)
+    g.app, g.scale_on, g.switcher, g.overview, g.vswipe = None, False, None, None, True
+    calls = []
+    monkeypatch.setattr(gestures.wf, "call", lambda method, data=None: calls.append(method) or {})
+    monkeypatch.setattr(gestures, "compositor_plugins", lambda path=None: {"kite-overview", "vswipe"})
+    g.swipe("up")
+    g.swipe("down")
+    assert calls == []                               # it follows the fingers by itself
+    g.overview = None
+    monkeypatch.setattr(gestures, "compositor_plugins", lambda path=None: {"scale"})
+    g.swipe("up")
+    assert calls == ["scale/toggle"]                 # without the plug-in: as before
 
 
 def test_touchpad_long_press_stays_out_of_a_taken_touch():
@@ -160,15 +184,9 @@ def test_touchpad_long_press_stays_out_of_a_taken_touch():
     assert 'TAKEN = "kite-touch/taken"' in mark
 
 
-def test_taskview_touch_distances_match_the_backdrop():
-    from kiteshell import taskview
+def test_taskview_hold_is_the_long_press():
     hpp = read(SRC, "src", "kite-taskview-touch.hpp")
     value = lambda name: float(re.search(r"\b%s\s*=\s*([\d.]+);" % name, hpp).group(1))
-    assert value("slop") == taskview.TAP_SLOP
-    assert value("swipe_px") == taskview.SWIPE_PX
-    assert value("flick_px") == taskview.FLICK_PX
-    assert value("flick_ms") == taskview.FLICK_MS
-    assert value("ratio") == taskview.SWIPE_RATIO
     lp = read(SRC, "src", "kite-touchpad-gesture.hpp")
     lp = lp[lp.index("class longpress_t"):]
     assert int(value("hold_ms")) == int(re.search(r"uint32_t delay_ms\s*=\s*(\d+);", lp).group(1))
@@ -239,7 +257,7 @@ def test_edge_events_reach_task_view_and_the_calendar(monkeypatch):
         scale_on = False
         def __init__(self):
             self.opened = 0
-        def task_view(self, on):
+        def task_view(self, on, follow=False):
             self.opened += on
             return True
 
@@ -322,41 +340,6 @@ def test_month_pager():
     # a finger's swipe over the month
     assert clock.swipe_months(5, -80) == 1 and clock.swipe_months(-5, 70) == -1
     assert clock.swipe_months(0, 20) == 0 and clock.swipe_months(90, 60) == 0
-
-
-# ------------------------------------------------------------ Task view --
-
-def test_backdrop_touch():
-    from kiteshell import taskview
-    assert taskview.backdrop_touch(3, 4, 900) == "tap"
-    assert taskview.backdrop_touch(-120, 10, 400) == 1          # left: the next desktop
-    assert taskview.backdrop_touch(90, -5, 400) == -1
-    assert taskview.backdrop_touch(40, 0, 150) == -1            # a flick
-    assert taskview.backdrop_touch(40, 0, 600) is None
-    assert taskview.backdrop_touch(30, 80, 200) is None         # up and down: nothing
-
-
-def test_compositor_swipe_steps_the_desktop():
-    from kiteshell import taskview
-    view = taskview.TaskView.__new__(taskview.TaskView)
-    steps = []
-    view.open = True
-    view.drop_hover = -1
-    view.cards = []
-    view.key_step = steps.append
-    view.on_drop_event({"event": "swipe", "step": 1})
-    view.on_drop_event({"event": "swipe", "step": -1})
-    view.on_drop_event({"event": "swipe", "step": 7})
-    view.open = False
-    view.on_drop_event({"event": "swipe", "step": 1})
-    assert steps == [1, -1]
-
-
-def test_backdrop_click_still_closes_but_a_finger_waits():
-    code = read(SHELL, "kiteshell", "taskview.py")
-    press = code[code.index("def on_backdrop_press"):code.index("def on_backdrop_touch")]
-    assert "if not _touch(event):" in press
-    assert "Gdk.EventMask.TOUCH_MASK" in code
 
 
 # ---------------------------------------------------------------- Back --

@@ -424,6 +424,13 @@ class Desktop:
         self.reserve_bar()
         return False
 
+    def set_away(self, away):
+        """Task view shows the bare wallpaper on its cards: the icons go while
+        it is open (kiteshell/taskview.py; the compositor fades them)."""
+        opacity = 0.0 if away else 1.0
+        if self.layer.get_opacity() != opacity:
+            self.layer.set_opacity(opacity)
+
     def unhost(self):
         if self.host is None:
             return

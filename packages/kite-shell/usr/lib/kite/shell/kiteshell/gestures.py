@@ -8,12 +8,15 @@ org.kiteos.Switcher at /org/kiteos/Switcher, with one of
 In the X11 session kite-switcher answers. Here the shell does, and passes
 them to the compositor:
 
-    up / down     Task view on / off: the shell's `task-view` action
-                  (kiteshell/taskview.py, with its search and desktops), or
-                  the compositor's scale alone without it. A swipe down
-                  while it is off does nothing, nor a swipe up while it is
-                  on; for scale alone, whether it is on is heard from the
-                  compositor's events, so closing it with a click is noticed.
+    up / down     Task view follows the fingers by itself (owner,
+                  2026-12-22: as GNOME): the compositor's kite-overview reads
+                  the touchpad's swipes, so while it is in the plug-in list
+                  these two are left to it. Without it: the shell's
+                  `task-view` action, or the compositor's scale alone. A
+                  swipe down while it is off does nothing, nor a swipe up
+                  while it is on; for scale alone, whether it is on is heard
+                  from the compositor's events, so closing it with a click is
+                  noticed.
     sideways      the compositor's Alt+Tab card (kite-switcher) opens on the
                   first step (kite-gestures sends that step right after
                   h-begin, so h-begin itself does nothing: one short swipe
@@ -37,8 +40,9 @@ watches kite-edge/watch and gets {"event": "edge-swipe", "edge", "phase",
 "distance", "speed"}:
 
     bottom, begin       a hidden taskbar comes up (auto-hide, owner 2026-12-10);
-                        with the taskbar up, Task view opens (not closed: a
-                        swipe only opens)
+                        with the taskbar up, Task view opens under the finger
+                        and follows it (not closed: a swipe only opens). From
+                        then on the compositor's plug-ins talk to each other
     right, begin/move   the notification centre and calendar slide in from
                         the right with the finger (kiteshell/clock.py's
                         Calendar, popup.Popup's drag_* methods)
@@ -192,7 +196,7 @@ class Edges:
             from . import autohide
             if autohide.reveal_by_touch():
                 return                  # a hidden taskbar came up: this swipe is used up
-            if not self.gestures.task_view(True) and not self.gestures.scale_on:
+            if not self.gestures.task_view(True, follow=True) and not self.gestures.scale_on:
                 wf.call("scale/toggle")
         elif edge == "right":
             cal = self.calendar()
@@ -227,6 +231,7 @@ class Gestures:
         self.stepped = False                # a sideways swipe has opened the card
         self.switcher = None                # kite-switcher there? asked on the first swipe
         self.vswipe = None                  # vswipe in the compositor? read on the first swipe
+        self.overview = None                # kite-overview? the same
         self.desk_stepped = False           # this sideways swipe has made its desktop step
         self.watch = wf.Watch(self.on_event, ["plugin-activation-state-changed"])
 
@@ -239,15 +244,25 @@ class Gestures:
         if event.get("event") == "plugin-activation-state-changed" and event.get("plugin") == "scale":
             self.scale_on = bool(event.get("state"))
 
-    def task_view(self, on):
-        """Task view on or off. True when the shell's own Task view did it."""
+    def task_view(self, on, follow=False):
+        """Task view on or off. True when the shell's own Task view did it.
+        FOLLOW: a finger from the screen's edge takes it along."""
         app = self.app
         view = (getattr(app, "parts", None) or {}).get("taskview") if app is not None else None
         if view is None or app.lookup_action("task-view") is None:
             return False
         if bool(getattr(view, "open", False)) != on:
-            app.activate_action("task-view", None)
+            if follow and hasattr(view, "start_open"):
+                view.start_open(follow=True)
+            else:
+                app.activate_action("task-view", None)
         return True
+
+    def has_overview(self):
+        """The compositor's own Task view follows three fingers up and down."""
+        if self.overview is None:
+            self.overview = "kite-overview" in compositor_plugins()
+        return self.overview
 
     def has_vswipe(self):
         if self.vswipe is None:
@@ -274,7 +289,7 @@ class Gestures:
 
     def swipe(self, kind):
         try:
-            if kind in ("up", "down") and self.task_view(kind == "up"):
+            if kind in ("up", "down") and (self.has_overview() or self.task_view(kind == "up")):
                 pass
             elif kind.startswith("h-") and self.desktop_swipe(kind):
                 pass

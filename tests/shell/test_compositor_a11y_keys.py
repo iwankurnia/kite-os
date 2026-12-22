@@ -9,7 +9,6 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 SRC = os.path.join(REPO, "compositor", "kite-wayfire")
 XML = os.path.join(SRC, "metadata", "kite-a11y-keys.xml")
 CPP = os.path.join(SRC, "src", "kite-a11y-keys.cpp")
-TITLES = os.path.join(SRC, "src", "kite-scale-titles.cpp")
 
 # The contract the Settings switches use (kite-shell-config set kite-a11y-keys KEY VALUE).
 CONTRACT = {"sticky": ("bool", "false"), "slow": ("bool", "false"),
@@ -117,79 +116,3 @@ def test_sounds_only_while_wanted_and_never_for_a_used_up_key():
     assert "play(" not in post
 
 
-def test_task_view_labels_follow_in_the_same_frame():
-    code = read(TITLES)
-    assert "OUTPUT_EFFECT_DAMAGE" in code
-    # no idle call from inside render() any more (that was the frame of lag)
-    render = code[code.index("void render(const wf::render_target_t& target, const wf::region_t& region)"):]
-    render = render[:render.index("\n        }\n")]
-    assert "run_once" not in render
-
-
-def test_task_view_old_desktop_slides_as_it_was():
-    code = read(TITLES)
-    assert "hold_slides" in code and "release_slide" in code
-    assert '"vswitch"' in code and 'is_plugin_active("vswitch")' in code
-    for field in ("scale_x", "scale_y", "alpha"):
-        assert "tr->%s = s.%s;" % (field, field) in code, field
-    # the translation is held too (moved with its desktop for the parked window)
-    assert "tr->translation_x = tx;" in code and "tr->translation_y = ty;" in code
-
-
-def test_task_view_new_desktop_arrives_laid_out():
-    code = read(TITLES)
-    # scale's duration is 1 ms for the switch and is put back afterwards
-    assert 'get_option("scale/duration")' in code
-    assert 'set_value_str("1")' in code and "set_value_str(saved_duration)" in code
-    assert code.count("start_fast_layout()") >= 2 and "end_fast_layout();" in code
-
-
-def test_hidden_label_box_is_not_at_the_corner():
-    code = read(TITLES)
-    body = code[code.index("wf::geometry_t get_bounding_box() override"):]
-    body = body[:body.index("\n    }\n")]
-    assert "return shown ? bbox : wf::geometry_t{0, 0, 0, 0};" not in code
-    assert "{b.x, b.y, 0, 0}" in body
-
-
-def test_task_view_tiles_to_and_from_an_empty_desktop():
-    code = read(TITLES)
-    # 0.5.6: switch answers the windows of the new desktop and the parked window
-    assert 'IPC + "switch", on_switch' in code and 'IPC + "workspace", on_switch' in code
-    assert 'res["windows"]' in code and 'res["parked"]' in code
-    # to an empty desktop: the anchor stays (sticky, hidden) until the slide is over
-    assert "park(anchor, out, old)" in code and "void unpark()" in code
-    on_vswitch = code[code.index('(ev->plugin_name == "vswitch") && !ev->activated'):]
-    assert "unpark();" in on_vswitch[:400]
-    # from an empty desktop: scale is switched on in the same call
-    assert 'ipc->call_method("scale/toggle", data)' in code
-    # no desktop picture shows the parked window
-    assert "v.get() == parked_window" in code
-
-
-def test_shell_uses_the_switch_and_shows_the_state_at_once():
-    path = os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "shell", "kiteshell",
-                        "taskview.py")
-    code = read(path)
-    assert '"switch" if "switch" in self.plugin else "workspace"' in code
-    assert "def after_switch(self, answer):" in code and "def set_mode(self, mode):" in code
-    assert "self.refresh(pictures=False)" in code      # no pictures drawn during the slide
-
-
-def test_task_view_tile_close_button():
-    code = read(TITLES)
-    # a circle (the owner: "rounded"), at the picture's top right corner, with a shadow
-    assert "constexpr int CLOSE_D     = 30;" in code and "cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);" in code
-    # the title bar's close red (0.5.9: one helper in kite-preview.hpp for both cards)
-    preview = read(os.path.join(SRC, "src", "kite-preview.hpp"))
-    assert "preview::set_close_red(cr, close_state == CLOSE_PRESSED);" in code
-    assert "0xc4 / 255.0, 0x2b / 255.0, 0x1c / 255.0" in preview
-    # its click is never scale's (it would open the window) and closes the window
-    button = code[code.index("on_button =\n"):]
-    button = button[:button.index("\n    };\n")]
-    assert button.count("ev->mode = wf::input_event_processing_mode_t::IGNORE;") == 2
-    assert "close_window(view);" in button
-    # heard only while scale runs (connected with the pointer, dropped with it)
-    assert "wf::get_core().connect(&on_button);" in code and "on_button.disconnect();" in code
-    # Delete and the button close the same way (the ring goes to the neighbour)
-    assert code.count("close_window(") >= 3

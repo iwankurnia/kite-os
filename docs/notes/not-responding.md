@@ -140,7 +140,7 @@ refresh while open. Measured: only by reading the code; the device can tell.
   forget it and close a dialog left without windows.
 - Mixed mode uses the dark veil, as every other compositor surface does in
   mixed mode (README "Dark and mixed mode"); the scheme is read from
-  `[kite-scale-titles] bg_color`, so kite-shell-config needs no new colours.
+  `[kite-overview] pill_color`, so kite-shell-config needs no new colours.
 - Clicks are dropped only on the app's own surfaces and without modifiers:
   kite-decor's title bar still drags and its close button asks; Super+drag
   still moves the window. Keys are dropped after Wayfire's bindings, so

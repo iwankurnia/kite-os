@@ -1,15 +1,14 @@
 """The taskbar's desktops flyout, as in Windows 11.
 
 Resting the pointer on the taskbar's Task view button for SHOW_MS shows a
-small card above the button with every desktop: Task view's own cards
-(kiteshell/taskview.py: a picture of the desktop as Task view shows it, its
-name, the current one marked with the accent, a close button on the card
-under the pointer) and "New desktop" at the end.
+small card above the button with every desktop (kiteshell/taskview.py's
+Card: a picture of the desktop as Task view shows it, its name, the current
+one marked with the accent, a close button on the card under the pointer). The
+empty desktop at the end is the new one.
 
-* A click on a desktop goes there and the flyout goes (Task view's `go_to`:
-  vswitch slides, no name in the middle of the screen).
-* "New desktop" adds one, as Task view's "New desktop" does (no switch),
-  and the flyout shows it at once.
+* A click on a desktop goes there and the flyout goes (vswitch slides).
+* Without kite-overview, which keeps that empty desktop, a "New desktop" card
+  at the end adds one (no switch), and the flyout shows it at once.
 * It goes when the pointer has been off both the button and the card for
   GRACE_MS (time to move from one to the other), at once on any press on
   the taskbar (a click on the button still opens Task view), and when Task
@@ -18,7 +17,7 @@ under the pointer) and "New desktop" at the end.
 Battery: nothing of it exists while it is hidden: no window, no pictures,
 no listener, no timer. The window is made when it shows and destroyed when
 it goes; the desktops' pictures are asked of the compositor once as it
-shows (kite-scale-titles/desktop-picture, one call per desktop) and again
+shows (kite-overview/desktop-picture, one call per desktop) and again
 only when the desktops change while it is up (a desktop added or closed,
 a switch). The two timers are one-shot and started only by the pointer
 crossing the button or the card.
@@ -144,7 +143,6 @@ class Flyout:
         self.pictures = {}
         self.plugin = set()
         self.out_w, self.out_h = 1366, 768
-        self.renaming = None
         self.tip_due = False               # the tooltip comes back once the pointer leaves the button
         button.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         button.connect("enter-notify-event", self.on_button_crossing, True)
@@ -162,8 +160,7 @@ class Flyout:
         else:
             self.hover.leave_button()
             # Not on the crossing a press's grab makes, nor while Task view
-            # is open (scale's grab moves the pointer off the bar and back:
-            # the tooltip would pop up over Task view).
+            # is open (the tooltip would pop up over it).
             view = self.task_view()
             if (self.tip_due and getattr(event, "mode", Gdk.CrossingMode.NORMAL) == Gdk.CrossingMode.NORMAL
                     and not (view is not None and view.open)):
@@ -190,7 +187,7 @@ class Flyout:
     def show(self):
         global _shown
         view = self.task_view()
-        if view is not None and (view.open or view.chain is not None):
+        if view is not None and view.open:
             return False
         if self.button.get_window() is None or not self.button.get_mapped():
             return False
@@ -261,7 +258,7 @@ class Flyout:
         self.out_w, self.out_h = geo.get("width") or self.out_w, geo.get("height") or self.out_h
         self.current = (info.get("workspace") or {}).get("x", 0)
         count = self.model.count
-        has_new = count < desktops.MAX_DESKTOPS
+        has_new = not self.model.dynamic and count < desktops.MAX_DESKTOPS
         self.thumb = taskview.thumb_size(self.out_w, self.out_h, count, has_new, largest=LARGEST)
         self.pictures_of = taskview.desktop_pictures(self.model, self.thumb, self.button.get_scale_factor(),
                                                      self.plugin)
@@ -323,12 +320,3 @@ class Flyout:
 
     def on_close_desktop(self, index):
         self.model.close(index)            # its listener draws the flyout again
-
-    def on_rename(self, _index):
-        pass                               # renaming is Task view's (it needs the keyboard)
-
-    def keyboard_to_strip(self, _on):
-        pass
-
-    def after_rename(self):
-        pass

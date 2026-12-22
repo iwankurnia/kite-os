@@ -10,6 +10,7 @@ The hold timer and the flash's clock are fakes here (no waiting); Files'
 views, a title tab and an icon view like Preview's are real GTK widgets in
 off-screen windows, driven with synthetic events."""
 import os
+import re
 import sys
 import tempfile
 
@@ -922,7 +923,7 @@ def test_every_hold_to_grab_place_shows_the_flash():
     assert "kitetouch.ItemFlash(self.view)" in preview and "on_hold=lambda path: self.reorderable" in preview
 
 
-# ------------------------------------- Task view (kite-scale-titles, C++) --
+# ----------------------------------------- Task view (kite-overview, C++) --
 # The rules are checked by the meson test tests/taskview-touch.cpp (built on
 # GitHub: no compiler here); these check the wiring in the plug-in's source.
 WF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "compositor", "kite-wayfire")
@@ -940,35 +941,19 @@ def _method(text, signature):
 
 
 def test_taskview_flashes_a_window_a_finger_grabs_and_only_then():
-    src = _wf("src", "kite-scale-titles.cpp")
-    hpp = _wf("src", "kite-taskview-touch.hpp")
-    assert "inline double grab_flash_alpha(" in hpp and "class tile_shrink_t" in hpp
-    assert "class grab_flash_node_t" in src and "GRAB_FLASH_MS = 350" in src
-    # started only by a finger's hold, never by scale's own (mouse, touchpad) drag
-    assert src.count("tv_flash_start(") == 2                       # its definition and tv_hold's call
-    assert "tv_flash_start(view);" in _method(src, "    void tv_hold()")
-    assert "tv_flash_start" not in _method(src, "    void drag_shrink(")
-    # Reduce motion: never made; over by the drop, Task view closing, or its own end
-    assert '"kite-animate/reduce_motion"' in src
-    assert "tv_flash_stop();" in _method(src, "    void tv_abandon()")
-    assert "tv_flash_frame();" in _method(src, "    void on_frame(wf::output_t *out)")
-    # stepped by the existing frame hook, no timer of its own
-    node = src[src.index("class grab_flash_node_t"):src.index("class kite_scale_titles_t")]
-    assert "wl_timer" not in node and "set_timeout" not in node
+    src = _wf("src", "kite-overview.cpp")
+    assert "inline double grab_flash_alpha(" in _wf("src", "kite-taskview-touch.hpp")
+    assert re.search(r"FLASH_MS\s*= 350;", src)
+    pick = _method(src, "    void pick_up(")
+    # only a finger's hold flashes, and not with Reduce motion
+    assert "if (finger)" in pick and "drag.flash = look.still ? 0 : now;" in pick
+    assert src.count("drag.flash = ") == 1
+    assert "pick_up(*touch_on, touch_hit.item" in _method(src, "    void touch_held()")
 
 
-def test_taskview_shrinks_onto_a_tile_the_same_for_mouse_touchpad_and_finger():
-    src = _wf("src", "kite-scale-titles.cpp")
-    motion = src[src.index("on_drag_motion =\n"):]
-    motion = motion[:motion.index("};")]
-    assert "drag_shrink(free, ev->current_position);" in motion   # every drag's motion, any input
-    assert "tv_shrink" not in src                                    # one implementation only
-    assert src.count("shrink.over(") == 2 and "drag_helper->set_scale(scale);" in src
-    assert "shrink.begin(box.width, box.height, TV_LIFT);" in _method(src, "    void tv_hold()")
-    assert "shrink.begin(box.width, box.height, 1.0);" in _method(src, "    void drag_shrink(")
-    done = src[src.index("on_drag_done =\n"):]
-    done = done[:done.index("};")]
-    assert "shrink.end();" in done and "move_to_desktop(" in done    # one drop for every input
-    test = _wf("tests", "taskview-touch.cpp")
-    assert "kite::tile_shrink_t s;" in test and "grab_flash_alpha(88)" in test
+def test_taskview_drags_the_same_for_mouse_touchpad_and_finger():
+    src = _wf("src", "kite-overview.cpp")
+    # one way to pick up, one to move, one to drop, whatever holds the window
+    assert src.count("    void pick_up(") == src.count("    void drag_to(") == src.count("    void drop()") == 1
+    assert "0.9 * w / drag.w" in _method(src, "    void drag_to(")       # it shrinks onto a thumbnail
     assert "taskview-touch" in _wf("meson.build")

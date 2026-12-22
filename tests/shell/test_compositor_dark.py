@@ -46,7 +46,7 @@ def test_version():
     ("kite-switcher", {"card_color": "#F3F3F3FF", "text_color": "#1B1B1BFF",
                        "accent_color": "#1A73E8FF"}),
     ("kite-peek", {"card_color": "#ECECECFF", "text_color": "#1B1B1BFF"}),
-    ("kite-scale-titles", {"bg_color": "#FFFFFFFF", "text_color": "#1B1B1BFF"}),
+    ("kite-overview", {"backdrop_color": "#E6E8EBFF", "pill_color": "#FFFFFFFF", "text_color": "#1B1B1BFF"}),
 ])
 def test_every_colour_is_an_option_with_the_light_default(plugin, options):
     # nothing changes until the engine writes dark values
@@ -84,7 +84,7 @@ def test_engine_values_land_on_the_right_side():
     finally:
         sys.path.remove(SHELL)
     surfaces = {"kite-decor": ("active_color", "inactive_color"), "kite-switcher": ("card_color",),
-                "kite-peek": ("card_color",), "kite-scale-titles": ("bg_color",)}
+                "kite-peek": ("card_color",), "kite-overview": ("backdrop_color",)}
     for scheme, dark in (("light", False), ("dark", True)):
         table = tm.COMPOSITOR[scheme]
         for plugin, keys in surfaces.items():
@@ -125,21 +125,21 @@ def test_peek_redraws_live_and_lightens_the_hovered_tile_on_dark():
 
 
 def test_task_view_redraws_live_with_a_dark_close_button():
-    code = read("src", "kite-scale-titles.cpp")
-    for opt in ("bg_color", "text_color", "font"):
-        assert "style->" + opt + ".set_callback(restyle);" in code
-    # the accent (kite-switcher's option) redraws the ring; handler removed in fini
-    assert "accent->add_updated_handler(&restyle);" in code
-    assert "accent_option->rem_updated_handler(&restyle);" in code
+    code = read("src", "kite-overview.cpp") + read("src", "kite-overview-parts.hpp")
+    for opt in ("backdrop_color", "pill_color", "text_color", "font"):
+        assert '"kite-overview/%s"' % opt in code
+    # read again and drawn again when the settings change, the accent too
+    assert "wf::reload_config_signal> on_config" in code and "look = look_t::read();" in code
+    assert '"kite-switcher/accent_color"' in code
     # resting close button: #3A3A3A with a white X on a dark pill, #F3F3F3 with #1B1B1B on light
     assert "0x3a / 255.0, 0x3a / 255.0, 0x3a / 255.0" in code
     assert "0xf3 / 255.0, 0xf3 / 255.0, 0xf3 / 255.0" in code
     # the ring's inner line is the pill colour (white in light mode, as before)
-    assert "const wf::color_t inner = style->bg_color;" in code
+    assert "painter.outline(ring.grown(-RING_W), 1, look.pill" in code
 
 
 def test_no_polling_was_added():
-    for name in ("kite-decor", "kite-switcher", "kite-peek", "kite-scale-titles"):
+    for name in ("kite-decor", "kite-switcher", "kite-peek", "kite-overview"):
         code = read("src", name + ".cpp")
         # option callbacks only: no timers or per-frame hooks for the theme
         assert "theme_timer" not in code and "poll" not in code.lower().replace("polling", ""), name

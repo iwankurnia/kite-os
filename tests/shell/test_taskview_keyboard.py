@@ -58,187 +58,206 @@ def test_delete_and_ctrl_w_close_the_chosen_window():
 
 
 # ------------------------------------------- the shell with a stand-in IPC --
+class Key:
+    def __init__(self, keyval, state=0):
+        self.keyval, self.state = keyval, Gdk.ModifierType(state)
+
+
 class FakeModel:
-    def __init__(self, placed, current=0, count=2):
-        self._placed, self._current, self.count = placed, current, count
+    count = 3
+    dynamic = True
 
-    def placed_views(self):
-        return self._placed
+    def __init__(self):
+        self.did = []
 
-    def views_on(self, index):
-        return [v for v, d in self._placed if d in (index, -1)]
+    def step(self, delta):
+        self.did.append(("step", delta))
+
+    def add(self, then_switch=False):
+        self.did.append(("add", then_switch))
+        return 2
+
+    def close(self, index, done=None):
+        self.did.append(("close", index))
 
     def current(self):
-        return self._current
+        return 0
 
-    @staticmethod
-    def focused_output():
-        return {"id": 1, "geometry": {"width": 1366, "height": 768}, "workspace": {"x": 0}}
-
-    @staticmethod
-    def outputs():
-        return [{"id": 1}, {"id": 2}]
-
-
-def view(i, title, stamp):
-    return {"id": i, "role": "toplevel", "title": title, "app-id": "app", "last-focus-timestamp": stamp}
+    def names(self):
+        return ["Desktop 1", "Work", "Desktop 3"]
 
 
 @pytest.fixture
 def tv(monkeypatch):
-    calls = []
-    answers = {}
+    """An open TaskView without surfaces; the plug-in's calls are recorded."""
+    view = taskview.TaskView.__new__(taskview.TaskView)
+    view.calls, view.answers = [], {}
 
-    def call(method, data=None, timeout=2.0):
-        calls.append((method, data))
-        answer = answers.get(method, {"result": "ok"})
+    def call(method, data=None):
+        view.calls.append((method, data or {}))
+        answer = view.answers.get(method, {"result": "ok"})
         if isinstance(answer, Exception):
             raise answer
         return answer
-
     monkeypatch.setattr(taskview.wf, "call", call)
-    t = object.__new__(taskview.TaskView)
-    t.plugin = {"select", "state", "close-selected", "workspace", "desktop-picture"}
-    t.placed = [(view(1, "Files", 5), 0), (view(2, "Terminal", 9), 0), (view(3, "Notes", 7), 1)]
-    t.current, t.text, t.chain, t.watchdog, t.holes_timer = 0, "", None, 0, 0
-    t.open, t.mode, t.scale_on = True, "scale", True
-    t.model = FakeModel(t.placed)
-    t.calls, t.answers = calls, answers
-    return t
+    view.app = type("App", (), {"parts": {}})()
+    view.model = FakeModel()
+    view.open, view.text = True, ""
+    view.search = None
+    view.renaming = -1
+    view.for_start = ""
+    monkeypatch.setattr(taskview.GLib, "timeout_add", lambda _ms, fn, *a: fn(*a) and 0)
+    return view
 
 
-def test_first_key_starts_on_the_window_enter_would_open(tv):
-    tv.move_selection("right")
-    method, data = tv.calls[-1]
-    assert method == "kite-scale-titles/select"
-    assert data == {"direction": "right", "start": 2}      # the most recently used one here
+def press(tv, *keys):
+    for key in keys:
+        assert tv.on_search_key(None, key if isinstance(key, Key) else Key(key)) is True
 
 
-def test_the_start_follows_the_search(tv):
-    tv.text = "fil"
-    tv.move_selection("next")
-    assert tv.calls[-1][1] == {"direction": "next", "start": 1}
+def test_typing_filters_the_windows_and_backspace_takes_a_letter_off(tv):
+    press(tv, Gdk.KEY_f, Gdk.KEY_i)
+    assert tv.text == "fi"
+    assert tv.calls == [("kite-overview/filter", {"text": "f"}), ("kite-overview/filter", {"text": "fi"})]
+    press(tv, Gdk.KEY_BackSpace)
+    assert tv.text == "f" and tv.calls[-1] == ("kite-overview/filter", {"text": "f"})
 
 
-def test_no_plugin_no_ring(tv):
-    tv.plugin = set()
-    tv.move_selection("left")
-    assert tv.calls == []
-    assert tv.selected() is None
-
-
-def test_selected_only_with_the_ring_shown(tv):
-    tv.answers["kite-scale-titles/state"] = {"result": "ok", "selected": 3, "keyboard": True}
-    assert tv.selected() == 3
-    tv.answers["kite-scale-titles/state"] = {"result": "ok", "selected": None, "keyboard": False}
-    assert tv.selected() is None
-
-
-def test_enter_opens_the_ringed_window(tv, monkeypatch):
-    started = []
-    monkeypatch.setattr(tv, "start_chain", lambda kind, **d: started.append((kind, d)), raising=False)
-    tv.answers["kite-scale-titles/state"] = {"result": "ok", "selected": 1, "keyboard": True}
-    event = type("E", (), {"keyval": Gdk.KEY_Return, "state": NONE})()
-    tv.on_search_key(None, event)
-    assert started == [("focus", {"view": 1})]
-
-
-def test_enter_without_ring_opens_the_first_match(tv, monkeypatch):
-    started = []
-    monkeypatch.setattr(tv, "start_chain", lambda kind, **d: started.append((kind, d)), raising=False)
-    tv.answers["kite-scale-titles/state"] = {"result": "ok", "selected": None, "keyboard": False}
-    event = type("E", (), {"keyval": Gdk.KEY_KP_Enter, "state": NONE})()
-    tv.on_search_key(None, event)
-    assert started == [("focus", {"view": 2})]
+def test_escape_clears_the_search_first_then_closes(tv):
+    press(tv, Gdk.KEY_f, Gdk.KEY_Escape)
+    assert tv.text == "" and tv.calls[-1] == ("kite-overview/filter", {"text": ""})
+    press(tv, Gdk.KEY_Escape)
+    assert tv.calls[-1] == ("kite-overview/close", {})
 
 
 def test_arrow_keys_reach_the_compositor_not_the_search(tv):
-    event = type("E", (), {"keyval": Gdk.KEY_Down, "state": NONE})()
-    assert tv.on_search_key(None, event) is True
-    assert tv.calls[-1][0] == "kite-scale-titles/select" and tv.text == ""
+    for key, way in ((Gdk.KEY_Left, "left"), (Gdk.KEY_Down, "down"), (Gdk.KEY_Tab, "next")):
+        press(tv, key)
+        assert tv.calls[-1] == ("kite-overview/select", {"direction": way})
+    assert tv.text == ""
 
 
-def test_delete_closes_through_the_plugin(tv, monkeypatch):
-    monkeypatch.setattr(tv, "schedule_holes", lambda ms=0: None, raising=False)
-    event = type("E", (), {"keyval": Gdk.KEY_Delete, "state": NONE})()
-    tv.on_search_key(None, event)
-    assert tv.calls[-1][0] == "kite-scale-titles/close-selected"
+def test_pages_and_ends_change_the_desktop(tv):
+    press(tv, Gdk.KEY_Page_Down, Gdk.KEY_Page_Up, Gdk.KEY_Home, Gdk.KEY_End)
+    assert tv.calls == [("kite-overview/step", {"delta": 1}), ("kite-overview/step", {"delta": -1}),
+                        ("kite-overview/go", {"desktop": 0}), ("kite-overview/go", {"desktop": 2})]
 
 
-def test_slide_keeps_scale_on_here_and_vswitch_elsewhere(tv, monkeypatch):
-    monkeypatch.setattr(taskview.GLib, "timeout_add", lambda ms, fn: 7)
-    monkeypatch.setattr(taskview.GLib, "source_remove", lambda src: None)
-    tv.on_pick_desktop(1)
-    assert tv.chain["kind"] == "slide" and tv.chain["target"] == 1
-    methods = [(m, d.get("output-id")) for m, d in tv.calls]
-    assert ("kite-scale-titles/workspace", 1) in methods       # the screen Task view is on
-    assert ("vswitch/set-workspace", 2) in methods             # another screen
+def test_enter_opens_what_the_compositor_would(tv):
+    tv.answers["kite-overview/state"] = {"target": 7, "selected": None}
+    press(tv, Gdk.KEY_Return)
+    assert tv.calls[-1][0] == "kite-overview/activate"
 
 
-def test_slide_needs_the_plugin_and_scale(tv, monkeypatch):
-    started = []
-    monkeypatch.setattr(tv, "start_chain", lambda kind, **d: started.append((kind, d)), raising=False)
-    tv.plugin = set()
-    tv.on_pick_desktop(1)
-    assert started == [("switch", {"target": 1})]              # scale off, slide, scale on
+def test_enter_with_no_match_hands_the_words_to_start(tv):
+    asked = []
+    tv.app.parts["start"] = type("Start", (), {"search_for": lambda _self, words: asked.append(words)})()
+    tv.text = "paint"
+    tv.answers["kite-overview/state"] = {"target": None}
+    press(tv, Gdk.KEY_Return)
+    assert asked == [] and tv.calls[-1] == ("kite-overview/close", {})
+    # not before Task view has closed: Start goes when a window gets the keyboard
+    tv.on_overview({"event": "kite-overview", "state": "closed"})
+    assert asked == ["paint"]
+    tv.on_overview({"event": "kite-overview", "state": "closed"})
+    assert asked == ["paint"]
 
 
-def test_end_of_slide_escape_stays_on_the_new_desktop(tv, monkeypatch):
-    monkeypatch.setattr(taskview.GLib, "source_remove", lambda src: None)
-    monkeypatch.setattr(tv, "refresh", lambda pictures=True: None, raising=False)
-    monkeypatch.setattr(tv, "schedule_holes", lambda ms=0: None, raising=False)
-    tv.chain = {"kind": "slide", "stage": "slide", "target": 1}
-    tv.end_slide()
-    assert tv.chain is None and tv.return_view == 3
+def test_enter_on_an_empty_desktop_closes(tv):
+    tv.answers["kite-overview/state"] = {"target": None}
+    press(tv, Gdk.KEY_Return)
+    assert tv.calls[-1] == ("kite-overview/close", {})
 
 
-def test_scale_ending_on_an_empty_desktop_keeps_the_strip(tv, monkeypatch):
-    shown = []
-    monkeypatch.setattr(tv, "show", lambda mode: shown.append(mode), raising=False)
-    monkeypatch.setattr(taskview.GLib, "source_remove", lambda src: None)
-    tv.refocus = None
-    tv.model = FakeModel([(view(1, "Files", 5), 0)], current=1)
-    tv.on_scale(False)
-    assert shown == ["alone"]
+def test_space_opens_the_ringed_window_and_is_a_letter_otherwise(tv):
+    tv.answers["kite-overview/state"] = {"selected": 4}
+    press(tv, Gdk.KEY_space)
+    assert tv.calls[-1][0] == "kite-overview/activate"
+    tv.answers["kite-overview/state"] = {"selected": None}
+    press(tv, Gdk.KEY_space)                       # nothing typed yet: no blank search
+    assert tv.text == ""
+    press(tv, Gdk.KEY_a, Gdk.KEY_space, Gdk.KEY_b)
+    assert tv.text == "a b"
+
+
+def test_delete_closes_through_the_plugin(tv):
+    press(tv, Gdk.KEY_Delete)
+    assert tv.calls[-1] == ("kite-overview/close-selected", {})
+
+
+def test_a_compositor_that_is_gone_breaks_nothing(tv):
+    for name in ("select", "state", "filter", "close"):
+        tv.answers["kite-overview/" + name] = taskview.wf.Error("gone")
+    press(tv, Gdk.KEY_Left, Gdk.KEY_a, Gdk.KEY_Return, Gdk.KEY_Escape)
+
+
+def test_without_the_plugin_the_stock_one_opens(tv, monkeypatch):
+    tv.open = False
+    tv.model.reload = lambda: None
+    monkeypatch.setattr(taskview.TaskView, "listen", lambda self: None)
+    monkeypatch.setattr(taskview.TaskView, "hold_bar", lambda self, on: 0)
+    tv.answers["kite-overview/open"] = taskview.wf.Error("No such method found!")
+    tv.start_open()
+    assert tv.calls[-1][0] == "scale/toggle"
+
+
+def test_opening_takes_the_icons_away_and_closing_brings_them_back(tv, monkeypatch):
+    seen = []
+    tv.app.parts["desktop"] = type("Desktop", (), {"set_away": lambda _self, away: seen.append(away)})()
+    monkeypatch.setattr(taskview.TaskView, "build", lambda self: None)
+    monkeypatch.setattr(taskview.TaskView, "hold_bar", lambda self, on: 40 if on else 0)
+    monkeypatch.setattr(taskview, "set_keyboard", lambda win, mode: seen.append(mode))
+    tv.search = type("Window", (), {"show": lambda _s: seen.append("shown"), "hide": lambda _s: seen.append("hidden"),
+                                    "queue_draw": lambda _s: None})()
+    tv.query = type("Label", (), {"get_style_context": lambda _s: type("C", (), {
+        "add_class": lambda _s, _n: None, "remove_class": lambda _s, _n: None})(), "set_text": lambda _s, _t: None})()
+    tv.note = type("Note", (), {"hide": lambda _s: None})()
+    tv.open = False
+    tv.on_overview({"event": "kite-overview", "state": "opening"})
+    # (a gesture opened it: the plug-in is told of a taskbar that has no place of its own)
+    assert tv.open and seen == [True, "EXCLUSIVE", "shown"] and tv.calls[-1][0] == "kite-overview/room"
+    tv.on_overview({"event": "kite-overview", "state": "open"})
+    tv.on_overview({"event": "kite-overview", "state": "closing"})
+    assert not tv.open and seen[3:] == [False, "NONE"]
+    tv.on_overview({"event": "kite-overview", "state": "closed"})
+    assert seen[5:] == ["hidden"]
 
 
 def test_plugin_calls_from_the_method_list(monkeypatch):
-    monkeypatch.setattr(taskview.wf, "methods", lambda: {"kite-scale-titles/select", "scale/toggle",
-                                                         "kite-scale-titles/desktop-picture"})
+    monkeypatch.setattr(taskview.wf, "methods", lambda: {"kite-overview/select", "scale/toggle",
+                                                         "kite-overview/desktop-picture"})
     assert taskview.plugin_calls() == {"select", "desktop-picture"}
 
 
-def test_view_events_are_heard_only_while_open():
-    assert "view-mapped" not in taskview.EVENTS and "view-geometry-changed" not in taskview.EVENTS
-    assert {"view-mapped", "view-unmapped", "view-geometry-changed"} <= set(taskview.VIEW_EVENTS)
-    code = read(PKG, "usr", "lib", "kite", "shell", "kiteshell", "taskview.py")
-    # opened in show(), closed in hide(): nothing listens while Task view is closed
-    assert "self.view_watch = wf.Watch(self.on_view_event, VIEW_EVENTS)" in code
-    assert "self.view_watch.close()" in code
-
-
 # ------------------------------------------------- the compositor's side --
-SCALE_TITLES = read(SRC, "src", "kite-scale-titles.cpp")
+OVERVIEW = read(SRC, "src", "kite-overview.cpp")
 
 
-def test_scale_titles_ipc_calls_match_the_shell():
-    names = set(re.findall(r'IPC \+ "([a-z-]+)"', SCALE_TITLES))
-    assert {"select", "state", "close-selected", "workspace", "desktop-picture"} <= names
-    code = read(PKG, "usr", "lib", "kite", "shell", "kiteshell", "taskview.py")
-    for name in ("select", "state", "close-selected", "workspace", "desktop-picture"):
-        assert '"%s"' % name in code or "PLUGIN + \"%s\"" % name in code
+def test_overview_answers_every_call_the_shell_makes():
+    names = set(re.findall(r'method\("([a-z-]+)"', OVERVIEW)) | {"watch"}
+    shell = os.path.join(PKG, "usr", "lib", "kite", "shell", "kiteshell")
+    asked = set()
+    for name in ("taskview.py", "desktops.py"):
+        code = read(shell, name)
+        asked |= set(re.findall(r'\bask\("([a-z-]+)"', code)) | set(re.findall(r'PLUGIN \+ "([a-z-]+)"', code))
+    assert {"open", "close", "filter", "select", "go", "desktops", "watch", "desktop-picture"} <= asked
+    assert asked <= names, sorted(asked - names)
+    # and gives every one of them back when it is unloaded
+    fini = OVERVIEW[OVERVIEW.index("void fini() override"):OVERVIEW.index("void handle_new_output")]
+    for name in names:
+        assert '"%s"' % name in fini, name
 
 
-def test_ring_follows_the_design_radii():
-    values = dict(re.findall(r"constexpr int (RING_\w+)\s*=\s*(\d+)", SCALE_TITLES))
-    assert values == {"RING_W": "3", "RING_GAP": "3", "RING_R": "8"}
-    assert "kite-switcher/accent_color" in SCALE_TITLES        # the shell's accent, not a fixed blue
+def test_ring_follows_the_accent():
+    assert re.search(r"RING_W\s*=\s*3, RING_GAP = 3;", OVERVIEW)
+    parts = read(SRC, "src", "kite-overview-parts.hpp")
+    assert '"kite-switcher/accent_color"' in parts             # the shell's accent, not a fixed blue
 
 
-def test_scale_titles_needs_json_only_for_ipc():
-    meson = read(SRC, "meson.build")
-    assert "-DKITE_HAVE_IPC" in meson
-    assert SCALE_TITLES.count("#ifdef KITE_HAVE_IPC") >= 2
+def test_search_field_and_plugin_agree():
+    layout = read(SRC, "src", "kite-overview-layout.hpp")
+    assert "SEARCH_TOP   = %d;" % taskview.SEARCH_TOP in layout
+    assert 'PILL_ID     = "%s"' % taskview.SEARCH_NAMESPACE in OVERVIEW
 
 
 def test_version_has_the_task_view_ipc():

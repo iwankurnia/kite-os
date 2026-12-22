@@ -90,6 +90,7 @@ ACTIONS = {
 COMMANDS = {
     "start": (DESKTOP, "Open Start"),
     "taskview": (DESKTOP, "Task view: every window side by side"),
+    "taskview_tab": (DESKTOP, "Task view, as well"),
     "lock": (DESKTOP, "Lock the screen"),
     "files": (DESKTOP, "Open Files"),
     "terminal": (DESKTOP, "Open Terminal"),

@@ -311,20 +311,18 @@ def test_the_hidden_cursor_goes_back_after_a_finger_used_it():
 
 
 def test_position_based_hover_waits_for_the_pointer():
-    """Task view's whole-title label and close button, and the taskbar's
+    """Task view's title and close button, and the taskbar's
     hover card, show no hover from the hidden cursor's position after a
     finger (kite-touch's shield holds the pointer then)."""
     mark = read(os.path.join(SRC, "src", "kite-touch-mark.hpp"))
     assert 'SHIELD_UP = "kite-touch/shield-up"' in mark and "struct shield_signal" in mark
     assert "inline bool shield_up()" in mark and "find_node_under(" in mark
-    titles = code(os.path.join(SRC, "src", "kite-scale-titles.cpp"))
-    assert '#include "kite-touch-mark.hpp"' in titles
-    hover = titles[titles.index("void update_hover(bool moved)"):]
-    assert "!kite::touch::shield_up()" in hover[:hover.index("pointer_found = found;")]
-    pointer_on = titles[titles.index("static bool pointer_on("):]
-    assert "kite::touch::shield_up()" in pointer_on[:pointer_on.index("return true;")]
-    assert "connection_t<kite::touch::shield_signal> on_shield" in titles
-    assert "connect(&on_shield)" in titles and "on_shield.disconnect()" in titles
+    overview = code(os.path.join(SRC, "src", "kite-overview.cpp"))
+    assert '#include "kite-touch-mark.hpp"' in overview
+    under = overview[overview.index("void look_under()"):]
+    assert "if (!pointer_on || kite::touch::shield_up())" in under[:under.index("const auto h = hit(")]
+    assert "connection_t<kite::touch::shield_signal> on_shield" in overview
+    assert "core.connect(&on_shield)" in overview
     peek = code(os.path.join(SRC, "src", "kite-peek.cpp"))
     hover = peek[peek.index("void update_hover()"):]
     assert "inside && (i < (int)tiles.size())" in hover[:hover.index("const bool ch")]
@@ -357,20 +355,14 @@ if __name__ == "__main__":
 def test_taskview_close_buttons_follow_the_input():
     """Owner, 2026-12-13: "when using touchscreen, in task viewer makes the close
     button always visible, when using mouse again make it only visible when
-    hover". kite-scale-titles: a close-only label on every window while the
-    shield is up, a tap on one closes it, gone as the mouse moves."""
-    src = read(os.path.join(SRC, "src", "kite-scale-titles.cpp"))
-    assert "bool close_only = false" in src and "full(full || close_only), close_only(close_only)" in src
-    assert "close_only ? cb : join(join(g, rb), cb)" in src            # just the button's box
-    assert "if (!self->close_only)" in src                              # no title drawn
-    sync = src[src.index("    void sync_touch_closes()"):src.index("    static void drop_close")]
-    assert "if (!kite::touch::shield_up() || scaling.empty())" in sync and "clear_touch_closes();" in sync
-    assert "std::make_shared<label_node_t>(view, style, true, true)" in sync
-    hover = src[src.index("    void update_hover(bool moved)"):src.index("    void sync_touch_closes()")]
-    assert "sync_touch_closes();" in hover                              # shield up/down, mouse moves
-    tap = src[src.index("    void tv_tap(wf::pointf_t p)"):]
-    tap = tap[:tap.index("find_node_under")]
-    assert "if (auto view = touch_close_at(p))" in tap and "close_window(view);" in tap
-    assert "touch_closes.find(ev->view.get())" in src                   # a closed window's button goes
-    stop = src[src.index("    void stop_hover()"):src.index("    void update_hover(bool moved)")]
-    assert "clear_touch_closes();" in stop
+    hover"; 2026-12-22: "make sure close button always show on touch"."""
+    src = read(os.path.join(SRC, "src", "kite-overview.cpp"))
+    body = src[src.index("    double for_finger("):]
+    body = body[:body.index("\n    }\n")]
+    assert "if (!kite::touch::shield_up() || i.gone || i.hidden)" in body
+    assert "settled(" not in body                        # through every slide and while it opens, not only at rest
+    # drawn with it, tapped with it, and shown or gone at once when the input changes
+    assert "const double finger = for_finger(i, now);" in src and "std::max(finger, show)" in src
+    assert "(for_finger(*i, now) > 0.5) || (furniture(*i, now) > 0.3)" in src
+    shield = src[src.index("on_shield = [this]"):]
+    assert "kick(true);" in shield[:shield.index("};")]

@@ -38,7 +38,7 @@ root=$WORK/root
 DESTDIR=$root meson install -C "$WORK/build" --no-rebuild >/dev/null
 # The test programs are not shipped.
 find "$root" \( -name 'easing-table' -o -name 'drag-hover' -o -name 'touchpad-gesture' -o -name 'hang-state' \
-    -o -name 'phone-keymap' \) -delete
+    -o -name 'phone-keymap' -o -name 'overview-layout' -o -name 'overview-rules' \) -delete
 
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
@@ -64,8 +64,8 @@ Description: KiteOS's own Wayfire plug-ins
  caption buttons and a soft shadow for windows that have none of their own,
  light or dark as the shell's theme mode sets it (live, like every card).
  kite-place keeps every window's title bar on screen and on its own desktop.
- kite-scale-titles draws Task view's window labels as pills, its
- keyboard selection ring and its desktop pictures.
+ kite-overview is Task view: the desktop shrinks to a card with its windows
+ side by side, the other desktops beside it, and follows the fingers.
  kite-magnifier is the screen magnifier with Super+Plus, Super+Minus and
  Super+Esc; kite-follow-focus gives the keyboard to the window under the
  pointer; kite-drag-raise brings a window in the back to the front when a

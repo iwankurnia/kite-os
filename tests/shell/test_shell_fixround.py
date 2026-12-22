@@ -212,7 +212,7 @@ def test_look_command_builds_and_user_choices_win(tmp_path, monkeypatch):
     assert config.main(["look", "#2760f2", "1.25"]) == 0
     built = config.build()
     assert built["kite-switcher"]["accent_color"] == "\\#2760F2FF"
-    assert built["kite-scale-titles"]["font"] == "Inter 12.5"
+    assert built["kite-overview"]["font"] == "Inter 12.5"
     assert config.main(["set", "kite-switcher", "accent_color", "\\#FF0000FF"]) == 0
     assert config.build()["kite-switcher"]["accent_color"] == "\\#FF0000FF"
     assert config.main(["look", "nope"]) == 2

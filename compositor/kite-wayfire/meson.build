@@ -54,7 +54,6 @@ shared_module('kite-place', 'src/kite-place.cpp', xdg_shell_header,
     install_dir: plugin_dir)
 
 install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/kite-place.xml',
-    'metadata/kite-scale-titles.xml',
     install_dir: metadata_dir)
 
 # kite-magnifier (Super+Plus/Minus/Esc), kite-follow-focus (focus follows
@@ -72,21 +71,6 @@ foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-
         install_dir: plugin_dir)
     install_data('metadata/' + name + '.xml', install_dir: metadata_dir)
 endforeach
-
-# kite-scale-titles answers the shell's Task view over IPC (the keyboard's
-# selection ring, desktop switching and desktop pictures) when
-# nlohmann-json3-dev is there; without it, it draws the labels only.
-scale_titles_deps = [wayfire, wlroots, wfconfig, cairo, pango]
-scale_titles_args = []
-if json.found()
-    scale_titles_deps += [json]
-    scale_titles_args += ['-DKITE_HAVE_IPC']
-endif
-shared_module('kite-scale-titles', 'src/kite-scale-titles.cpp',
-    dependencies: scale_titles_deps,
-    cpp_args: scale_titles_args,
-    install: true,
-    install_dir: plugin_dir)
 
 # The easing table check (meson test).
 easing_table = executable('easing-table', 'tests/easing-table.cpp',
@@ -118,7 +102,7 @@ edge_swipe = executable('edge-swipe', 'tests/edge-swipe.cpp',
     include_directories: include_directories('src'))
 test('edge-swipe', edge_swipe)
 
-# kite-scale-titles' touch rules in Task view (meson test).
+# kite-overview's touch rules in Task view (meson test).
 taskview_touch = executable('taskview-touch', 'tests/taskview-touch.cpp',
     include_directories: include_directories('src'))
 test('taskview-touch', taskview_touch)
@@ -128,13 +112,13 @@ touch_shield = executable('touch-shield', 'tests/touch-shield.cpp',
     include_directories: include_directories('src'))
 test('touch-shield', touch_shield)
 
-# kite-scale-titles' drop zones (a tile dropped on a desktop thumbnail in
-# Task view): hit-testing always, the IPC message parsing when nlohmann is there.
-drop_zones = executable('drop-zones', 'tests/drop-zones.cpp',
-    include_directories: include_directories('src'),
-    dependencies: json.found() ? [json] : [],
-    cpp_args: json.found() ? ['-DKITE_HAVE_IPC'] : [])
-test('drop-zones', drop_zones)
+# kite-overview's places (the card, the windows on it, the thumbnails) and its
+# rules (motion, swipes, dynamic desktops, search): meson test.
+foreach name : ['overview-layout', 'overview-rules']
+    overview_test = executable(name, 'tests/' + name + '.cpp',
+        include_directories: include_directories('src'))
+    test(name, overview_test)
+endforeach
 
 # kite-place's box for a window's pop-ups (the work area, meson test).
 popup_box = executable('popup-box', 'tests/popup-box.cpp',
@@ -156,9 +140,10 @@ power_key_state = executable('power-key-state', 'tests/power-key-state.cpp',
     include_directories: include_directories('src'))
 test('power-key-state', power_key_state)
 
-# kite-switcher (Alt+Tab) and kite-peek (the taskbar's hover pop-up) share
-# src/kite-preview.hpp; kite-keyboard tells the taskbar the keyboard layout;
-# kite-a11y-keys is Sticky Keys and Slow Keys (its state over IPC).
+# kite-switcher (Alt+Tab), kite-peek (the taskbar's hover pop-up) and
+# kite-overview (Task view) share src/kite-preview.hpp; kite-keyboard tells
+# the taskbar the keyboard layout; kite-a11y-keys is Sticky Keys and Slow Keys
+# (its state over IPC).
 # They answer IPC calls, so they need nlohmann-json3-dev
 # (wayfire-dev does not pull it in); app icons need libgdk-pixbuf-2.0-dev.
 pixbuf = dependency('gdk-pixbuf-2.0', required: false)
@@ -178,7 +163,7 @@ if json.found()
     # kite-cover: a picture over the screen while what is behind it is made
     # ready: signing in and out, locking and unlocking (asked over IPC).
     foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys', 'kite-edge', 'kite-rotate',
-                    'kite-power-key', 'kite-cover']
+                    'kite-power-key', 'kite-overview', 'kite-cover']
         shared_module(name, 'src/' + name + '.cpp',
             dependencies: preview_deps,
             cpp_args: preview_args,
@@ -187,7 +172,7 @@ if json.found()
         install_data('metadata/' + name + '.xml', install_dir: metadata_dir)
     endforeach
 else
-    warning('nlohmann_json not found: kite-switcher and kite-peek are not built')
+    warning('nlohmann_json not found: kite-switcher, kite-peek and kite-overview are not built')
 endif
 
 # kite-hang: windows whose program stops responding (dimmed, "Not responding",
