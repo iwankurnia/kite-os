@@ -1220,6 +1220,11 @@ prev = os.path.join(CACHE, "previous")
 undo = json.load(open(os.path.join(prev, "undo.json")))
 assert undo == {"release": "v2.0.15", "from": None, "packages": {"kite-shell": "2.0.14", "kite-system": "1.4.0"}}, undo
 assert ku.cached_deb(prev, "kite-shell", "2.0.14") and ku.cached_deb(prev, "kite-system", "1.4.0") and err == "", err
+# with no release on file before, the one the first try wrote is not taken for it
+ku.installed_release = lambda *a: "v2.0.15"
+out_err(ku.keep_previous, [("kite-system", "1.4.0", "1.5.0", None)], [], offline, "v2.0.15")
+assert json.load(open(os.path.join(prev, "undo.json")))["from"] is None
+ku.installed_release = lambda *a: None
 # a version recorded by the earlier try wins (it is the one from before the update)
 out_err(ku.keep_previous, [("kite-shell", "2.0.14.9", "2.0.15", None)], [], offline, "v2.0.15")
 assert json.load(open(os.path.join(prev, "undo.json")))["packages"]["kite-shell"] == "2.0.14"

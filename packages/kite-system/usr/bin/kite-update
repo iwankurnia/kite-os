@@ -660,7 +660,8 @@ def keep_previous(todo, releases, downloads, tag):
     came_from = installed_release()
     if rec and rec.get("release") == tag:
         replaced.update(rec["packages"])          # the earlier try's versions win
-        came_from = rec.get("from") or came_from
+        # (the first try has written TAG as the release installed: not what was before)
+        came_from = rec.get("from") or (came_from if came_from != tag else None)
         kept = dict(rec.get("debian") or {})
     try:
         shutil.rmtree(new, ignore_errors=True)
