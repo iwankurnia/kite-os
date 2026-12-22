@@ -312,6 +312,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 old = newcomers.count(o) ? old : o;
             }
 
+            finish(); // (it may still be on its way out: then the newcomer would be forgotten)
             if (phase == SHUT)
             {
                 sync_desks();
@@ -411,6 +412,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         tell_state("opening");
+        refocus(); // the keys are Task view's from now on, not of the window under the picture
         kick(true);
         return true;
     }
@@ -586,11 +588,12 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         return -1;
     }
 
-    /** The compositor's number of the desktop at PLACE (those leaving have none). */
+    /** The compositor's number of the desktop at PLACE (those leaving have none).
+     *  A place that was kept for a while may be past the end by now. */
     int number_of(int place) const
     {
         int n = 0;
-        for (int i = 0; i < place; i++)
+        for (int i = 0; i < std::min(place, (int)desks.size()); i++)
         {
             n += desks[i]->leaving ? 0 : 1;
         }
@@ -1039,7 +1042,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         s.node = std::make_shared<picture_node_t>();
         s.node->output = o;
         s.node->bbox   = [o] () { return o->get_relative_geometry(); };
-        s.node->opaque = [this] () { return !look.still || !fade.running(clock_now()); };
+        s.node->opaque = [this] () { return !look.still || (fade.at(clock_now()) >= 1); };
         s.node->wants_keyboard = [this] () { return (phase == OPENING) || (phase == OPEN); };
         s.node->pointer  = &s;
         s.node->keyboard = this;
@@ -1444,8 +1447,10 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             return scale;
         }
 
-        // Twice what is shown, in steps, so it is not made anew all the time.
-        const double k = 2.0 * i.slot.w / std::max(1.0, i.real.w);
+        // Twice what is shown, in steps, so it is not made anew all the time;
+        // once on the desktops at the sides, which are most of the memory.
+        const bool seen = place_of(i.desk) == (int)std::round(scroll.to);
+        const double k  = (seen ? 2.0 : 1.0) * i.slot.w / std::max(1.0, i.real.w);
         return scale * std::clamp(std::ceil(k * 4) / 4, 0.25, 1.0);
     }
 
@@ -1649,7 +1654,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
         const bool any_left = std::any_of(desks.begin(), desks.end(),
             [now] (auto& d) { return d->leaving && !d->share.running(now); });
-        if (any_left && !scroll.running(now) && !sideways.active())
+        // Not while a window is being dragged: where it would land is kept as a place in the row.
+        if (any_left && !drag.item && !scroll.running(now) && !sideways.active())
         {
             const auto middle = desks[std::clamp((int)std::round(scroll.to), 0, (int)desks.size() - 1)];
             desks.erase(std::remove_if(desks.begin(), desks.end(),
@@ -2447,7 +2453,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     void ask_name(const screen_t& s, int place)
     {
-        if ((place < 0) || desks[place]->leaving)
+        if ((place < 0) || (place >= (int)desks.size()) || desks[place]->leaving)
         {
             return;
         }
@@ -3012,6 +3018,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     input_t<wlr_pointer_swipe_begin_event> on_swipe_begin =
         [this] (wf::input_event_signal<wlr_pointer_swipe_begin_event> *ev)
     {
+        if (three)
+        {
+            swipe_over(true); // the last one's end never came
+        }
+
         three = ev->event && (ev->event->fingers == 3);
         lock.reset();
     };
@@ -3064,22 +3075,24 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     input_t<wlr_pointer_swipe_end_event> on_swipe_end = [this] (wf::input_event_signal<wlr_pointer_swipe_end_event> *ev)
     {
-        if (!three)
+        if (three)
         {
-            return;
-        }
-
-        three = false;
-        const auto now = clock_now();
-        const bool off = ev->event && ev->event->cancelled;
-        if (updown.active())
-        {
-            end_updown(now, off);
-        } else if (sideways.active())
-        {
-            end_sideways(now, off);
+            swipe_over(ev->event && ev->event->cancelled);
         }
     };
+
+    void swipe_over(bool cancelled)
+    {
+        three = false;
+        const auto now = clock_now();
+        if (updown.active())
+        {
+            end_updown(now, cancelled);
+        } else if (sideways.active())
+        {
+            end_sideways(now, cancelled);
+        }
+    }
 
     /** Up from the desktop, or up and down with Task view there. */
     bool begin_updown(swipe_kind_t kind, double distance, bool up, int64_t now)
@@ -3375,7 +3388,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 end_sideways(now, false);
             } else if ((outcome == kite::taskview_touch_t::TAP) && touch_on && (phase == OPEN))
             {
-                act(touch_hit);
+                const auto h = touch_now();
+                if ((h.what != hit_t::NOTHING) || (touch_hit.what == hit_t::NOTHING))
+                {
+                    act(h);
+                }
             }
         }
 
@@ -3390,6 +3407,21 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
     };
 
+    /** What the finger is on as things are now. The row of desktops may have
+     *  changed since it landed, so a place in it is looked up again; nothing
+     *  when something else lies there meanwhile. */
+    hit_t touch_now() const
+    {
+        if (!touch_on || ((touch_hit.what != hit_t::THUMB) && (touch_hit.what != hit_t::CARD)))
+        {
+            return touch_hit;
+        }
+
+        const auto c = touch_on->corner();
+        const auto h = hit(*touch_on, {touch_at.x - c.x, touch_at.y - c.y}, clock_now());
+        return (h.what == touch_hit.what) ? h : hit_t{};
+    }
+
     /** Half a second on a window: it is picked up, and flashes. On a desktop's
      *  thumbnail: its name, as a right click. */
     void touch_held()
@@ -3401,7 +3433,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
         if (touch_hit.what == hit_t::THUMB)
         {
-            ask_name(*touch_on, touch_hit.desk);
+            const auto h = touch_now();
+            if (h.what == hit_t::THUMB)
+            {
+                ask_name(*touch_on, h.desk);
+            }
         }
 
         if (!touch_hit.item || touch_hit.item->gone)

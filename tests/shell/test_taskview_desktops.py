@@ -424,3 +424,40 @@ def test_without_the_plugin_nothing_changes(tmp_path, monkeypatch):
     assert not m.start_dynamic() and not m.dynamic
     m.sync_grid()
     assert m.grids == [2]
+
+
+# ------------------------------------------------------------------ second review (2026-12-22): crashes mended --
+def source(name):
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "..", "compositor", "kite-wayfire", "src", name), encoding="utf-8") as f:
+        return f.read()
+
+
+def body(code, start):
+    """From START to the end of that function (four spaces in, as the class's own are)."""
+    at = code.index(start)
+    return code[at:code.index("\n    }\n", at)]
+
+
+def test_a_place_in_the_row_that_was_kept_is_not_trusted():
+    code = source("kite-overview.cpp")
+    assert "i < std::min(place, (int)desks.size())" in body(code, "int number_of(int place) const")
+    assert "(place >= (int)desks.size())" in body(code, "void ask_name(")
+    # the row does not shrink while a window is dragged over it
+    assert "if (any_left && !drag.item && " in code
+    # and what a finger rests on is looked up again when it acts
+    held = body(code, "void touch_held()")
+    assert "touch_now()" in held and "ask_name(*touch_on, touch_hit.desk)" not in code
+    assert "act(touch_hit)" not in code
+
+
+def test_the_keys_are_task_view_s_from_the_first_moment():
+    code = source("kite-overview.cpp")
+    opening = code[code.index('tell_state("opening");\n        refocus();'):]
+    assert opening.index("refocus();") < opening.index("return true;")
+
+
+def test_a_screen_that_is_gone_is_left_alone():
+    checked = body(source("kite-place.cpp"), "void recheck_outputs()")
+    assert checked.index("output_layout->get_outputs()") < checked.index("output->wset()")
+    assert "continue;" in checked

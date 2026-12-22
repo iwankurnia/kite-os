@@ -4765,6 +4765,15 @@ and what KiteOS took, changed and left: `docs/notes/gnome-task-view.md` (behavio
 - **Reviewed** by a second agent that had not written it: one blocker (a screen plugged in put all windows on one desktop and lost
   the desktops' names) and seven lesser faults, all mended; then random use for 10 x 20 s under AddressSanitizer, with screens
   plugged and pulled, without a report.
+- **Reviewed a second time** on the finished code, by an agent that built it with ASan and UBSan and had some 13,000 random
+  actions done to it: three ways to end the session or lose keys, and five lesser faults, all mended on main:
+  a place in the row of desktops kept while the row changed (a finger held on the last thumbnail, a window dropped at the
+  end, as desktops left); the keyboard stayed with the window under the picture until the search field was there; a screen
+  plugged in while Task view was open came up on another desktop; the pictures' memory limit did not limit; one stale
+  frame at the end with Reduce motion; a touchpad swipe whose end never came. And one that was in earlier releases too:
+  **a screen unplugged during a desktop's slide ended the session** (kite-place kept the freed screen on a list). Its
+  scripts replay each case (`target.py hold|stale|nokeys|plugin-screen|place`); they were run again on the fixed code,
+  with new random seeds, without a report.
 - **Checked** in the rig on `kite-wayfire` 0.9.0-5+kite1, with the new icons and kite-cover, all of it once more on the finished
   code: no window, 1, 2, 5, 12 and 40; 100, 125, 150, 175 and 200 %; light and dark; touch, mouse, keys, touchpad swipes sent by a test plug-in; X11 windows, minimised and
   full-screen ones, hidden taskbar, tablet layout; two and three screens, plugged, pulled and pulled in the middle of a

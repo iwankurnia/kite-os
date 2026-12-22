@@ -612,8 +612,16 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     {
         auto list = std::move(recheck);
         recheck.clear();
+        // A screen that went during a desktop's slide: Wayfire ends its plug-ins after
+        // handle_output_removed(), which puts it on the list again, and then it is freed.
+        const auto there = wf::get_core().output_layout->get_outputs();
         for (auto output : list)
         {
+            if (std::find(there.begin(), there.end(), output) == there.end())
+            {
+                continue;
+            }
+
             if (output->wset())
             {
                 for (auto& view : output->wset()->get_views(wf::WSET_MAPPED_ONLY))
