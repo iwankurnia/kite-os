@@ -94,7 +94,7 @@ check "greetd with the KiteOS login screen is the login screen (set by the posti
     "chroot '$CH' kite-session-switch status | grep -q '^wayland' && [ \"\$(readlink '$CH/etc/systemd/system/display-manager.service')\" = /usr/lib/systemd/system/greetd.service ] && grep -q 'greetd --config /usr/share/kite/shell/greetd.toml' '$CH/etc/systemd/system/greetd.service.d/kite.conf'"
 check "the login screen starts in cage with the computer's keyboard" bash -c "chroot '$CH' /usr/lib/kite/shell/kite-greeter-cage --print | grep -qx 'cage -s -d -- /usr/lib/kite/shell/kite-greeter'"
 check "the login screen may draw into the console's framebuffer (kite-splash), and has its pictures' folder" bash -c \
-    "chroot '$CH' id -nG _greetd | grep -qw video && [ \"\$(stat -c %U:%a '$CH/var/cache/kite-cover')\" = _greetd:755 ]"
+    "chroot '$CH' id -nG _greetd | grep -qw video && [ \"\$(chroot '$CH' stat -c %U:%a /var/cache/kite-cover)\" = _greetd:755 ]"
 check "the login screen offers KiteOS only (Wayfire's bare session put aside)" bash -c \
     "[ -f '$CH/usr/share/wayland-sessions/kite.desktop' ] && [ ! -e '$CH/usr/share/wayland-sessions/wayfire.desktop' ] && [ -f '$CH/usr/share/wayland-sessions/wayfire.desktop.kite-hidden' ]"
 check "keyring unlocks at login (greetd's PAM) and follows password changes" bash -c "grep -q 'pam_gnome_keyring.so auto_start' '$CH/etc/pam.d/greetd' && grep -q pam_gnome_keyring '$CH/etc/pam.d/common-password'"

@@ -67,8 +67,8 @@ if [ "$1" = configure ]; then
         usermod -aG video _greetd >/dev/null 2>&1 || \
             echo "kite-shell: the login screen's user could not be added to the group video; the screen is black for a moment when signing in" >&2
     fi
-    if command -v systemd-tmpfiles >/dev/null 2>&1; then
-        systemd-tmpfiles --create kite-cover.conf >/dev/null 2>&1 || true
+    if getent passwd _greetd >/dev/null; then       # tmpfiles.d makes it again at every start
+        install -d -m 0755 -o _greetd -g "$(id -gn _greetd)" /var/cache/kite-cover || true
     fi
     systemctl set-default graphical.target >/dev/null 2>&1 || true
     # three-finger touchpad gestures (Task view, switching windows)
