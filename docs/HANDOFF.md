@@ -4591,3 +4591,49 @@ The part left open on 2026-12-18 ("Windows on whole screen pixels"). The owner c
   Wine, Java, a real `kite-update` from a release, the ISO.
 - **Battery:** no new process, timer or wake-up. X11 apps draw 1.56 times the pixels at 125 %, as Wayland apps do;
   the compositor no longer enlarges them. Not measured on a battery.
+
+## From the login page to the desktop and back without a black screen (2026-12-22, kite-wayfire-plugins 0.5.40, kite-wayfire 0.9.0-5+kite1, kite-cage 0.2.0-2+kite1, kite-shell 2.1.80, kite-system 1.5.20)
+
+Owner: "I want transition between login page and desktop smooth, make sure desktop is render correctly before login
+page dismiss. put some loading while waiting. do the same for login/logout, lock/unlock".
+- **Before, filmed from outside a virtual machine** (KVM, virtio-gpu, drawing by the processor): signing in was a
+  flash of cage's error text, then 5.2 s of black, then the wallpaper, then the icons; signing out 1.0 s of black.
+  **Now:** no black frame either way; the page turns into "Welcome" with a spinner, which fades (250 ms) into the
+  finished desktop 2.9 s after Enter (5.5 s before, because the parts of the shell that cannot be seen now start after
+  the desktop is shown). Signing out fades into "Signing out" and that into the login page. What is left: a
+  frame or two of one colour when the console has the screen (below), more when signing in than when signing out.
+- **The picture** is made by the login page (`kitelock/cover.py`) from its own widgets, one file per screen size in
+  `/var/cache/kite-cover` (format: `kite-cover-file.h`; about 4 bytes a pixel, written again only when the person, the
+  background or the screen changed). Everyone who has the screen in turn shows the same file at the same place, the
+  spinner counted on the same clock:
+  1. the login page itself (kite-greeter, `leave()`), 2. **kite-splash** in the console's framebuffer while no
+  compositor runs, 3. **kite-wayfire**'s first commit (`patches/wayfire/02-first-frame.patch`: wlroots puts an empty
+  black buffer there), 4. the plug-in **kite-cover**, until the shell says the desktop is drawn
+  (`kiteshell/cover.py`: two frames each of the wallpaper, the taskbar and the icons; 2.5 s at most after they are
+  started). The other way: plug-in, kite-splash (started by the session with
+  its own words right before it ends, under the user's service manager, then again by `kite-greeter-cage`), **kite-cage**
+  (`patches/cage/01-kite-cover.patch`) until the login page has drawn.
+- **Why the console comes in between:** logind and greetd set the terminal back to text when a session's compositor
+  goes, and Debian's kernel clears it then. Nobody can hold the screen through that. kite-splash repaints within
+  5 ms; and `kite-greeter-cage` sets that console's black to the picture's average colour (`tone`), so the frame in
+  between is a soft grey. `_greetd` is in the group video for `/dev/fb0` (postinst).
+- **Lock and unlock:** kite-lock asks the plug-in to hold the screen as it is, locks (or unlocks) under it and has it
+  fade (200 and 220 ms). "Locked and covered" is told only after the fade, so a computer never sleeps with the desktop
+  still showing through.
+- **Nothing can stay covered:** every cover has a limit in the plug-in itself (12 s at the start, 8 s signing out,
+  2.3 s locking, 1.5 s unlocking, 20 s whatever is asked) after which it goes, also when the program that asked for it
+  has died. It is only drawn: input, windows and the lock are what they are without it. Without the plug-in, the files,
+  kite-cage or kite-wayfire each step is skipped and looks as it did before.
+- **In software** (virtual machines) nothing waits for a frame to be finished, so half-drawn ones were seen: the
+  plug-in and the first frame call glFinish() there, only while a cover is up.
+- **Battery:** nothing runs except during these seconds. Then: the spinner's 44 x 44 pixels 30 times a second (the
+  desktop behind an opaque cover is not drawn again for it), and a check of eight pixels every 5 ms by kite-splash (0.1 s of
+  processor time in 5 s).
+- cage's messages go to the journal now (`journalctl -t kite-greeter`), not onto the console.
+- **Not covered:** a panel mounted sideways (its console has the unturned size, so kite-splash finds no file and does
+  nothing) and, probably, two monitors of different sizes, where the console has the smaller size.
+- **Kernel trap (Linux 6.12):** a write of exactly one whole row into `/dev/fb0` never reaches the screen; kite-splash
+  writes many rows at a time and its test guards that.
+- **Checks:** tests/shell/test_cover.py, the meson tests cover-state and kite-splash-draw; kite-cage compared pixel by
+  pixel at five scales, turned, with one and two screens; films of every transition.
+  Not tried on a real computer: the Fujitsu first.

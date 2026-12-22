@@ -33,6 +33,7 @@ MODULES += ("portal",)      # the exact accent for Flathub apps, through the set
 MODULES += ("crashnotice",)  # after a kernel crash: one notification at sign-in, Report a problem (2026-12-21)
 MODULES += ("castui",)     # Cast to a wireless display: the `cast` action (Super+K); nothing runs until it is used
 FIRST = ("wallpaper", "panel")
+SEEN = ("wallpaper", "panel", "desktop", "notify")   # what the desktop looks like; the sign-in picture waits for them
 DEBUG = bool(os.environ.get("KITE_SHELL_DEBUG"))
 # How the process ends, for kite-shell-guard: any end is followed by a new
 # start while the session goes on, except a second copy (ALREADY) and a
@@ -132,6 +133,8 @@ class Shell(Gtk.Application):
         self.modules = tuple(modules)
         self.parts = {}                        # module name -> what its start() returned
         self.pending = []
+        self.shown = False                     # show_desktop() was called
+        self.settling = None
         self.restart_wanted = False            # the `restart` action: run again after quitting
         self.exit_status = 0                   # 128 + N after signal N
 
@@ -155,14 +158,31 @@ class Shell(Gtk.Application):
                 start_module(self, name)
             else:
                 self.pending.append(name)
-        if self.pending:
-            GLib.idle_add(self.start_next, priority=GLib.PRIORITY_DEFAULT_IDLE)
+        self.go_on()
+
+    def go_on(self):
+        GLib.idle_add(self.start_next, priority=GLib.PRIORITY_DEFAULT_IDLE)
 
     def start_next(self):
         """One module per turn of the main loop, so the bar is drawn first."""
+        if not self.shown and not any(name in SEEN for name in self.pending):
+            self.shown = True
+            if self.show_desktop():
+                return False                   # go_on() once the desktop is seen
         if self.pending:
             start_module(self, self.pending.pop(0))
-        return bool(self.pending)
+        return bool(self.pending) or not self.shown
+
+    def show_desktop(self):
+        """What can be seen is started: the sign-in picture over the screen goes once it is drawn
+        (kiteshell/cover.py). True while that takes: the rest starts after it, so that nothing holds it up."""
+        try:
+            from . import cover
+            self.settling = cover.ready(self.go_on)
+        except Exception as e:
+            log("cover: %s: %s" % (type(e).__name__, e))
+            self.settling = None
+        return self.settling is not None
 
     def do_activate(self):
         pass                                   # a second kite-shell: nothing to do

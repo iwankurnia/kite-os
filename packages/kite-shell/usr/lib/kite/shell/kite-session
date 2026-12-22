@@ -169,6 +169,16 @@ export KITE_GPU_QUIRK_VARS
 /usr/lib/kite/shell/kite-shell-init || true
 kite-shell-config build || true
 
+# The screen stays covered until the desktop is drawn (compositor plug-in
+# kite-cover): with the login page's "Welcome" picture, which the login screen
+# names here, or in one plain colour when nobody signed in there (the live
+# system). Only these two; the plug-in takes the variable away again.
+case ${KITE_COVER:-} in
+    /var/cache/kite-cover/welcome-%ux%u.cover) ;;
+    *) KITE_COVER=plain ;;
+esac
+export KITE_COVER
+
 config="${XDG_CONFIG_HOME:-$HOME/.config}/kite/wayfire.ini"
 [ -s "$config" ] || config=/usr/share/kite/shell/wayfire.ini
 exec wayfire -c "$config"

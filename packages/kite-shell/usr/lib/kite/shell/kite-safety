@@ -245,6 +245,12 @@ def sign_out(run=subprocess.run):
             marked = shell_app.ending_path()
     except Exception as e:
         log("ending mark: %s" % e)
+    try:
+        from kiteshell import cover
+        cover.goodbye()
+        cover.last()
+    except Exception as e:
+        log("cover: %s" % e)
     sid = os.environ.get("XDG_SESSION_ID")
     if sid:
         try:

@@ -1,8 +1,8 @@
-project('kite-wayfire', 'cpp',
-    version: '0.5.39',
+project('kite-wayfire', 'c', 'cpp',
+    version: '0.5.40',
     license: 'MIT',
     meson_version: '>=0.60.0',
-    default_options: ['cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
+    default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
 
 # KiteOS's own Wayfire plug-ins, built against Debian 13's wayfire-dev (0.9).
 wayfire = dependency('wayfire', version: ['>=0.9.0', '<0.10'])
@@ -175,8 +175,10 @@ if json.found()
     # kite-rotate: the screen turns with an animation (the shell asks over IPC).
     # kite-power-key: the power button's press, release and hold for the
     # shell, and the screen off on request (the shell asks over IPC).
+    # kite-cover: a picture over the screen while what is behind it is made
+    # ready: signing in and out, locking and unlocking (asked over IPC).
     foreach name : ['kite-switcher', 'kite-peek', 'kite-keyboard', 'kite-a11y-keys', 'kite-edge', 'kite-rotate',
-                    'kite-power-key']
+                    'kite-power-key', 'kite-cover']
         shared_module(name, 'src/' + name + '.cpp',
             dependencies: preview_deps,
             cpp_args: preview_args,
@@ -219,3 +221,18 @@ test('damage-rule', damage_rule)
 pen_dot = executable('pen-dot', 'tests/pen-dot.cpp',
     include_directories: include_directories('src'))
 test('pen-dot', pen_dot)
+
+# When kite-cover's picture is how opaque, and which file it is (meson test).
+cover_state = executable('cover-state', 'tests/cover-state.cpp',
+    include_directories: include_directories('src'))
+test('cover-state', cover_state)
+
+# kite-splash: the picture on the screen while no compositor runs, between the
+# login screen and the desktop (started by kite-greeter and kite-greeter-cage).
+# It needs nothing but the C library.
+executable('kite-splash', 'src/kite-splash.c',
+    install: true,
+    install_dir: get_option('prefix') / 'lib/kite/compositor')
+splash_draw = executable('kite-splash-draw', 'tests/kite-splash-draw.c',
+    include_directories: include_directories('src'))
+test('kite-splash-draw', splash_draw)

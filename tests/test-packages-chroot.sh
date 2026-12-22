@@ -67,6 +67,9 @@ fi
 # from the same place when it was built; without it Debian's own comes.
 kw=$(find "${KITE_DEBS:-$REPO/out/debs}" -maxdepth 1 -name "kite-wayfire_*.deb" 2>/dev/null | head -n1 || true)
 if [ -n "$kw" ]; then cp "$kw" "$CH/tmp/debs/"; else echo "  no kite-wayfire in ${KITE_DEBS:-$REPO/out/debs}: Debian's wayfire"; fi
+# and kite-cage (Debian's cage with KiteOS's patch) the same way
+kc=$(find "${KITE_DEBS:-$REPO/out/debs}" -maxdepth 1 -name "kite-cage_*.deb" 2>/dev/null | head -n1 || true)
+if [ -n "$kc" ]; then cp "$kc" "$CH/tmp/debs/"; else echo "  no kite-cage in ${KITE_DEBS:-$REPO/out/debs}: Debian's cage"; fi
 echo "== installing KiteOS packages and their dependencies"
 if in_ch bash -c 'apt-get install -y -q --no-install-recommends /tmp/debs/*.deb' > "$W/install.log" 2>&1; then
     ok "all packages installed"
@@ -90,6 +93,8 @@ check "settings schemas valid (strict schema compile)" in_ch glib-compile-schema
 check "greetd with the KiteOS login screen is the login screen (set by the postinst)" bash -c \
     "chroot '$CH' kite-session-switch status | grep -q '^wayland' && [ \"\$(readlink '$CH/etc/systemd/system/display-manager.service')\" = /usr/lib/systemd/system/greetd.service ] && grep -q 'greetd --config /usr/share/kite/shell/greetd.toml' '$CH/etc/systemd/system/greetd.service.d/kite.conf'"
 check "the login screen starts in cage with the computer's keyboard" bash -c "chroot '$CH' /usr/lib/kite/shell/kite-greeter-cage --print | grep -qx 'cage -s -d -- /usr/lib/kite/shell/kite-greeter'"
+check "the login screen may draw into the console's framebuffer (kite-splash), and has its pictures' folder" bash -c \
+    "chroot '$CH' id -nG _greetd | grep -qw video && [ \"\$(stat -c %U:%a '$CH/var/cache/kite-cover')\" = _greetd:755 ]"
 check "the login screen offers KiteOS only (Wayfire's bare session put aside)" bash -c \
     "[ -f '$CH/usr/share/wayland-sessions/kite.desktop' ] && [ ! -e '$CH/usr/share/wayland-sessions/wayfire.desktop' ] && [ -f '$CH/usr/share/wayland-sessions/wayfire.desktop.kite-hidden' ]"
 check "keyring unlocks at login (greetd's PAM) and follows password changes" bash -c "grep -q 'pam_gnome_keyring.so auto_start' '$CH/etc/pam.d/greetd' && grep -q pam_gnome_keyring '$CH/etc/pam.d/common-password'"

@@ -687,6 +687,26 @@ brings it to the front. Shell surfaces that hold the keyboard (menus, Task
 view's search) and grabs (moves, Task view) are left alone. A motion only
 re-arms a timer; nothing runs while the pointer is still.
 
+## kite-cover, and kite-splash (0.5.40)
+
+Owner, 2026-12-22: "make sure desktop is render correctly before login page dismiss, put some loading while waiting,
+do the same for login/logout, lock/unlock". The plug-in keeps a picture over everything while what is behind it is
+made ready; the shell and kite-lock ask over Wayfire's IPC (`kiteshell/cover.py`):
+
+| Method | Data | Does |
+|---|---|---|
+| `kite-cover/show` | `file` (a pattern with one `%ux%u`), `fade`, `limit` | shows the picture for each screen's size |
+| `kite-cover/hold` | `limit` | keeps the next frame as it is |
+| `kite-cover/release` | `delay`, `fade` | fades it into what is behind it |
+| `kite-cover/state` | | `covered`: every screen is; `active`: any has a cover |
+
+At the start of a session it is there from the first frame when `KITE_COVER` names a pattern (or says `plain`).
+Each cover goes by itself after its limit. There is no hook and no timer while there is none.
+
+`kite-splash PATTERN` is a program, not a plug-in: it draws the same picture into `/dev/fb0` between two compositors
+and ends by itself. The file format is `src/kite-cover-file.h`; `patches/wayfire` and `patches/cage` carry copies of
+it (a test compares them), and `kitelock/cover.py` writes it.
+
 ## Not done
 
 - The startup fade of `animate` (`startup_duration`) is not reproduced.

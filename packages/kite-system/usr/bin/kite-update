@@ -78,7 +78,7 @@ DEB = re.compile(r"^(kite-[a-z0-9-]+)_([^_]+)_(all|amd64)\.deb$")
 # screen's own resolution. kite-shell only Recommends it, for the reason given
 # at NEEDED_BY. (The three XFCE ones, kite-docklike, kite-screensaver and
 # kite-power-manager-plugins, left with the XFCE desktop in KiteOS 2.0.)
-TAKES_PLACE_OF = {"kite-wayfire": "wayfire"}
+TAKES_PLACE_OF = {"kite-wayfire": "wayfire", "kite-cage": "cage"}
 # What a retired part ran on: KiteOS's own builds of Debian packages that
 # came with it (KiteOS 2.4.0-2.4.2: kite-android's Waydroid, lxc, bindfs and
 # their libraries, each in the place of Debian's of that name), purged with it

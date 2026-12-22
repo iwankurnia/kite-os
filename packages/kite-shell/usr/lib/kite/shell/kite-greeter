@@ -16,7 +16,10 @@ right a session chooser when there is more than one session, the network,
 the battery, and Sleep, Restart and Shut down (logind).
 
 A wrong password gives a message and a fresh attempt. Once someone is
-logged in, greetd is told which session to start and this program exits.
+logged in, greetd is told which session to start, the page turns into its
+"Welcome" picture (kitelock/cover.py) and this program exits; the picture
+stays until the desktop is drawn: kite-splash shows it until the desktop's
+compositor does, which fades it away.
 
 While shown: the clock wakes once a minute, on the minute; everything else
 waits for a key, a click or greetd's answer.
@@ -32,6 +35,10 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 STATE = "kite-greeter.json"     # last person and session, in greetd's home
 SCALE = os.environ.get("KITE_SCALE", "/usr/bin/kite-scale")
+SPLASH = os.environ.get("KITE_SPLASH", "/usr/lib/kite/compositor/kite-splash")
+COVER_SETTLE = 700              # ms after a person is chosen, their pictures are made
+COVER_FADE = 200                # ms, the page into its picture
+COVER_SHOWN = 420               # ms from there until this program goes
 # The corner buttons, with their words on them (each only where logind allows it).
 POWER = (("sleep", "weather-clear-night-symbolic", "Sleep"),
          ("restart", "view-refresh-symbolic", "Restart"),
@@ -66,12 +73,32 @@ def save_state(data):
         pass                    # a greeter without a writable home forgets
 
 
+def screens():
+    """[(width, height, scale)] of the screens, in pixels, as a picture stands on them (wlr-randr); [] when it
+    cannot say."""
+    try:
+        r = subprocess.run(["wlr-randr", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+        out = []
+        for screen in json.loads(r.stdout.decode() or "[]"):
+            mode = next((m for m in screen.get("modes") or [] if m.get("current")), None)
+            if not screen.get("enabled", True) or not mode:
+                continue
+            width, height = mode["width"], mode["height"]
+            if str(screen.get("transform", "normal")).split("-")[-1] in ("90", "270"):
+                width, height = height, width
+            out.append((width, height, float(screen.get("scale") or 1)))
+        return sorted(set(out))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def run(windowed):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk, Pango
-    from kitelock import clock, greetd, keyboard, loginconf, people, sessions, signin, system, ui
+    from kitelock import clock, cover, greetd, keyboard, loginconf, people, sessions, signin, system, ui
+    from kitelock import wallpaper
 
     if not Gtk.init_check(sys.argv)[0]:
         print("kite-greeter: no display", file=sys.stderr)
@@ -98,6 +125,41 @@ def run(windowed):
     def twelve_hour():
         return os.environ.get("KITE_CLOCK_FORMAT") == "12h"
 
+    class Picture(Gtk.DrawingArea):
+        """The page's last look: the finished picture with its spinner, fading in over the page."""
+
+        def __init__(self, found):
+            super().__init__()
+            self.width, _h, self.still, self.spin, self.frames, self.step = found
+            self.begun = None
+            self.frame = 0
+            self.set_opacity(0)
+            self.connect("draw", self.on_draw)
+            self.add_tick_callback(self.on_tick)
+
+        def on_tick(self, _widget, frame_clock):
+            now = frame_clock.get_frame_time() / 1000.0
+            if self.begun is None:
+                self.begun = now
+            t = min(1.0, (now - self.begun) / COVER_FADE)
+            if self.get_opacity() != t:
+                self.set_opacity(t)
+            frame = int(now / self.step) % max(1, len(self.frames))
+            if frame != self.frame:
+                self.frame = frame
+                self.queue_draw()
+            return True
+
+        def on_draw(self, _widget, cr):
+            scale = self.get_allocated_width() / float(self.width)
+            cr.scale(scale, scale)
+            cr.set_source_surface(self.still, 0, 0)
+            cr.paint()
+            if self.frames:
+                cr.set_source_surface(self.frames[self.frame % len(self.frames)], self.spin[0], self.spin[1])
+                cr.paint()
+            return False
+
     class Greeter:
         def __init__(self):
             self.client = greetd.Client()
@@ -113,6 +175,8 @@ def run(windowed):
             self.timer = 0
             self.toggles = {}
             self.broken = False         # greetd went away: the card offers Restart
+            self.cover_timer = 0        # the chosen person's pictures are still to be made
+            self.cover_for = None       # whose are there
             self.session = self.pick_session(self.state.get("session"))
 
         def pick_session(self, ident):
@@ -290,6 +354,7 @@ def run(windowed):
             else:
                 self.view.card.set_person(name, None)
             self.view.card.say("")
+            self.cover_soon()
             self.work(lambda: self.login.begin(name))
 
         def ask_name(self):
@@ -361,7 +426,7 @@ def run(windowed):
                     card.offer("Sign in")       # nothing to type for this account
             elif step.kind == "started":
                 save_state({"person": self.person, "session": self.session.id if self.session else None})
-                Gtk.main_quit()
+                self.leave()
             elif step.kind == "failed":
                 # A fresh attempt straight away, with the reason shown.
                 text = step.text if not notes else "%s\n%s" % (notes, step.text)
@@ -402,7 +467,94 @@ def run(windowed):
                 self.view.card.say("There is no session to start on this computer.", error=True)
                 return
             command, env = self.session.command, sessions.environment(self.session)
+            if self.make_covers(now=True):
+                env = env + ["KITE_COVER=" + cover.pattern("welcome")]      # the desktop's compositor goes on with it
             self.work(lambda: self.login.start(command, env))
+
+        # -- the picture that stays until the desktop is there (kitelock/cover.py) --
+        def cover_soon(self):
+            if self.cover_timer:
+                GLib.source_remove(self.cover_timer)
+            self.cover_timer = 0 if windowed else GLib.timeout_add(COVER_SETTLE, self.make_covers)
+
+        def make_covers(self, now=False):
+            """Make the chosen person's pictures for every screen, where they are not there yet. True: all there.
+            NOW: someone is signing in, so nothing that takes long (the frosted background) is started."""
+            if self.cover_timer:
+                GLib.source_remove(self.cover_timer)
+                self.cover_timer = 0
+            if windowed or self.asking_name or not self.person or not os.access(cover.FOLDER, os.W_OK):
+                return False
+            try:
+                return self.write_covers(now)
+            except Exception as e:              # signing in goes on without them
+                print("kite-greeter: the welcome picture: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+                return False
+
+        def write_covers(self, now):
+            if self.cover_for == self.person:
+                return True
+            background = loginconf.background()
+            person = next((p for p in self.people if p.name == self.person), None)
+            face = people.picture(person) if person else None
+            index, keep, whole = cover.load_index(), {"index.json"}, True
+            found = screens()
+            for width, height, scale in found:
+                mark = cover.stamp(background, self.person, person.full_name if person else "", face, scale,
+                                   self.view.get_allocated_width(), self.view.get_allocated_height())
+                names = [os.path.basename(cover.path(kind, width, height)) for kind in ("login", "welcome")]
+                names.append("tone")
+                keep.update(names)
+                key = "%dx%d" % (width, height)
+                if index.get(key) == mark and all(os.path.isfile(os.path.join(cover.FOLDER, n)) for n in names):
+                    continue
+                frosted = wallpaper.load_cached(background, width, height) if background else None
+                if background and frosted is None:
+                    whole = False
+                    if not now:                 # a second or two in a thread, once per background and size
+                        wallpaper.make_async(background, width, height, lambda _s: self.cover_soon())
+                    continue
+                still, spin = cover.compose(self.view, frosted, width, height, scale)
+                frames = cover.ring_frames(still, spin, scale)
+                good = cover.write(cover.path("login", width, height), width, height, still, spin, frames)
+                cover.words(still, spin, scale, "Welcome")
+                good = cover.write(cover.path("welcome", width, height), width, height, still, spin, frames) and good
+                if good:
+                    cover.save_tone(still)
+                    index[key] = mark
+                    cover.save_index(index)
+                whole = whole and good
+            cover.tidy(keep)
+            if whole and found:
+                self.cover_for = self.person
+            return whole and bool(found)
+
+        def leave(self):
+            """Signed in. The page turns into its picture, kite-splash takes it over, and this program goes."""
+            picture = None
+            if self.cover_for == self.person and self.person:
+                area = self.view.get_allocated_width() * 1.0 / max(1, self.view.get_allocated_height())
+                best = min(screens(), key=lambda s: abs(s[0] / float(s[1]) - area), default=None)
+                picture = cover.read(cover.path("welcome", best[0], best[1])) if best else None
+            if picture is None:
+                Gtk.main_quit()
+                return
+            shown = Picture(picture)
+            self.view.add_overlay(shown)
+            shown.show()
+            gdk_window = self.window.get_window()
+            if gdk_window is not None:
+                gdk_window.set_cursor(Gdk.Cursor.new_for_display(gdk_window.get_display(), Gdk.CursorType.BLANK_CURSOR))
+            GLib.timeout_add(COVER_SHOWN, self.gone)
+
+        def gone(self):
+            if os.access(SPLASH, os.X_OK):      # goes into the background by itself
+                try:
+                    subprocess.run([SPLASH, cover.pattern("welcome")], timeout=2, stdin=subprocess.DEVNULL)
+                except (OSError, subprocess.SubprocessError) as e:
+                    print("kite-greeter: kite-splash: %s" % e, file=sys.stderr)
+            Gtk.main_quit()
+            return GLib.SOURCE_REMOVE
 
         # -- keys, clock, power --
         def on_key(self, window, event):

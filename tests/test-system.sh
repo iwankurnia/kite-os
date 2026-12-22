@@ -152,7 +152,7 @@ if ls "$REPO"/patches/*/*.patch >/dev/null 2>&1; then
     check "every patch says what it does (Description, for the changelog)" bash -c \
         "for f in '$REPO'/patches/*/*.patch; do grep -q '^Description: ' \"\$f\" || exit 1; done"
 else
-    bad "patches/ is empty, but scripts/build-patched.sh builds kite-wayfire from it"
+    bad "patches/ is empty, but scripts/build-patched.sh builds kite-wayfire and kite-cage from it"
 fi
 check "kite-wayfire: Debian's Wayfire, patched, built for the release and the ISO" bash -c \
     "grep -qE '^\"wayfire\|0\.9\.0-[0-9]+\|[0-9]+\|kite-wayfire\"\$' '$REPO/scripts/build-patched.sh' && grep -q '^scripts/build-patched.sh ' '$REPO/scripts/build-debs.sh' && grep -q '^build_slow patched scripts/build-patched.sh patches ' '$REPO/build.sh'"
@@ -160,6 +160,10 @@ check "kite-wayfire: plug-ins keep loading (of the public classes only two metho
     "[ \"\$(sed -n '/^+++ b\/src\/api\//,/^--- /p' '$REPO'/patches/wayfire/*.patch | grep '^[+-]' | grep -v '^+++\|^---')\" = \"\$(printf '+    wf::pointf_t %s(const wf::pointf_t& point) override;\n' to_local to_global)\" ]"
 check "X11 apps are drawn at the screen's own resolution (the option KiteOS switches on is the one the patch adds)" bash -c \
     "sed -n '/^\[workarounds\]/,/^\[/p' '$REPO/packages/kite-shell/usr/share/kite/shell/wayfire.ini' | grep -qx 'force_xwayland_scaling = true' && grep -q '^+.*option name=\"force_xwayland_scaling\" type=\"bool\"' '$REPO'/patches/wayfire/*.patch"
+check "kite-cage: Debian's cage, patched, built beside it, and on the ISO in its place" bash -c \
+    "grep -qE '^\"cage\|0\.2\.0-[0-9]+\|[0-9]+\|kite-cage\"\$' '$REPO/scripts/build-patched.sh' && grep -qx kite-cage '$REPO/live/config/package-lists/kite-desktop.list.chroot' && ! grep -qx cage '$REPO/live/config/package-lists/kite-desktop.list.chroot' && grep -q '^Recommends:.*kite-cage' '$REPO/packages/kite-shell/DEBIAN/control'"
+check "the picture's file format is one and the same in the plug-in, kite-splash, kite-wayfire and kite-cage" bash -c \
+    "for f in '$REPO/patches/wayfire/02-first-frame.patch' '$REPO'/patches/cage/01-*.patch; do sed -n '/^+++ b\/.*kite-cover-file\.h/,/^--- /p' \"\$f\" | grep '^+' | sed '1d; s/^+//' | cmp -s - '$REPO/compositor/kite-wayfire/src/kite-cover-file.h' || exit 1; done"
 check "kite-shell only Recommends kite-wayfire (an older kite-update could not bring it, and a Depends would stop the update)" bash -c \
     "grep -q '^Recommends:.*kite-wayfire' '$REPO/packages/kite-shell/DEBIAN/control' && ! awk '/^[^ ]/ { d = /^Depends:/ } d' '$REPO/packages/kite-shell/DEBIAN/control' | grep -qE '(^| |,)kite-wayfire( |,|\$)'"
 
@@ -257,7 +261,7 @@ check "kite-shell depends on nothing of XFCE, LightDM or X11 tools" bash -c \
 check "ISO: no XFCE, LightDM, X server or the XFCE apps" bash -c \
     "! cat '$LISTS'/*.list.chroot | grep -v '^#' | grep -Eqx 'xfce4.*|xfwm4|xfdesktop4|xfconf|thunar.*|lightdm.*|picom|ristretto|mousepad|xarchiver|exo-utils|xserver-xorg.*|kite-docklike|kite-screensaver|kite-power-manager-plugins|kite-desktop|blueman'"
 check "ISO: the Wayland desktop and its login screen" bash -c \
-    "for p in kite-shell kite-wayfire xwayland kite-wayfire-plugins greetd cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
+    "for p in kite-shell kite-wayfire xwayland kite-wayfire-plugins greetd kite-cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
 check "ISO: Mesa's GLX listed before Wayfire (else NVIDIA's from non-free)" bash -c \
     "[ \$(grep -nx libglx-mesa0 '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) -lt \$(grep -nx kite-wayfire '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) ]"
 check "ISO apps: VS Code (Microsoft repo, pinned key) and git" bash -c "grep -qx code '$LISTS/kite-apps.list.chroot' && grep -qx git '$LISTS/kite-apps.list.chroot' && grep -q '^\"vscode|https://packages.microsoft.com/keys/microsoft.asc|EB3E94ADBE1229CF|deb \[arch=amd64\] https://packages.microsoft.com/repos/code stable main\"' '$REPO/scripts/fetch-vendor-keys.sh'"
@@ -987,7 +991,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     assert ku.extra("kite-phone", False) == 0
 assert ran and ran[-1][-1] == "libfoo1" and not any(c[-1] == "kite-phone" for c in ran), ran'
 check "the Android Subsystem is gone from KiteOS (owner, 2026-12-10, again 2026-12-18): no package, no --add, no App Centre entry, no held builds" bash -c \
-    "[ ! -e '$REPO/packages/kite-android' ] && [ -z \"\$(ls '$REPO/patches' | grep -vx wayfire)\" ] && [ ! -e '$REPO/scripts/android-packages.list' ] && ! grep -q 'kite-android' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && ! grep -rqi --exclude-dir=__pycache__ 'waydroid' '$REPO/packages/kite-phone' '$REPO/build.sh' && [ ! -e '$REPO/packages/kite-shell/usr/share/icons/KiteOS/scalable/apps/waydroid.svg' ]"
+    "[ ! -e '$REPO/packages/kite-android' ] && [ -z \"\$(ls '$REPO/patches' | grep -vxE 'wayfire|cage')\" ] && [ ! -e '$REPO/scripts/android-packages.list' ] && ! grep -q 'kite-android' '$REPO/packages/kite-storage/usr/bin/kite-app-centre' && ! grep -rqi --exclude-dir=__pycache__ 'waydroid' '$REPO/packages/kite-phone' '$REPO/build.sh' && [ ! -e '$REPO/packages/kite-shell/usr/share/icons/KiteOS/scalable/apps/waydroid.svg' ]"
 check "an update takes the retired Android Subsystem off a computer: purged, then what --add brought, then the backports source" ku_py '
 import contextlib, io, os
 assert "kite-android" not in ku.EXTRAS and "kite-android" in ku.RETIRED

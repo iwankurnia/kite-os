@@ -1,0 +1,269 @@
+"""The picture that stays on the screen between the login page and the desktop.
+
+Owner, 2026-12-22: "make sure desktop is render correctly before login page dismiss, put some loading while
+waiting, do the same for login/logout". Between the login screen's compositor and the desktop's nothing of ours
+runs that could draw a window, so the picture is made beforehand and kept in files that whoever has the screen
+shows, all at the same place: the login screen itself, kite-splash (in the console's framebuffer, between two
+compositors), the login screen's compositor (kite-cage) and the desktop's (the kite-cover plug-in).
+
+Two per screen size, in /var/cache/kite-cover (the login screen's user writes, everyone may read; they show what
+the login page shows anyway):
+
+  login-1920x1080.cover     the login background, the person, a spinner
+  welcome-1920x1080.cover   the same with "Welcome" under the spinner
+
+"Signing out" is written into a copy of the first (words()) by the session that ends (kiteshell/cover.py).
+
+The format is described in compositor/kite-wayfire/src/kite-cover-file.h. The person's picture and name are drawn
+by the login page's own widgets (compose()), so that they do not move by a pixel when the page gives way to its
+picture. The files are only made again when something in them changed (index.json).
+
+No GTK is imported here; compose() is handed the widgets.
+"""
+import hashlib
+import json
+import math
+import os
+import struct
+
+FOLDER = os.environ.get("KITE_COVER_DIR", "/var/cache/kite-cover")
+VERSION = 1
+MAGIC = b"KITECOV1"
+HEADER = struct.Struct("<8s8I")
+RING = 36                   # logical px, the spinner
+LINE = 3.0                  # its line
+FRAMES, STEP = 30, 33       # one turn a second
+WORDS_GAP = 14              # logical px from the ring to the words
+WORDS_SIZE = 12             # pt
+MAX_SIDE = 16384
+
+
+def pattern(kind, folder=None):
+    """What the programs that show it are given: they put their screen's size in."""
+    return os.path.join(folder or FOLDER, kind + "-%ux%u.cover")
+
+
+def path(kind, width, height, folder=None):
+    return os.path.join(folder or FOLDER, "%s-%dx%d.cover" % (kind, width, height))
+
+
+# ------------------------------------------------------------- the file --
+def write(target, width, height, still, spin, frames, step=STEP):
+    """STILL: a cairo RGB24 surface of WIDTH x HEIGHT; SPIN: (x, y, w, h); FRAMES: RGB24 surfaces of that size.
+    Written beside TARGET and renamed: a program that has the old one open keeps the old one."""
+    def rows(surface, w, h):
+        surface.flush()
+        data, stride = surface.get_data(), surface.get_stride()
+        if stride == 4 * w:
+            return bytes(data[:4 * w * h])
+        return b"".join(bytes(data[y * stride:y * stride + 4 * w]) for y in range(h))
+
+    x, y, w, h = spin
+    new = "%s.%d.new" % (target, os.getpid())
+    try:
+        with open(new, "wb") as f:
+            f.write(HEADER.pack(MAGIC, width, height, x, y, w, h, len(frames), step))
+            f.write(rows(still, width, height))
+            for frame in frames:
+                f.write(rows(frame, w, h))
+        os.chmod(new, 0o644)
+        os.replace(new, target)
+        return True
+    except OSError as e:
+        print("kitelock.cover: %s: %s" % (target, e))
+        try:
+            os.unlink(new)
+        except OSError:
+            pass
+        return False
+
+
+def read(source):
+    """(width, height, still, spin, frames, step) with cairo surfaces that own their pixels, or None."""
+    import cairo
+    try:
+        with open(source, "rb") as f:
+            data = f.read()
+        magic, width, height, x, y, w, h, count, step = HEADER.unpack_from(data)
+    except (OSError, struct.error):
+        return None
+    if magic != MAGIC or not 0 < width <= MAX_SIDE or not 0 < height <= MAX_SIDE \
+            or x + w > width or y + h > height or count > 240 \
+            or len(data) != HEADER.size + 4 * width * height + 4 * w * h * count:
+        return None
+
+    def surface(offset, wide, high):
+        size = 4 * wide * high
+        return cairo.ImageSurface.create_for_data(bytearray(data[offset:offset + size]), cairo.FORMAT_RGB24,
+                                                  wide, high, 4 * wide)
+    still = surface(HEADER.size, width, height)
+    first = HEADER.size + 4 * width * height
+    frames = [surface(first + n * 4 * w * h, w, h) for n in range(count)] if w and h else []
+    return width, height, still, (x, y, w, h), frames, step
+
+
+# ----------------------------------------------------------- the picture --
+def ring_frames(still, spin, scale):
+    """The spinner: a faint ring and a quarter of it, bright, going round; over what is behind it in STILL."""
+    import cairo
+    x, y, w, h = spin
+    out = []
+    for n in range(FRAMES):
+        frame = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
+        cr = cairo.Context(frame)
+        cr.set_source_surface(still, -x, -y)
+        cr.paint()
+        cr.translate(w / 2.0, h / 2.0)
+        cr.set_line_width(LINE * scale)
+        radius = (RING - LINE) / 2.0 * scale
+        cr.set_source_rgba(1, 1, 1, 0.22)
+        cr.arc(0, 0, radius, 0, 2 * math.pi)
+        cr.stroke()
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_source_rgba(1, 1, 1, 0.95)
+        start = 2 * math.pi * n / FRAMES - math.pi / 2
+        cr.arc(0, 0, radius, start, start + math.pi / 2)
+        cr.stroke()
+        out.append(frame)
+    return out
+
+
+def words(still, spin, scale, text):
+    """TEXT, white with the page's soft shadow, centred under the spinner; drawn into STILL."""
+    import cairo
+    import gi
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+    x, y, w, h = spin
+    cr = cairo.Context(still)
+    layout = PangoCairo.create_layout(cr)
+    PangoCairo.context_set_resolution(layout.get_context(), 96.0 * scale)
+    font = Pango.FontDescription.from_string("Inter, sans-serif Medium %d" % WORDS_SIZE)
+    layout.set_font_description(font)
+    layout.set_text(text, -1)
+    wide, _high = layout.get_pixel_size()
+    left, top = round(x + (w - wide) / 2.0), round(y + h + WORDS_GAP * scale)
+    for dx, dy, alpha in ((0, 1, 0.20), (0, 2, 0.10), (-1, 1, 0.07), (1, 1, 0.07)):
+        cr.move_to(left + dx * scale, top + dy * scale)
+        cr.set_source_rgba(0, 0, 0, alpha)
+        PangoCairo.show_layout(cr, layout)
+    cr.move_to(left, top)
+    cr.set_source_rgb(1, 1, 1)
+    PangoCairo.show_layout(cr, layout)
+    still.flush()
+
+
+def copy_of(still):
+    import cairo
+    out = cairo.ImageSurface(cairo.FORMAT_RGB24, still.get_width(), still.get_height())
+    cr = cairo.Context(out)
+    cr.set_source_surface(still, 0, 0)
+    cr.paint()
+    out.flush()
+    return out
+
+
+def compose(view, backdrop, width, height, scale):
+    """The login page as it stands (VIEW: a kitelock.ui.Screen that has been laid out) with a spinner where its box
+    is, for a screen of WIDTH x HEIGHT pixels at SCALE. BACKDROP: the frosted picture of that size, or None.
+    Returns (still, spin). A page that spans several screens: the person in the middle of this one."""
+    import cairo
+    still = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+    cr = cairo.Context(still)
+    if backdrop is not None:
+        cr.set_source_surface(backdrop, 0, 0)
+    else:
+        cr.set_source_rgb(0.106, 0.165, 0.227)          # kitelock.ui.PLAIN
+    cr.paint()
+    left = (width / scale - view.get_allocated_width()) / 2.0
+    top = (height / scale - view.get_allocated_height()) / 2.0
+    card = view.card
+    for widget in (card.avatar, card.name):
+        at = widget.translate_coordinates(view, 0, 0)
+        if not at or not widget.get_mapped():
+            continue
+        cr.save()
+        cr.scale(scale, scale)
+        cr.translate(left + at[0], top + at[1])
+        widget.draw(cr)
+        cr.restore()
+    box = card.row if card.row.get_mapped() else card.plain
+    at = box.translate_coordinates(view, 0, 0) if box.get_mapped() else None
+    middle = top + at[1] + box.get_allocated_height() / 2.0 if at else height / scale / 2.0 + 60
+    size = 2 * round((RING + 4) * scale / 2.0)
+    spin = (round((width - size) / 2.0), min(height - size, max(0, round(middle * scale - size / 2.0))), size, size)
+    still.flush()
+    return still, spin
+
+
+# ------------------------------------------------------------ the index --
+def index_path(folder=None):
+    return os.path.join(folder or FOLDER, "index.json")
+
+
+def load_index(folder=None):
+    try:
+        with open(index_path(folder), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_index(data, folder=None):
+    target = index_path(folder)
+    try:
+        with open(target + ".new", "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1, sort_keys=True)
+        os.replace(target + ".new", target)
+    except OSError as e:
+        print("kitelock.cover: %s" % e)
+
+
+def save_tone(still, folder=None):
+    """The picture's average colour as six hex digits, for the console (kite-greeter-cage): it is cleared each
+    time the screen changes hands, and for that one frame it had better not be black."""
+    import cairo
+    small = cairo.ImageSurface(cairo.FORMAT_RGB24, 8, 8)
+    cr = cairo.Context(small)
+    cr.scale(8.0 / still.get_width(), 8.0 / still.get_height())
+    cr.set_source_surface(still, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_GOOD)       # an average when it is made this much smaller
+    cr.paint()
+    small.flush()
+    data, stride = small.get_data(), small.get_stride()
+    blue, green, red = (sum(data[y * stride + x * 4 + c] for y in range(8) for x in range(8)) // 64
+                        for c in range(3))
+    target = os.path.join(folder or FOLDER, "tone")
+    try:
+        with open(target + ".new", "w", encoding="ascii") as f:
+            f.write("%02x%02x%02x\n" % (red, green, blue))
+        os.replace(target + ".new", target)
+    except OSError as e:
+        print("kitelock.cover: %s" % e)
+
+
+def stamp(*things):
+    """Changes when any of THINGS does; a file's path counts with its time and size."""
+    out = [str(VERSION)]
+    for thing in things:
+        if isinstance(thing, str) and thing.startswith("/"):
+            try:
+                info = os.stat(thing)
+                thing = "%s|%d|%d" % (thing, info.st_mtime_ns, info.st_size)
+            except OSError:
+                pass
+        out.append(str(thing))
+    return hashlib.sha1("\n".join(out).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def tidy(keep, folder=None):
+    """Files of screens and people that are no longer shown go; each is as large as the screen."""
+    folder = folder or FOLDER
+    try:
+        for name in os.listdir(folder):
+            if (name.endswith(".cover") or name.endswith(".new")) and name not in keep:
+                os.unlink(os.path.join(folder, name))
+    except OSError:
+        pass

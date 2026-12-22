@@ -22,9 +22,12 @@ OUT=$(cd "$OUT" && pwd)
 # kite-wayfire (2026-12-22): the compositor with sharp X11 apps at 125 % and the
 # like; its plug-ins (kite-wayfire-plugins) are built against Debian's headers
 # and load into both, so the patch must leave Wayfire's public classes alone.
+# kite-cage (2026-12-22): the login screen's compositor, which shows a picture
+# with a spinner from its first frame until the login page has drawn.
 # (The three XFCE packages patched here before KiteOS 2.0 left with XFCE.)
 PATCHED=(
 "wayfire|0.9.0-5|1|kite-wayfire"
+"cage|0.2.0-2|1|kite-cage"
 )
 if [ ${#PATCHED[@]} -eq 0 ]; then
     echo "no patched Debian packages to build"

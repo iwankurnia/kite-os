@@ -58,6 +58,18 @@ if [ "$1" = configure ]; then
         /usr/lib/kite/kite-signin --refresh || \
             echo "kite-shell: the password prompt's fingerprint/face lines were not updated; switch them off and on in Settings > Sign-in options" >&2
     fi
+    # The pictures between the login page and the desktop: the login screen's
+    # user keeps them in /var/cache/kite-cover (tmpfiles.d) and, while no
+    # compositor has the screen, draws them into the console's framebuffer
+    # (kite-splash), which belongs to the group video.
+    if getent passwd _greetd >/dev/null && getent group video >/dev/null \
+            && ! id -nG _greetd | tr ' ' '\n' | grep -qx video; then
+        usermod -aG video _greetd >/dev/null 2>&1 || \
+            echo "kite-shell: the login screen's user could not be added to the group video; the screen is black for a moment when signing in" >&2
+    fi
+    if command -v systemd-tmpfiles >/dev/null 2>&1; then
+        systemd-tmpfiles --create kite-cover.conf >/dev/null 2>&1 || true
+    fi
     systemctl set-default graphical.target >/dev/null 2>&1 || true
     # three-finger touchpad gestures (Task view, switching windows)
     systemctl enable kite-gestures.service >/dev/null 2>&1 || true

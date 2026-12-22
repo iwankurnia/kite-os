@@ -481,6 +481,7 @@ lacks "first start: setup switched itself off (no pending flag, no sudo rule for
 has   "first start: signed in with the password through greetd, so the login keyring opens with it" 'ls ~/.local/share/keyrings/' 'login\.keyring'
 has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "installed: KiteOS's build of Wayfire, X11 apps at the screen's own resolution" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}" kite-wayfire; echo; grep "^force_xwayland_scaling" ~/.config/kite/wayfire.ini' 'ii  ?kite-wayfire'
+has   "installed: KiteOS's build of cage (the login screen's picture instead of black)" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}" kite-cage; echo; ls /var/cache/kite-cover' 'ii  ?kite-cage'
 has   "installed: no failed services" 'n=$(systemctl --failed --no-legend --plain | grep -vc serial-getty); echo failed=$n; systemctl --failed --no-legend --plain' 'failed=0'
 has   "installed: KiteOS's own window animations loaded (kite-animate)" 'grep -E "^plugins *=" ~/.config/kite/wayfire.ini' 'kite-animate'
 # kite-power must start at boot (v1.5.0 lost it to an ordering cycle): it writes the mode.

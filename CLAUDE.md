@@ -55,7 +55,7 @@ tests/vm/kitevm.py --help             # drive a QEMU test VM (boot, click, type,
 ## Layout
 - `packages/kite-*`: the four KiteOS .deb packages (system, chromebook, desktop, storage), built by `scripts/build-packages.sh`
 - `live/config/package-lists/`: what the ISO carries: base, firmware (also read by `scripts/fetch-firmware.sh`), peripherals, desktop, apps
-- `patches/<package>/`: KiteOS patches to Debian packages, built by `scripts/build-patched.sh` under a kite-* name (kite-wayfire = Debian's Wayfire with X11 apps drawn at the screen's own resolution)
+- `patches/<package>/`: KiteOS patches to Debian packages, built by `scripts/build-patched.sh` under a kite-* name (kite-wayfire = Debian's Wayfire with X11 apps drawn at the screen's own resolution and the login page's picture as its first frame; kite-cage = Debian's cage, the login screen's compositor, with that picture until the page has drawn)
 - `qt/kite-qt-style/`: KiteOS's look for Qt apps (style, icon engine), built by `scripts/build-qt-style.sh`
 - `live/`: live-build config: package lists, hooks, the installer (`usr/lib/kite/installer`), boot menu theme
 - `artwork/`: SVG sources; `render.sh` renders PNGs

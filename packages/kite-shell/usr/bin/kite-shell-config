@@ -276,7 +276,9 @@ OWN_ADDONS = (("kite-place", "place"),             # title bars never off screen
               ("kite-phone-keys", "ipc"),          # a phone app's window: Up/Down swipe, Space/Left/Right media
               ("kite-damage", "ipc"),              # only what changed in a window is copied (DBeaver whole)
               ("kite-rotate", "ipc"),              # the screen turns with an animation (tablet.py asks)
-              ("kite-power-key", "ipc"))           # the power button's press, hold, screen off (power.py)
+              ("kite-power-key", "ipc"),           # the power button's press, hold, screen off (power.py)
+              ("kite-cover", "ipc"))               # a picture over the screen until what is behind it is
+                                                   # drawn: signing in and out, the lock screen (cover.py)
 
 
 TRUE = ("true", "1", "yes", "on")

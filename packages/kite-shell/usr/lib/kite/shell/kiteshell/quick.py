@@ -1182,11 +1182,20 @@ def sign_out():
         shell_app.mark_ending()
     except Exception:       # outside the shell (tests, Settings): nothing to mark
         pass
+    try:                    # "Signing out" over the screen while the desktop goes (kiteshell/cover.py)
+        from . import cover
+        cover.goodbye()
+    except Exception as e:
+        print("kiteshell.quick: cover: %s" % e)
     try:
         subprocess.run(before_session_end_command(), stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=3)
     except (OSError, subprocess.SubprocessError):
         pass
+    try:
+        cover.last()
+    except Exception as e:
+        print("kiteshell.quick: cover: %s" % e)
     for command in session_end_commands(os.environ.get("XDG_SESSION_ID")):
         try:
             if subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

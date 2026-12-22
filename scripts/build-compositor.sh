@@ -23,7 +23,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 # A Windows checkout may carry CRLF line endings: build from a clean copy.
 cp -r "$SRC" "$WORK/src"
-find "$WORK/src" -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.xml' -o -name 'meson.build' \) \
+find "$WORK/src" -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.c' -o -name '*.h' -o -name '*.xml' -o -name 'meson.build' \) \
     -exec sed -i 's/\r$//' {} +
 
 version=$(sed -n "s/^ *version: '\([^']*\)'.*/\1/p" "$WORK/src/meson.build" | head -n1)
@@ -42,7 +42,8 @@ find "$root" \( -name 'easing-table' -o -name 'drag-hover' -o -name 'touchpad-ge
 
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
-strip --strip-unneeded "$root"/usr/lib/*/wayfire/*.so
+strip --strip-unneeded "$root"/usr/lib/*/wayfire/*.so "$root"/usr/lib/kite/compositor/kite-splash
+chmod 755 "$root"/usr/lib/kite/compositor/kite-splash
 mkdir -p "$root/DEBIAN" "$root/usr/share/doc/$PKG"
 cp "$SRC/README.md" "$root/usr/share/doc/$PKG/README.md"
 chmod 644 "$root/usr/share/doc/$PKG/README.md"
@@ -75,8 +76,10 @@ Description: KiteOS's own Wayfire plug-ins
  stops responding dimmed and "Not responding", and asks the shell for its
  dialog to wait, close or reopen the program. kite-damage copies only the part
  of a window that changed to the graphics chip. kite-pen-dot shows a dot for
- the pointer while a pen is in use. Each is loaded when listed in
- [core] plugins.
+ the pointer while a pen is in use. kite-cover keeps a picture over the
+ screen while the desktop or the lock screen is made ready behind it. Each is
+ loaded when listed in [core] plugins. The program kite-splash shows the same
+ picture while no compositor runs, between the login screen and the desktop.
 EOF
 deb="$OUT/${PKG}_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null

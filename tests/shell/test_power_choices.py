@@ -171,7 +171,7 @@ def test_the_plugin_is_built_described_and_loaded_beside_ipc():
     root = os.path.abspath(os.path.join(HERE, "..", ".."))
     src = os.path.join(root, "compositor", "kite-wayfire")
     meson = open(os.path.join(src, "meson.build")).read()
-    assert "'kite-power-key']" in meson and "test('power-key-state', power_key_state)" in meson
+    assert "'kite-power-key'" in meson and "test('power-key-state', power_key_state)" in meson
     plugin = ET.parse(os.path.join(src, "metadata", "kite-power-key.xml")).getroot().find("plugin")
     assert plugin.get("name") == "kite-power-key"
     config = open(os.path.join(root, "packages", "kite-shell", "usr", "bin", "kite-shell-config")).read()

@@ -1,0 +1,589 @@
+/* kite-splash: the picture on the screen while no compositor runs (owner, 2026-12-22: "make sure desktop is render
+ * correctly before login page dismiss, put some loading while waiting, do the same for login/logout").
+ *
+ *   kite-splash PATTERN [--limit SECONDS] [--fb /dev/fb0]
+ *
+ *   kite-splash /var/cache/kite-cover/welcome-%ux%u.cover
+ *
+ * Between the login screen's compositor and the desktop's (and back) the text console has the screen: black. What the
+ * console shows is the framebuffer /dev/fb0, and group video may write to it. So this draws the picture of
+ * kite-cover-file.h there, with its spinner, until the next compositor shows the same picture itself. No file for
+ * exactly this screen's size, no framebuffer, or one with pixels it does not know: it does nothing.
+ *
+ * - It goes into the background at once and keeps nothing of who started it (cage waits until the last copy of a pipe
+ *   is closed). Its session may end; it goes on.
+ * - The console clears the screen when it gets it, and greetd does so once more when it starts a session. A few
+ *   pixels are looked at every TICK ms; when they are not the picture's any more the whole picture is drawn again.
+ * - It ends AFTER ms after a compositor has taken the screen from the console. The sign: the kernel refuses every
+ *   ioctl of a DRM driver's framebuffer with EBUSY while a program is DRM master (drm_fb_helper_ioctl()); one that
+ *   does not exist gives ENOTTY otherwise, and does nothing. The VT's own mode (KD_TEXT, KD_GRAPHICS) cannot be
+ *   asked for: _greetd may not open the terminal, and an inherited one is hung up when its session ends. It does not
+ *   end with the sign itself, because the compositor's first frame is still to come then and this picture is what is
+ *   seen until it does; written later than that it is not seen and disturbs nothing.
+ * - It also ends when another terminal comes to the front (somebody reads or types there), when another kite-splash
+ *   starts (the newer one draws), and after the limit, whatever happens.
+ *
+ * It only ever writes pixels: no terminal, no mode and no DRM device is touched. (Opening /dev/dri/card* while nobody
+ * is DRM master would make this program master and lock the compositor out.)
+ *
+ * Battery: it runs for a second or two at signing in and out. Then: a look at eight pixels every 5 ms and 44 x 44
+ * pixels copied 30 times a second.
+ */
+#define _GNU_SOURCE
+#include "kite-cover-file.h"
+
+#include <errno.h>
+#include <linux/fb.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <time.h>
+
+#define TICK 5u              /* ms between two looks at the screen while the console may clear it */
+#define SLOWEST 100u         /* ms: the longest it sleeps */
+#ifndef AFTER
+#define AFTER 3000u          /* ms it goes on once a compositor has the screen */
+#endif
+#define TURN 1000u           /* ms it waits for an older kite-splash to end */
+#define LIMIT 15u            /* s */
+#define PROBES 8
+#define PATTERN_MAX 3000u
+#ifndef ROWS_SIZE
+#define ROWS_SIZE (1u << 19)         /* bytes written at a time; the longest rows are 1 << 16 */
+#endif
+
+#define ASK _IO('F', 0xff)   /* not an ioctl of any framebuffer driver */
+
+/* The world outside, for tests/kite-splash-draw.c. */
+static int real_ioctl(int fd, unsigned long request, void *data)
+{
+	return ioctl(fd, request, data);
+}
+
+static int (*fb_ioctl)(int, unsigned long, void*) = real_ioctl;
+static ssize_t (*fb_write)(int, const void*, size_t, off_t) = pwrite;
+static const char *active_file = "/sys/class/tty/tty0/active";
+
+static uint64_t now_ms(void)
+{
+	/* Everyone who shows the picture counts the spinner's steps on this clock, so it goes on where it was. */
+	struct timespec now = {0, 0};
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+}
+
+static void pause_ms(uint64_t ms)
+{
+	const struct timespec time = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000};
+	nanosleep(&time, NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- the file's name -- */
+
+/* PATTERN with its one "%ux%u" replaced by the size; 0 when it is not such a pattern. It is never given to printf as
+ * a format: it comes from outside. */
+static int splash_path(char *path, size_t size, const char *pattern, uint32_t width, uint32_t height)
+{
+	static const char wanted[] = "%ux%u";
+	const char *at = strstr(pattern, wanted);
+	if ((pattern[0] != '/') || !at || (strlen(pattern) > PATTERN_MAX))
+	{
+		return 0;
+	}
+
+	const char *rest = at + sizeof(wanted) - 1;
+	if (memchr(pattern, '%', (size_t)(at - pattern)) || strchr(rest, '%'))
+	{
+		return 0;
+	}
+
+	const int length = snprintf(path, size, "%.*s%ux%u%s", (int)(at - pattern), pattern, width, height, rest);
+	return (length > 0) && ((size_t)length < size);
+}
+
+/* ---------------------------------------------------------------------------------------------- the framebuffer -- */
+
+struct screen
+{
+	int fd;
+	uint32_t width, height;         /* what is visible */
+	uint32_t bytes;                 /* of a pixel: 4, or 2 (5-6-5) */
+	uint32_t red, green, blue;      /* 4 bytes: how far each is shifted */
+	uint32_t opaque;                /* 4 bytes: bits that are always set (an alpha channel) */
+	uint64_t line;                  /* bytes from one row to the next */
+	uint64_t start;                 /* where the first visible pixel is */
+};
+
+static int is_field(const struct fb_bitfield *field, uint32_t offset, uint32_t length)
+{
+	return (field->offset == offset) && (field->length == length) && !field->msb_right;
+}
+
+/* 1 when FD is a framebuffer this can draw into, and SCREEN is filled in. */
+static int screen_read(struct screen *screen, int fd)
+{
+	struct fb_var_screeninfo var;
+	struct fb_fix_screeninfo fix;
+	memset(&var, 0, sizeof(var));
+	memset(&fix, 0, sizeof(fix));
+	memset(screen, 0, sizeof(*screen));
+	if (fb_ioctl(fd, FBIOGET_VSCREENINFO, &var) || fb_ioctl(fd, FBIOGET_FSCREENINFO, &fix))
+	{
+		return 0;
+	}
+
+	if ((fix.type != FB_TYPE_PACKED_PIXELS) || (fix.visual != FB_VISUAL_TRUECOLOR) || var.grayscale ||
+		!var.xres || !var.yres || (var.xres > KITE_COVER_MAX_SIDE) || (var.yres > KITE_COVER_MAX_SIDE))
+	{
+		return 0;
+	}
+
+	if (var.bits_per_pixel == 32)
+	{
+		const struct fb_bitfield *colours[] = {&var.red, &var.green, &var.blue};
+		for (int i = 0; i < 3; i++)
+		{
+			if ((colours[i]->offset % 8) || !is_field(colours[i], colours[i]->offset & 24, 8))
+			{
+				return 0;
+			}
+		}
+
+		if ((var.red.offset == var.green.offset) || (var.green.offset == var.blue.offset) ||
+			(var.red.offset == var.blue.offset))
+		{
+			return 0;
+		}
+
+		screen->bytes  = 4;
+		screen->red    = var.red.offset;
+		screen->green  = var.green.offset;
+		screen->blue   = var.blue.offset;
+		screen->opaque = ~((0xffu << var.red.offset) | (0xffu << var.green.offset) | (0xffu << var.blue.offset));
+	} else if ((var.bits_per_pixel == 16) && is_field(&var.red, 11, 5) && is_field(&var.green, 5, 6) &&
+		is_field(&var.blue, 0, 5))
+	{
+		screen->bytes = 2;
+	} else
+	{
+		return 0;
+	}
+
+	screen->fd     = fd;
+	screen->width  = var.xres;
+	screen->height = var.yres;
+	screen->line   = fix.line_length;
+	screen->start  = (uint64_t)var.yoffset * fix.line_length + (uint64_t)var.xoffset * screen->bytes;
+	return (((uint64_t)var.xoffset + var.xres) * screen->bytes <= fix.line_length) &&
+		(!fix.smem_len || (((uint64_t)var.yoffset + var.yres) * fix.line_length <= fix.smem_len));
+}
+
+/* A pixel of the file (B, G, R, unused) as this framebuffer has it. */
+static uint32_t screen_pixel(const struct screen *screen, const uint8_t *bgr)
+{
+	const uint32_t blue = bgr[0], green = bgr[1], red = bgr[2];
+	if (screen->bytes == 2)
+	{
+		return ((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3);
+	}
+
+	return (red << screen->red) | (green << screen->green) | (blue << screen->blue) | screen->opaque;
+}
+
+static off_t screen_place(const struct screen *screen, uint32_t x, uint32_t y)
+{
+	return (off_t)(screen->start + y * screen->line + (uint64_t)x * screen->bytes);
+}
+
+/* Row LINE of the picture with step FRAME of its spinner, WIDTH pixels from X on, as the framebuffer has them. */
+static void row_convert(const struct screen *screen, const struct kite_cover *cover, uint32_t frame, uint32_t x,
+	uint32_t line, uint32_t width, uint8_t *to)
+{
+	const struct kite_cover_header *head = cover->head;
+	const uint8_t *still = cover->still + 4 * (size_t)head->width * line;
+	const uint8_t *over  = NULL;
+	if (head->spin_frames && (line >= head->spin_y) && (line - head->spin_y < head->spin_h))
+	{
+		over = cover->spin + 4 * (size_t)head->spin_w * ((size_t)head->spin_h * frame + (line - head->spin_y));
+	}
+
+	for (uint32_t at = x; at < x + width; at++, to += screen->bytes)
+	{
+		const int turning = over && (at >= head->spin_x) && (at - head->spin_x < head->spin_w);
+		const uint32_t pixel = screen_pixel(screen, turning ? over + 4 * (size_t)(at - head->spin_x) :
+			still + 4 * (size_t)at);
+		if (screen->bytes == 2)
+		{
+			const uint16_t small = (uint16_t)pixel;
+			memcpy(to, &small, 2);
+		} else
+		{
+			memcpy(to, &pixel, 4);
+		}
+	}
+}
+
+/* The picture with step FRAME of its spinner, the part of it at X, Y. The spinner is in the rows as they are written,
+ * so that its place is never seen without it.
+ *
+ * pwrite() and not a mapping: many DRM drivers bring to the screen at once what was written that way, and only every
+ * 50 ms what was written into a mapping. They work out which part that is, and for one write of exactly one whole row
+ * they get nothing (drm_fb_helper_memory_range_to_clip(): the end is column 0 of the next row; Linux 6.12). So rows
+ * that follow each other in memory are written many at a time, never one. */
+static int draw(const struct screen *screen, const struct kite_cover *cover, uint32_t frame, uint32_t x, uint32_t y,
+	uint32_t width, uint32_t height)
+{
+	static uint8_t rows[ROWS_SIZE];
+	const size_t length = (size_t)width * screen->bytes;
+	const uint32_t most = (length == screen->line) ? (uint32_t)(sizeof(rows) / length) : 1;
+	uint32_t count;
+	for (uint32_t done = 0; done < height; done += count)
+	{
+		count = height - done;
+		if (count > most)
+		{
+			count = (count == most + 1) ? most - (most > 1) : most;       /* one row is never left over */
+		}
+
+		for (uint32_t i = 0; i < count; i++)
+		{
+			row_convert(screen, cover, frame, x, y + done + i, width, rows + i * length);
+		}
+
+		if (fb_write(screen->fd, rows, count * length, screen_place(screen, x, y + done)) !=
+			(ssize_t)(count * length))
+		{
+			return 0;
+		}
+	}
+
+	return 1;
+}
+
+/* ------------------------------------------------------------------------------- is the picture still there? -- */
+
+struct probes
+{
+	uint32_t count;
+	uint32_t x[PROBES], y[PROBES], pixel[PROBES];
+};
+
+static void probe_add(struct probes *probes, uint32_t x, uint32_t y, uint32_t pixel)
+{
+	probes->x[probes->count]     = x;
+	probes->y[probes->count]     = y;
+	probes->pixel[probes->count] = pixel;
+	probes->count++;
+}
+
+/* Pixels all over the picture, beside the spinner, each of another colour as far as there are any: what the console
+ * leaves is one colour everywhere (black, or the one it was told), so some of them are wrong then, whichever it is.
+ * The first is in the corner where the console would write. */
+static void probes_choose(struct probes *probes, const struct screen *screen, const struct kite_cover *cover)
+{
+	const struct kite_cover_header *head = cover->head;
+	probes->count = 0;
+	for (uint32_t i = 0; (i < 8192) && (probes->count < PROBES); i++)
+	{
+		/* steps of the golden ratio in two dimensions: spread evenly however many are taken */
+		const uint32_t x = i ? (uint32_t)(((uint64_t)(i * 3242174889u) * head->width) >> 32) : 1 % head->width;
+		const uint32_t y = i ? (uint32_t)(((uint64_t)(i * 2447445414u) * head->height) >> 32) : 1 % head->height;
+		if ((x >= head->spin_x) && (x - head->spin_x < head->spin_w) && (y >= head->spin_y) &&
+			(y - head->spin_y < head->spin_h))
+		{
+			continue;
+		}
+
+		const uint32_t pixel =
+			screen_pixel(screen, cover->still + 4 * ((size_t)head->width * y + x)) & ~screen->opaque;
+		int known = 0;
+		for (uint32_t k = 0; k < probes->count; k++)
+		{
+			known = known || (probes->pixel[k] == pixel);
+		}
+
+		if (!known)
+		{
+			probe_add(probes, x, y, pixel);
+		}
+	}
+}
+
+/* A framebuffer that cannot be read counts as right: the alternative is to draw everything all the time. */
+static int probes_right(const struct probes *probes, const struct screen *screen)
+{
+	for (uint32_t i = 0; i < probes->count; i++)
+	{
+		uint32_t pixel = 0;
+		uint16_t small = 0;
+		void *to = (screen->bytes == 2) ? (void*)&small : (void*)&pixel;
+		if (pread(screen->fd, to, screen->bytes, screen_place(screen, probes->x[i], probes->y[i])) ==
+			(ssize_t)screen->bytes)
+		{
+			if ((((screen->bytes == 2) ? small : pixel) & ~screen->opaque) != probes->pixel[i])
+			{
+				return 0;
+			}
+		}
+	}
+
+	return 1;
+}
+
+/* ------------------------------------------------------------------------------------------------ whose turn -- */
+
+/* One at a time, by two locks on the framebuffer itself: whoever may draw there may lock it, whichever user it is,
+ * nothing is left behind, and a lock goes with its program. The one who draws holds the first; the one who wants to
+ * draw takes the second, and the one who draws ends when it sees that. */
+enum { DRAWS = 0, WANTS = 1 };
+
+static int lock_call(int fd, int command, int place, short type, struct flock *lock)
+{
+	memset(lock, 0, sizeof(*lock));
+	lock->l_type   = type;
+	lock->l_whence = SEEK_SET;
+	lock->l_start  = place;
+	lock->l_len    = 1;
+	return fcntl(fd, command, lock);
+}
+
+/* 0 only when somebody else has it. */
+static int lock_take(int fd, int place)
+{
+	struct flock lock;
+	return !lock_call(fd, F_OFD_SETLK, place, F_WRLCK, &lock) || ((errno != EAGAIN) && (errno != EACCES));
+}
+
+static int turn_take(int fd)
+{
+	struct flock lock;
+	uint32_t waited = 0;
+	while (!lock_take(fd, WANTS) && (waited < TURN))
+	{
+		pause_ms(2);
+		waited += 2;
+	}
+
+	int mine = lock_take(fd, DRAWS);
+	while (!mine && (waited < TURN))
+	{
+		pause_ms(2);
+		waited += 2;
+		mine = lock_take(fd, DRAWS);
+	}
+
+	lock_call(fd, F_OFD_SETLK, WANTS, F_UNLCK, &lock);
+	return mine;
+}
+
+static int turn_over(int fd)
+{
+	struct flock lock;
+	return !lock_call(fd, F_OFD_GETLK, WANTS, F_WRLCK, &lock) && (lock.l_type != F_UNLCK);
+}
+
+/* ------------------------------------------------------------------------------------------ who has the screen -- */
+
+/* The terminal in front ("tty7"); empty when it cannot be told. FD: active_file. */
+static void terminal_in_front(int fd, char name[16])
+{
+	const ssize_t length = (fd < 0) ? 0 : pread(fd, name, 15, 0);
+	name[(length > 0) ? length : 0] = 0;
+	name[strcspn(name, "\n")] = 0;
+}
+
+static int compositor_has_it(int fd)
+{
+	return (fb_ioctl(fd, ASK, NULL) < 0) && (errno == EBUSY);
+}
+
+/* Draws until it is time to go. SCREEN is of COVER's size. */
+static void show(struct screen screen, const struct kite_cover *cover, int active_fd, uint32_t limit)
+{
+	const struct kite_cover_header *head = cover->head;
+	const uint32_t step = head->spin_frames ? head->spin_ms : SLOWEST;
+	struct probes probes;
+	char front[16], first[16];
+	uint64_t now = now_ms();
+	const uint64_t end = now + (uint64_t)limit * 1000;
+	uint64_t taken     = 0;            /* when a compositor took the screen from the console */
+	int console        = 0;            /* the console has had it */
+	int whole          = 1;            /* everything is to be drawn */
+	uint32_t shown     = 0;
+
+	probes_choose(&probes, &screen, cover);
+	terminal_in_front(active_fd, first);
+	for (; now < end; now = now_ms())
+	{
+		if (turn_over(screen.fd))
+		{
+			return;
+		}
+
+		if (compositor_has_it(screen.fd))
+		{
+			taken = (console && !taken) ? now : taken;
+			if (taken && (now - taken >= AFTER))
+			{
+				return;
+			}
+		} else
+		{
+			console = 1;
+			taken   = 0;
+		}
+
+		struct screen is;
+		if (!screen_read(&is, screen.fd) || (is.width != head->width) || (is.height != head->height) ||
+			(is.bytes != screen.bytes) || (is.red != screen.red) || (is.green != screen.green) ||
+			(is.blue != screen.blue))
+		{
+			return;
+		}
+
+		screen = is;
+		const uint32_t frame = kite_cover_frame(cover, now);
+		whole = whole || !probes_right(&probes, &screen);
+
+		terminal_in_front(active_fd, front);       /* right before drawing */
+		if (strcmp(front, first))
+		{
+			return;
+		}
+
+		if (whole)
+		{
+			whole = !draw(&screen, cover, frame, 0, 0, head->width, head->height);
+			shown = frame;
+		} else if ((frame != shown) && head->spin_w && head->spin_h)
+		{
+			draw(&screen, cover, frame, head->spin_x, head->spin_y, head->spin_w, head->spin_h);
+			shown = frame;
+		}
+
+		uint64_t rest = step - now_ms() % step;
+		rest = (rest > SLOWEST) ? SLOWEST : rest;
+		pause_ms((!taken && (rest > TICK)) ? TICK : rest);
+	}
+}
+
+static void splash(const char *pattern, const char *device, uint32_t limit)
+{
+	char path[PATTERN_MAX + 32], front[16], own[16];
+	struct screen screen;
+	struct kite_cover cover;
+	const int fd = open(device, O_RDWR | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
+	const int active_fd = open(active_file, O_RDONLY | O_CLOEXEC);
+	const char *vt = getenv("XDG_VTNR");               /* this session's terminal, from greetd */
+	terminal_in_front(active_fd, front);
+	snprintf(own, sizeof(own), "tty%.8s", vt ? vt : "");
+
+	if ((fd >= 0) && (!vt || !front[0] || !strcmp(front, own)) && screen_read(&screen, fd) &&
+		splash_path(path, sizeof(path), pattern, screen.width, screen.height) && kite_cover_open(&cover, path))
+	{
+		if ((cover.head->width == screen.width) && (cover.head->height == screen.height) && turn_take(fd))
+		{
+			show(screen, &cover, active_fd, limit);
+		}
+
+		kite_cover_close(&cover);
+	}
+
+	if (active_fd >= 0)
+	{
+		close(active_fd);
+	}
+
+	if (fd >= 0)
+	{
+		close(fd);
+	}
+}
+
+#ifndef KITE_SPLASH_TEST
+static void quit(int number)
+{
+	(void)number;
+	_exit(0);
+}
+
+static int usage(void)
+{
+	fputs("usage: kite-splash /DIR/NAME-%ux%u.cover [--limit SECONDS] [--fb /dev/fb0]\n", stderr);
+	return 2;
+}
+
+int main(int argc, char **argv)
+{
+	const char *pattern = NULL, *device = "/dev/fb0";
+	unsigned long limit = LIMIT;
+	char path[PATTERN_MAX + 32];
+	for (int i = 1; i < argc; i++)
+	{
+		if (!strcmp(argv[i], "--limit") && (i + 1 < argc))
+		{
+			char *rest = NULL;
+			limit = strtoul(argv[++i], &rest, 10);
+			if ((argv[i][0] < '0') || (argv[i][0] > '9') || *rest || !limit || (limit > 3600))
+			{
+				return usage();
+			}
+		} else if (!strcmp(argv[i], "--fb") && (i + 1 < argc) && (argv[i + 1][0] == '/'))
+		{
+			device = argv[++i];
+		} else if (!pattern && (argv[i][0] == '/'))
+		{
+			pattern = argv[i];
+		} else
+		{
+			return usage();
+		}
+	}
+
+	if (!pattern || !splash_path(path, sizeof(path), pattern, 1, 1))
+	{
+		return usage();
+	}
+
+	/* Twice, so that it is nobody's child and leads no session that could get a terminal. */
+	for (int i = 0; i < 2; i++)
+	{
+		const pid_t child = fork();
+		if (child)
+		{
+			_exit((child < 0) ? 1 : 0);
+		}
+
+		if (!i)
+		{
+			setsid();
+		}
+	}
+
+	if (chdir("/"))
+	{
+		return 1;
+	}
+
+	if (close_range(0, ~0u, 0))
+	{
+		for (int fd = 0; fd < 1024; fd++)
+		{
+			close(fd);
+		}
+	}
+
+	for (int fd = 0; fd < 3; fd++)                     /* nothing else ever becomes 0, 1 or 2 */
+	{
+		if (open("/dev/null", O_RDWR) < 0)
+		{
+			return 1;
+		}
+	}
+
+	signal(SIGBUS, quit);                              /* the file was cut short while it is in use */
+	splash(pattern, device, (uint32_t)limit);
+	return 0;
+}
+#endif

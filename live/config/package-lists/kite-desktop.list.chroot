@@ -11,9 +11,10 @@ libglx-mesa0
 kite-wayfire
 xwayland
 kite-wayfire-plugins
-# Login screen: greetd shows KiteOS's login screen in cage
+# Login screen: greetd shows KiteOS's login screen in cage (kite-cage is
+# Debian's with KiteOS's patch, patches/cage: its picture instead of black)
 greetd
-cage
+kite-cage
 # Idle: lock after a while, before sleep
 swayidle
 # Screens, brightness, screenshots, clipboard

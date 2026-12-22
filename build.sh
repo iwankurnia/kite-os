@@ -71,7 +71,7 @@ echo "==> KiteOS's own Wayfire plug-ins (compositor/kite-wayfire)"
 build_slow compositor scripts/build-compositor.sh compositor scripts/build-compositor.sh
 echo "==> KiteOS's look for Qt apps (qt/kite-qt-style)"
 build_slow qt-style scripts/build-qt-style.sh qt scripts/build-qt-style.sh packages/kite-shell/usr/share/icons/KiteOS
-echo "==> Debian packages with KiteOS patches (patches/: kite-wayfire)"
+echo "==> Debian packages with KiteOS patches (patches/: kite-wayfire, kite-cage)"
 build_slow patched scripts/build-patched.sh patches scripts/build-patched.sh
 echo "==> face sign-in (Howdy and dlib, built once here so no computer has to)"
 build_slow howdy scripts/build-howdy.sh scripts/build-howdy.sh scripts/kite-howdy packages/kite-shell/usr/lib/kite/kite-face

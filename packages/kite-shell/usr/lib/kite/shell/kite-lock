@@ -46,6 +46,12 @@ What is playing (an MPRIS player, playing or paused) shows at the bottom
 middle with previous / play-pause / next, as on a phone's lock screen
 (kiteshell.mpris, the same choice of player as quick settings).
 
+Locking fades the desktop into the lock screen, and unlocking fades the
+lock screen into the desktop once its windows have had a moment to draw
+again: the compositor holds the picture that is there meanwhile
+(kiteshell/cover.py; without that plug-in both are at once). "Covered" waits
+for the end of the fade.
+
 While locked: the clock wakes once a minute, on the minute; the battery
 level, Caps Lock and the players' changes arrive as events (D-Bus signals,
 never the position). Nothing else runs.
@@ -73,6 +79,9 @@ REFUSED_MAX = 30.0                      # the wait while the compositor refuses 
 PING_KEY = "<ctrl> <alt> KEY_DELETE"    # the hang check, on demand
 PONG_WAIT = 3.0                         # seconds a lock screen has to answer it
 IDLE_BACK = 60                          # seconds without a key before the card gives way to the clock
+FADE_IN = 200                           # ms, the desktop into the lock screen
+FADE_OUT = 220                          # ms, the lock screen into the desktop ...
+DRAW_AGAIN = 120                        # ... after this long, in which the windows draw what changed meanwhile
 
 sys.path.insert(0, os.path.dirname(SELF))
 
@@ -382,6 +391,7 @@ def screen(notify_fd, ping_fd=None):
         print("kite-lock: gtk-session-lock is missing: %s" % e, file=sys.stderr)
         return CANNOT
     from kitelock import auth, clock, covered, keyboard, pamconv, people, signin, system, ui, wallpaper
+    from kiteshell import cover
     from kiteshell import mpris
 
     if not Gtk.init_check(sys.argv)[0]:
@@ -475,6 +485,7 @@ def screen(notify_fd, ping_fd=None):
             self.trying = False         # a finger-or-face attempt is under way
             self.kind = None            # what it is about, once PAM has said
             self.unlocked = False
+            self.held = False           # the compositor keeps the desktop's picture over the lock screen
             # what is playing: followed only while the screen is locked
             self.players = mpris.Players(self.on_media)
             self.player = None
@@ -490,6 +501,8 @@ def screen(notify_fd, ping_fd=None):
             self.keyboard_auto = self.keyboard_mode.start(self.on_keyboard_mode)
             self.lock.connect("locked", self.on_locked)
             self.lock.connect("finished", self.on_finished)
+            # the desktop's picture stays until the lock screen has drawn
+            self.held = cover.hold(limit=int(covered.LIMIT * 1000) + 300)
             self.lock.lock_lock()
             for i in range(self.display.get_n_monitors()):
                 self.add_monitor(self.display.get_monitor(i))
@@ -548,6 +561,17 @@ def screen(notify_fd, ping_fd=None):
             return GLib.SOURCE_REMOVE
 
         def on_covered(self, how):
+            """The lock screen is drawn, or did not draw in time."""
+            if self.held:
+                self.held = False
+                fade = FADE_IN if how == "drawn" else 0
+                cover.release(0, fade)
+                if fade:
+                    GLib.timeout_add(fade + 30, self.announce, how)
+                    return
+            self.announce(how)
+
+        def announce(self, how):
             # Only now may the caller (kite-powerd, before sleep) let the
             # computer sleep: the lock screen is what the display shows.
             waited = (time.monotonic() - self.locked_at) * 1000 if self.locked_at else 0
@@ -556,6 +580,7 @@ def screen(notify_fd, ping_fd=None):
                 file=sys.stderr, flush=True)
             locked_action.set_state(GLib.Variant.new_boolean(True))
             tell(b"locked")
+            return GLib.SOURCE_REMOVE
 
         def on_tick(self, _window, clock, monitor):
             """Each frame of a lock window until one has reached the screen
@@ -579,6 +604,9 @@ def screen(notify_fd, ping_fd=None):
             # The compositor refused the lock (another lock screen has the
             # screen) or ended it: nothing to show. The watcher decides
             # whether to lock again.
+            if self.held:
+                self.held = False
+                cover.release(0, 0)
             if not self.locked:
                 print("kite-lock: the compositor refused the lock (is the screen locked by another program?)",
                       file=sys.stderr)
@@ -596,11 +624,14 @@ def screen(notify_fd, ping_fd=None):
             if self.unlocked:           # the password and a finger can both say yes
                 return
             self.unlocked = True
+            held = cover.hold(limit=1500)       # the lock screen's picture, while the desktop draws again
             self.lock.unlock_and_destroy()
             for window, _view in list(self.views.values()):
                 window.destroy()
             self.views.clear()
             self.display.sync()         # the unlock must reach the compositor before we go
+            if held:
+                cover.release(DRAW_AGAIN, FADE_OUT)
             self.leave(UNLOCKED)
 
         def leave(self, result):
