@@ -7,6 +7,10 @@
    sudo dd if=out/kiteos-*.iso of=/dev/sdX bs=4M status=progress conv=fsync
    ```
    (Or use balenaEtcher / GNOME Disks.) Replace `/dev/sdX` with the stick, not your disk!
+   On Windows, use balenaEtcher, or Rufus with **Write in DD Image mode** when
+   it asks. Rufus's other mode copies the files and changes the start menu's,
+   so **Utilities... > Verify integrity of the boot medium** then reports a
+   fault that is not one.
 2. Plug it in and start the computer from the stick: on the Chromebook press
    **Esc** at power-on and choose the USB drive; on other computers it is
    usually **F12**, **F9**, **Esc** or **F2** (Lenovo: **F12**, or the small

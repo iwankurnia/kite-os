@@ -23,6 +23,10 @@ What `build.sh` does:
 3. `scripts/fetch-vendor-keys.sh`: downloads the Brave, ONLYOFFICE and VS Code
    (Microsoft) signing keys, checks their key IDs, and adds the repositories.
 4. Runs `lb build` with `live/auto/config`.
+5. `scripts/iso-checksums.py`: corrects the one entry on the ISO's own list of
+   checksums that making the ISO puts out of date, then checks every file on
+   the ISO by that list (the stick's "Verify integrity" goes by it). Anything
+   else that differs stops the build. `--check` only checks, for any KiteOS ISO.
 
 Options:
 - `KITE_MIRROR=http://your.mirror/debian/ sudo -E ./build.sh` uses a nearer mirror.

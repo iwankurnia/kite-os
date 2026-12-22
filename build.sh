@@ -143,6 +143,10 @@ dest=out/kiteos-$(date +%Y%m%d)-amd64.iso
 # A test flavour is named for its version and flavour, never like a release.
 [ -z "$KITE_FLAVOUR" ] || dest=out/kiteos-${KITE_VERSION:-$(date +%Y%m%d)}-$KITE_FLAVOUR-amd64.iso
 mv "$iso" "$dest"
+# The list the boot menu's "Verify integrity" goes by: true for the finished
+# ISO, and every file on it as listed (the build stops here otherwise).
+echo "==> checksums on the ISO"
+python3 scripts/iso-checksums.py "$dest"
 # Bare file name, so "sha256sum -c" works next to the downloaded ISO.
 (cd out && sha256sum "${dest#out/}" > "${dest#out/}.sha256")
 echo "==> done: $dest ($(du -h "$dest" | cut -f1))"

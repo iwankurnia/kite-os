@@ -62,6 +62,59 @@ fi
 check "one grub.cfg serves both: the KiteOS entry names are in it, live-build's own are not" bash -c \
     "grep -q 'menuentry \"Try KiteOS\"' '$GRUBDIR/grub.cfg' && grep -q 'menuentry \"Install KiteOS\"' '$GRUBDIR/grub.cfg' && grep -q 'menuentry \"Try KiteOS (safe graphics)\"' '$GRUBDIR/grub.cfg' && ! grep -q 'Live system' '$GRUBDIR/grub.cfg'"
 
+echo "== the stick's own list of checksums (the menu's Verify integrity)"
+SUMS=$REPO/scripts/iso-checksums.py
+check "the ISO build corrects and checks the list before the ISO's own checksum is made" bash -c \
+    "awk '/^python3 scripts\/iso-checksums.py \"\\\$dest\"\$/ {a=NR} /^\(cd out && sha256sum/ {b=NR} END {exit !(a && b && a < b)}' '$REPO/build.sh'"
+check "the menu offers the check" grep -q '@APPEND_VERIFY_CHECKSUMS@' "$GRUBDIR/grub.cfg"
+if command -v xorriso >/dev/null 2>&1; then
+    # A small ISO made as live-build makes KiteOS's: the list first, then
+    # xorriso, which writes the disc's layout into GRUB's BIOS image.
+    mkdir -p "$T/disc/boot/grub" "$T/disc/live"
+    head -c 40000 /dev/urandom > "$T/disc/boot/grub/grub_eltorito"
+    head -c 3000000 /dev/urandom > "$T/disc/live/filesystem.squashfs"
+    echo "a name's odd, with a space" > "$T/disc/live/it's a file"
+    : > "$T/disc/live/empty"
+    (cd "$T/disc" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$T/list")
+    mv "$T/list" "$T/disc/sha256sum.txt"
+    makeiso() { xorriso -as mkisofs -quiet -R -J -no-emul-boot -boot-load-size 4 -boot-info-table \
+        -b boot/grub/grub_eltorito --grub2-boot-info -o "$1" "$T/disc" >/dev/null 2>&1; }
+    unpack() { rm -rf "$T/out"; mkdir "$T/out"; xorriso -osirrox on -indev "$1" -extract / "$T/out" >/dev/null 2>&1; chmod -R u+w "$T/out"; }
+    sums() { python3 -I "$SUMS" "$@" > "$T/sums.log" 2>&1; }
+    makeiso "$T/a.iso"; cp "$T/a.iso" "$T/before.iso"
+    check "as live-build leaves it: the check fails, on GRUB's BIOS image alone" bash -c \
+        "! python3 -I '$SUMS' --check '$T/a.iso' 2>'$T/sums.log' && [ \"\$(grep -c '^  /' '$T/sums.log')\" = 1 ] && grep -q '^  /boot/grub/grub_eltorito: differs' '$T/sums.log'"
+    check "--check leaves the ISO alone" cmp -s "$T/a.iso" "$T/before.iso"
+    check "corrected: every file is as listed" sums "$T/a.iso"
+    unpack "$T/a.iso"
+    check "sha256sum, as the menu runs it, agrees" bash -c "cd '$T/out' && sha256sum -c --quiet sha256sum.txt"
+    check "only that one checksum changed on the ISO, and nothing moved" bash -c \
+        "[ \"\$(stat -c %s '$T/a.iso')\" = \"\$(stat -c %s '$T/before.iso')\" ] && cmp -l '$T/a.iso' '$T/before.iso' | awk 'NR == 1 {a = \$1} {b = \$1} END {exit !(NR > 0 && b - a < 64)}'"
+    check "a second time: nothing left to correct" bash -c "python3 -I '$SUMS' '$T/a.iso' | grep -q '^  4 files' && ! python3 -I '$SUMS' '$T/a.iso' | grep -q corrected"
+    # Real faults are never papered over: a damaged file, and one not there.
+    cp "$T/before.iso" "$T/b.iso"
+    python3 -I - "$T/b.iso" "$T/disc/live/filesystem.squashfs" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+at = data.index(open(sys.argv[2], "rb").read()) + 1500000
+with open(sys.argv[1], "r+b") as f:
+    f.seek(at)
+    f.write(bytes([data[at] ^ 1]))
+PY
+    check "one damaged bit in the system's image stops the build" bash -c \
+        "! python3 -I '$SUMS' '$T/b.iso' >/dev/null 2>'$T/sums.log' && grep -q '^  /live/filesystem.squashfs: differs' '$T/sums.log'"
+    echo "$(printf '0%.0s' $(seq 64))  ./live/gone" >> "$T/disc/sha256sum.txt"; makeiso "$T/c.iso"
+    check "a listed file that is not on the ISO stops the build" bash -c \
+        "! python3 -I '$SUMS' '$T/c.iso' >/dev/null 2>'$T/sums.log' && grep -q '^  /live/gone: listed, but not on the ISO' '$T/sums.log'"
+    sed -i '/grub_eltorito/d; /gone/d' "$T/disc/sha256sum.txt"; makeiso "$T/d.iso"
+    check "live-build no longer lists GRUB's BIOS image: the build stops and says so" bash -c \
+        "! python3 -I '$SUMS' '$T/d.iso' >/dev/null 2>'$T/sums.log' && grep -q 'has live-build changed' '$T/sums.log'"
+    check "not an ISO at all: one plain line, exit 1" bash -c \
+        "python3 -I '$SUMS' '$T/disc/sha256sum.txt' >/dev/null 2>'$T/sums.log'; [ \$? = 1 ] && [ \"\$(wc -l < '$T/sums.log')\" = 1 ]"
+else
+    echo "  skip xorriso is not installed here (package xorriso)"
+fi
+
 echo "== the installer: partition table and boot loader steps"
 # The installer's back end (kiteinstall), as its --dry-run shows a fresh
 # install on an empty disk (tests/install-dry-run.py); nothing is run.

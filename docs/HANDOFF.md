@@ -3915,7 +3915,7 @@ narrowed KiteOS window loses its close button off the screen edge (the Firewall 
 the compositor's held-finger right click, a real push to GitHub, the installed .deb, Mica on the real desktop, the Chromebook's
 speed with a long notebook, and the new-notebook dialog's height (705 px with the password fields) on a 768 px screen.
 
-## A dot for the pen, everywhere (2026-12-19: plug-ins 0.5.38, kite-shell 2.1.65; not released)
+## A dot for the pen, everywhere (2026-12-19: plug-ins 0.5.38, kite-shell 2.1.65; released in KiteOS 2.5.3)
 
 Owner, on the Fujitsu (Wacom pen and touch screen): "make pen cursor become dot instead of mouse cursor ... I mean everywhere".
 - **What:** new plug-in `kite-pen-dot` (how and why: compositor/kite-wayfire/README.md, "A dot for the pen"). While the pen is
@@ -4799,3 +4799,21 @@ touch screen, pen, second screen or graphics chip). On the Fujitsu, before the o
 5. Battery with nothing going on: the numbers should be what they were (`powertop`, the compositor at rest).
 If something is badly wrong: Settings > Troubleshoot > Go back to the previous version (rehearsed: it puts Debian's wayfire and
 cage back too, without the internet), or Ctrl+Alt+Delete.
+
+## The stick's "Verify integrity" failed on every good stick (2026-12-23, for the next release)
+
+- **Fault:** Utilities... > Verify integrity of the boot medium ended in "Verification failed" and a bare prompt, on every KiteOS
+  ISO with the BIOS boot loader. live-build writes `sha256sum.txt` before it makes the ISO; xorriso then notes in
+  `boot/grub/grub_eltorito` where on the disc it is, so that file no longer matched. live-build leaves such files off the
+  list, but only under their old names (`isolinux.bin`, `stage2_eltorito`).
+- **Mended in the build:** `scripts/iso-checksums.py`, called by `build.sh` on the finished ISO, puts the right checksum in the
+  wrong one's place (same length, nothing moves) and then checks every file by the list. Any other difference stops the build.
+  About 13 s on the ISO of 2026.12.11.
+- **Only on a new ISO.** Nothing on installed computers has this fault, so there is no package to update; sticks made from
+  2026.12.11 and before keep it (harmless: the menu's other entries do not check).
+- **Checked:** on the released 2026.12.11 ISO, 598 of 599 files match and the start-up check fails; on a corrected copy all 599
+  match, 64 bytes differ from the release, and the start-up check says "Verification successfull" (live-boot's spelling). Both
+  started in QEMU with the menu entry's own kernel line. Tests: `tests/test-bios.sh` makes a small ISO (xorriso is new on the
+  CI test job's list). **Not done:** a whole ISO build with the new step.
+- **Rufus:** its "ISO image" mode copies the files to a FAT32 stick and changes "KiteOS" to the stick's label "KITEOS" in
+  `grub.cfg` (only the live account's full name), so the check still fails on such a stick. INSTALL.md now says to use DD mode.
