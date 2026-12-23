@@ -27,7 +27,7 @@ OUT=$(cd "$OUT" && pwd)
 # (The three XFCE packages patched here before KiteOS 2.0 left with XFCE.)
 PATCHED=(
 "wayfire|0.9.0-5|2|kite-wayfire"
-"cage|0.2.0-2|1|kite-cage"
+"cage|0.2.0-2|2|kite-cage"
 )
 if [ ${#PATCHED[@]} -eq 0 ]; then
     echo "no patched Debian packages to build"

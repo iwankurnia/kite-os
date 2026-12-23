@@ -171,11 +171,12 @@ kite-shell-config build || true
 
 # The screen stays covered until the desktop is drawn (compositor plug-in
 # kite-cover): with the login page's "Welcome" picture, which the login screen
-# names here, or in one plain colour when nobody signed in there (the live
-# system). Only these two; the plug-in takes the variable away again.
+# names here, or with the boot splash's look when nobody signed in there (the
+# live system, the end of setup; one plain colour without it). Only these; the
+# plug-in takes the variable away again.
 case ${KITE_COVER:-} in
     /var/cache/kite-cover/welcome-%ux%u.cover) ;;
-    *) KITE_COVER=plain ;;
+    *) KITE_COVER=/var/cache/kite-cover/boot-%ux%u.cover ;;
 esac
 export KITE_COVER
 

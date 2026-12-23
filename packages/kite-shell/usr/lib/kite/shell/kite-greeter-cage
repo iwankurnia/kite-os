@@ -40,12 +40,22 @@ export GTK_THEME="${GTK_THEME:-Fluent-Light}"
 # black screen: the page's own background, person and a spinner, as the login
 # screen last kept them (kitelock/cover.py). kite-splash draws them where the
 # console would be until cage has the screen; cage (kite-cage) shows them until
-# the page has drawn. Without the files, or with Debian's cage, nothing changes.
+# the page has drawn, and fades one into the other; the page's "Welcome" picture
+# (KITE_COVER_LEAVE) too, when kite-greeter says so. After the computer has
+# started it is the boot splash's own look that is there already
+# (kite-boot-handover). Without the files, or with Debian's cage, nothing changes.
 COVERS=${KITE_COVER_DIR:-/var/cache/kite-cover}
-export KITE_COVER="$COVERS/login-%ux%u.cover"
+BOOT=${KITE_BOOT_RUN:-/run/kite}/boot-cover
+export KITE_COVER="$COVERS/login-%ux%u.cover" KITE_COVER_LEAVE="$COVERS/welcome-%ux%u.cover"
 # Not of somebody whose account is gone.
 if [ -f "$COVERS/person" ] && ! getent passwd -- "$(head -n 1 "$COVERS/person")" >/dev/null 2>&1; then
-    rm -f "$COVERS"/*.cover "$COVERS/index.json" "$COVERS/person"
+    rm -f "$COVERS"/login-*.cover "$COVERS"/welcome-*.cover "$COVERS/index.json" "$COVERS/person"
+fi
+if [ -e "$BOOT" ] && [ ! -s "$BOOT" ]; then      # empty: not used yet, once after a start
+    KITE_COVER="$COVERS/boot-%ux%u.cover"
+    [ "${1:-}" = --print ] || echo used 2>/dev/null >"$BOOT" || true
+elif ! ls "$COVERS"/login-*.cover >/dev/null 2>&1; then
+    KITE_COVER="$COVERS/boot-%ux%u.cover"
 fi
 SPLASH=/usr/lib/kite/compositor/kite-splash
 

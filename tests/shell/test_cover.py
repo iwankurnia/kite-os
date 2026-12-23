@@ -1,6 +1,7 @@
 """The picture between the login page and the desktop (owner, 2026-12-22): its files, who shows them and when it
-goes (kitelock/cover.py, kiteshell/cover.py, kite-greeter-cage, kite-session, the plug-in kite-cover and
-patches/wayfire/02-first-frame.patch). No screen, no compositor; the drawing itself is checked in a real session
+goes (kitelock/cover.py, kiteshell/cover.py, kite-greeter-cage, kite-session, the plug-in kite-cover,
+patches/wayfire/02-first-frame.patch and patches/cage), and the one between the boot splash and the login page
+(owner, 2026-12-23; kite-boot-handover). No screen, no compositor; the drawing itself is checked in a real session
 (docs/HANDOFF.md)."""
 import os
 import re
@@ -8,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -129,7 +131,7 @@ def cage_wrapper(tmp_path, tone=None, **more):
         (covers / "person").write_text(more["person"] + "\n")
         (covers / "login-1x1.cover").write_text("x")
     env = {"PATH": "%s:%s" % (bin_, os.environ["PATH"]), "KITE_KEYBOARD_FILE": str(tmp_path / "none"),
-           "KITE_COVER_DIR": str(covers)}
+           "KITE_COVER_DIR": str(covers), "KITE_BOOT_RUN": str(tmp_path / "run")}
     command = ["sh", os.path.join(SHELL, "kite-greeter-cage")]
     if more.get("terminal"):
         command = ["script", "-qec", " ".join(command), "/dev/null"]
@@ -140,7 +142,7 @@ def cage_wrapper(tmp_path, tone=None, **more):
 def test_the_login_screen_s_compositor_is_given_the_picture(tmp_path):
     said, out, covers = cage_wrapper(tmp_path, "7a7585\n")
     assert said == "systemd-cat -t kite-greeter cage -s -d -- /usr/lib/kite/shell/kite-greeter " \
-                   "KITE_COVER=%s/login-%%ux%%u.cover\n" % covers
+                   "KITE_COVER=%s/boot-%%ux%%u.cover\n" % covers     # nobody's picture yet: the boot splash's look
     assert out == b""                                                # no terminal: nothing for the console
 
 
@@ -153,6 +155,17 @@ def test_nobody_whose_account_is_gone_is_shown(tmp_path, person, stays):
     assert ("login-1x1.cover" in os.listdir(covers)) is stays
     assert pictures.person_is_there(covers) is stays
     assert "tone" in os.listdir(covers) and not os.path.exists("x")
+
+
+def test_after_a_start_it_goes_on_with_the_boot_splash_s_look_once(tmp_path):
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "boot-cover").write_text("")
+    for start, wanted in (("a", "boot"), ("b", "login")):       # b: after signing out, or a crash
+        folder = tmp_path / start
+        folder.mkdir()
+        (folder / "run").symlink_to(tmp_path / "run")
+        said, _out, covers = cage_wrapper(folder, person="root")
+        assert "KITE_COVER=%s/%s-%%ux%%u.cover" % (covers, wanted) in said
 
 
 def test_without_a_journal_the_login_screen_still_comes(tmp_path):
@@ -172,13 +185,197 @@ def test_only_a_colour_reaches_the_console(tmp_path, tone, wanted):
 def test_the_session_takes_no_other_picture_from_its_environment():
     text = read(SHELL, "kite-session")
     part = text[text.index("case ${KITE_COVER:-} in"):text.index("export KITE_COVER") + len("export KITE_COVER")]
+    boot = "/var/cache/kite-cover/boot-%ux%u.cover"
     for given, wanted in (("/var/cache/kite-cover/welcome-%ux%u.cover", "/var/cache/kite-cover/welcome-%ux%u.cover"),
-                          ("/tmp/x-%ux%u.cover", "plain"), ("", "plain"),
-                          ("/var/cache/kite-cover/welcome-1x1.cover", "plain")):
+                          ("/tmp/x-%ux%u.cover", boot), ("", boot),
+                          ("/var/cache/kite-cover/welcome-1x1.cover", boot)):
         got = subprocess.run(["sh", "-euc", part + '\nprintf %s "$KITE_COVER"'], env=dict(os.environ, KITE_COVER=given),
                              stdout=subprocess.PIPE).stdout.decode()
         assert got == wanted
     assert text.index("export KITE_COVER") < text.index("exec wayfire")
+
+
+# -------------------------------------------------------- the boot splash --
+@pytest.fixture
+def theme(tmp_path):
+    """The boot splash's theme as kite-plymouth-theme makes it, from a small stand-in for Debian's "spinner"."""
+    source = tmp_path / "spinner"
+    source.mkdir()
+    (source / "spinner.plymouth").write_text(
+        "[Plymouth Theme]\nName=Spinner\nModuleName=two-step\n\n[two-step]\nImageDir=/x\nHorizontalAlignment=.5\n"
+        "VerticalAlignment=.7\nWatermarkVerticalAlignment=.96\n\n[boot-up]\nUseEndAnimation=false\n")
+    for n in range(1, 4):
+        ring = cairo.ImageSurface(cairo.FORMAT_ARGB32, 32, 32)
+        cr = cairo.Context(ring)
+        cr.set_source_rgb(1, 1, 1)
+        cr.rectangle(8 * n, 0, 4, 32)
+        cr.fill()
+        ring.write_to_png(str(source / ("throbber-%04d.png" % n)))
+    mark = cairo.ImageSurface(cairo.FORMAT_ARGB32, 60, 50)
+    cairo.Context(mark).paint_with_alpha(1)
+    mark.write_to_png(str(tmp_path / "mark.png"))
+    out = str(tmp_path / "theme")
+    subprocess.run(["sh", os.path.join(REPO, "packages", "kite-system", "usr", "lib", "kite", "kite-plymouth-theme"),
+                    str(source), out, str(tmp_path / "mark.png")], check=True)
+    return out
+
+
+def test_the_boot_splash_s_picture_is_where_plymouth_draws_it(theme):
+    still, spin, frames, step = pictures.boot_picture(1000, 800, theme, scale=1)
+    assert (still.get_width(), still.get_height(), len(frames)) == (1000, 800, 3)
+    assert spin == (484, 560, 32, 32)               # .5 * 1000 - 16, .72 * 800 - 16
+    assert step == 667                              # plymouth's ring takes two seconds
+    data = bytes_of(still)
+
+    def pixel(x, y):
+        at = 4 * (1000 * y + x)
+        return data[at + 2], data[at + 1], data[at]
+    assert all(abs(a - b) <= 1 for a, b in zip(pixel(0, 0), (0x07, 0x0b, 0x1f)))
+    assert all(abs(a - b) <= 1 for a, b in zip(pixel(0, 799), (0x1e, 0x1b, 0x4b)))
+    assert pixel(470, 315) == pixel(529, 364) == (0, 0, 0) != pixel(469, 315)       # the mark: .5 * 940, .42 * 750
+    _still, spin, frames, _step = pictures.boot_picture(2000, 1600, theme, scale=2)
+    assert spin == (968, 1120, 64, 64) and frames[0].get_width() == 64
+
+
+def test_it_is_twice_as_large_where_plymouth_does_it():
+    def edid(width, height, cm_wide, cm_high):
+        data = bytearray(128)
+        data[21], data[22] = cm_wide, cm_high
+        data[56], data[58] = width & 255, width >> 4 & 0xF0
+        data[59], data[61] = height & 255, height >> 4 & 0xF0
+        return bytes(data)
+    assert pictures.splash_scale(2560, 1600, [edid(2560, 1600, 30, 19)]) == 2       # 216 dots per inch
+    assert pictures.splash_scale(1920, 1200, [edid(1920, 1200, 30, 19)]) == 1       # 162
+    assert pictures.splash_scale(1366, 768, [edid(1366, 768, 9, 5)]) == 1           # never on a low screen
+    assert pictures.splash_scale(2560, 1600, [edid(1920, 1200, 13, 8), b""]) == 1   # another screen's
+
+
+def handover(tmp_path, *args, **more):
+    """Runs kite-boot-handover with stand-ins; returns what they were told, in order."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    log = tmp_path / "log"
+    log.write_text("")
+    fb = tmp_path / "fb0"
+    fb.mkdir()
+    drm = tmp_path / "drm"
+    for name, status, modes in (("card1-eDP-1", "connected\n", more.get("size", "1920x1080\n1024x768\n")),
+                                ("card1-HDMI-A-1", more.get("second", "disconnected\n"), "2560x1440\n1920x1080\n"),
+                                ("card1-DP-1", "disconnected\n", "")):
+        (drm / name).mkdir(parents=True)
+        (drm / name / "status").write_text(status)
+        (drm / name / "modes").write_text(modes)
+    (fb / "state").write_text("0\n")
+    (tmp_path / "active").write_text("tty1\n")
+    (tmp_path / "covers").mkdir()
+    (tmp_path / "run").mkdir()
+    theme = tmp_path / "theme"
+    theme.mkdir()
+    (theme / "kite.plymouth").write_text("x")
+    if more.get("made"):
+        (tmp_path / "covers" / "boot-1920x1080.cover").write_text("x")
+        os.utime(str(theme / "kite.plymouth"), (1, 1))
+    (tmp_path / "greetd.toml").write_text("[terminal]\nvt = 7\n")
+
+    def stand_in(name, body):
+        (bin_ / name).write_text('#!/bin/sh\n[ "$1" = --ping ] || echo "%s $*" >>"%s"\n%s\n' % (name, log, body))
+        (bin_ / name).chmod(0o755)
+    stand_in("plymouth", 'case $1 in --ping) exit %d ;; esac' % (0 if more.get("splash", True) else 1))
+    stand_in("systemctl", "echo %s" % more.get("job", "123"))
+    stand_in("setpriv", "exit %d" % more.get("make", 0))
+    stand_in("logger", "")
+    stand_in("chown", "")
+    stand_in("kite-splash", '%s%s' % (more.get("quiet", 'echo 1 >"%s"' % (fb / "state")),
+                                      '\necho tty7 >"%s"' % (tmp_path / "active") if more.get("greetd", True) else ""))
+    env = {"PATH": "%s:%s" % (bin_, os.environ["PATH"]), "KITE_COVER_DIR": str(tmp_path / "covers"),
+           "KITE_BOOT_THEME": str(theme), "KITE_FB": str(fb), "KITE_BOOT_RUN": str(tmp_path / "run"),
+           "KITE_ACTIVE_FILE": str(tmp_path / "active"), "KITE_SPLASH": str(bin_ / "kite-splash"),
+           "KITE_DRM": str(drm), "KITE_GREETD_CONF": str(tmp_path / "greetd.toml"), "KITE_BOOT_LONGEST": "1"}
+    if "flag" in more:
+        (tmp_path / "run" / "boot-cover").write_text(more["flag"])
+    subprocess.run(["sh", os.path.join(SHELL, "kite-boot-handover")] + list(args), env=env, check=True, timeout=20)
+    end = time.monotonic() + 8
+    while "plymouth" not in log.read_text() and time.monotonic() < end and more.get("splash", True) and not args:
+        time.sleep(0.05)
+    lines = [line for line in log.read_text().splitlines() if not line.startswith(("logger", "chown", "systemctl"))]
+    return lines, os.path.exists(str(tmp_path / "run" / "boot-cover"))
+
+
+def test_the_boot_splash_ends_only_when_the_login_page_s_terminal_is_in_front(tmp_path):
+    said, flag = handover(tmp_path)
+    assert flag
+    assert said[0].startswith("setpriv --reuid=_greetd --regid=_greetd --init-groups python3 ")
+    assert said[0].endswith(" --boot %s/theme 1920x1080" % tmp_path)
+    assert said[1:] == ["kite-splash --vt 7 %s/covers/boot-%%ux%%u.cover" % tmp_path, "plymouth quit --retain-splash"]
+
+
+def test_its_picture_is_made_once(tmp_path):
+    said, _flag = handover(tmp_path, made=True)
+    assert [line.split()[0] for line in said] == ["kite-splash", "plymouth"]
+
+
+def test_a_second_screen_has_its_own(tmp_path):
+    said, _flag = handover(tmp_path, made=True, second="connected\n")
+    assert said[0].endswith(" --boot %s/theme 2560x1440" % tmp_path)
+
+
+def test_the_command_that_makes_them(theme, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(pictures, "FOLDER", str(tmp_path))
+    assert pictures.main(["--boot", theme, "320x200", "400x300", "320x200"]) == 0
+    assert pictures.read(str(tmp_path / "boot-320x200.cover"))[:2] == (320, 200)
+    assert pictures.read(str(tmp_path / "boot-400x300.cover"))[5] == 667
+    assert pictures.main(["--boot", theme, "0x5"]) == 1 and pictures.main(["--boot", str(tmp_path), "3x3"]) == 1
+    assert pictures.main([]) == 2
+
+
+@pytest.mark.parametrize("more", [{"job": "0"}, {"job": ""}, {"make": 1}, {"quiet": ":"}])
+def test_the_boot_splash_ends_as_ever_when_something_is_missing(tmp_path, more):
+    said, flag = handover(tmp_path, **more)
+    assert said[-1] == "plymouth quit" and not flag
+
+
+def test_the_boot_splash_does_not_wait_for_ever(tmp_path):
+    said, flag = handover(tmp_path, made=True, greetd=False)
+    assert said[-1] == "plymouth quit" and not flag
+
+
+def test_without_a_splash_nothing_is_done(tmp_path):
+    assert handover(tmp_path, splash=False, flag="") == ([], False)
+
+
+def test_who_waits_for_the_splash_to_end_need_not(tmp_path):
+    assert handover(tmp_path, "--wait", flag="") == ([], True)
+    other = tmp_path / "other"
+    other.mkdir()
+    assert handover(other, "--wait")[0] == ["plymouth --wait"]
+
+
+def test_the_splash_s_own_services_fall_back_to_debian_s_way():
+    units = os.path.join(PKG, "usr", "lib", "systemd", "system")
+    ending = read(units, "plymouth-quit.service.d", "kite.conf")
+    assert "ExecStart=\nExecStart=-/bin/sh -c 'sh /usr/lib/kite/shell/kite-boot-handover || plymouth quit'" in ending
+    waiting = read(units, "plymouth-quit-wait.service.d", "kite.conf")
+    assert "After=plymouth-quit.service" in waiting and "|| plymouth --wait'" in waiting
+
+
+def test_the_console_may_be_kept_from_drawing_by_the_group_video_only():
+    rule = read(PKG, "usr", "lib", "udev", "rules.d", "74-kite-splash.rules")
+    assert 'RUN+="/bin/chgrp video /sys%p/state", RUN+="/bin/chmod g+w /sys%p/state"' in rule
+    splash = read(SRC, "src", "kite-splash.c")
+    assert int(re.search(r"#define QUIET (\d+)u", splash).group(1)) <= 10000
+    keeper = splash[splash.index("This one only waits"):splash.index("note = to_journal;")]
+    assert "waitpid(child" in keeper and "console_quiet(state_open(device), 0)" in keeper
+
+
+def test_the_login_page_asks_only_the_compositor_that_knows_the_signal():
+    greeter = read(SHELL, "kite-greeter")
+    leaving = greeter[greeter.index("def leave(self):"):greeter.index("def gone(self):")]
+    assert leaving.index('os.environ.get("KITE_CAGE")') < leaving.index("os.kill(os.getppid(), signal.SIGUSR1)")
+    assert "GLib.timeout_add(COVER_LIMIT, self.gone)" in leaving
+    patch = read(REPO, "patches", "cage", "02-kite-fade.patch")
+    assert '+\t\t\tsetenv("KITE_CAGE", "1", true);' in patch and "+\t\t\tkill(server->client_pid, SIGUSR1);" in patch
+    wrapper = read(SHELL, "kite-greeter-cage")
+    assert 'KITE_COVER_LEAVE="$COVERS/welcome-%ux%u.cover"' in wrapper
 
 
 # ------------------------------------------------------------- the shell --
@@ -292,7 +489,16 @@ def test_the_pointer_comes_back_when_a_cover_goes_by_itself():
     going = code[code.index("void go()"):code.index("void redraw()")]
     assert going.index("end();") < going.index("on_gone();")
     assert "on_gone = [this] () { hide_cursor(cursor_hidden && any()); };" in code
-    assert code.count("hide_cursor(cursor_hidden && any());") == 3      # and with a screen that comes or goes
+    assert code.count("hide_cursor(cursor_hidden && any());") == 4      # and with a screen that comes or goes
+    asked = code[code.index("release = [this] (nlohmann::json data)"):code.index("state = [this] (nlohmann::json)")]
+    assert "hide_cursor(false)" not in asked                    # not over the picture that is still fading
+
+
+def test_a_cover_over_a_cover_does_not_let_the_unfinished_desktop_through():
+    code = re.sub(r"//.*", "", read(SRC, "src", "kite-cover.cpp"))
+    show = code[code.index("void show("):code.index("void hold(")]
+    assert show.index("const bool under_another = covered();") < show.index("end();\n") < \
+        show.index("begin(what_t::PICTURE, under_another ? 0 : fade, limit);")
 
 
 def test_no_cover_stays_for_ever():

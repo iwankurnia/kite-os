@@ -39,6 +39,41 @@ int main()
     in.tick(1000);                                                  // nobody released it
     CHECK((in.leave == 1000) && in.gone(1250) && !in.gone(1249));
 
+    // Frames in time: the clock of a fade begins with its third frame, and it is the whole of it that is seen.
+    kite::cover_state_t smooth;
+    smooth.limit = 5000;
+    smooth.frame(1000);
+    CHECK(smooth.opaque(1000));
+    smooth.release(1010, 0, 200);
+    for (int64_t t = 1010; t <= 1100; t += 16)
+    {
+        smooth.frame(t);
+    }
+
+    CHECK((smooth.leave == 1042) && !smooth.opaque(1042) && (smooth.alpha(1042) > 0.99) && (smooth.worst == 16));
+    CHECK((smooth.alpha(1142) > 0.49) && (smooth.alpha(1142) < 0.51) && smooth.gone(1242));
+
+    // The first two frames may take long. After them a late one ends the fade at once.
+    kite::cover_state_t slow;
+    slow.limit = 5000;
+    slow.release(1000, 0, 200);
+    slow.frame(1000);
+    slow.frame(1200);
+    CHECK(!slow.gone(1200) && (slow.alpha(1200) > 0.99));
+    slow.frame(1220);
+    slow.frame(1240);
+    CHECK(!slow.gone(1240));
+    slow.frame(1300);
+    CHECK(slow.gone(1300) && (slow.alpha(1300) == 0));
+
+    kite::cover_state_t late_in;                                    // coming, too: there at once
+    late_in.fade_in = 200;
+    late_in.limit   = 5000;
+    late_in.frame(0);
+    late_in.frame(16);
+    late_in.frame(100);
+    CHECK(late_in.opaque(100) && !late_in.moving(100));
+
     kite::cover_state_t early;                                      // released while it still fades in: no jump
     early.fade_in = 200;
     early.limit   = 1000;

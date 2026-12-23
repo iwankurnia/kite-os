@@ -11,11 +11,50 @@ namespace kite
 {
 struct cover_state_t
 {
+    static constexpr int64_t SLOW = 45;     // ms from one frame to the next: not a movement any more
+
     int64_t begun   = 0;    // when it was asked for
     int64_t fade_in = 0;    // ms until it is opaque; 0: from the first frame
     int64_t limit   = 0;    // at this moment it goes by itself, whatever happened to who asked for it
     int64_t leave   = -1;   // when it starts to go; -1: not yet
     int64_t fade_out = 0;
+    int64_t last     = -1;  // the frame before, while it fades
+    int64_t worst    = 0;   // the longest wait between two
+    int steps = 0;          // frames of this fade
+
+    // A fade is on its way, or about to begin.
+    bool fading(int64_t now) const
+    {
+        return (leave >= 0) ? (now >= leave) : (now < begun + fade_in);
+    }
+
+    // Before each frame. A fade begins with its third: the first two draw what is behind anew, which takes longer.
+    // Where even the next one is late the fade is over at once, as also later: a clean cut is better than a stutter.
+    void frame(int64_t now)
+    {
+        if (!fading(now))
+        {
+            last  = -1;
+            steps = 0;
+            return;
+        }
+
+        const int64_t gap = (last < 0) ? 0 : now - last;
+        last = now;
+        steps++;
+        if (steps > 2)
+        {
+            worst = std::max(worst, gap);
+        }
+
+        if ((steps > 2) && (gap > SLOW))
+        {
+            (leave >= 0 ? fade_out : fade_in) = 0;
+        } else if (steps <= 3)
+        {
+            (leave >= 0 ? leave : begun) = now;
+        }
+    }
 
     static double ease(double t)
     {
@@ -32,6 +71,9 @@ struct cover_state_t
         {
             leave    = at;
             fade_out = std::max<int64_t>(0, fade);
+            last     = -1;
+            worst    = 0;
+            steps    = 0;
         }
     }
 
@@ -51,7 +93,8 @@ struct cover_state_t
             return in;
         }
 
-        return in * ((fade_out > 0) ? 1.0 - ease(double(now - leave) / fade_out) : 0.0);
+        // never quite opaque from here on: what is behind is drawn, so that its cost is known before it moves
+        return in * ((fade_out > 0) ? std::min(0.996, 1.0 - ease(double(now - leave) / fade_out)) : 0.0);
     }
 
     bool opaque(int64_t now) const

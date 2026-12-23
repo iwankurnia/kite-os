@@ -54,4 +54,11 @@ if [ "${1:-}" = --print ]; then
     echo "cage -s -d -- $SETUP"
     exit 0
 fi
+# The boot splash's own look stays until setup has drawn (kite-boot-handover, kite-cage).
+export KITE_COVER="${KITE_COVER_DIR:-/var/cache/kite-cover}/boot-%ux%u.cover"
+SPLASH=/usr/lib/kite/compositor/kite-splash
+[ ! -x "$SPLASH" ] || "$SPLASH" "$KITE_COVER" </dev/null || true
+if systemd-cat -t kite-setup true 2>/dev/null; then
+    exec systemd-cat -t kite-setup cage -s -d -- "$SETUP"
+fi
 exec cage -s -d -- "$SETUP"

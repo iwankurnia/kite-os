@@ -16,10 +16,14 @@ right a session chooser when there is more than one session, the network,
 the battery, and Sleep, Restart and Shut down (logind).
 
 A wrong password gives a message and a fresh attempt. Once someone is
-logged in, greetd is told which session to start, the page turns into its
-"Welcome" picture (kitelock/cover.py) and this program exits; the picture
-stays until the desktop is drawn: kite-splash shows it until the desktop's
-compositor does, which fades it away.
+logged in, greetd is told which session to start, kite-cage fades the page
+into its "Welcome" picture (kitelock/cover.py) and this program exits; the
+picture stays until the desktop is drawn: kite-splash shows it until the
+desktop's compositor does, which fades it away.
+
+The page appears once, complete: kite-cage shows the picture before it (the
+boot splash's look, or "Signing out") until everything on the page has
+answered, READY_LIMIT at most, and fades it into the page.
 
 While shown: the clock wakes once a minute, on the minute; everything else
 waits for a key, a click or greetd's answer.
@@ -37,8 +41,9 @@ STATE = "kite-greeter.json"     # last person and session, in greetd's home
 SCALE = os.environ.get("KITE_SCALE", "/usr/bin/kite-scale")
 SPLASH = os.environ.get("KITE_SPLASH", "/usr/lib/kite/compositor/kite-splash")
 COVER_SETTLE = 700              # ms after a person is chosen, their pictures are made
-COVER_FADE = 200                # ms, the page into its picture
-COVER_SHOWN = 420               # ms from there until this program goes
+COVER_LIMIT = 900               # ms kite-cage gets to turn the page into its picture
+READY_LIMIT = 1200              # ms: the page is shown then, whatever has not answered
+FROST_LIMIT = 4000              # ms, where its background has to be made first (once per picture and screen)
 # The corner buttons, with their words on them (each only where logind allows it).
 POWER = (("sleep", "weather-clear-night-symbolic", "Sleep"),
          ("restart", "view-refresh-symbolic", "Restart"),
@@ -51,6 +56,16 @@ POWER_FAILED = {"sleep": "The computer could not go to sleep.",
 def state_file():
     folder = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     return os.path.join(folder, STATE)
+
+
+def say(text):
+    """A line for the journal beside those of the other programs that have the screen in turn (-t kite-login)."""
+    try:
+        import syslog
+        syslog.openlog("kite-login", 0, syslog.LOG_USER)
+        syslog.syslog(syslog.LOG_INFO, "login page: " + text)
+    except Exception:                           # noqa: BLE001 - only a note
+        pass
 
 
 def load_state():
@@ -125,41 +140,6 @@ def run(windowed):
     def twelve_hour():
         return os.environ.get("KITE_CLOCK_FORMAT") == "12h"
 
-    class Picture(Gtk.DrawingArea):
-        """The page's last look: the finished picture with its spinner, fading in over the page."""
-
-        def __init__(self, found):
-            super().__init__()
-            self.width, _h, self.still, self.spin, self.frames, self.step = found
-            self.begun = None
-            self.frame = 0
-            self.set_opacity(0)
-            self.connect("draw", self.on_draw)
-            self.add_tick_callback(self.on_tick)
-
-        def on_tick(self, _widget, frame_clock):
-            now = frame_clock.get_frame_time() / 1000.0
-            if self.begun is None:
-                self.begun = now
-            t = min(1.0, (now - self.begun) / COVER_FADE)
-            if self.get_opacity() != t:
-                self.set_opacity(t)
-            frame = int(now / self.step) % max(1, len(self.frames))
-            if frame != self.frame:
-                self.frame = frame
-                self.queue_draw()
-            return True
-
-        def on_draw(self, _widget, cr):
-            scale = self.get_allocated_width() / float(self.width)
-            cr.scale(scale, scale)
-            cr.set_source_surface(self.still, 0, 0)
-            cr.paint()
-            if self.frames:
-                cr.set_source_surface(self.frames[self.frame % len(self.frames)], self.spin[0], self.spin[1])
-                cr.paint()
-            return False
-
     class Greeter:
         def __init__(self):
             self.client = greetd.Client()
@@ -179,6 +159,10 @@ def run(windowed):
             self.cover_for = None       # whose are there
             self.cover_tried = set()    # the frosted backgrounds that were started
             self.session = self.pick_session(self.state.get("session"))
+            self.begun = GLib.get_monotonic_time()
+            self.waiting = set()        # what the page still waits for before it is shown
+            self.shown = False
+            self.leave_timer = 0
 
         def pick_session(self, ident):
             for s in self.sessions:
@@ -223,17 +207,22 @@ def run(windowed):
             self.keyboard_mode = keyboard.Mode()
             self.view.show_keyboard(self.keyboard_mode.start(self.view.show_keyboard))
             self.power_buttons = {}
-            self.network = system.Network(self.view.set_network)
+            if not windowed:
+                self.waiting = {"who", "background"}
+                if system.system_bus() is not None:
+                    self.waiting |= {"network", "battery"} | {action for action, _i, _l in POWER}
+            self.network = system.Network(lambda state: (self.view.set_network(state), self.answered("network")))
             self.network.start()
-            self.battery = system.Battery(self.view.set_battery)
+            self.battery = system.Battery(lambda state: (self.view.set_battery(state), self.answered("battery")))
             self.battery.start()
             for action, _icon, _label in POWER:
-                system.can(action, lambda ok, a=action: ok and self.add_power(a))
+                system.can(action, lambda ok, a=action: (ok and self.add_power(a), self.answered(a)))
+            self.view.show_all()
             if windowed:
                 self.window.set_default_size(1366, 768)
             else:
                 self.window.fullscreen()
-            self.window.show_all()
+                self.view.backdrop.prepare_for_screen(lambda: self.answered("background"))
             self.view.show_stage("card", animate=False)
             self.arm_clock()
 
@@ -245,6 +234,34 @@ def run(windowed):
                 self.choose(first)
             else:
                 self.ask_name()
+            GLib.timeout_add(READY_LIMIT, self.on_ready_limit)
+            GLib.timeout_add(FROST_LIMIT, self.on_ready_limit, True)
+            self.answered(None)
+
+        # -- shown once, complete --
+        def answered(self, what):
+            self.waiting.discard(what)
+            if not self.waiting:
+                self.show_page()
+
+        def on_ready_limit(self, last=False):
+            if last or "background" not in self.waiting:
+                self.show_page()
+            else:                       # everything else has had its time
+                self.waiting = {"background"}
+            return GLib.SOURCE_REMOVE
+
+        def show_page(self):
+            if self.shown:
+                return
+            self.shown = True
+            say("the page is ready after %d ms%s" % ((GLib.get_monotonic_time() - self.begun) // 1000,
+                                                    ", without: " + ", ".join(sorted(self.waiting))
+                                                    if self.waiting else ""))
+            self.waiting = set()
+            self.window.show_all()
+            self.view.show_stage("card", animate=False)
+            self.cover_soon()
 
         def add_power(self, action):
             """A corner button for what logind allows; logind's answers come
@@ -361,6 +378,7 @@ def run(windowed):
         def ask_name(self):
             self.person = None
             self.asking_name = True
+            self.waiting.discard("who")
             self.view.card.set_person("", None)
             self.view.card.ask("User name", secret=False)
 
@@ -390,6 +408,7 @@ def run(windowed):
             if kind is None or self.busy is False:
                 return GLib.SOURCE_REMOVE
             self.signin_kind = kind
+            self.answered("who")        # the reader or the camera waits for somebody who sees the page
             if not signin.is_failure(text):
                 self.view.card.set_signin(signin.ICONS[kind], "waiting", signin.prompt_words(kind))
             return GLib.SOURCE_REMOVE
@@ -400,6 +419,7 @@ def run(windowed):
 
         def show(self, step, message):
             self.busy = False
+            GLib.idle_add(self.answered, "who")
             card = self.view.card
             tried, self.signin_kind = self.signin_kind, None
             # the reader's and the camera's own notes are shown as the
@@ -486,6 +506,8 @@ def run(windowed):
                 self.cover_timer = 0
             if windowed or self.asking_name or not self.person or not os.access(cover.FOLDER, os.W_OK):
                 return False
+            if not self.shown:                  # nothing to draw it from yet; show_page() asks again
+                return False
             try:
                 return self.write_covers(now)
             except Exception as e:              # signing in goes on without them
@@ -505,7 +527,7 @@ def run(windowed):
                                    self.view.get_allocated_width(), self.view.get_allocated_height())
                 names = [os.path.basename(cover.path(kind, width, height)) for kind in ("login", "welcome")]
                 names += ["tone", "person"]
-                keep.update(names)
+                keep.update(names + [os.path.basename(cover.path("boot", width, height))])
                 key = "%dx%d" % (width, height)
                 if index.get(key) == mark and all(os.path.isfile(os.path.join(cover.FOLDER, n)) for n in names):
                     continue
@@ -534,24 +556,28 @@ def run(windowed):
             return whole and bool(found)
 
         def leave(self):
-            """Signed in. The page turns into its picture, kite-splash takes it over, and this program goes."""
-            picture = None
-            found = screens()
-            if self.cover_for == self.person and self.person and len(found) == 1:
-                # (with more screens the page is one window over them all; each has its picture from the next step on)
-                picture = cover.read(cover.path("welcome", found[0][0], found[0][1]))
-            if picture is None:
+            """Signed in. kite-cage fades the page into its picture (KITE_COVER_LEAVE) and says when it is there;
+            then kite-splash takes it over, and this program goes. Without kite-cage: at once."""
+            if not os.environ.get("KITE_CAGE") or self.cover_for != self.person or not self.person:
                 self.gone()
                 return
-            shown = Picture(picture)
-            self.view.add_overlay(shown)
-            shown.show()
             gdk_window = self.window.get_window()
             if gdk_window is not None:
                 gdk_window.set_cursor(Gdk.Cursor.new_for_display(gdk_window.get_display(), Gdk.CursorType.BLANK_CURSOR))
-            GLib.timeout_add(COVER_SHOWN, self.gone)
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.gone)
+            self.leave_timer = GLib.timeout_add(COVER_LIMIT, self.gone)
+            try:
+                os.kill(os.getppid(), signal.SIGUSR1)
+            except OSError:
+                self.gone()
 
         def gone(self):
+            if self.leave_timer is None:
+                return GLib.SOURCE_REMOVE       # both the signal and the timer came
+            if self.leave_timer:
+                GLib.source_remove(self.leave_timer)
+            self.leave_timer = None
+            say("signed in, the page goes")
             if self.cover_for == self.person and os.access(SPLASH, os.X_OK):    # goes into the background by itself
                 try:
                     subprocess.run([SPLASH, cover.pattern("welcome")], timeout=2, stdin=subprocess.DEVNULL)

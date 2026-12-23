@@ -6,11 +6,13 @@ runs that could draw a window, so the picture is made beforehand and kept in fil
 shows, all at the same place: the login screen itself, kite-splash (in the console's framebuffer, between two
 compositors), the login screen's compositor (kite-cage) and the desktop's (the kite-cover plug-in).
 
-Two per screen size, in /var/cache/kite-cover (the login screen's user writes, everyone may read; they show what
+Three per screen size, in /var/cache/kite-cover (the login screen's user writes, everyone may read; they show what
 the login page shows anyway):
 
   login-1920x1080.cover     the login background, the person, a spinner
   welcome-1920x1080.cover   the same with "Welcome" under the spinner
+  boot-1920x1080.cover      the boot splash as it looks (boot_picture()): from the splash to the login page, or to
+                            the desktop where nobody signs in (kite-boot-handover)
 
 "Signing out" is written into a copy of the first (words()) by the session that ends (kiteshell/cover.py).
 
@@ -154,6 +156,81 @@ def words(still, spin, scale, text):
     still.flush()
 
 
+# ------------------------------------------------------- the boot splash --
+def splash_scale(width, height, screens=None):
+    """2 where plymouth draws the splash at twice its size (ply_get_device_scale()): over 192 dots per inch."""
+    if height < 1200:
+        return 1
+    if screens is None:
+        import glob
+        screens = []
+        for name in glob.glob("/sys/class/drm/card*-*/edid"):
+            try:
+                with open(name, "rb") as f:
+                    screens.append(f.read(128))
+            except OSError:
+                pass
+    for edid in screens:
+        if len(edid) < 128:
+            continue
+        wide = edid[56] | (edid[58] & 0xF0) << 4
+        high = edid[59] | (edid[61] & 0xF0) << 4
+        if (wide, high) == (width, height) and edid[21] and edid[22] \
+                and width / (edid[21] / 2.54) > 192 and height / (edid[22] / 2.54) > 192:
+            return 2
+    return 1
+
+
+def boot_picture(width, height, theme, scale=None):
+    """(still, spin, frames, step): KiteOS's boot splash (THEME: its folder, made by kite-plymouth-theme) for a
+    screen of WIDTH x HEIGHT as plymouth's two-step plug-in draws it: a gradient, the logo, the turning ring."""
+    import cairo
+    import configparser
+    import glob
+    conf = configparser.ConfigParser(interpolation=None, strict=False)
+    conf.read(glob.glob(os.path.join(theme, "*.plymouth")), encoding="utf-8")
+    keys = conf["two-step"]
+
+    def colour(name):
+        value = int(keys.get(name, "0"), 0)
+        return [(value >> shift & 255) / 255.0 for shift in (16, 8, 0)]
+    if scale is None:
+        scale = splash_scale(width, height)
+    wide, high = width // scale, height // scale
+    still = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+    cr = cairo.Context(still)
+    shade = cairo.LinearGradient(0, 0, 0, height)
+    shade.add_color_stop_rgb(0, *colour("BackgroundStartColor"))
+    shade.add_color_stop_rgb(1, *colour("BackgroundEndColor"))
+    cr.set_source(shade)
+    cr.paint()
+    mark = cairo.ImageSurface.create_from_png(os.path.join(theme, "watermark.png"))
+    at = [int(room * keys.getfloat(name) - size * keys.getfloat(name)) for room, size, name in (
+        (wide, mark.get_width(), "WatermarkHorizontalAlignment"),
+        (high, mark.get_height(), "WatermarkVerticalAlignment"))]
+    cr.save()
+    cr.scale(scale, scale)
+    cr.set_source_surface(mark, *at)
+    cr.paint()
+    cr.restore()
+    still.flush()
+    ring = [cairo.ImageSurface.create_from_png(name) for name in sorted(glob.glob(os.path.join(theme, "throbber-*.png")))]
+    w, h = (ring[0].get_width(), ring[0].get_height()) if ring else (0, 0)
+    x = int(wide * keys.getfloat("HorizontalAlignment") - w / 2.0) * scale
+    y = int(high * keys.getfloat("VerticalAlignment") - h / 2.0) * scale
+    frames = []
+    for picture in ring:
+        frame = cairo.ImageSurface(cairo.FORMAT_RGB24, w * scale, h * scale)
+        cr = cairo.Context(frame)
+        cr.set_source_surface(still, -x, -y)
+        cr.paint()
+        cr.scale(scale, scale)
+        cr.set_source_surface(picture, 0, 0)
+        cr.paint()
+        frames.append(frame)
+    return still, (x, y, w * scale, h * scale), frames, round(2000.0 / len(ring)) if ring else STEP
+
+
 def copy_of(still):
     import cairo
     out = cairo.ImageSurface(cairo.FORMAT_RGB24, still.get_width(), still.get_height())
@@ -288,3 +365,26 @@ def tidy(keep, folder=None):
                 os.unlink(os.path.join(folder, name))
     except OSError:
         pass
+
+
+def main(args):
+    if len(args) < 3 or args[0] != "--boot":
+        print("usage: cover.py --boot THEME_FOLDER WIDTHxHEIGHT...  (kite-boot-handover)")
+        return 2
+    good = True
+    for size in dict.fromkeys(args[2:]):
+        try:
+            width, height = (int(n) for n in size.split("x"))
+            if not 0 < width <= MAX_SIDE or not 0 < height <= MAX_SIDE:
+                raise ValueError("a screen of %s" % size)
+            still, spin, frames, step = boot_picture(width, height, args[1])
+            good = write(path("boot", width, height), width, height, still, spin, frames, step) and good
+        except Exception as e:          # the splash ends without it
+            print("kitelock.cover: the boot splash's picture: %s: %s" % (type(e).__name__, e))
+            good = False
+    return 0 if good else 1
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main(sys.argv[1:]))

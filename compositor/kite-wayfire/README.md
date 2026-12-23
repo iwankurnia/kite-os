@@ -785,10 +785,16 @@ made ready; the shell and kite-lock ask over Wayfire's IPC (`kiteshell/cover.py`
 | `kite-cover/state` | | `covered`: every screen is; `active`: any has a cover |
 
 At the start of a session it is there from the first frame when `KITE_COVER` names a pattern (or says `plain`).
+A fade is counted from its third frame, and one whose frames come later than every 45 ms is cut short: a clean cut is
+better than a stutter. `journalctl -t kite-login` has a line for each cover: when it went, in how many steps, and the
+longest wait between two.
 Each cover goes by itself after its limit. There is no hook and no timer while there is none.
 
 `kite-splash PATTERN` is a program, not a plug-in: it draws the same picture into `/dev/fb0` between two compositors
-and ends by itself. The file format is `src/kite-cover-file.h`; `patches/wayfire` and `patches/cage` carry copies of
+and ends by itself. Meanwhile it keeps the text console from drawing there (`/sys/class/graphics/fb0/state`, which
+the kernel sets around sleep): greetd and logind clear it at every hand-over, which was seen as a flash. That ends as
+soon as a compositor has the screen, when another terminal comes to the front, after ten seconds, and when the program
+dies: a second process of its own only waits for that. The file format is `src/kite-cover-file.h`; `patches/wayfire` and `patches/cage` carry copies of
 it (a test compares them), and `kitelock/cover.py` writes it.
 
 ## Not done

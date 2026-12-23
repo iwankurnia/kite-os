@@ -115,14 +115,23 @@ class Backdrop(Gtk.DrawingArea):
         self.fade = None            # (start time in µs, from, to) while fading
         self.connect("draw", self.draw)
 
-    def prepare(self, width, height):
+    def prepare(self, width, height, done=None):
+        """Read the pictures for this size. DONE(), when given, is called once the frosted one is there, or it is
+        known that there will be none: the login page is shown then, so that it does not change its background
+        before people's eyes."""
         if self.size == (width, height) or width < 2 or height < 2:
+            if done:
+                done()
             return
         self.size = (width, height)
         self.sharp = self.frosted = None
         if not self.path:
+            if done:
+                done()
             return
         self.frosted = wallpaper.load_cached(self.path, width, height)
+        if self.frosted is not None and done:
+            done()
         if self.want_sharp or self.frosted is None:
             pixbuf = wallpaper.sharp(self.path, width, height)
             if pixbuf is not None:
@@ -131,7 +140,23 @@ class Backdrop(Gtk.DrawingArea):
                     self.on_light(wallpaper.lightness(pixbuf, CLOCK_AREA) > 0.62)
         if self.frosted is None:
             size = (width, height)
-            wallpaper.make_async(self.path, width, height, lambda s: self.got_frosted(size, s))
+
+            def made(surface):
+                self.got_frosted(size, surface)
+                if done:
+                    done()
+            wallpaper.make_async(self.path, width, height, made)
+
+    def prepare_for_screen(self, done):
+        """prepare() for the screen this will fill, before its window is there. One window over several screens has a
+        size that is only known then: DONE() at once."""
+        display = Gdk.Display.get_default()
+        if display.get_n_monitors() != 1:
+            done()
+            return
+        monitor = display.get_monitor(0)
+        size, scale = monitor.get_geometry(), max(1, monitor.get_scale_factor())
+        self.prepare(size.width * scale, size.height * scale, done)
 
     def got_frosted(self, size, surface):
         if surface is None or size != self.size:

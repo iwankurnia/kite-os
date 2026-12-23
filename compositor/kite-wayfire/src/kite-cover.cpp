@@ -24,6 +24,8 @@
 // The start's picture comes from the environment variable KITE_COVER (kite-session): a pattern as above, or
 // "plain". It is used once and then taken out of the environment.
 //
+// What it did goes to the journal, with the other programs that have the screen in turn: journalctl -t kite-login.
+//
 // Battery: nothing at all while there is no cover (no hook, no timer). While there is one, a frame for each step of
 // the spinner, or every refresh while it fades.
 
@@ -44,7 +46,14 @@
 #include <wayfire/util.hpp>
 #include <wayfire/util/log.hpp>
 
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <string>
@@ -56,6 +65,43 @@ static constexpr int64_t START_LIMIT = 12000;                     // ms: a deskt
 static constexpr int64_t LONGEST     = 20000;                     // ms: what anyone may ask for
 static const wf::color_t PLAIN = {0.106, 0.165, 0.227, 1.0};      // the compositor's background colour
 
+__attribute__((format(printf, 1, 2))) static void note(const char *format, ...)
+{
+    char text[256];
+    va_list list;
+    va_start(list, format);
+    vsnprintf(text, sizeof(text), format, list);
+    va_end(list);
+    // What syslog() does; that one would say "wayfire", and openlog() is for the whole program.
+    const std::string line = std::string("<14>kite-login: ") + text;
+    sockaddr_un to{};
+    to.sun_family = AF_UNIX;
+    snprintf(to.sun_path, sizeof(to.sun_path), "/dev/log");
+    const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd >= 0)
+    {
+        (void)!sendto(fd, line.data(), line.size(), MSG_NOSIGNAL, (const sockaddr*)&to, sizeof(to));
+        close(fd);
+    }
+}
+
+// kite-splash keeps the text console from drawing until a compositor has the screen, and ends that itself. Should it
+// have been killed with its keeper: nobody else would, and Ctrl+Alt+F2 showed nothing.
+static void wake_console()
+{
+    const int fd = open("/sys/class/graphics/fb0/state", O_RDWR | O_CLOEXEC);
+    char is = 0;
+    if ((fd >= 0) && (pread(fd, &is, 1, 0) == 1) && (is == '1'))
+    {
+        (void)!pwrite(fd, "0", 1, 0);
+    }
+
+    if (fd >= 0)
+    {
+        close(fd);
+    }
+}
+
 class cover_output_t : public wf::per_output_plugin_instance_t
 {
     enum class what_t { NOTHING, PICTURE, SCREEN };
@@ -65,6 +111,8 @@ class cover_output_t : public wf::per_output_plugin_instance_t
     bool hooked  = false;
     bool capture = false;             // SCREEN: the next frame is still to be copied
     bool redraw_always = false;
+    bool asked = false;               // to go; not: its limit
+    bool first = true;                // no frame yet
     int64_t frame_time = 0;           // of the frame being drawn: its two hooks must agree on what it shows
 
     std::string path;
@@ -106,9 +154,11 @@ class cover_output_t : public wf::per_output_plugin_instance_t
             return;
         }
 
+        // One cover after another (signing out before the desktop was there): at once, not through what is behind.
+        const bool under_another = covered();
         end();
         file = found;
-        begin(what_t::PICTURE, fade, limit);
+        begin(what_t::PICTURE, under_another ? 0 : fade, limit);
         spinner.set_timeout(file.head ? std::max(16u, file.head->spin_ms) : 200, [this] ()
         {
             if (!over())
@@ -145,6 +195,7 @@ class cover_output_t : public wf::per_output_plugin_instance_t
             return;
         }
 
+        asked = true;
         state.release(wf::get_current_time(), delay, fade);
         always(true);     // the delay too: what is behind must have been drawn by the time it shows
         redraw();
@@ -165,6 +216,8 @@ class cover_output_t : public wf::per_output_plugin_instance_t
     {
         const auto now = wf::get_current_time();
         what  = kind;
+        asked = false;
+        first = true;
         state = {};
         state.begun   = now;
         state.fade_in = std::clamp<int64_t>(fade, 0, 2000);
@@ -203,6 +256,13 @@ class cover_output_t : public wf::per_output_plugin_instance_t
     {
         idle_end.run_once([this] ()       // hooks and timers cannot be removed from inside themselves
         {
+            if (what == what_t::PICTURE)
+            {
+                note("desktop: %s is seen after %d ms, %d steps, longest wait %d ms%s%s", output->handle->name,
+                    (int)(wf::get_current_time() - state.begun), state.steps, (int)state.worst,
+                    state.fade_out ? "" : ", cut short", asked ? "" : ", by its limit");
+            }
+
             end();
             if (on_gone)
             {
@@ -331,6 +391,7 @@ class cover_output_t : public wf::per_output_plugin_instance_t
     {
         frame_time = wf::get_current_time();
         state.tick(frame_time);
+        state.frame(frame_time);
         if (!state.opaque(frame_time))
         {
             output->render->damage_whole();
@@ -358,6 +419,14 @@ class cover_output_t : public wf::per_output_plugin_instance_t
         {
             go();
             return;
+        }
+
+        if (first && (what == what_t::PICTURE))
+        {
+            first = false;
+            wake_console();
+            note("desktop: the cover is on %s, %dx%d%s", output->handle->name, output->handle->width,
+                output->handle->height, file.head ? "" : ", one colour: no picture for this size");
         }
 
         const float a = (float)state.alpha(now);        // Wayfire's texture shader multiplies the colours by it
@@ -529,7 +598,8 @@ class kite_cover_t : public wf::plugin_interface_t, private wf::per_output_track
             inst->release(number(data, "delay", 0), number(data, "fade", 250));
         }
 
-        hide_cursor(false);
+        // The pointer comes back when the last cover has gone (on_gone), not over it.
+        hide_cursor(cursor_hidden && any());
         return wf::ipc::json_ok();
     };
 

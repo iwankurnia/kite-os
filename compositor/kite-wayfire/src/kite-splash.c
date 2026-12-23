@@ -1,7 +1,7 @@
 /* kite-splash: the picture on the screen while no compositor runs (owner, 2026-12-22: "make sure desktop is render
  * correctly before login page dismiss, put some loading while waiting, do the same for login/logout").
  *
- *   kite-splash PATTERN [--limit SECONDS] [--fb /dev/fb0]
+ *   kite-splash PATTERN [--limit SECONDS] [--fb /dev/fb0] [--vt NUMBER]
  *
  *   kite-splash /var/cache/kite-cover/welcome-%ux%u.cover
  *
@@ -12,8 +12,17 @@
  *
  * - It goes into the background at once and keeps nothing of who started it (cage waits until the last copy of a pipe
  *   is closed). Its session may end; it goes on.
- * - The console clears the screen when it gets it, and greetd does so once more when it starts a session. A few
- *   pixels are looked at every TICK ms; when they are not the picture's any more the whole picture is drawn again.
+ * - The console clears the screen when it gets it, and greetd does so once more when it starts a session: a flash of
+ *   one colour, on every computer (owner, 2026-12-23: "it glitches a few times"). So the console is told not to draw
+ *   meanwhile: /sys/class/graphics/fb0/state = 1, what the kernel itself does around sleep; the group video may set
+ *   it (72-kite-splash.rules). The picture is in the framebuffer by then, and stays. The console draws again:
+ *     - as soon as a compositor has the screen (its terminal is in graphics mode by then and shows no text),
+ *     - when another terminal comes to the front, within TICK ms (Ctrl+Alt+F2 stays readable),
+ *     - after QUIET ms, whatever happens; then the picture goes, too, and the terminal's text is there,
+ *     - when the program that draws has died: a second one of ours only waits for that; and the other way round.
+ *   Where that is not allowed, and between the console's last word and the first look: a few pixels are looked at
+ *   every TICK ms; when they are not the picture's any more the whole picture is drawn again.
+ * - Who starts it goes on when the picture is there (READY ms at most), so that nothing leaves the screen before.
  * - It ends AFTER ms after a compositor has taken the screen from the console. The sign: the kernel refuses every
  *   ioctl of a DRM driver's framebuffer with EBUSY while a program is DRM master (drm_fb_helper_ioctl()); one that
  *   does not exist gives ENOTTY otherwise, and does nothing. The VT's own mode (KD_TEXT, KD_GRAPHICS) cannot be
@@ -21,7 +30,9 @@
  *   end with the sign itself, because the compositor's first frame is still to come then and this picture is what is
  *   seen until it does; written later than that it is not seen and disturbs nothing.
  * - It also ends when another terminal comes to the front (somebody reads or types there), when another kite-splash
- *   starts (the newer one draws), and after the limit, whatever happens.
+ *   starts (the newer one draws), and after the limit, whatever happens. --vt: that terminal is about to come to the
+ *   front, which is not somebody (kite-boot-handover, from the boot splash's terminal to the login page's).
+ * - What it saw goes to the journal, a line for each hand-over: journalctl -t kite-login.
  *
  * It only ever writes pixels: no terminal, no mode and no DRM device is touched. (Opening /dev/dri/card* while nobody
  * is DRM master would make this program master and lock the compositor out.)
@@ -34,10 +45,14 @@
 
 #include <errno.h>
 #include <linux/fb.h>
+#include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <syslog.h>
 #include <time.h>
 
 #define TICK 5u              /* ms between two looks at the screen while the console may clear it */
@@ -47,6 +62,10 @@
 #endif
 #define TURN 1000u           /* ms it waits for an older kite-splash to end */
 #define LIMIT 15u            /* s */
+#ifndef QUIET
+#define QUIET 10000u         /* ms: the longest the console is kept from drawing */
+#endif
+#define READY 1500           /* ms: the longest its starter waits for the picture */
 #define PROBES 8
 #define PATTERN_MAX 3000u
 #ifndef ROWS_SIZE
@@ -64,6 +83,16 @@ static int real_ioctl(int fd, unsigned long request, void *data)
 static int (*fb_ioctl)(int, unsigned long, void*) = real_ioctl;
 static ssize_t (*fb_write)(int, const void*, size_t, off_t) = pwrite;
 static const char *active_file = "/sys/class/tty/tty0/active";
+static const char *state_file  = NULL;        /* the framebuffer's "state"; NULL: made from the device's name */
+static void (*note)(const char *format, ...);
+
+static void __attribute__((format(printf, 1, 2), unused)) to_journal(const char *format, ...)
+{
+	va_list list;
+	va_start(list, format);
+	vsyslog(LOG_INFO, format, list);
+	va_end(list);
+}
 
 static uint64_t now_ms(void)
 {
@@ -113,6 +142,8 @@ struct screen
 	uint32_t opaque;                /* 4 bytes: bits that are always set (an alpha channel) */
 	uint64_t line;                  /* bytes from one row to the next */
 	uint64_t start;                 /* where the first visible pixel is */
+	uint8_t *map;                   /* the memory itself; NULL: only through write() */
+	size_t map_size;
 };
 
 static int is_field(const struct fb_bitfield *field, uint32_t offset, uint32_t length)
@@ -191,6 +222,48 @@ static uint32_t screen_pixel(const struct screen *screen, const uint8_t *bgr)
 	return (red << screen->red) | (green << screen->green) | (blue << screen->blue) | screen->opaque;
 }
 
+/* The memory of the framebuffer: write() is refused while the console is quiet. */
+static void screen_map(struct screen *screen)
+{
+	const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+	const size_t size = (size_t)(screen->start + screen->height * screen->line + page - 1) / page * page;
+	void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, screen->fd, 0);
+	screen->map      = (map == MAP_FAILED) ? NULL : map;
+	screen->map_size = screen->map ? size : 0;
+}
+
+static int screen_put(const struct screen *screen, const uint8_t *from, size_t size, off_t at)
+{
+	if (fb_write(screen->fd, from, size, at) == (ssize_t)size)
+	{
+		return 1;
+	}
+
+	if (!screen->map || ((size_t)at + size > screen->map_size))
+	{
+		return 0;
+	}
+
+	memcpy(screen->map + at, from, size);
+	return 1;
+}
+
+static int screen_get(const struct screen *screen, uint8_t *to, size_t size, off_t at)
+{
+	if (pread(screen->fd, to, size, at) == (ssize_t)size)
+	{
+		return 1;
+	}
+
+	if (!screen->map || ((size_t)at + size > screen->map_size))
+	{
+		return 0;
+	}
+
+	memcpy(to, screen->map + at, size);
+	return 1;
+}
+
 static off_t screen_place(const struct screen *screen, uint32_t x, uint32_t y)
 {
 	return (off_t)(screen->start + y * screen->line + (uint64_t)x * screen->bytes);
@@ -251,8 +324,7 @@ static int draw(const struct screen *screen, const struct kite_cover *cover, uin
 			row_convert(screen, cover, frame, x, y + done + i, width, rows + i * length);
 		}
 
-		if (fb_write(screen->fd, rows, count * length, screen_place(screen, x, y + done)) !=
-			(ssize_t)(count * length))
+		if (!screen_put(screen, rows, count * length, screen_place(screen, x, y + done)))
 		{
 			return 0;
 		}
@@ -318,8 +390,7 @@ static int probes_right(const struct probes *probes, const struct screen *screen
 		uint32_t pixel = 0;
 		uint16_t small = 0;
 		void *to = (screen->bytes == 2) ? (void*)&small : (void*)&pixel;
-		if (pread(screen->fd, to, screen->bytes, screen_place(screen, probes->x[i], probes->y[i])) ==
-			(ssize_t)screen->bytes)
+		if (screen_get(screen, to, screen->bytes, screen_place(screen, probes->x[i], probes->y[i])))
 		{
 			if ((((screen->bytes == 2) ? small : pixel) & ~screen->opaque) != probes->pixel[i])
 			{
@@ -329,6 +400,44 @@ static int probes_right(const struct probes *probes, const struct screen *screen
 	}
 
 	return 1;
+}
+
+/* ---------------------------------------------------------------------------------------------- a quiet console -- */
+
+/* Set while the console is kept from drawing by this program; shared with the one of ours that waits. */
+static int *quiet;
+
+/* Whether it is so now. ON: 0 or 1. */
+static int console_quiet(int fd, int on)
+{
+	char is = 0;
+	if (fd < 0)
+	{
+		return 0;
+	}
+
+	if ((pread(fd, &is, 1, 0) != 1) || (is != '0' + on))
+	{
+		if ((pwrite(fd, on ? "1" : "0", 1, 0) != 1) || (pread(fd, &is, 1, 0) != 1))
+		{
+			return 0;
+		}
+	}
+
+	if (is == '0' + on)
+	{
+		*quiet = on;
+	}
+
+	return is == '0' + on;
+}
+
+static int state_open(const char *device)
+{
+	char path[128];
+	const char *name = strrchr(device, '/');
+	snprintf(path, sizeof(path), "/sys/class/graphics/%.64s/state", name ? name + 1 : device);
+	return open(state_file ? state_file : path, O_RDWR | O_CLOEXEC | O_NOCTTY);
 }
 
 /* ------------------------------------------------------------------------------------------------ whose turn -- */
@@ -398,19 +507,28 @@ static int compositor_has_it(int fd)
 	return (fb_ioctl(fd, ASK, NULL) < 0) && (errno == EBUSY);
 }
 
-/* Draws until it is time to go. SCREEN is of COVER's size. */
-static void show(struct screen screen, const struct kite_cover *cover, int active_fd, uint32_t limit)
+/* Draws until it is time to go. SCREEN is of COVER's size. OWN: the terminal that may come to the front besides the
+ * one that is there. READY_FD is closed when the picture is in the framebuffer and stays there. */
+static void show(struct screen screen, const struct kite_cover *cover, int active_fd, int state_fd, uint32_t limit,
+	const char *own, int ready_fd, pid_t keeper)
 {
 	const struct kite_cover_header *head = cover->head;
 	const uint32_t step = head->spin_frames ? head->spin_ms : SLOWEST;
 	struct probes probes;
 	char front[16], first[16];
+	const char *why = "its time is over";
 	uint64_t now = now_ms();
-	const uint64_t end = now + (uint64_t)limit * 1000;
+	const uint64_t begun = now, end = now + (uint64_t)limit * 1000;
 	uint64_t taken     = 0;            /* when a compositor took the screen from the console */
-	int console        = 0;            /* the console has had it */
+	uint64_t since     = 0;            /* when the console got it */
 	int whole          = 1;            /* everything is to be drawn */
-	uint32_t shown     = 0;
+	int hush           = screen.map && (state_fd >= 0);       /* keep the console from drawing */
+	uint32_t shown = 0, again = 0;
+
+	if (!hush)
+	{
+		console_quiet(state_fd, 0);                /* whoever had it so: this one draws by write() */
+	}
 
 	probes_choose(&probes, &screen, cover);
 	terminal_in_front(active_fd, first);
@@ -418,38 +536,91 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 	{
 		if (turn_over(screen.fd))
 		{
+			struct stat st;
+			if (*quiet && ((fstat(state_fd, &st) < 0) || !(st.st_mode & S_IWGRP)))
+			{
+				console_quiet(state_fd, 0);        /* root's alone: the newer one could not end it */
+			}
+
+			*quiet = 0;                /* the newer one keeps it quiet, and sees to it that it ends */
+			note("splash %d: a newer one goes on", (int)getpid());
 			return;
+		}
+
+		if ((keeper > 0) && (getppid() != keeper))
+		{
+			why = "the one that waits for it is gone";
+			break;
 		}
 
 		if (compositor_has_it(screen.fd))
 		{
-			taken = (console && !taken) ? now : taken;
+			if (since && !taken)
+			{
+				taken = now;
+				note("splash %d: a compositor has the screen, %d ms after the console got it, drawn again %u times",
+					(int)getpid(), (int)(now - since), again);
+			}
+
+			if (taken && *quiet)
+			{
+				console_quiet(state_fd, 0);
+				hush = 0;
+			}
+
 			if (taken && (now - taken >= AFTER))
 			{
-				return;
+				why = "a compositor shows its own";
+				break;
 			}
 		} else
 		{
-			console = 1;
-			taken   = 0;
+			if (!since || taken)
+			{
+				note("splash %d: the console has the screen, %s", (int)getpid(), *quiet ? "quiet" : "drawing");
+				since = now;
+				again = 0;
+			}
+
+			taken = 0;
+		}
+
+		if (hush && (now - begun >= QUIET))
+		{
+			why = "no compositor came";
+			break;
 		}
 
 		struct screen is;
 		if (!screen_read(&is, screen.fd) || (is.width != head->width) || (is.height != head->height) ||
 			(is.bytes != screen.bytes) || (is.red != screen.red) || (is.green != screen.green) ||
-			(is.blue != screen.blue))
+			(is.blue != screen.blue) || (is.line != screen.line))
 		{
-			return;
+			why = "the screen is another one";
+			break;
 		}
 
+		is.map      = screen.map;
+		is.map_size = screen.map_size;
 		screen = is;
 		const uint32_t frame = kite_cover_frame(cover, now);
-		whole = whole || !probes_right(&probes, &screen);
+		if (!whole && !probes_right(&probes, &screen))
+		{
+			whole = 1;
+			again++;
+		}
 
 		terminal_in_front(active_fd, front);       /* right before drawing */
 		if (strcmp(front, first))
 		{
-			return;
+			if (strcmp(front, own))
+			{
+				why = "another terminal is in front";
+				break;
+			}
+
+			strcpy(first, own);
+			own = "";
 		}
 
 		if (whole)
@@ -462,32 +633,74 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 			shown = frame;
 		}
 
+		if (hush && !whole && !console_quiet(state_fd, 1))
+		{
+			hush = 0;
+		}
+
+		if ((ready_fd >= 0) && !whole && probes_right(&probes, &screen))
+		{
+			note("splash %d: the picture is there after %d ms, the console %s", (int)getpid(),
+				(int)(now_ms() - begun), *quiet ? "is kept from drawing" : "may draw over it");
+			close(ready_fd);
+			ready_fd = -1;
+			continue;                  /* look once more at once: the console may just have drawn */
+		}
+
 		uint64_t rest = step - now_ms() % step;
 		rest = (rest > SLOWEST) ? SLOWEST : rest;
 		pause_ms((!taken && (rest > TICK)) ? TICK : rest);
 	}
+
+	if (!compositor_has_it(screen.fd))
+	{
+		console_quiet(state_fd, 1);        /* from 1 to 0 the console draws its text anew, over the picture */
+	}
+
+	if (*quiet)
+	{
+		console_quiet(state_fd, 0);
+	}
+
+	note("splash %d: ends, %s", (int)getpid(), why);
 }
 
-static void splash(const char *pattern, const char *device, uint32_t limit)
+static void splash(const char *pattern, const char *device, uint32_t limit, unsigned next, int ready_fd,
+	pid_t keeper)
 {
-	char path[PATTERN_MAX + 32], front[16], own[16];
+	char path[PATTERN_MAX + 32], front[16], own[16], coming[16] = "";
 	struct screen screen;
 	struct kite_cover cover;
 	const int fd = open(device, O_RDWR | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
 	const int active_fd = open(active_file, O_RDONLY | O_CLOEXEC);
+	const int state_fd  = state_open(device);
 	const char *vt = getenv("XDG_VTNR");               /* this session's terminal, from greetd */
 	terminal_in_front(active_fd, front);
 	snprintf(own, sizeof(own), "tty%.8s", vt ? vt : "");
+	if (next)
+	{
+		snprintf(coming, sizeof(coming), "tty%u", next & 63u);
+	}
 
 	if ((fd >= 0) && (!vt || !front[0] || !strcmp(front, own)) && screen_read(&screen, fd) &&
 		splash_path(path, sizeof(path), pattern, screen.width, screen.height) && kite_cover_open(&cover, path))
 	{
 		if ((cover.head->width == screen.width) && (cover.head->height == screen.height) && turn_take(fd))
 		{
-			show(screen, &cover, active_fd, limit);
+			screen_map(&screen);
+			show(screen, &cover, active_fd, state_fd, limit, coming, ready_fd, keeper);
+			if (screen.map)
+			{
+				munmap(screen.map, screen.map_size);
+			}
 		}
 
 		kite_cover_close(&cover);
+	}
+
+	if (state_fd >= 0)
+	{
+		close(state_fd);
 	}
 
 	if (active_fd >= 0)
@@ -510,14 +723,14 @@ static void quit(int number)
 
 static int usage(void)
 {
-	fputs("usage: kite-splash /DIR/NAME-%ux%u.cover [--limit SECONDS] [--fb /dev/fb0]\n", stderr);
+	fputs("usage: kite-splash /DIR/NAME-%ux%u.cover [--limit SECONDS] [--fb /dev/fb0] [--vt NUMBER]\n", stderr);
 	return 2;
 }
 
 int main(int argc, char **argv)
 {
 	const char *pattern = NULL, *device = "/dev/fb0";
-	unsigned long limit = LIMIT;
+	unsigned long limit = LIMIT, next = 0;
 	char path[PATTERN_MAX + 32];
 	for (int i = 1; i < argc; i++)
 	{
@@ -526,6 +739,14 @@ int main(int argc, char **argv)
 			char *rest = NULL;
 			limit = strtoul(argv[++i], &rest, 10);
 			if ((argv[i][0] < '0') || (argv[i][0] > '9') || *rest || !limit || (limit > 3600))
+			{
+				return usage();
+			}
+		} else if (!strcmp(argv[i], "--vt") && (i + 1 < argc))
+		{
+			char *rest = NULL;
+			next = strtoul(argv[++i], &rest, 10);
+			if ((argv[i][0] < '1') || (argv[i][0] > '9') || *rest || (next > 63))
 			{
 				return usage();
 			}
@@ -546,12 +767,26 @@ int main(int argc, char **argv)
 		return usage();
 	}
 
+	/* Its starter goes on when the other end of this is closed: the picture is there, or there will be none. */
+	int ready[2];
+	if (pipe(ready))
+	{
+		return 1;
+	}
+
 	/* Twice, so that it is nobody's child and leads no session that could get a terminal. */
 	for (int i = 0; i < 2; i++)
 	{
 		const pid_t child = fork();
 		if (child)
 		{
+			struct pollfd wait = {ready[0], POLLIN, 0};
+			close(ready[1]);
+			if (!i && (child > 0))
+			{
+				poll(&wait, 1, READY);
+			}
+
 			_exit((child < 0) ? 1 : 0);
 		}
 
@@ -566,11 +801,20 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	if (close_range(0, ~0u, 0))
+	const int gone = fcntl(ready[1], F_DUPFD, 10);
+	if (gone < 0)
+	{
+		return 1;
+	}
+
+	if (close_range(0, (unsigned)gone - 1, 0) || close_range((unsigned)gone + 1, ~0u, 0))
 	{
 		for (int fd = 0; fd < 1024; fd++)
 		{
-			close(fd);
+			if (fd != gone)
+			{
+				close(fd);
+			}
 		}
 	}
 
@@ -582,8 +826,46 @@ int main(int argc, char **argv)
 		}
 	}
 
+	quiet = mmap(NULL, sizeof(*quiet), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (quiet == MAP_FAILED)
+	{
+		return 1;
+	}
+
+	/* This one only waits: whatever ends the one that draws, the console draws again. Should this one be ended, the
+	 * other notices. */
+	const pid_t keeper = getpid();
+	const pid_t child  = fork();
+	if (child < 0)
+	{
+		return 1;
+	}
+
+	if (child)
+	{
+		int status = 0;
+		close(gone);
+		signal(SIGTERM, SIG_IGN);
+		signal(SIGHUP, SIG_IGN);
+		signal(SIGINT, SIG_IGN);
+		while ((waitpid(child, &status, 0) < 0) && (errno == EINTR))
+		{
+		}
+
+		if (*quiet)
+		{
+			openlog("kite-login", 0, LOG_USER);
+			syslog(LOG_WARNING, "splash %d: died (status %d); the console draws again", (int)child, status);
+			console_quiet(state_open(device), 0);
+		}
+
+		return 0;
+	}
+
+	openlog("kite-login", 0, LOG_USER);
+	note = to_journal;
 	signal(SIGBUS, quit);                              /* the file was cut short while it is in use */
-	splash(pattern, device, (uint32_t)limit);
+	splash(pattern, device, (uint32_t)limit, (unsigned)next, gone, keeper);
 	return 0;
 }
 #endif

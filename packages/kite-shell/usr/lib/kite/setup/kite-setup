@@ -27,6 +27,8 @@ import signal
 import subprocess
 import sys
 
+SPLASH = "/usr/lib/kite/compositor/kite-splash"
+
 sys.path[:0] = [os.path.dirname(os.path.realpath(__file__)), "/usr/lib/kite/ui", "/usr/lib/kite/shell"]
 
 SCALE = os.environ.get("KITE_SCALE", "/usr/bin/kite-scale")
@@ -72,8 +74,18 @@ def main(args):
     window.connect("delete-event", lambda *_a: True)        # nothing closes setup
     setup = app.Setup(window)
     window.fullscreen()
-    window.show_all()
-    setup.start()
+    shown = []
+
+    def show():
+        if not shown:
+            shown.append(True)
+            window.show_all()
+            setup.start()
+        return GLib.SOURCE_REMOVE
+    # Once, with its background: made now, on a computer's very first start. The boot splash's look stays until then
+    # (kite-setup-cage); four seconds at most.
+    GLib.timeout_add(4000, show)
+    setup.frame.backdrop.prepare_for_screen(show)
 
     def stop():
         Gtk.main_quit()
@@ -83,6 +95,13 @@ def main(args):
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, stop)
     Gtk.main()
+    # The console has the screen until the desktop's compositor starts: the picture that one starts with
+    # (kite-session) instead of black. kite-splash goes into the background by itself.
+    if os.access(SPLASH, os.X_OK):
+        try:
+            subprocess.run([SPLASH, "/var/cache/kite-cover/boot-%ux%u.cover"], timeout=2, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
     return 0
 
 

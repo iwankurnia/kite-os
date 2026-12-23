@@ -1,14 +1,13 @@
 /* Checks kite-splash.c with an ordinary file for a framebuffer and stand-ins for the kernel's answers: which name a
  * pattern gives, which framebuffers it takes, every byte it draws, that it draws again what the console cleared, and
- * when it ends. Exit status 0 when every case holds; each failure is printed. Takes about three seconds. */
+ * when it ends. Exit status 0 when every case holds; each failure is printed. Takes about eight seconds. */
 #define WIDTH 200u
 #define HEIGHT 120u
 #define AFTER 300u
+#define QUIET 600u
 #define ROWS_SIZE ((HEIGHT - 1) * WIDTH * 4)      /* one row less than the picture has */
 #define KITE_SPLASH_TEST
 #include "kite-splash.c"
-
-#include <sys/wait.h>
 
 #define SPIN_X 61u
 #define SPIN_Y 33u
@@ -64,8 +63,61 @@ static int fake_ioctl(int fd, unsigned long request, void *data)
 	return 0;
 }
 
+/* The framebuffer's "state": '1' while the console is kept from drawing; writes are refused then, as in the kernel. */
+static char state_path[64];
+
+static void state_set(const char *value)
+{
+	const int fd = open(state_path, O_WRONLY | O_CREAT, 0660);
+	if ((fd < 0) || (pwrite(fd, value, 2, 0) != 2))
+	{
+		perror(state_path);
+	}
+
+	close(fd);
+}
+
+static int state_is(void)
+{
+	char is    = 0;
+	const int fd = open(state_path, O_RDONLY);
+	if (pread(fd, &is, 1, 0) != 1)
+	{
+		is = 0;
+	}
+
+	close(fd);
+	return is;
+}
+
+static int state_soon(char wanted)
+{
+	for (int i = 0; i < 400; i++)
+	{
+		if (state_is() == wanted)
+		{
+			return 1;
+		}
+
+		pause_ms(5);
+	}
+
+	return 0;
+}
+
+static void silent(const char *format, ...)
+{
+	(void)format;
+}
+
 static ssize_t counting_write(int fd, const void *data, size_t length, off_t at)
 {
+	if (state_is() == '1')
+	{
+		errno = EPERM;
+		return -1;
+	}
+
 	const size_t line = kernel->fix.line_length;
 	kernel->lone_rows += (length == line) && !((size_t)at % line);
 	return pwrite(fd, data, length, at);
@@ -235,6 +287,9 @@ static int untouched(void)
 	return 1;
 }
 
+static unsigned coming = 0;          /* --vt */
+static int ready_fd = -1;
+
 static pid_t start(const char *name, uint32_t limit)
 {
 	char pattern[128];
@@ -242,7 +297,8 @@ static pid_t start(const char *name, uint32_t limit)
 	const pid_t child = fork();
 	if (!child)
 	{
-		splash(pattern, fb_path, limit);
+		quiet = mmap(NULL, sizeof(*quiet), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+		splash(pattern, fb_path, limit, coming, ready_fd, 0);
 		_exit(0);
 	}
 
@@ -447,6 +503,82 @@ static void ends(void)
 	expect(ended(child, 3000) >= 0, "ends when the size is another one");
 }
 
+/* The console is kept from drawing only while it has the screen between two compositors. */
+static void quiet_console(void)
+{
+	framebuffer(32, 16, 8, 0);
+	front("tty7\n");
+	blank(0xee);
+	state_set("0\n");
+
+	/* from one compositor to the next */
+	int ready[2];
+	char none;
+	kernel->master = 1;
+	expect(!pipe(ready), "a pipe");
+	ready_fd = ready[1];
+	pid_t child = start("a", 10);
+	close(ready[1]);
+	ready_fd = -1;
+	expect((read(ready[0], &none, 1) == 0) && (state_is() == '1') && (shows_soon(1, -1) >= 0),
+		"its starter goes on when the picture is there and the console quiet");
+	close(ready[0]);
+	kernel->master = 0;
+	pause_ms(60);
+	const int step = shows_soon(1, -1);
+	expect((state_is() == '1') && (step >= 0) && (shows_soon(1, step) >= 0), "the spinner turns through the memory");
+	state_set("0\n");
+	console_clears(0);
+	expect(state_soon('1') && (shows_soon(1, -1) >= 0), "quiet and drawn again when somebody woke the console");
+	kernel->master = 1;
+	expect(state_soon('0'), "the console may draw again once a compositor has the screen");
+	expect(ended(child, 3000) >= 0, "and it ends");
+
+	/* no compositor comes */
+	kernel->master = 0;
+	child = start("a", 10);
+	expect(state_soon('1'), "quiet");
+	pause_ms(300);
+	expect(state_is() == '1', "for a while");
+	expect((ended(child, 3000) >= 0) && (state_is() == '0'), "but not for ever: the console has the screen then");
+
+	/* a newer one takes over, and ends it */
+	child = start("a", 10);
+	expect(state_soon('1'), "quiet");
+	const pid_t newer = start("b", 10);
+	expect(ended(child, 3000) >= 0, "the older one ends");
+	expect(state_soon('1'), "the newer one keeps it quiet");
+	expect((ended(newer, 3000) >= 0) && (state_is() == '0'), "and ends that itself");
+
+	/* somebody goes to another terminal; the login page's own terminal is not somebody */
+	unsetenv("XDG_VTNR");
+	coming = 7;
+	front("tty1\n");
+	blank(0xee);
+	child = start("a", 10);
+	expect(state_soon('1'), "quiet");
+	front("tty7\n");
+	pause_ms(100);
+	expect(!waitpid(child, NULL, WNOHANG) && (state_is() == '1'), "the terminal it was told of comes to the front");
+	front("tty2\n");
+	expect((ended(child, 3000) >= 0) && (state_is() == '0'), "another one: the console draws");
+	coming = 0;
+	front("tty7\n");
+
+	/* not allowed, or an older kernel */
+	chmod(state_path, 0440);
+	if (access(state_path, W_OK))
+	{
+		blank(0xee);
+		child = start("a", 10);
+		expect((shows_soon(1, -1) >= 0) && (state_is() == '0'), "without it, as before");
+		kill(child, SIGTERM);
+		waitpid(child, NULL, 0);
+	}
+
+	chmod(state_path, 0660);
+}
+
 static void nothing(const char *name, const char *what)
 {
 	framebuffer(32, 16, 8, 0);
@@ -494,11 +626,14 @@ int main(void)
 		return 1;
 	}
 
-	fb_ioctl = fake_ioctl;
+	fb_ioctl   = fake_ioctl;
+	state_file = "/nonexistent";
 	fb_write = counting_write;
 	snprintf(fb_path, sizeof(fb_path), "%s/fb0", folder);
 	snprintf(active_path, sizeof(active_path), "%s/active", folder);
 	active_file = active_path;
+	snprintf(state_path, sizeof(state_path), "%s/state", folder);
+	note = silent;
 	unsetenv("XDG_VTNR");
 	front("tty7\n");
 	framebuffer(32, 16, 8, 0);
@@ -523,6 +658,9 @@ int main(void)
 	every_byte(16, 11, 5, 0, 0, "every byte, 5-6-5");
 	probing();
 	ends();
+	state_file = state_path;
+	quiet_console();
+	state_file = "/nonexistent";
 	bad_files();
 
 	char command[96];

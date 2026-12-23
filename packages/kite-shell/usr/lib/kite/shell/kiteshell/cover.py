@@ -123,8 +123,9 @@ def ready(done=None):
 
         def show():
             release()
-            if done:
-                done()
+            if done:                    # the rest starts after the fade: both at once made it stutter on a slow computer
+                from gi.repository import GLib
+                GLib.timeout_add(FADE + 50, lambda: done() and False)
         return Settle(windows, show)
     except Exception as e:              # the desktop must be seen whatever happens here
         print("kiteshell.cover: %s: %s" % (type(e).__name__, e), file=sys.stderr)
@@ -184,6 +185,6 @@ def last():
         if os.environ.get("XDG_VTNR"):
             command.append("--setenv=XDG_VTNR=" + os.environ["XDG_VTNR"])
         return subprocess.run(command + [SPLASH, pictures.pattern("goodbye", folder)], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1).returncode == 0
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False

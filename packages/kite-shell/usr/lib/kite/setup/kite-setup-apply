@@ -319,6 +319,8 @@ def make_setup_user():
         must(["useradd", "--system", "--user-group", "--home-dir", "/" + HOME, "--no-create-home",
               "--shell", "/usr/sbin/nologin", "--comment", "KiteOS setup", SETUP_USER], "Making the setup's account")
         people = passwd()
+    if "video" in groups():             # kite-splash draws into the console's framebuffer
+        run(["usermod", "--append", "--groups", "video", SETUP_USER])
     uid, gid, _home = people.get(SETUP_USER, (None, None, None))
     os.makedirs(path(HOME), exist_ok=True)
     os.chmod(path(HOME), 0o700)

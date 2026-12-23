@@ -1,0 +1,103 @@
+#!/bin/sh
+# kite-boot-handover: from the boot splash to the login page without a black
+# screen, the first terminal's text or a pause in between (owner, 2026-12-23:
+# "it glitches a few times after booting").
+#
+#   kite-boot-handover          in place of `plymouth quit` (plymouth-quit.service)
+#   kite-boot-handover --wait   in place of `plymouth --wait` (plymouth-quit-wait.service)
+#   kite-boot-handover --help
+#
+# Debian ends the splash first and starts the login screen then: the splash
+# finishes its turn (up to two seconds), its screen is switched off with it,
+# and the console has it until the login screen's compositor has started.
+# Here the splash stays until the login screen is there: its last look is made
+# beforehand (kitelock/cover.py --boot), kite-splash puts it into the console's
+# framebuffer and keeps the console from drawing over it, and greetd's own
+# switch to the login page's terminal shows it. kite-cage goes on with the same
+# picture and fades it into the page. Only then does the splash end, unseen.
+#
+# Nobody waits for ever: without greetd on its way, without the picture or
+# with a computer that is not let do it, the splash ends as Debian does it;
+# with no login screen after LONGEST seconds, too; and kite-splash lets the
+# console draw again by itself after ten. Passphrases and disk checks come
+# before all this and are asked in the splash as ever.
+
+COVERS=${KITE_COVER_DIR:-/var/cache/kite-cover}
+THEME=${KITE_BOOT_THEME:-/usr/share/plymouth/themes/kite}
+FB=${KITE_FB:-/sys/class/graphics/fb0}
+SCREENS=${KITE_DRM:-/sys/class/drm}
+RUN=${KITE_BOOT_RUN:-/run/kite}
+ACTIVE=${KITE_ACTIVE_FILE:-/sys/class/tty/tty0/active}
+SPLASH=${KITE_SPLASH:-/usr/lib/kite/compositor/kite-splash}
+COVER_PY=${KITE_COVER_PY:-/usr/lib/kite/shell/kitelock/cover.py}
+LONGEST=${KITE_BOOT_LONGEST:-10}
+
+say() { logger -t kite-login "boot: $*" 2>/dev/null || true; }
+
+case ${1:-} in
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --wait) [ -e "$RUN/boot-cover" ] || exec plymouth --wait
+            exit 0 ;;
+    "") ;;
+    *) echo "kite-boot-handover: unknown option $1 (see --help)" >&2; exit 2 ;;
+esac
+
+rm -f "$RUN/boot-cover"
+plymouth --ping 2>/dev/null || exit 0       # no splash (nosplash, or it has ended)
+
+picture() {     # the splash's own look, for this screen, there and ready to be shown
+    [ -x "$SPLASH" ] && [ -d "$COVERS" ] || return 1
+    job=$(systemctl show -p Job --value greetd.service 2>/dev/null)
+    [ -n "$job" ] && [ "$job" != 0 ] || return 1
+    # Of every screen that is there, in its best mode, as the compositors set it. The console has one size for them
+    # all; where that is none of these (two different screens) kite-splash finds no picture and says so.
+    missing=
+    for screen in "$SCREENS"/card*-*; do
+        [ "$(cat "$screen/status" 2>/dev/null)" = connected ] || continue
+        size=$(sed -n '1s/^\([0-9]\{3,5\}x[0-9]\{3,5\}\)$/\1/p' "$screen/modes" 2>/dev/null)
+        file=$COVERS/boot-$size.cover
+        if [ -n "$size" ] && { [ ! -s "$file" ] || [ -n "$(find "$THEME/kite.plymouth" -newer "$file")" ]; }; then
+            missing="$missing $size"
+        fi
+    done
+    if [ -n "$missing" ]; then
+        # As the login screen's user, whose folder it is.
+        # shellcheck disable=SC2086
+        timeout 6 setpriv --reuid=_greetd --regid=_greetd --init-groups \
+            python3 "$COVER_PY" --boot "$THEME" $missing || return 1
+    fi
+    for conf in ${KITE_GREETD_CONF:-/etc/kite/greetd.toml /usr/share/kite/shell/greetd.toml}; do
+        [ -f "$conf" ] && break
+    done
+    vt=$(sed -n 's/^[[:space:]]*vt[[:space:]]*=[[:space:]]*\([0-9]\{1,2\}\).*/\1/p' "$conf" | head -n 1)
+    [ -n "$vt" ] || return 1
+    timeout 3 "$SPLASH" --vt "$vt" "$COVERS/boot-%ux%u.cover" </dev/null || return 1
+    [ "$(cat "$FB/state" 2>/dev/null)" = 1 ]    # shown and safe from the console; else the text would be seen
+}
+
+if ! picture; then
+    say "the boot splash ends as usual"
+    exec plymouth quit
+fi
+
+mkdir -p "$RUN"
+: >"$RUN/boot-cover"
+chown _greetd "$RUN/boot-cover" 2>/dev/null || true
+say "the boot splash stays until tty$vt is in front"
+(
+    # sleep takes parts of a second; one that does not only looks less often
+    left=$((LONGEST * 20))
+    while [ "$left" -gt 0 ] && [ "$(cat "$ACTIVE" 2>/dev/null)" != "tty$vt" ]; do
+        sleep 0.05 || sleep 1
+        left=$((left - 1))
+    done
+    if [ "$left" -gt 0 ]; then
+        say "tty$vt is in front, the boot splash ends"
+        plymouth quit --retain-splash       # nothing of it is on the screen any more
+    else
+        say "no login screen in $LONGEST seconds, the boot splash ends"
+        rm -f "$RUN/boot-cover"
+        plymouth quit
+    fi
+) </dev/null >/dev/null 2>&1 &
+exit 0
