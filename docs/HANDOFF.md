@@ -5357,3 +5357,19 @@ work: compositor/kite-wayfire/README.md, "kite-overview".
   the mouse moves a window: the window then hangs on the pointer until the next click. That is Wayfire's move, without Task view too, and as in 2026.12.12.
 - **In a session from before the update** (preserve-output until the next sign-in) a window in the hand of a pulled monitor is gone with it, as its others are.
 - **Only a real computer can tell:** a real cable, a dock, a touch screen and a pen beside a second screen.
+
+## Everything at once: five older faults and one new one (2026-12-24, for KiteOS 2026.12.13: kite-wayfire 0.9.0-5+kite2, kite-shell 2.1.82)
+
+A fresh auditor ran all of the night's compositor work together, under AddressSanitizer, with mouse, finger, pen, keys, screens and the lock at random.
+- **Super+Shift+Down with Start open ended the session** (Wayfire's grid looked at the wrong pointer; every time): patch 10.
+- **A screen unplugged while locked** could end the session (11), and ended kite-lock, as gtk-session-lock takes a window's surface away before its
+  lock surface: `remove_monitor` keeps the window now. Safe only together with 11.
+- **Locked means locked** (12): when the lock screen's program had died, or a screen came while locked, the desktop was seen until a lock screen had drawn,
+  and **the app behind heard keys, clicks and touches**. A black curtain lies at the back of every screen's LOCK layer from the lock to the unlock; the plug-in
+  owns it, no lock client does. Checked on every frame: none with the desktop in it, before in up to 27.
+- **A screen plugged in as the settings are read again** ended the session (13): the pointer's theme was freed while the cursor still had it.
+- **New with the finger on Alt+Tab's cards:** a tap on a card left a finger down for Wayfire for ever, and windows did not move any more, by the mouse either (14).
+- **kite-lock killed again and again** waits 0.5, 1, 1.5, 3, 5, then 10 s before it starts again (lock.log); the screen is black meanwhile, and the password works after it.
+- **Known and left:** when the only screen goes while locked, kite-lock still ends with a protocol error; black for about 2.5 s after the screen is back,
+  then the lock screen. On a computer that needs more than 120 ms for a frame the first lock is black for a moment.
+- **Not tried:** a real monitor, a real touch screen.
