@@ -5369,6 +5369,10 @@ A fresh auditor ran all of the night's compositor work together, under AddressSa
   owns it, no lock client does. Checked on every frame: none with the desktop in it, before in up to 27.
 - **A screen plugged in as the settings are read again** ended the session (13): the pointer's theme was freed while the cursor still had it.
 - **New with the finger on Alt+Tab's cards:** a tap on a card left a finger down for Wayfire for ever, and windows did not move any more, by the mouse either (14).
+- **A program cut off with the pen on it ended the session some seconds later** (15; older: Debian's wlroots 0.18.2). Its tool object goes first, wlroots forgets the
+  client but leaves its listener in the list of the surface, which is freed; the next app under the pen made it write there. Seen as a jump to a heap address
+  and as "free(): invalid size" in the pointer's theme, both far from the cause. Shown with a lock program that was ended under the pen; closing foot, GTK 3, GTK 4 and
+  X11 apps under the pen did not bring it about. **AddressSanitizer in Wayfire alone does not see such writes: build wlroots and libwayland with it, too.**
 - **kite-lock killed again and again** waits 0.5, 1, 1.5, 3, 5, then 10 s before it starts again (lock.log); the screen is black meanwhile, and the password works after it.
 - **Known and left:** when the only screen goes while locked, kite-lock still ends with a protocol error; black for about 2.5 s after the screen is back,
   then the lock screen. On a computer that needs more than 120 ms for a frame the first lock is black for a moment.
