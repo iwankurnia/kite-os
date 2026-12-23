@@ -4946,8 +4946,11 @@ byte (3,699 drawings and names compared before and after).
 - **Checked** with a simulated pen, finger and mouse: Files, Settings, GTK 3 and 4, two screens plugged and unplugged, over 120,000 random
   steps under AddressSanitizer. **Not tried:** a real pen, Brave, VS Code.
 - **Open:** Wayfire takes serial 0 before any click in an app and after a finger lifts, so an app can start a move or resize of its own
-  window unasked (it no longer ends the session); a finger does nothing on Alt+Tab's card or the previews; an app's next tap is lost when something
-  came over it under a pressed pen; `join_views` (off in KiteOS); a restored window sits up to 48 px low under the pointer (move-drag-interface.hpp).
+  window unasked (it no longer ends the session); `join_views` (off in KiteOS).
+- **Mended after the review** (2026-12-24): a finger taps on Alt+Tab's card and the previews as the mouse does; an app hears the lift it is owed when
+  something comes over it under a pressed pen (Wayfire patch 09); a window pulled off maximised hangs under the pointer where it was held
+  (kite-place, `keep_hanging`); a finger's first pull or tap on a kite-decor bar counts after the mouse was used, and a swipe in from the edge no longer
+  closes a maximised window. Not tried with a real finger or pen.
 
 ## Ready for a developer's daily work: the infrared light, Testcontainers (2026-12-23, for KiteOS 2026.12.13: kite-shell 2.1.82, kite-machines 1.0.3)
 
