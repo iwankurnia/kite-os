@@ -90,7 +90,13 @@ rhas() {   # rhas "check" "commands run as root" "regex"
     else row FAIL "$1" "got: $(short "$out")"; fi
 }
 ocr_has() {  # ocr_has "check" "regex"
-    if k ocr "$VM" | grep -qiE -- "$2"; then row PASS "$1" ""; else row FAIL "$1" "not on screen"; fi
+    # A second look at another size: tesseract drops letters of a clear word now and then
+    # ("ts KiteOS on this computer", 2026-12-24).
+    if k ocr "$VM" | grep -qiE -- "$2" || k ocr "$VM" 300% | grep -qiE -- "$2"; then
+        row PASS "$1" ""
+    else
+        row FAIL "$1" "not on screen"
+    fi
 }
 # The BIOS part runs last, after every other check has its row: when it
 # cannot go on, that is one more failed check, not a broken run.

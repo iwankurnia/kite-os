@@ -12,7 +12,7 @@
   kitevm.py type NAME "text"           type text
   kitevm.py click NAME X Y [left|right|middle] [--double]
   kitevm.py move NAME X Y
-  kitevm.py ocr NAME                   screenshot + print recognised text
+  kitevm.py ocr NAME [300%]            screenshot + print recognised text (read at twice the size, or so much)
   kitevm.py wait NAME "text" [TIMEOUT] [--nudge]
                                        wait until text is on screen (OCR)
                                        (--nudge: move the pointer a pixel
@@ -165,11 +165,12 @@ def shot(name, out):
     return out
 
 
-def ocr(name):
+def ocr(name, size="200%"):
+    """The words on the screen, read from a grey copy enlarged to SIZE."""
     out = p(name, "ocr.png")
     shot(name, out)
     big = p(name, "ocr-big.png")
-    subprocess.run(["convert", out, "-resize", "200%", "-colorspace", "Gray", big], check=True)
+    subprocess.run(["convert", out, "-resize", size, "-colorspace", "Gray", big], check=True)
     r = subprocess.run(["tesseract", big, "-", "--psm", "11"], capture_output=True, text=True)
     return r.stdout
 
@@ -278,14 +279,15 @@ def click_text(name, text, timeout=60, last=False, dx=0, dy=0, filled=False):
 def wait(name, text, timeout=600, nudge=False):
     end = time.time() + float(timeout)
     rx = re.compile(text, re.I)
-    step = 0
+    step = looks = 0
     while time.time() < end:
         if nudge:
             # Near the left edge, clear of windows and the taskbar.
             step ^= 1
             move(name, 4 + step, H // 3)
             time.sleep(1)
-        t = ocr(name)
+        looks += 1
+        t = ocr(name, "200%" if looks % 2 else "300%")      # what one size misreads, the other may not
         if rx.search(t):
             return True
         time.sleep(5)
@@ -435,7 +437,7 @@ def main():
     elif cmd == "move":
         move(name, int(rest[0]), int(rest[1]))
     elif cmd == "ocr":
-        print(ocr(name))
+        print(ocr(name, *sys.argv[3:4]))
     elif cmd == "wait":
         args = [r for r in rest if r != "--nudge"]
         ok = wait(name, args[0], args[1] if len(args) > 1 else 600, "--nudge" in rest)
