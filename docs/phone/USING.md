@@ -72,6 +72,11 @@ phonectl connect ADDR            # an already-paired phone at ip:port
   second). It is for that window only: every app opens at **80 %** again next time (100 % on a screen at 1x,
   where 80 % would be under one pixel a point). `phonectl quality APP-ID` opens the same menu. Only in KiteOS
   Phone's own window, not where the phone's apps show through scrcpy.
+  The step is the most the phone draws, not a promise: when a window (a maximised one, say) would need a larger
+  picture than the phone's video encoder can make at the frame rate in use, KiteOS asks for the largest one that
+  fits, in the window's shape, and shows it a little softer. Make the window smaller and it goes back up to your
+  step. KiteOS reads what the encoder can do from the phone once; when a phone does not say, the longer side is
+  at most 1920 pixels. If the encoder still fails at a size, the window opens again with a smaller picture.
 - **The phone's own screen:** click the phone in the Phone app (it shows your wallpaper) or choose **Phone screen**
   in Start: its whole screen in a window. A locked phone shows its lock screen there, and you can unlock it
   in the window while the phone itself stays dark; closing the window locks it again.
@@ -168,7 +173,8 @@ would stay empty. KiteOS tells you when that is the case.
   is connected four idle processes wait for its notifications, the two clipboards and its sleep (no polling:
   each is told when something changes).
   Each open window costs about as much as a video playing. In Battery saver the windows run at a lower frame
-  rate and quality.
+  rate and quality, and no picture is over 1920 pixels long. A large window costs more than a small one, on both sides; a lower **Picture quality** is
+  what saves most.
 - **Phone:** each open window encodes video. While the computer is connected the phone stays awake with its
   screen off when it would otherwise sleep (see [When the phone is locked](#when-the-phone-is-locked)), so it
   uses more battery than a sleeping phone; it sleeps for real when the computer lets it go. The notification

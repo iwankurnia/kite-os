@@ -29,7 +29,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import adb as adbmod  # noqa: E402
-from . import companion, extras, pairing, registry, sessions, sidecard, status  # noqa: E402
+from . import companion, encoder, extras, pairing, registry, sessions, sidecard, status  # noqa: E402
 
 BUS_NAME = "org.kiteos.Phone1"
 PATH = "/org/kiteos/Phone1"
@@ -44,6 +44,12 @@ LAUNCH_WAIT = 15
 # AWAKE_FOR s after it was last renewed; the agent renews it every
 # AWAKE_RENEW s while windows are open (one adb call, 2 minutes apart).
 AWAKE_FOR = 300
+# A phone that did not say which companion it has is asked once more after
+# this many seconds (ensure_companion).
+COMPANION_AGAIN = 2
+# A stream that ended this soon (s) after the phone's "Capture/encoding
+# error" ended because of it: one it got over is long past by then.
+ENCODE_ERROR_FOR = 10.0
 AWAKE_RENEW = 120
 SPLASH = "/usr/lib/kite/phone/kite-phone-splash"
 SPLASH_MAX = 10         # the launch window goes after this many seconds at most
@@ -134,6 +140,11 @@ class Session:
         self.own = False        # in KiteOS Phone's own window (sessions.OWN_WINDOW), not scrcpy
         self.quality = None     # its picture quality in per cent (sessions.QUALITY_STEPS; None: the default)
         self.fps_at = 0.0
+        self.lines = None       # its output, read line by line (on_session_line)
+        self.max_fps = 0        # the most frames a second this stream was started with
+        self.asked = None       # the size in pixels the phone is asked for now, (w, h)
+        self.encode_error = None    # (when, size) of the phone's last "Capture/encoding error"
+        self.shrunk = 0         # how often it was opened smaller because the phone's encoder failed
 
 
 class Agent(extras.PhoneExtras):
@@ -179,6 +190,9 @@ class Agent(extras.PhoneExtras):
         self.measuring = set()    # phone ids whose link is being measured now
         self.reading = set()      # phones whose status is being read
         self.auto_checked = {}    # phone id -> the serial its auto-connect was read for
+        self.encoder_less = {}    # (phone id, codec) -> encoder.Limits under what the phone says (smaller)
+        self.reading_limits = set()   # phones whose encoder limits are being read
+        self.companion_silent = set()   # serials that did not say which companion they have (ensure_companion)
         self.init_extras()        # notifications, clipboard (extras.PhoneExtras)
 
     # ---------------------------------------------------------------- D-Bus
@@ -882,6 +896,10 @@ class Agent(extras.PhoneExtras):
         if "codec" not in rec:
             codec = sessions.best_codec(sessions.parse_encoders(self.run_scrcpy_encoders(serial)))
             idle(self.reg.set_codec, phone_id, codec)
+        # how large a picture its encoders take, once per phone; on its own,
+        # so a phone slow to say it holds up nothing below
+        if "encoder_limits" not in rec:
+            threading.Thread(target=self.limits_worker, args=(phone_id, serial), daemon=True).start()
         # the link's delay, jitter and loss for the first window (six pings)
         if adbmod.is_wifi(serial):
             self.measure_link(phone_id)
@@ -891,6 +909,8 @@ class Agent(extras.PhoneExtras):
             self.status_worker(phone_id, serial)
         if state["lock"]:
             idle(self.link, phone_id)               # the companion keeps it awake itself
+            if serial in self.companion_silent:
+                idle(self.recheck_later, phone_id)  # its notifications and clipboard are still to start
             return
         if state["auto_connect"]:
             idle(self.keep_connected_awake, phone_id)
@@ -904,12 +924,29 @@ class Agent(extras.PhoneExtras):
 
         def again():
             self.rechecks.discard(phone_id)
-            if self.serial_of(phone_id) and phone_id not in self.linked:
+            serial = self.serial_of(phone_id)
+            if serial and (phone_id not in self.linked or serial in self.companion_silent):
                 self.auto_checked.pop(phone_id, None)
                 self.check_auto_connect()
             return False
         self.rechecks.add(phone_id)
         GLib.timeout_add_seconds(LINK_RENEW, again)
+
+    def limits_worker(self, phone_id, serial):
+        """The phone's encoder limits (encoder.py), kept with the phone: one
+        read of about a second. A phone that does not answer is asked again
+        when it next connects; one that answers without them is not."""
+        if phone_id in self.reading_limits:
+            return
+        self.reading_limits.add(phone_id)
+        try:
+            rc, out, _ = self.adb.run("shell", "dumpsys", "media.player", serial=serial, timeout=20)
+            if rc != 0 or "Media type" not in out:
+                return
+            found = {codec: encoder.parse(out, codec) for codec in ("h264", "h265")}
+            idle(self.reg.set_encoder_limits, phone_id, {c: x.text() for c, x in found.items() if x})
+        finally:
+            self.reading_limits.discard(phone_id)
 
     def link(self, phone_id):
         """Tell the companion this computer is connected, and keep saying so."""
@@ -1284,18 +1321,46 @@ class Agent(extras.PhoneExtras):
             source = "companion"
         except Failure:
             apps = None
+            if serial in self.companion_silent and self.reg.apps(phone_id):
+                # the link dropped for a moment: the list it has is better
+                # than one without the companion's names and icons
+                idle(self.apps_kept, phone_id)
+                return
         if apps is None:
             rc, out, err = self.run_scrcpy_list(serial)
             apps = sessions.parse_list_apps(out + "\n" + err) if rc == 0 else []
             source = "scrcpy"
         idle(self.apps_done, phone_id, apps, source, icons)
 
+    def apps_kept(self, phone_id):
+        """Refreshing ended without an answer: the apps stay as they were."""
+        self.refreshing.discard(phone_id)
+        if phone_id in self.reg.phones:
+            self.message("error", "The phone did not answer. Try again in a moment.")
+        self.changed()
+
     def ensure_companion(self, serial):
         """The companion is on the phone and new enough, installing it if
-        not. False when it is not there and cannot be installed."""
-        rc, out, _ = self.adb.run("shell", "pm", "list", "packages", "--show-versioncode", companion.PACKAGE,
-                                  serial=serial, timeout=15)
-        version = companion.parse_version(out) if rc == 0 else 0
+        not. False when it is not there and cannot be installed, and when the
+        phone did not say (then its serial is in companion_silent: to be
+        asked again later). Never on the main loop: it may wait."""
+        def ask(*more):
+            return self.adb.run("shell", "pm", "list", "packages", "--show-versioncode", *more, companion.PACKAGE,
+                                serial=serial, timeout=15)
+        rc, out, err = ask()
+        if rc != 0:
+            time.sleep(COMPANION_AGAIN)     # the link was only just up, or dropped for a moment
+            # (a phone may refuse to list a second user's apps: only the owner's)
+            rc, out, err = ask("--user", "0")
+        if rc != 0:
+            # not known is not "not installed": nothing is installed over a
+            # link that does not answer
+            self.companion_silent.add(serial)
+            print("kite-phoned: companion: the phone did not say its version (%s)"
+                  % registry.clean_text(err or out), file=sys.stderr, flush=True)
+            return False
+        self.companion_silent.discard(serial)
+        version = companion.parse_version(out)
         ok = version >= companion.MIN_VERSION or (
             os.path.isfile(companion.APK) and self.adb.install(serial, companion.APK))
         if ok:
@@ -1407,19 +1472,42 @@ class Agent(extras.PhoneExtras):
             scale = sessions.own_draw_scale(scale, s.quality)
             env["KITE_PHONE_DRAW"] = "%.4f" % scale
             env["KITE_PHONE_QUALITY"] = "%d" % s.quality
+        how = self.stream_settings(s.phone_id)
+        phone = self.phone_screen(s.phone_id)
+        size, window = sessions.new_display(phone, scale, room, follow=follow and s.package != sessions.SCREEN)
+        # no more pixels than the phone's encoder takes at this frame rate;
+        # the own window opens as large in points, and works its size out
+        # again from the same limits at every resize
+        limits = encoder.for_power(self.limits_of(s.phone_id, s.codec), sessions.power_mode())
+        s.max_fps, s.encode_error = how.get("fps", 0), None
+        s.asked = sessions.pixels(size, window)
+        if limits:
+            env["KITE_PHONE_LIMITS"] = limits.text()
+            wanted = s.asked
+            if window:
+                window = limits.largest(*window, s.max_fps, turns=True)
+            else:
+                size = encoder.capped_display(size, limits, s.max_fps)
+            s.asked = sessions.pixels(size, window)
+            if s.asked != wanted:
+                env["KITE_PHONE_POINTS"] = "%dx%d" % tuple(max(1, round(v / scale)) for v in wanted)
+        if window and max(window) > max(phone[:2]):
+            s.asked = tuple(phone[:2])          # the phone's own picture is never enlarged
+        if s.package == sessions.SCREEN and not window:
+            # a phone that did not say its screen's size: at most what fits
+            # of a usual shape
+            s.asked = None
+            env.pop("KITE_PHONE_POINTS", None)
+            window = limits.largest(2160, 3840, s.max_fps, turns=True) if limits else None
         if s.package == sessions.SCREEN:
-            window = sessions.new_display(self.phone_screen(s.phone_id), scale, room, follow=False)[1]
             argv = [program] + sessions.mirror_args(
                 s.serial, s.label, sessions.power_mode(), window=window, screen_off=screen_off,
-                codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
+                codec=s.codec, encoder_options=s.encoder_options, **how)
         else:
             argv = [program] + sessions.scrcpy_args(
                 s.serial, s.package, s.label, sessions.power_mode(), audio=s.audio, restart=s.restarted,
-                **dict(zip(("size", "window"),
-                           sessions.new_display(self.phone_screen(s.phone_id), scale, room,
-                                                follow=follow))),
-                screen_off=screen_off,
-                codec=s.codec, encoder_options=s.encoder_options, **self.stream_settings(s.phone_id))
+                size=size, window=window, screen_off=screen_off,
+                codec=s.codec, encoder_options=s.encoder_options, **how)
         # into a pipe scrcpy keeps its lines until 4 KB are full: the frame
         # rate (once a second) came minutes late; line by line instead
         argv = sessions.line_buffered(argv)
@@ -1436,8 +1524,33 @@ class Agent(extras.PhoneExtras):
         s.started = time.monotonic()
         s.log = ""
         stream = Gio.DataInputStream.new(s.proc.get_stdout_pipe())
+        s.lines = stream
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
         s.proc.wait_async(None, self.on_session_end, s)
+
+    def limits_of(self, phone_id, codec):
+        """encoder.Limits for a window of the phone: what its encoder says, or
+        less once it failed at that (smaller); None when it has not said."""
+        return self.encoder_less.get((phone_id, codec)) or self.reg.encoder_limits(phone_id, codec)
+
+    def smaller(self, s):
+        """The stream ended: did the phone's encoder fail at the picture's
+        size? Then every window of the phone asks for at most three quarters
+        of that load from now on (until the agent ends), and True: open this
+        one again. False when it was something else (a pulled cable leaves no
+        encoder's words), the picture was small already, or it was made
+        smaller encoder.SHRINK_MOST times."""
+        if s.encode_error is None or s.shrunk >= encoder.SHRINK_MOST or s.on_phone is not None or s.handing:
+            return False
+        when, size = s.encode_error
+        if time.monotonic() - when > ENCODE_ERROR_FOR or not size or encoder.blocks(*size) <= encoder.SMALL_BLOCKS:
+            return False
+        s.shrunk += 1
+        limits = self.limits_of(s.phone_id, s.codec) or encoder.UNKNOWN
+        self.encoder_less[(s.phone_id, s.codec)] = limits.below(*size, s.max_fps)
+        print("kite-phoned: %s: the phone could not encode %dx%d (%s): smaller now"
+              % (s.package, size[0], size[1], s.codec), file=sys.stderr, flush=True)
+        return True
 
     def own_window_for(self, codec):
         """Whether CODEC opens in KiteOS Phone's own window: asked once
@@ -1628,8 +1741,8 @@ class Agent(extras.PhoneExtras):
             line, _len = stream.read_line_finish_utf8(res)
         except GLib.Error:
             return
-        if line is None:
-            return
+        if line is None or s.lines is not stream:
+            return                      # ended, or opened again: its old words are not the new one's
         self.session_line(s, line)
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_session_line, s)
 
@@ -1639,6 +1752,7 @@ class Agent(extras.PhoneExtras):
         anything else for the log."""
         fps = sessions.fps_of(line)
         quality = sessions.quality_of(line)
+        size = sessions.size_of(line)
         if fps is not None:
             s.fps, s.fps_at = fps, time.monotonic()     # not kept in the log: it would push errors out
             self.measure_while_streaming(s)
@@ -1647,7 +1761,16 @@ class Agent(extras.PhoneExtras):
                 s.quality = quality
                 s.closing = s.reopen = True
                 s.proc.send_signal(signal.SIGTERM)
+        elif size is not None:
+            s.asked = size
         else:
+            if sessions.ENCODE_ERROR in line:
+                # the size it failed at: the largest of its tries just now
+                # (the window may be asking for a smaller one already)
+                now, sizes = time.monotonic(), [s.asked] if s.asked else []
+                if s.encode_error and s.encode_error[1] and now - s.encode_error[0] <= ENCODE_ERROR_FOR:
+                    sizes.append(s.encode_error[1])
+                s.encode_error = (now, max(sizes, key=lambda x: encoder.blocks(*x), default=None))
             s.log = (s.log + line + "\n")[-8192:]
 
     def on_session_end(self, proc, res, s):
@@ -1667,6 +1790,11 @@ class Agent(extras.PhoneExtras):
         self.end_splash(s)
         quick = time.monotonic() - s.started < sessions.QUICK_FAIL
         key = (s.phone_id, s.package)
+        if not ok and not s.closing and self.serial_of(s.phone_id) and self.smaller(s):
+            # its size was too much for the phone, not its codec or options
+            s.serial = self.serial_of(s.phone_id)
+            self.spawn(s)
+            return
         if not ok and not s.closing and quick and s.encoder_options and self.serial_of(s.phone_id):
             # the phone's encoder may refuse sessions.ENCODER_OPTIONS: once
             # without them, before anything else is given up

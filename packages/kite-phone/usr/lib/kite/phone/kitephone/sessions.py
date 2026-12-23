@@ -70,6 +70,14 @@ def display_size(scale=1.0, room=None, phone_dp=None):
     return "%dx%d/%d" % (px(w_dp), px(h_dp), round(160 * k * scale))
 
 
+def pixels(size, window=None):
+    """The picture's (width, height) in pixels: WINDOW, else SIZE's
+    "WxH/dpi"; None when neither says."""
+    if window:
+        return tuple(window)
+    return tuple(int(x) for x in size.split("/")[0].split("x")) if size else None
+
+
 def phone_screen_dp(screen):
     """(w px, h px, dpi) -> the phone's screen in dp (w, h)."""
     w, h, d = screen
@@ -814,6 +822,8 @@ def failure_reason(log):
     if "start-app" in low and "android 11" in low:
         return "This phone cannot open apps from here (Android 11 or newer is needed)."
     errors = ERROR_RE.findall(log)
+    if errors and errors[-1].startswith(ENCODE_ERROR):
+        return "The phone could not send the picture."
     if errors:
         return registry.clean_text(errors[-1], 160)
     return "The app could not be opened."
@@ -1006,6 +1016,19 @@ def quality_of(line):
     m = QUALITY_RE.match((line or "").strip())
     q = int(m.group(1)) if m else None
     return q if q in QUALITY_STEPS else None
+
+
+# The size in pixels an own window now asks the phone for ("SIZE: 2744x1616"),
+# for the agent when the phone's encoder fails at it (Agent.smaller).
+SIZE_RE = re.compile(r"^SIZE: (\d{1,5})x(\d{1,5})$")
+# scrcpy's server when the phone's encoder stopped; it tries twice more, then ends
+ENCODE_ERROR = "Capture/encoding error"
+
+
+def size_of(line):
+    """An own window's "SIZE: WxH" -> (w, h), else None."""
+    m = SIZE_RE.match((line or "").strip())
+    return (int(m.group(1)), int(m.group(2))) if m else None
 
 
 def own_window_works(codec, env=None, run=None):

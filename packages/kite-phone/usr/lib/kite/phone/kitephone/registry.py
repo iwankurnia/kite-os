@@ -18,6 +18,8 @@ import re
 import tempfile
 import time
 
+from . import encoder
+
 PKG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 ID_RE = re.compile(r"^[a-z0-9]{1,16}$")
 
@@ -150,6 +152,19 @@ class Registry:
         if rec is not None and codec and rec.get("codec") != codec:
             rec["codec"] = codec
             self.save()
+
+    def set_encoder_limits(self, phone_id, limits):
+        """How large a picture the phone encodes, {codec: encoder.Limits.text()};
+        {} when it was asked and did not say."""
+        rec = self.phones.get(phone_id)
+        if rec is not None and rec.get("encoder_limits") != limits:
+            rec["encoder_limits"] = limits
+            self.save()
+
+    def encoder_limits(self, phone_id, codec):
+        """encoder.Limits of the phone's CODEC encoder, or None."""
+        said = (self.phones.get(phone_id) or {}).get("encoder_limits")
+        return encoder.from_text(said.get(codec)) if isinstance(said, dict) else None
 
     def find_by_serial(self, serial):
         for pid, rec in self.phones.items():

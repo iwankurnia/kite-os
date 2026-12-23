@@ -11,13 +11,8 @@ pixels. Momentum is left out: KiteOS's compositor plug-in
 """
 import math
 
+from ..encoder import MAX_SIDE
 from .control import Position
-
-# The longest side a resized phone window's display may have, in pixels
-# (kite-phone-mac PhoneResolution.maxSide; scrcpy's own advice when an
-# encoder refuses a size, doc/video.md "-m1920"). Both sides shrink
-# together, so the display keeps the window's shape.
-MAX_SIDE = 1920
 
 # GTK 3 touchpad scrolling as wheel notches. Android scrolls a notch by
 # about 64 dp; GDK gives a touchpad's travel as libinput's value / 10 (one
@@ -95,12 +90,21 @@ def scroll_direction_amount(direction):
             GDK_SCROLL_LEFT: (-1.0, 0.0), GDK_SCROLL_RIGHT: (1.0, 0.0)}.get(direction, (0.0, 0.0))
 
 
-def display_pixels(points_w, points_h, scale, max_side=MAX_SIDE):
+def display_pixels(points_w, points_h, scale, max_side=MAX_SIDE, limits=None, fps=0):
     """The picture area in points as the display size asked for, in pixels
     (KiteOS follow_display: one dp a point at the screen's scale, so pixels
-    = points x scale). Both sides shrink together so the long one is at
-    most MAX_SIDE. None when nothing is left."""
+    = points x scale; SCALE has the window's picture quality in it). With
+    LIMITS (encoder.Limits, what the phone's encoder takes) that many, or the
+    most of the same shape that fits at FPS frames a second; asked again at
+    every resize, so a window made smaller has its whole quality again. When
+    the phone has not said: both sides shrink together so the long one is at
+    most MAX_SIDE (kite-phone-mac PhoneResolution.maxSide). None when nothing
+    is left."""
+    if points_w <= 0 or points_h <= 0 or scale <= 0:
+        return None
     fw, fh = points_w * scale, points_h * scale
+    if limits is not None:
+        return limits.largest(fw, fh, fps)
     long_side = max(fw, fh)
     if max_side > 0 and long_side > max_side:
         k = max_side / long_side

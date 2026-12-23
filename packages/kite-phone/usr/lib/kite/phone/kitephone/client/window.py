@@ -16,6 +16,7 @@
 # with scrcpy instead; 1 on other errors.
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -24,15 +25,18 @@ import time
 
 from gi.repository import GLib
 
+from kitephone import encoder, sessions
 from kitephone.client import android, control, geometry, keymap, keyplan, protocol, server
 
 EX_NO_PICTURE = 75
 RESIZE_AFTER_MS = 120           # a window being dragged asks for its size once it rests
 QUICK_FIRST_FRAME = 10.0        # no picture by then (after connecting): give up
+ENCODE_ERROR_FOR = 10.0         # a stream that ends this soon after the phone's encoder failed ended by that
 
 
 def log(level, text):
-    print("%s: %s" % (level, text), flush=True)
+    # in one piece: the agent reads whole lines, and two threads write them
+    print("%s: %s\n" % (level, text), end="", flush=True)
 
 
 class Session:
@@ -52,6 +56,8 @@ class Session:
         self.closing = False
         self.display_id = None          # the app's display on the phone, from the server's words
         self.back_checking = False
+        self.encode_error_at = None     # when the server last said the phone's encoder failed
+        self.lines = None               # the thread reading the server's words
         self.out = queue.Queue(maxsize=server.CONTROL_QUEUE_LIMIT)
 
     def run_adb(self, args):
@@ -65,7 +71,8 @@ class Session:
             if kind == "shell":
                 self.proc = subprocess.Popen([self.adb] + args, env=self.env, stdout=subprocess.PIPE,
                                              stderr=subprocess.STDOUT, text=True)
-                threading.Thread(target=self._server_lines, daemon=True).start()
+                self.lines = threading.Thread(target=self._server_lines, daemon=True)
+                self.lines.start()
             else:
                 self.run_adb(args)
         try:
@@ -91,8 +98,18 @@ class Session:
             line = line.rstrip()
             if self.display_id is None and server.display_id_of(line) is not None:
                 self.display_id = server.display_id_of(line)
+            if sessions.ENCODE_ERROR in line:
+                self.encode_error_at = time.monotonic()
             if line and ("ERROR" in line or "WARN" in line or "Exception" in line):
                 log("WARN", "server: " + line)
+
+    def encoder_failed(self):
+        """The stream has ended: because the phone's encoder failed? The
+        server's last words may come a moment after the picture's socket
+        closes. Not on the main loop."""
+        if self.lines is not None:
+            self.lines.join(1.0)
+        return self.encode_error_at is not None and time.monotonic() - self.encode_error_at < ENCODE_ERROR_FOR
 
     def app_shown(self):
         """Does the app still show on its display? (True when it cannot be
@@ -183,6 +200,9 @@ class PhoneWindow:
         self.scale = scale
         self.frame = (0, 0)             # the picture's size in pixels, from the stream
         self.asked = None               # the display size last asked for (flex)
+        # what the phone's encoder takes (KITE_PHONE_LIMITS, the agent's
+        # encoder.Limits), None when it has not said
+        self.limits = encoder.from_text(os.environ.get("KITE_PHONE_LIMITS"))
         self.resize_id = 0
         self.touches = {}               # GdkEventSequence -> pointer id
         self.held_keys = {}             # hardware keycode -> repeat count
@@ -238,7 +258,7 @@ class PhoneWindow:
         """START: the stream's VideoStart. The window opens at the picture's
         size in points (one pixel a pixel on the screen, as scrcpy with
         SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY), and the stream starts."""
-        self.frame = (start.width, start.height)
+        self.on_frame_size(start.width, start.height)
         w, h = self.initial_points()
         self.win.set_default_size(w, h)
         self.win.show_all()
@@ -248,6 +268,11 @@ class PhoneWindow:
         GLib.timeout_add(1000, self.tick)
 
     def initial_points(self):
+        # a picture kept smaller than the window for the phone's encoder: the
+        # agent says the window's size (sessions' "WxH", in points)
+        m = re.fullmatch(r"(\d{1,5})x(\d{1,5})", os.environ.get("KITE_PHONE_POINTS") or "")
+        if m and int(m.group(1)) and int(m.group(2)):
+            return int(m.group(1)), int(m.group(2))
         fw, fh = self.frame
         if self.r.flex and self.r.display_width > 0:
             fw, fh = self.r.display_width, self.r.display_height
@@ -274,7 +299,9 @@ class PhoneWindow:
         except (OSError, EOFError, protocol.ProtocolError) as e:
             if not self.session.closing:
                 log("INFO", "the stream ended: %s" % e)
-        GLib.idle_add(self.quit, 0 if self.first_frame_at else 1)
+        # an encoder that failed: 1, for the agent to open the window smaller
+        failed = not self.session.closing and self.session.encoder_failed()
+        GLib.idle_add(self.quit, 0 if self.first_frame_at and not failed else 1)
 
     def tick(self):
         shown = self.video.shown
@@ -293,6 +320,8 @@ class PhoneWindow:
 
     def on_frame_size(self, w, h):
         self.frame = (w, h)
+        if not self.r.flex:
+            log("SIZE", "%dx%d" % (w, h))   # the phone's own picture (sessions.size_of)
         self.place()
         return False
 
@@ -346,9 +375,10 @@ class PhoneWindow:
         """A display that follows its window: the window's area in pixels."""
         self.resize_id = 0
         a = self.area.get_allocation()
-        size = geometry.display_pixels(a.width, a.height, self.scale)
+        size = geometry.display_pixels(a.width, a.height, self.scale, limits=self.limits, fps=self.r.max_fps)
         if size and size != self.asked:
             self.asked = size
+            log("SIZE", "%dx%d" % size)     # for the agent, should the phone's encoder fail at it
             self.session.send(control.resize_display(*size))
         return False
 
@@ -543,7 +573,6 @@ class PhoneWindow:
         agent ("QUALITY: 60"), which opens the window again at it."""
         if not self.package:
             return True
-        from kitephone import sessions
         Gtk = self.Gtk
         menu = Gtk.Menu()
         head = Gtk.MenuItem(label="Picture quality")
@@ -658,7 +687,6 @@ def main(argv=None):
     app_id = os.environ.get("SDL_APP_ID")
     if app_id:
         GLib.set_prgname(app_id)        # the Wayland app id KiteOS knows phone windows by
-    from kitephone import sessions
     # the pixels a point the phone draws at (sessions.own_draw_scale, from
     # the agent), else the screen's own
     try:
@@ -672,6 +700,7 @@ def main(argv=None):
     try:
         start = session.start()
     except Exception as e:      # adb, the server, the sockets: scrcpy's own words where it has them
+        session.encoder_failed()        # (its last words first)
         log("ERROR", str(e))
         session.stop()
         return 1
