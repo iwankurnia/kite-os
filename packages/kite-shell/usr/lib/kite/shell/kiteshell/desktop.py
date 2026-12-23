@@ -274,9 +274,13 @@ class Desktop:
         self.layer.get_style_context().add_class("kite-desktop")
         self.area = Gtk.DrawingArea()
         self.area.set_can_focus(True)
+        # TOUCH_MASK: without it GDK keeps a touch's cancel from the area (the
+        # press and the motion still come, as the pointer's), so an edge swipe
+        # left its rubber band on the wallpaper (touch_cancelled).
         self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
                              Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK |
-                             Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.FOCUS_CHANGE_MASK)
+                             Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.FOCUS_CHANGE_MASK |
+                             Gdk.EventMask.TOUCH_MASK)
         self.area.connect("draw", self.on_draw)
         self.area.connect("button-press-event", self.on_press)
         self.area.connect("button-release-event", self.on_release)

@@ -1267,6 +1267,18 @@ def test_desktop_select_entry_pill_and_escape_are_wired():
     assert ".kite-desktop-selectpill" in css
 
 
+def test_desktop_hears_of_a_cancelled_touch():
+    """GDK hands a touch's cancel only to a window that asks for touch events
+    (its press and motion come as the pointer's even without): the edge
+    swipe's cancel never reached touch_cancelled() and left its rubber band
+    on the wallpaper. The events the tests make by hand do not pass that
+    mask, so it is checked here."""
+    desktop = _read("shell", "kiteshell", "desktop.py")
+    mask = desktop[desktop.index("self.area.add_events("):]
+    assert "Gdk.EventMask.TOUCH_MASK" in mask[:mask.index('self.area.connect("draw"')]
+    assert "on_cancel=self.touch_cancelled" in desktop
+
+
 def test_lists_that_open_with_a_double_click_follow_the_rule():
     computer = _read("apps", "kitefiles", "computer.py")
     assert "kitetouch.unless_touch(lambda _f, child: self.open_path(child.path))" in computer
