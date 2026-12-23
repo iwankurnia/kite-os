@@ -431,13 +431,77 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     }
 
     // Pointer input (coordinates relative to the frame's top-left corner).
+    // Nothing of the mouse's counts while a finger is on the frame: with the
+    // mouse resting here, kite-touch takes the pointer away as soon as the
+    // finger has landed (no hover from a finger), and that leave undid the
+    // finger's press, so its first pull or tap did nothing.
     void handle_pointer_enter(wf::pointf_t at) override
     {
+        if (fingered())
+        {
+            return;
+        }
+
         pointer = at - wf::pointf_t{offset()};
         update_hover();
     }
 
     void handle_pointer_leave() override
+    {
+        if (!fingered())
+        {
+            forget_pointer();
+        }
+    }
+
+    void handle_pointer_motion(wf::pointf_t at, uint32_t) override
+    {
+        if (!fingered())
+        {
+            point_at(at);
+        }
+    }
+
+    // Whether a finger is on the frame. Its lift says so (handle_touch_up, which
+    // also comes when the touch is cancelled or something takes it over); should
+    // that ever stay out, a finger that has left the screen does not count.
+    bool fingered()
+    {
+        if ((finger >= 0) && std::isnan(wf::get_core().get_touch_position(finger).x))
+        {
+            finger = -1;
+            on_finger_moved.disconnect();
+            forget_pointer();
+        }
+
+        return finger >= 0;
+    }
+
+    // Another plug-in has taken the finger over: a swipe in from the screen's
+    // edge (kite-edge), which can begin on a maximised window's close button.
+    // Its movements then go past Wayfire and this frame, so it seemed to lift
+    // where it had landed, and the window closed. Seen by Wayfire's place for
+    // the finger staying behind; listens only while one is on the frame.
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_touch_motion_event>> on_finger_moved =
+        [this] (wf::post_input_event_signal<wlr_touch_motion_event> *ev)
+    {
+        if (!ev->event || !ev->event->touch || (ev->event->touch_id != finger))
+        {
+            return;
+        }
+
+        double x = 0, y = 0;
+        wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(), &ev->event->touch->base,
+            ev->event->x, ev->event->y, &x, &y);
+        const auto known = wf::get_core().get_touch_position(finger);
+        if ((std::abs(x - known.x) > 1.0) || (std::abs(y - known.y) > 1.0))
+        {
+            give_up_press();
+        }
+    };
+
+    // The mouse, or the finger that is on the frame, has gone.
+    void forget_pointer()
     {
         pointer.reset();
         pressed = button_t::NONE;
@@ -445,7 +509,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         update_hover();
     }
 
-    void handle_pointer_motion(wf::pointf_t at, uint32_t) override
+    void point_at(wf::pointf_t at)
     {
         pointer = at - wf::pointf_t{offset()};
         if (pulled())
@@ -464,7 +528,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     void handle_pointer_button(const wlr_pointer_button_event& ev) override
     {
-        if (ev.button != BTN_LEFT)
+        if ((ev.button != BTN_LEFT) || fingered())
         {
             return; // Wayfire has no window menu
         }
@@ -479,8 +543,15 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         press(down, ev.time_msec);
     }
 
-    void handle_touch_down(uint32_t time_ms, int, wf::pointf_t at) override
+    void handle_touch_down(uint32_t time_ms, int id, wf::pointf_t at) override
     {
+        if (fingered())
+        {
+            return; // the first finger has the frame
+        }
+
+        finger = id;
+        wf::get_core().connect(&on_finger_moved);
         pointer = at - wf::pointf_t{offset()};
         update_hover();
         if (theme->tools_near.any() && (hit_test(*pointer).part == part_t::RESIZE))
@@ -495,15 +566,26 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         press(true, time_ms);
     }
 
-    void handle_touch_motion(uint32_t time_ms, int, wf::pointf_t at) override
+    void handle_touch_motion(uint32_t, int id, wf::pointf_t at) override
     {
-        handle_pointer_motion(at, time_ms);
+        if (id == finger)
+        {
+            point_at(at);
+        }
     }
 
-    void handle_touch_up(uint32_t time_ms, int, wf::pointf_t) override
+    // (Also when something takes the finger away, the move plug-in for one.)
+    void handle_touch_up(uint32_t time_ms, int id, wf::pointf_t) override
     {
+        if (id != finger)
+        {
+            return;
+        }
+
+        on_finger_moved.disconnect();
         press(false, time_ms);
-        handle_pointer_leave();
+        forget_pointer();
+        finger = -1;
     }
 
     // The pen (kite_decor_t's `pen`), at AT in the surfaces' coordinates. What
@@ -517,7 +599,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         const hit_t hit = hit_test(*pointer);
         if (hit.part == part_t::RESIZE)
         {
-            handle_pointer_leave();
+            forget_pointer();
             return hit.edges;
         }
 
@@ -532,7 +614,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         pointer = at - wf::pointf_t{offset()};
         if (pulled())
         {
-            handle_pointer_leave();
+            forget_pointer();
             return true;
         }
 
@@ -551,7 +633,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             press(false, time_ms);
         }
 
-        handle_pointer_leave();
+        forget_pointer();
     }
 
     wayfire_toplevel_view get_view() const
@@ -599,6 +681,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     bool with_keys = false;     // ... and the mapped keys button (apps, as the fit switch)
     bool with_quality = false;  // ... and the picture quality button (apps, as the fit switch)
 
+    int finger = -1; // the one on the frame: POINTER is its place then, not the mouse's
     std::optional<wf::pointf_t> pointer;
     button_t hovered = button_t::NONE;
     button_t pressed = button_t::NONE;

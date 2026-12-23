@@ -115,6 +115,13 @@ Rules in `src/kite-pen-rules.hpp`, checked by `tests/pen-rules.cpp`. Battery: no
 comparison or two per event (kite-switcher and kite-peek listen only while their card is up), one look at what lies under the tip when it lands,
 and one per movement over the previews' card.
 
+**A finger's first pull after the mouse (2026-12-24).** After the mouse had been used, the first pull or tap of a finger on a
+kite-decor bar did nothing, wherever the mouse was: kite-decor puts the cursor under the finger, so the mouse was on the bar for a
+moment, and kite-touch takes it away again once the finger has landed; that leave undid the finger's press. The mouse's events now count for
+nothing while a finger is on the frame (`fingered`). A finger that a swipe from the screen's edge has taken presses nothing any more:
+a swipe in from the right that began on a maximised window's close button closed the window (`on_finger_moved`, connected only
+while a finger is on the frame).
+
 ## Only what changed is copied (0.5.36, 2026-12-17)
 
 `kite-damage`: an app that draws into shared memory reports which part of its window changed, and wlroots copies just that
