@@ -28,7 +28,12 @@ can see. Then
 
 What counts is which screens SHOULD have a picture (their `mode` setting), not
 which are lit: one that the idle timer or a cast darkened comes back by
-itself. Two screens left at one place in the layout are placed anew.
+itself.
+
+Two screens in use touch, the second on the side it was put last (Settings >
+Display): also after another scale or rotation, on another connector, or when
+the settings of one had it at a place that belongs to another. Screens
+arranged by hand are left alone while they touch on that side.
 
 The built-in screen is the one whose connector is eDP, LVDS or DSI (what the
 kernel calls a laptop's panel), so nothing is assumed about the computer.
@@ -85,10 +90,13 @@ class Look:
     MODES, PLACES: {name: the person's `mode`, `position`}; KEPT: {name: the
     mode a screen had before it was switched off}. FAILED: nothing is lit
     though nobody is idle, so a screen that should have a picture and has
-    none will not get one. decide() fills `changes`, [(name, key, value or
-    None)] in the order they are to be made, and changes the two notes."""
+    none will not get one. SIDES: {screen: the side of the first screen it
+    was put on}, SIDE for one not seen yet that has no place. decide()
+    fills `changes`, [(name, key, value or None)] in the order they are to be
+    made, and changes the two notes."""
 
-    def __init__(self, screens, modes, places, closed, lid=None, only=None, kept=None, internal=None, failed=False):
+    def __init__(self, screens, modes, places, closed, lid=None, only=None, kept=None, internal=None, failed=False,
+                 sides=None, side="right"):
         self.screens = {s["name"]: s for s in screens}
         self.modes = dict(modes)
         self.places = dict(places)
@@ -97,6 +105,7 @@ class Look:
         self.only = only
         self.kept = kept or {}
         self.failed = failed
+        self.sides, self.side = sides or {}, side
         self.builtin = next((n for n in self.screens if is_internal(n, internal)), None)
         self.changes = []
         self.said = []
@@ -187,25 +196,54 @@ class Look:
                      "screens": [self.screens[n]["screen"] for n in others]}
 
     def place_rule(self):
-        """Two screens at one place (each came with the place it had beside
-        another one): the compositor puts them side by side."""
-        boxes = [(n, s["box"]) for n, s in self.screens.items() if s["enabled"] and self.own(n) and s.get("box")]
-        for i, (a, (ax, ay, aw, ah)) in enumerate(boxes):
-            for b, (bx, by, bw, bh) in boxes[i + 1:]:
-                if ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah:
-                    found = [(n, "position", None) for n, _box in boxes if self.places.get(n)]
-                    if found:
-                        self.changes += found
-                        self.said.append("%s and %s were at one place" % (a, b))
-                    return
+        """The screens in use touch. The second one is on the side of the
+        first that was chosen for it; without a choice they stay where they
+        are, unless they overlap or there is a gap. (One without a place is
+        put to the right of all by the compositor.)"""
+        lit = [dict(s, known=s["screen"] in self.sides) for n, s in self.screens.items()
+               if s["enabled"] and self.own(n) and s.get("box")]
+        if len(lit) < 2:
+            return
+        # A side is one of the built-in screen: it says nothing while that is off.
+        away = self.builtin is not None and self.builtin not in [s["name"] for s in lit]
+        if away:
+            lit = [dict(s, known=False) for s in lit]
+        order = randr.in_order(lit)
+        if self.builtin:
+            order.sort(key=lambda s: s["name"] != self.builtin)
+        boxes = {s["name"]: s["box"] for s in order}
+        first, second = list(boxes)[:2]
+        want = self.sides.get(order[1]["screen"]) if order[1]["known"] else None
+        if want is None and self.builtin and not away and len(boxes) == 2 and not self.places.get(second):
+            want = self.side                    # a screen not seen before, and nobody has placed it
+        alone = not want and self.loose(first, boxes)
+        if alone:                               # the first one shrank, say: the nearest comes to it
+            x, y = middle(boxes[first])
+            second = min(list(boxes)[1:], key=lambda n: abs(middle(boxes[n])[0] - x) + abs(middle(boxes[n])[1] - y))
+        a, b = boxes[first], boxes[second]
+        if randr.side_of(a, b) != want if want else alone or self.loose(second, boxes):
+            where = want or (self.side if randr.overlap(a, b) else randr.side_by_middles(a, b))
+            one, two = randr.places(a[2:], b[2:], where)
+            for n, (x, y) in ((first, one), (second, two)):
+                boxes[n] = (x, y) + boxes[n][2:]
+                if self.places.get(n) != "%d,%d" % (x, y):
+                    self.changes.append((n, "position", "%d,%d" % (x, y)))
+            self.said.append("%s put %s %s" % (second, where, first))
+        for n in boxes:
+            if n not in (first, second) and self.places.get(n) and self.loose(n, boxes):
+                self.changes.append((n, "position", None))
+                self.said.append("%s put at the end" % n)
+
+    @staticmethod
+    def loose(name, boxes):
+        """On top of another screen, or beside none?"""
+        others = [b for n, b in boxes.items() if n != name]
+        return any(randr.overlap(boxes[name], b) for b in others) or \
+            all(randr.side_of(boxes[name], b) is None for b in others)
 
 
-def screen_id(item):
-    """Which screen this is, whatever it is plugged into: maker, model and
-    serial number (the connector for one that tells none of them)."""
-    parts = [str(item.get(k) or "").strip() for k in ("make", "model", "serial")]
-    parts = ["" if p.lower() == "unknown" else p for p in parts]
-    return "|".join(parts) if any(parts) else str(item.get("name", ""))
+def middle(box):
+    return box[0] + box[2] / 2.0, box[1] + box[3] / 2.0
 
 
 def parse_outputs(text):
@@ -217,10 +255,10 @@ def parse_outputs(text):
     except (ValueError, TypeError, AttributeError):
         return []
     found = []
-    for item, out in zip(items, outputs):
-        w, h = randr.logical_size(out)
-        found.append({"name": out["name"], "enabled": out["enabled"], "screen": screen_id(item),
-                      "box": tuple(out["position"]) + (w, h) if w and h else None})
+    for out in outputs:
+        box = randr.box(out)
+        found.append({"name": out["name"], "enabled": out["enabled"], "screen": randr.screen_id(out),
+                      "box": box if box[2] and box[3] else None})
     return found
 
 
@@ -250,16 +288,16 @@ def write_state(data, path=None):
 
 def own_choices(listing, key):
     """{output: the person's KEY for it} from `kite-shell-config list`
-    ("[section]" blocks of "key = value" lines)."""
+    ("[section]" blocks of "key = value" lines); "" is the shell's own."""
     section, found = "", {}
     for line in listing.splitlines():
         line = line.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1]
-        elif "=" in line and section.startswith("output:"):
+        elif "=" in line and (section.startswith("output:") or section == "kite-shell"):
             k, value = (s.strip() for s in line.split("=", 1))
             if k == key and value:
-                found[section[len("output:"):]] = value
+                found[section.partition(":")[2]] = value
     return found
 
 
@@ -303,6 +341,13 @@ def kept_modes():
     return {n: m for n, m in util.read_display_off().items() if isinstance(m, str) and m.strip() and not dark(m)}
 
 
+def chosen_sides(listing):
+    """What Settings and Super+P wrote down, as Look() takes it."""
+    from kitesettings import arrange, util
+    last = own_choices(listing, arrange.SIDE[1]).get("")
+    return {"sides": util.read_places(), "side": last if last in randr.SIDES else "right"}
+
+
 # ---------------------------------------------------------------- the part
 
 def run(cmd):
@@ -339,8 +384,10 @@ class Lid:
         display = Gdk.Display.get_default()
         if display is not None:
             self.monitors = display
-            self.handlers.append(display.connect("monitor-added", lambda *_a: self.changed()))
+            self.handlers.append(display.connect("monitor-added", lambda _d, m: (self.follow(m), self.changed())))
             self.handlers.append(display.connect("monitor-removed", lambda *_a: self.changed()))
+            for i in range(display.get_n_monitors()):
+                self.follow(display.get_monitor(i))
         try:
             import gi
             gi.require_version("UPowerGlib", "1.0")
@@ -350,6 +397,12 @@ class Lid:
             log("no UPower library (%s)" % e)
             self.begin()
         return self
+
+    def follow(self, monitor):
+        """Turned, scaled or moved: they may no longer touch. (The handler
+        goes with the monitor.)"""
+        if monitor is not None:
+            monitor.connect("notify::geometry", lambda *_a: self.changed())
 
     def on_client(self, _source, result):
         try:
@@ -428,7 +481,7 @@ class Lid:
         self.unlit = self.unlit + 1 if unlit and not cast and power_state() in AWAKE else 0
         try:
             found = Look(screens, modes, own_choices(listing, "position"), self.closed(), lid, only, kept_modes(),
-                         failed=self.unlit > 1).decide()
+                         failed=self.unlit > 1, **chosen_sides(listing)).decide()
         except Exception as e:                   # noqa: BLE001  a note somebody else wrote: without them
             log("%s: %s" % (type(e).__name__, e))
             keep(None)

@@ -5124,8 +5124,8 @@ missing were Win+P's card and care for the moment the second screen goes.
 - **Known and left:** a computer that went dark for idling, whose lid is then closed and that is woken from another keyboard keeps the
   closed screen in the desktop (old); "Only the second screen" chosen in Settings with the lid closed ends when it opens (Super+P's
   does not); a cast with the lid closed keeps the built-in screen in the desktop, where closing the lid does not sleep.
-- **Still missing beside Windows:** the taskbar on every screen, dragging screens into place or one above the other, more than two
-  screens, Super+Shift+arrow to send a window across.
+- **Still missing beside Windows:** the taskbar on every screen, dragging screens freely into place, more than two screens,
+  Super+Shift+arrow to send a window across.
 
 ## Phone windows as sharp as the phone's encoder allows (2026-12-24, for KiteOS 2026.12.13: kite-phone 1.3.24)
 
@@ -5197,3 +5197,43 @@ cards, the movement, the search and the look stay.
   `desktop.json` is then behind until the next change of a desktop.
 - **Not tried:** any real computer; a lid closed and opened; the on-screen keyboard under the name field; `kite-update` itself from a release (its steps were: new shell
   with the old plug-ins, then both new, with a list as 2026.12.12 writes it).
+
+## Where the second screen is: left, right, above, below (2026-12-24, for KiteOS 2026.12.13: kite-shell, kite-wayfire-plugins)
+
+The owner: "I want to be able to decide where the second screen is (top, bottom, left or right)".
+
+- **Settings > Display** has a picture of the two (`kitesettings/screenplace.py`): screen 1 with four places round it, in the screens'
+  real proportions; mouse, finger, Tab and Space; "Keep these display settings?" as for every change. Super+P's Extend uses the side that
+  screen was on last; the card links to Display settings instead of offering four sides itself.
+- **Placing** (`randr.places`): the two touch and never overlap. Beside each other they line up at the top, one above the other in the
+  middle. Sizes are counted as wlroots counts them (single precision, fraction dropped): rounded, as before, a 1366 px screen at 125 %
+  left a gap of one pixel that the pointer could not cross.
+- **Which side** is kept per screen (`screen-places.json`: maker, model, serial, else the connector), and for one not seen before
+  the side chosen last. `lid.py`'s `place_rule` puts them right after plugging in, a turn, another scale or resolution
+  (`notify::geometry`), sign-in. A place written by hand stays while the two touch on the chosen side, also after another setting
+  and after "Go back". Where nobody chose a side, only a gap or an overlap is mended, on the side the screen is on.
+- **Which two:** the picture arranges two. The second is the one whose side was chosen, else the one beside the first
+  (`randr.in_order`): a third screen plugged in does not take its place. Without a built-in screen the first is the one without a
+  side. A side says nothing while the built-in screen is off (lid closed): the others stay where they are.
+- **Mended with it** (two searches of the shell and the plug-ins for what takes screens to be side by side):
+  - kite-place: a tall window let go low on the upper screen leapt to its top (its centre was under the edge).
+  - A hidden taskbar with a screen below: 8 px of the edge feel the pointer instead of 2, after 120 ms, so that passing down to the
+    other screen does not call it; a press on that edge reaches none of the bar's unseen buttons.
+  - Window screenshots and recordings on the second screen caught the wrong place (window places count from their own screen).
+  - Tab never got into a card of settings (`kiteui.Card.do_focus`): GtkListBox stops at a row that cannot take the focus.
+  - The frosted title bar showed the old screen's wallpaper while dragged to the other one; the on-screen keyboard could come up on
+    the other screen, in the wrong size; a cast's screen could lie out of the pointer's reach.
+- **Battery:** nothing runs for it. A turn or another scale costs one look (one wlr-randr, one kite-shell-config).
+- **Checked:** the rig with a simulated monitor: the four sides, 125 % beside 100 %, a turn, replugging, "Go back" and no answer, by
+  pointer and by keyboard; the hidden bar passed, rested on and pressed; a window let go low, old plug-in and new. The model counts
+  heights now: every rule above, and 6,000 random sequences (plugging, choosing, sizes, lid, sign-ins, failing commands) without an
+  overlap or a gap. A fresh reviewer found nine faults (three screens, computers without a built-in one, places made by hand): mended.
+- **Only a real computer can tell:** real monitors' names and serial numbers, a dock, a finger on the picture.
+- **Known and left:**
+  - X11 apps are told that the screens are side by side (`patches/wayfire/01-xwayland-scaling.patch`, `x11_output_box`): windows and
+    menus are right, but something dragged from one X11 window to another across the upper and lower screen loses its way.
+  - Snapping: the screens' shared edge still snaps (maximise at the lower screen's top, as left and right halves do already).
+  - A screen moved or turned while casting: the cast's screen is not placed again.
+  - Touch and pen with a second screen: unless rotation is on, a finger's place is spread over both screens (old; `tablet.py`
+    `map_inputs`). Mapping them always needs kite-decor's `on_touch_down` to ask the cursor for the place, as kite-edge does.
+  - Two monitors of one make and model that tell no serial number share one side.

@@ -85,7 +85,25 @@ def pick_index(positions, wanted):
     return 0
 
 
+def leads_down(box, others):
+    """Does the pointer get from the screen BOX (x, y, width, height) down
+    into one of OTHERS?"""
+    x, y, w, h = box
+    return any(oy == y + h and ox < x + w and x < ox + ow for ox, oy, ow, _oh in others)
+
+
 # ---------------------------------------------------------------- GTK
+
+def screen_below(monitor):
+    """leads_down() for a Gdk.Monitor."""
+    if monitor is None:
+        return False
+    display = monitor.get_display()
+    boxes = [(g.x, g.y, g.width, g.height) for g in
+             (display.get_monitor(i).get_geometry() for i in range(display.get_n_monitors()))]
+    own = monitor.get_geometry()
+    return leads_down((own.x, own.y, own.width, own.height), boxes)
+
 
 _state = None
 
@@ -99,6 +117,7 @@ class _State:
         self.display = Gdk.Display.get_default()
         self.geometry_handlers = {}
         self.outputs = None          # the compositor's output list, asked once per change
+        self.below = None            # does another screen lie below the main one? (as last told)
         # The shell's one watch on shell.ini (kiteshell/shellconf.py).
         from . import shellconf
         shellconf.watch(self.on_choices)
@@ -146,8 +165,11 @@ class _State:
         GLib.idle_add(self.tell, before)
 
     def tell(self, before):
-        if self.main() is before and before is not None:
+        main = self.main()
+        below = screen_below(main)
+        if main is before and before is not None and below == self.below:
             return False
+        self.below = below
         for callback in list(self.callbacks):
             try:
                 callback()

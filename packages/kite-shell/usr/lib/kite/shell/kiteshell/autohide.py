@@ -53,6 +53,8 @@ DOCK_KEY = "dock_autohide"
 KEYS = (KEY, DOCK_KEY)
 HEIGHT = 40                 # the bar's height now (panel.size_dock: Taskbar size, or the dock's with its gap)
 TRIGGER = 2                 # px of the bottom edge that bring the bar back
+TRIGGER_SHARED = 8          # the same where another screen lies below: the pointer does not stop there,
+DWELL_MS = 120              # and has to stay this long (going down to that screen it only passes)
 HIDE_DELAY_MS = 500         # the pointer gone this long: the bar slides away
 SLIDE_MS = 150             # (pop-ups' slides; the bar: SHOW_MS, HIDE_MS)
 SHOW_MS = 220               # the bar comes up, decelerating
@@ -163,6 +165,11 @@ def reveal_by_touch():
     except Exception as e:
         print("kiteshell.autohide: %s" % e)
         return False
+
+
+def strip(shared):
+    """px of the hidden bar left on screen; SHARED: another screen lies below."""
+    return TRIGGER_SHARED if shared else TRIGGER
 
 
 def should_show(mode_, pointer, holds, covered):

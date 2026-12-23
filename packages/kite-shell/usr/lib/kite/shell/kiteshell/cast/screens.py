@@ -45,15 +45,14 @@ def physical_size(out):
     return w, h
 
 
-def right_edge(outputs, skip=()):
-    """x just right of the rightmost enabled screen (logical pixels)."""
-    edge = 0
-    for out in outputs:
-        if out["name"] in skip or not out.get("enabled", True):
-            continue
-        w, _h = randr.logical_size(out)
-        edge = max(edge, out["position"][0] + w)
-    return edge
+def place_beside(outputs):
+    """(x, y) just right of the rightmost enabled screen, at its top, so that
+    the pointer gets across (logical pixels)."""
+    boxes = [randr.box(out) for out in outputs if out.get("enabled", True)]
+    if not boxes:
+        return 0, 0
+    x, y, w, _h = max(boxes, key=lambda b: b[0] + b[2])
+    return x + w, y
 
 
 def saved_mode(out):
@@ -152,9 +151,9 @@ class Screens:
             self._remove_strays(before)
             raise RuntimeError("The extra screen could not be made.")
         self.file.add_output(name, display_name)
-        x = right_edge(outputs)
+        x, y = place_beside(outputs)
         rc, _ = self.run(["wlr-randr", "--output", name, "--custom-mode", "%dx%d@%dHz" % (size[0], size[1], REFRESH),
-                          "--pos", "%d,0" % x, "--scale", "1"])
+                          "--pos", "%d,%d" % (x, y), "--scale", "1"])
         if rc != 0:
             self.log("wlr-randr could not set %s to %dx%d@%d" % (name, size[0], size[1], REFRESH))
         self.on_screen(name)

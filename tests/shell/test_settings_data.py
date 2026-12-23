@@ -141,7 +141,7 @@ def test_randr_text():
     assert second["position"] == (1366, 0) and second["transform"] == "90" and second["scale"] == 1.25
     assert randr.title(second) == "Acme Panel 1"
     assert randr.title(first) == "Headless output 1"
-    assert randr.logical_size(second) == (int(round(1080 / 1.25)), int(round(1920 / 1.25)))
+    assert randr.logical_size(second) == (int(1080 / 1.25), int(1920 / 1.25))
 
 
 def test_randr_json_and_garbage():

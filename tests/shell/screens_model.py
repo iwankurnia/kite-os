@@ -22,7 +22,7 @@ SELF, NONE, IDLE, MIRROR = "self", "none", "idle", "mirror"
 MSI = {"make": "Microstep", "model": "MSI MP223", "serial": "PB1"}
 DELL = {"make": "Dell", "model": "U2419H", "serial": "9"}
 EPSON = {"make": "Epson", "model": "Projector", "serial": "7"}
-WIDTH, HEIGHT = {"eDP-1": 1536}, 1080
+LAPTOP, MONITOR = (1536, 960), (1920, 1080)     # on the desktop: the laptop at 125 %
 
 
 class World:
@@ -40,6 +40,9 @@ class World:
         self.asked = []
         self.broken = set()                     # screens that never light up
         self.power = "active"                   # kite-powerd's State
+        self.size = {}                          # {name: (width, height)} of screens of another size
+        self.seen_sides = {}                    # screen-places.json
+        self.came = []                          # see boxes()
         self.inject, self.count, self.looking = None, 0, False
         w = self
         look = getattr(lid.Lid.apply, "real", lid.Lid.apply)
@@ -70,6 +73,8 @@ class World:
         monkeypatch.setattr(util, "wf_unset", lambda s, k: w.set((s, k), None))
         monkeypatch.setattr(util, "read_display_off", lambda: dict(w.off))
         monkeypatch.setattr(util, "write_display_off", lambda d: setattr(w, "off", dict(d)))
+        monkeypatch.setattr(util, "read_places", lambda: dict(w.seen_sides))
+        monkeypatch.setattr(util, "write_places", lambda d: setattr(w, "seen_sides", dict(d)))
         monkeypatch.setattr(randr, "read_outputs", self.read_outputs)
         monkeypatch.setattr(arrange.time, "sleep", lambda s: w.run_until(w.now + int(s * 1000)))
         from kiteshell import castui
@@ -154,20 +159,51 @@ class World:
             self.dark.append(self.now - self.dark_since)
             self.dark_since = None
 
+    def sized(self, name):
+        return self.size.get(name) or (LAPTOP if lid.is_internal(name) else MONITOR)
+
     def boxes(self):
-        """{name: (x, width)} of the screens with their own picture: at their
-        place, or right of the others when they have none."""
-        own = [n for n in self.plugged if self.source[n] == SELF]
-        found = {}
-        for name in sorted(own, key=lambda n: ("output:" + n, "position") not in self.conf):
+        """{name: (x, y, width, height)} of the screens with their own picture:
+        at their place, or right of the others when they have none (wlroots'
+        output_layout_reconfigure)."""
+        # in the order they came on, the oldest at the left
+        own = [n for n in self.came if self.source.get(n) == SELF]
+        own += [n for n in reversed(list(self.plugged)) if self.source.get(n) == SELF and n not in own]
+        self.came = own
+        found, x, y = {}, 0, 0
+        for name in own:
             place = self.conf.get(("output:" + name, "position"))
-            x = int(place.split(",")[0]) if place else max([a + b for a, b in found.values()] + [0])
-            found[name] = (x, WIDTH.get(name, 1920))
+            if place:
+                found[name] = tuple(int(v) for v in place.split(",")) + self.sized(name)
+        if found:
+            x, y = max((a + w, b) for a, b, w, _h in found.values())
+        for name in own:
+            if name not in found:
+                found[name] = (x, y) + self.sized(name)
+                x += self.sized(name)[0]
         return found
 
     def overlap(self):
-        boxes = sorted(self.boxes().values())
-        return any(a + b > c for (a, b), (c, _d) in zip(boxes, boxes[1:]))
+        boxes = list(self.boxes().values())
+        return any(randr.overlap(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+
+    def apart(self):
+        """Is there a screen that touches none? (The pointer could not get there.)"""
+        boxes = self.boxes()
+        return len(boxes) > 1 and any(lid.Look.loose(n, boxes) for n in boxes)
+
+    def where(self):
+        """The side of the first screen the second is on."""
+        first, second = self.card()["pair"]
+        return randr.side_of(randr.box(first), randr.box(second))
+
+    def resize(self, name, size, rest=True):
+        """Another scale or rotation, set by somebody else (auto-rotate)."""
+        self.size[name] = size
+        if self.part is not None:
+            self.part.changed()                 # notify::geometry
+        if rest:
+            self.rest()
 
     # ---- the programs
     def set(self, key, value):
@@ -184,9 +220,9 @@ class World:
 
     def items(self):
         boxes = self.boxes()
-        return [dict(ident, name=n, enabled=self.lit(n), position={"x": boxes.get(n, (0, 0))[0], "y": 0}, scale=1.0,
-                     modes=[{"width": WIDTH.get(n, 1920), "height": HEIGHT, "refresh": 60.0, "preferred": True,
-                             "current": self.lit(n)}]) for n, ident in self.plugged.items()]
+        return [dict(ident, name=n, enabled=self.lit(n), position=dict(zip("xy", boxes.get(n, (0, 0)))),
+                     scale=1.0, modes=[{"width": self.sized(n)[0], "height": self.sized(n)[1], "refresh": 60.0,
+                                        "preferred": True, "current": self.lit(n)}]) for n, ident in self.plugged.items()]
 
     def read_outputs(self):
         self.spend()
@@ -253,7 +289,11 @@ class World:
     def choose(self, choice, rest=True):
         """Super+P, CHOICE, Enter; what use() returns, for go_back()."""
         card, self.count = self.card(), 0
-        before = project.use(card, choice)
+        if choice in randr.SIDES:               # the picture in Settings > Display
+            first, second = card["pair"]
+            before = arrange.apply(*arrange.plan(first, second, choice, card["settings"]))
+        else:
+            before = project.use(card, choice)
         if self.part is not None:
             self.part.changed()                 # Project.chosen()
         if rest:

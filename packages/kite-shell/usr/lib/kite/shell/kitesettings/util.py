@@ -236,3 +236,22 @@ def read_display_off():
 
 def write_display_off(data):
     write_atomic(display_off_path(), json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+# ---------------------------------------------- where a second screen is --
+def places_path():
+    return os.path.join(config_dir(), "screen-places.json")
+
+
+def read_places():
+    """{which screen (randr.screen_id): the side it is on}, the last chosen last."""
+    try:
+        with open(places_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return {k: v for k, v in data.items() if v in ("right", "left", "above", "below")}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def write_places(data, most=40):
+    write_atomic(places_path(), json.dumps(dict(list(data.items())[-most:]), indent=2) + "\n")

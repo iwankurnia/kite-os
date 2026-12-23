@@ -5,7 +5,8 @@ A card with four choices, over the dimmed screen in use:
     PC screen only      the built-in screen; the other one is off
     Duplicate           the same picture on both
     Extend              the desktop goes on to the second screen, on the side
-                        it was on last
+                        that one was on last (Settings > Display: left,
+                        right, above or below)
     Second screen only  the other screen; the built-in one is off
 
 The one in force has the accent and the keys. Super+P again, Tab and the
@@ -43,7 +44,7 @@ def current(first, second, settings):
     """The choice in force, from randr.arrangement_choice."""
     from kitesettings import randr
     where = randr.arrangement_choice(first, second, settings)
-    return "extend" if where in ("left", "right") else where
+    return "extend" if where in randr.SIDES else where
 
 
 def next_choice(value, names=None):
@@ -103,7 +104,7 @@ def use(found, choice):
         util.write_display_off(dict(util.read_display_off(), **{first["name"]: None if lid.dark(had) else had}))
         lid.write_state(None)
         return None
-    where = arrange.side() if choice == "extend" else choice
+    where = arrange.side(second) if choice == "extend" else choice
     return arrange.apply(*arrange.plan(first, second, where, now["settings"]))
 
 
@@ -202,6 +203,11 @@ class Project:
         cast.get_style_context().add_class("kite-dialog-link")
         cast.connect("clicked", lambda *_a: self.cast())
         foot.pack_start(cast, False, False, 0)
+        if found["pair"]:                        # where the second screen is, among them
+            more = sysdialog.button("Display settings")
+            more.get_style_context().add_class("kite-dialog-link")
+            more.connect("clicked", lambda *_a: self.settings())
+            foot.pack_start(more, False, False, 0)
         cancel = sysdialog.button("Cancel" if found["pair"] else "Close")
         cancel.connect("clicked", lambda *_a: self.dialog.close())
         foot.pack_end(cancel, False, False, 0)
@@ -225,6 +231,15 @@ class Project:
             self.dialog.close()
         from . import castui
         castui.open_page(self.app)
+
+    def settings(self):
+        """Settings > Display: which side the second screen is on."""
+        from gi.repository import Gio, GLib
+        self.dialog.close()
+        try:
+            Gio.Subprocess.new(["kite-settings", "display"], Gio.SubprocessFlags.NONE)
+        except GLib.Error as e:
+            log("kite-settings: %s" % e.message)
 
     def choose(self, found, choice):
         self.dialog.close()

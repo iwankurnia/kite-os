@@ -749,7 +749,7 @@ def test_hidden_dock_comes_back_for_the_pointer():
     assert "if not self.bar_up and self.slide_pos >= 1.0:" in dock
     assert "self.window.input_shape_combine_region(None)" in dock          # the whole strip
     assert "max(1, height - spot[1] - self.lift)" in dock                   # the gap below it, to the edge
-    assert "shape.union(cairo.RectangleInt(0, max(0, height - self.lift - autohide.TRIGGER)" in dock
+    assert "shape.union(cairo.RectangleInt(0, max(0, height - self.lift - strip)" in dock
     done = source[source.index("    def slide_done"):source.index("    def cover_soon")]
     assert "self.update_input()" in done
 
@@ -798,7 +798,7 @@ def test_bar_slides_whole_and_eased():
     slide = source[source.index("    def slide_to(self, end, ms):"):source.index("    def slide_done")]
     assert "motion.reduced()" in slide and "add_tick_callback(step)" in slide
     assert "autohide.ease_out(t) if end < start else autohide.ease_in(t)" in slide
-    assert "self.window.get_allocated_height() - autohide.TRIGGER" in slide
+    assert "self.window.get_allocated_height() - autohide.strip(self.shared)" in slide
     assert "GtkLayerShell.Edge.BOTTOM, -int(round(pos * travel))" in slide
     assert autohide.SHOW_MS > autohide.HIDE_MS >= 150
     assert autohide.ease_out(0) == 0 and autohide.ease_out(1) == 1 and autohide.ease_out(0.5) > 0.5

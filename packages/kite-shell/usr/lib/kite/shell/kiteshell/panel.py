@@ -538,6 +538,8 @@ class Panel:
         self.hide_mode = "off"
         self.osk_line = oskmodel.Line()        # what the on-screen keyboard is doing (osk.py)
         self.pointer_in = False
+        self.dwell_due = 0
+        self.shared = False                      # another screen lies below this one (place)
         self.covered = False
         self.filled = False                     # "maximized": some window fills the screen
         self.hide_due = 0
@@ -547,6 +549,12 @@ class Panel:
         self.window.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         self.window.connect("enter-notify-event", self.on_pointer, True)
         self.window.connect("leave-notify-event", self.on_pointer, False)
+        # Hidden, the strip left on screen is the bar's own top edge: a press
+        # there is for none of its buttons.
+        self.deaf = Gtk.GestureMultiPress.new(self.window)
+        self.deaf.set_button(0)
+        self.deaf.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self.deaf.connect("pressed", lambda g, *_a: self.out_of_sight() and g.set_state(Gtk.EventSequenceState.CLAIMED))
         # A menu of the bar (an app's, the tray's) takes a grab while it is
         # open: the bar stays up until it closes.
         self.bar.connect("grab-notify", lambda _w, was: autohide.hold("menu", not was))
@@ -838,6 +846,12 @@ class Panel:
             GtkLayerShell.set_monitor(self.window, first)
             if self.statusbar is not None:
                 self.statusbar.set_monitor(first)
+        shared = screens.screen_below(first)
+        if shared != self.shared:
+            self.shared = shared
+            if self.slide_pos:                   # hidden: the strip it leaves is another
+                self.set_slide(self.slide_pos)
+                self.update_input()
         self.window.show()
 
     # ---- the tablet layout ----
@@ -1614,8 +1628,8 @@ class Panel:
             spot = self.bar.translate_coordinates(self.window, 0, 0) or (alloc.x, alloc.y)
             shape = cairo.Region(cairo.RectangleInt(spot[0], spot[1], max(1, alloc.width),
                                                     max(1, height - spot[1] - self.lift)))
-            shape.union(cairo.RectangleInt(0, max(0, height - self.lift - autohide.TRIGGER),
-                                           width, autohide.TRIGGER))
+            strip = autohide.strip(self.shared)
+            shape.union(cairo.RectangleInt(0, max(0, height - self.lift - strip), width, strip))
             gdk.input_shape_combine_region(shape, 0, 0)
             return
         gdk.input_shape_combine_region(cairo.Region(cairo.RectangleInt(0, top, width, height - top)), 0, 0)
@@ -1679,7 +1693,20 @@ class Panel:
     def on_pointer(self, _window, event, inside):
         if event.detail == Gdk.NotifyType.INFERIOR:
             return False                         # into or out of a button of the bar
+        if self.dwell_due:
+            GLib.source_remove(self.dwell_due)
+            self.dwell_due = 0
+        if inside and self.shared and not self.bar_up:
+            self.dwell_due = GLib.timeout_add(autohide.DWELL_MS, self.on_dwelt)
+            return False
         self.pointer_in = inside
+        self.update_shown()
+        return False
+
+    def on_dwelt(self):
+        """The pointer stayed at an edge that leads to another screen."""
+        self.dwell_due = 0
+        self.pointer_in = True
         self.update_shown()
         return False
 
@@ -1745,10 +1772,13 @@ class Panel:
 
     def set_slide(self, pos):
         """The surface POS of the way out of sight (layer-shell's bottom margin,
-        negative: TRIGGER px stay on screen)."""
+        negative: autohide.strip() px stay on screen)."""
         self.slide_pos = pos
-        travel = max(0, self.window.get_allocated_height() - autohide.TRIGGER)
+        travel = max(0, self.window.get_allocated_height() - autohide.strip(self.shared))
         GtkLayerShell.set_margin(self.window, GtkLayerShell.Edge.BOTTOM, -int(round(pos * travel)))
+
+    def out_of_sight(self):
+        return not self.bar_up and self.slide_pos >= 1.0
 
     def slide_done(self):
         if self.slide_pos >= 1.0:

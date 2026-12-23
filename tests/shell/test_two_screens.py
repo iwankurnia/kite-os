@@ -323,6 +323,13 @@ def test_the_built_in_screen_is_the_first_however_they_are_listed(computer):
     assert arrange.pair([first, second], skip={"HDMI-A-1": "TV"}) is None
 
 
+def settled(w):
+    """What was chosen. Places count while both show their own picture; two
+    that are lit for a moment only have theirs written down too."""
+    conf = {k: v for k, v in w.conf.items() if k[1] != "position" or len(w.boxes()) > 1}
+    return conf, w.off, w.seen_sides
+
+
 def test_every_choice_from_every_other_one_and_back(computer):
     """Duplicate, then Second screen only, used to leave both dark. At no
     moment is there no picture, however slow the commands are."""
@@ -331,7 +338,7 @@ def test_every_choice_from_every_other_one_and_back(computer):
         for start in CHOICES:
             for choice in CHOICES:
                 w.choose(start)
-                old, seen = (w.conf.copy(), w.off), w.seen()
+                old, seen = settled(w), w.seen()
                 w.dark.clear()
                 before = w.choose(choice)
                 assert w.card()["now"] == choice, (start, choice)
@@ -339,7 +346,7 @@ def test_every_choice_from_every_other_one_and_back(computer):
                 if before:
                     project.go_back(before)
                     w.rest()
-                    assert w.seen() == seen and (w.conf, w.off) == old, (start, choice)
+                    assert w.seen() == seen and settled(w) == old, (start, choice)
                 assert w.dark == [], (start, choice)
 
 
@@ -361,10 +368,10 @@ def test_extend_goes_back_to_the_side_it_was_on(computer):
     w = computer()
     first, second = w.card()["pair"]
     arrange.apply(*arrange.plan(first, second, "left", {}))
-    assert w.boxes() == {"HDMI-A-1": (0, 1920), "eDP-1": (1920, 1536)}
+    assert w.where() == "left" and w.boxes()["eDP-1"][:2] == (1920, 0)
     for choice in ("second-only", "extend", "mirror", "extend", "first-only", "extend"):
         w.choose(choice)
-    assert w.boxes() == {"HDMI-A-1": (0, 1920), "eDP-1": (1920, 1536)}
+    assert w.where() == "left" and w.boxes()["eDP-1"][:2] == (1920, 0)
 
 
 def test_no_answer_is_not_a_choice_to_come_back_to(computer):
@@ -432,6 +439,219 @@ def test_a_card_for_screens_that_are_gone_does_nothing(computer):
     assert project.use(card, "second-only") is None and w.writes == 0
 
 
+# ------------------------------------------------- where the second one is --
+def test_the_four_places_touch_whatever_the_sizes():
+    sizes = [(1536, 960), (1920, 1080), (1366, 768), (1092, 614), (1080, 1920), (2560, 1440), (1097, 617), (640, 480)]
+    for one in sizes:
+        for two in sizes:
+            for side in randr.SIDES:
+                (ax, ay), (bx, by) = randr.places(one, two, side)
+                a, b = (ax, ay) + one, (bx, by) + two
+                assert min(ax, ay, bx, by) == 0 and randr.side_of(a, b) == side and not randr.overlap(a, b)
+                if side in ("above", "below"):              # in the middle, to a pixel
+                    assert abs((ax + one[0] / 2.0) - (bx + two[0] / 2.0)) <= 1
+                else:                                       # at the top
+                    assert ay == by == 0
+
+
+def test_a_gap_or_a_corner_is_not_touching():
+    a = (0, 0, 100, 100)
+    assert randr.side_of(a, (100, 0, 50, 50)) == "right" and randr.side_of(a, (101, 0, 50, 50)) is None
+    assert randr.side_of(a, (100, 100, 50, 50)) is None and randr.side_of(a, (50, 50, 100, 100)) is None
+    assert randr.side_of(a, (0, 100, 50, 50)) == "below" and randr.side_of(a, (0, -50, 50, 50)) == "above"
+
+
+@pytest.mark.parametrize("pixels, scale, turned, size", [
+    ((1366, 768), 1.25, "normal", (1092, 614)),             # rounded, the next screen was a pixel too far
+    ((2560, 1440), 1.5, "normal", (1706, 960)), ((1920, 1200), 1.25, "normal", (1536, 960)),
+    ((1920, 1080), 1.75, "90", (617, 1097)), ((3840, 2160), 1.2, "normal", (3199, 1799))])       # 1.2 is a little more in single precision
+def test_sizes_are_the_compositors(pixels, scale, turned, size):
+    out = dict(randr._output("DP-1"), scale=scale, transform=turned, modes=[
+        {"width": pixels[0], "height": pixels[1], "refresh": 60.0, "preferred": True, "current": True}])
+    assert randr.logical_size(out) == size
+
+
+@pytest.mark.parametrize("side", randr.SIDES)
+def test_the_side_chosen_stays(computer, side):
+    w = computer()
+    w.choose(side)
+    assert w.where() == side and w.card()["now"] == "extend"
+    for choice in ("mirror", "extend", "second-only", "extend", "first-only", "extend"):
+        w.choose(choice)
+    assert w.where() == side
+    w.unplug("HDMI-A-1")
+    w.plug("DP-3", MSI)                                     # another connector
+    assert w.where() == side
+    w.lid(True)
+    w.lid(False)
+    assert w.where() == side
+    w.sign_in()
+    assert w.where() == side and not w.overlap()
+
+
+def test_every_screen_has_its_own_side(computer):
+    w = computer()
+    w.choose("above")
+    w.unplug("HDMI-A-1")
+    w.plug("DP-2", DELL)                                    # not seen yet: the side chosen last
+    assert w.where() == "above"
+    w.choose("left")
+    w.unplug("DP-2")
+    w.plug("HDMI-A-1", MSI)
+    assert w.where() == "above"
+    w.unplug("HDMI-A-1")
+    w.plug("DP-1", DELL)
+    assert w.where() == "left"
+
+
+@pytest.mark.parametrize("side", randr.SIDES)
+def test_another_size_and_they_still_touch(computer, side):
+    w = computer()
+    w.choose(side)
+    for name, size in (("eDP-1", (960, 1536)), ("HDMI-A-1", (1097, 617)), ("eDP-1", (1920, 1200)), ("HDMI-A-1", (1080, 1920))):
+        w.resize(name, size)
+        assert w.where() == side and not w.overlap(), (name, size)
+
+
+def test_going_back_from_another_side(computer):
+    w = computer()
+    w.choose("left")
+    old = (w.conf.copy(), w.seen_sides)
+    before = w.choose("below", rest=False)
+    project.go_back(before)
+    w.rest()
+    assert (w.conf, w.seen_sides) == old and w.where() == "left"
+
+
+def test_a_place_made_by_hand_on_the_chosen_side_is_left(computer):
+    w = computer()
+    w.choose("right")
+    w.set(("output:HDMI-A-1", "position"), "1536,300")
+    w.writes = 0
+    w.part.changed()
+    w.rest()
+    assert w.writes == 0 and w.boxes()["HDMI-A-1"][:2] == (1536, 300)
+
+
+def places_of(w):
+    return {n: b[:2] for n, b in w.boxes().items()}
+
+
+@pytest.mark.parametrize("side", ("above", "right"))
+def test_a_third_screen_does_not_take_the_second_ones_place(computer, side):
+    w = computer()
+    w.choose(side)
+    before = places_of(w)
+    w.plug("DP-1", DELL)                                    # an earlier name than HDMI-A-1
+    assert {n: p for n, p in places_of(w).items() if n != "DP-1"} == before
+    assert not w.overlap() and not w.apart()
+    assert [o["name"] for o in w.card()["pair"]] == ["eDP-1", "HDMI-A-1"]
+
+
+def test_three_screens_nobody_arranged_stay(computer):
+    w = computer()
+    w.plug("DP-1", DELL)
+    w.writes = 0
+    before = places_of(w)
+    w.part.changed()
+    w.rest()
+    w.sign_in()
+    assert places_of(w) == before and w.writes == 0
+
+
+def test_the_first_of_three_shrinks_and_the_others_follow(computer):
+    w = computer()
+    w.plug("DP-1", DELL)
+    w.set(("output:eDP-1", "position"), "0,0")
+    w.set(("output:HDMI-A-1", "position"), "1536,0")
+    w.resize("eDP-1", (1097, 617))
+    assert places_of(w) == {"eDP-1": (0, 0), "HDMI-A-1": (1097, 0), "DP-1": (3017, 0)}
+
+
+def test_the_lid_moves_no_other_screen(computer):
+    w = computer()
+    w.choose("above")
+    w.plug("DP-1", DELL)
+    before = places_of(w)
+    w.lid(True)
+    assert places_of(w) == {n: p for n, p in before.items() if n != "eDP-1"}
+    w.lid(False)
+    assert places_of(w) == before
+
+
+def test_an_old_gap_of_a_pixel_is_closed_on_the_side_it_is_on(computer):
+    """Sizes were rounded up before 2026.12.13; `screen_side` may say another side."""
+    w = computer()
+    w.size["HDMI-A-1"] = (1706, 960)
+    for places, side in ((("0,960", "0,-1"), "above"), (("1707,0", "0,0"), "left"), (("0,0", "1537,0"), "right")):
+        w.conf[("kite-shell", "screen_side")] = "below"
+        w.conf[("output:eDP-1", "position")], w.conf[("output:HDMI-A-1", "position")] = places
+        w.sign_in()
+        assert w.where() == side and not w.apart(), places
+
+
+def test_a_place_made_by_hand_outlives_another_setting_and_going_back(computer):
+    w = computer()
+    w.choose("right")
+    hand = {"eDP-1": (0, 0), "HDMI-A-1": (1536, 300)}
+    w.set(("output:HDMI-A-1", "position"), "1536,300")
+
+    def change(section, key, value, size=None):
+        card = w.card()
+        if size:
+            w.size[section[7:]] = size
+        return arrange.apply({section: {key: value}}, arrange.together(*card["pair"], card["settings"]))
+    change("output:HDMI-A-1", "mode", "1920x1080@50000")    # another refresh rate
+    w.rest()
+    assert places_of(w) == hand
+    before = change("output:eDP-1", "scale", "1.00", (1920, 1200))
+    w.rest()
+    assert w.where() == "right" and not w.apart()
+    w.size["eDP-1"] = (1536, 960)
+    arrange.apply(before)
+    w.rest()
+    assert places_of(w) == hand
+
+
+def test_two_monitors_without_a_built_in_screen(computer):
+    w = computer(screens={"DP-1": DELL, "DP-2": MSI})
+    before = places_of(w)
+    w.part.changed()
+    w.rest()
+    assert places_of(w) == before                           # nothing chosen: as the compositor has them
+    w.choose("left")
+    msi = w.where()
+    assert msi == "left"
+    w.unplug("DP-1")
+    w.unplug("DP-2")
+    w.plug("DP-1", MSI)                                     # the cables swapped
+    w.plug("DP-2", DELL)
+    boxes = w.boxes()
+    assert randr.side_of(boxes["DP-2"], boxes["DP-1"]) == "left" and w.where() == "left"
+
+
+def test_an_edge_that_leads_to_a_screen_below():
+    from kiteshell import autohide, screens
+    top, below = (0, 0, 1920, 1080), (192, 1080, 1536, 960)
+    assert screens.leads_down(top, [top, below]) and not screens.leads_down(below, [top, below])
+    assert not screens.leads_down(top, [top, (1920, 0, 1536, 960), (1920, 1080, 100, 100)])
+    assert autohide.strip(False) == autohide.TRIGGER < autohide.strip(True)
+
+
+def test_a_cast_screen_is_beside_the_rightmost_one():
+    from kiteshell.cast import screens as cast
+    def out(name, x, y, w, h):
+        return dict(randr._output(name), enabled=True, position=(x, y), scale=1.0, modes=[
+            {"width": w, "height": h, "refresh": 60.0, "preferred": True, "current": True}])
+    for outs in ([out("a", 277, 0, 1366, 768), out("b", 0, 768, 1920, 1080)], [out("a", 0, 0, 1920, 1200)],
+                 [out("a", 0, 0, 2560, 1440), out("b", 512, 1440, 1536, 960)]):
+        x, y = cast.place_beside(outs)
+        boxes = [randr.box(o) for o in outs]
+        assert "right" in [randr.side_of(b, (x, y, 1920, 1080)) for b in boxes]
+        assert not any(randr.overlap(b, (x, y, 1920, 1080)) for b in boxes)
+    assert cast.place_beside([]) == (0, 0)
+
+
 # --------------------------------------------- docks, casts, three screens --
 @pytest.mark.parametrize("order", [("DP-1", "DP-2"), ("DP-2", "DP-1")])
 def test_a_dock_with_two_screens_that_come_one_after_the_other(computer, order):
@@ -488,7 +708,7 @@ def test_whatever_is_plugged_chosen_closed_and_signed_in(computer, seeds):
                 w.fail = [r.choice(("--json", "list", "set", "unset"))]
             others = [n for n in w.plugged if n != "eDP-1"]
             can = ["sign in"] + ["plug"] * 3 * (len(others) < 3) + ["choose"] * 4 * (len(w.plugged) > 1)
-            can += ["unplug"] * 2 * (len(w.plugged) > 1 and bool(others)) + ["lid"] * 2 * builtin
+            can += ["size"] + ["unplug"] * 2 * (len(w.plugged) > 1 and bool(others)) + ["lid"] * 2 * builtin
             step, rest = r.choice(can), r.random() < 0.7
             if step == "plug":
                 name = r.choice([n for n in ("HDMI-A-1", "DP-1", "DP-2") if n not in w.plugged])
@@ -497,8 +717,11 @@ def test_whatever_is_plugged_chosen_closed_and_signed_in(computer, seeds):
                 name = r.choice(others)
                 w.unplug(name, rest)
             elif step == "choose":
-                name = r.choice(CHOICES)                       # PC screen only does nothing with the lid closed
+                name = r.choice(CHOICES + list(randr.SIDES))    # PC screen only does nothing with the lid closed
                 w.choose(name, rest)
+            elif step == "size":
+                name = r.choice(list(w.plugged))
+                w.resize(name, r.choice(((1536, 960), (960, 1536), (1097, 617), (2560, 1440))), rest)
             elif step == "lid":
                 name = "open" if w.closed else "closed"
                 w.lid(not w.closed, rest)
@@ -513,7 +736,7 @@ def test_whatever_is_plugged_chosen_closed_and_signed_in(computer, seeds):
         w.rest(30000)
         assert w.writes == writes, (seed, trail)
         assert w.seen() or (w.closed and w.lit("eDP-1")), (seed, trail, w.modes())
-        assert not w.overlap(), (seed, trail, w.conf)
+        assert not w.overlap() and not w.apart(), (seed, trail, w.conf)
 
 
 # ----------------------------------------------------------- the countdown --

@@ -817,7 +817,10 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
 
         // The desktop under its centre; one that does not exist (a desktop
         // that was closed, a window pushed past the last one) is replaced by
-        // the nearest that does, and the window goes there whole.
+        // the nearest that does, and the window goes there whole. Up and down
+        // only when nothing of it is left there: a tall window let go low has
+        // its centre under the edge (carried up to a screen above, say) and
+        // stays where it was let go; the limits below keep its title bar.
         auto mine = cell_of(view, g);
         if (!wset->is_workspace_valid(mine))
         {
@@ -825,7 +828,12 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             wf::point_t valid{std::clamp(mine.x, 0, std::max(0, grid.width - 1)),
                 std::clamp(mine.y, 0, std::max(0, grid.height - 1))};
             g.x += (valid.x - mine.x) * screen.width;
-            g.y += (valid.y - mine.y) * screen.height;
+            const int top = (valid.y - here.y) * screen.height;
+            if ((g.y >= top + screen.height) || (g.y + g.height <= top))
+            {
+                g.y += (valid.y - mine.y) * screen.height;
+            }
+
             mine = valid;
         }
 

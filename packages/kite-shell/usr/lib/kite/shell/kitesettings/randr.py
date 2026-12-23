@@ -13,17 +13,19 @@ parsed. Changes are not made here: the page calls kite-shell-config.
 import json
 import os
 import re
+import struct
 
 from . import util
 
 TRANSFORMS = (("normal", "Landscape"), ("90", "Portrait (turned right)"),
               ("180", "Landscape (upside down)"), ("270", "Portrait (turned left)"))
 SCALES = (1.0, 1.25, 1.5, 1.75, 2.0)
+SIDES = ("right", "left", "above", "below")     # where the second screen is beside the first
 MIN_LOGICAL_WIDTH = 800           # a scale that leaves less than this is not offered
 
 
 def _output(name):
-    return {"name": name, "description": "", "make": "", "model": "", "enabled": True, "modes": [],
+    return {"name": name, "description": "", "make": "", "model": "", "serial": "", "enabled": True, "modes": [],
             "position": (0, 0), "transform": "normal", "scale": 1.0, "physical": (0, 0)}
 
 
@@ -38,6 +40,7 @@ def parse_json(text):
         out["description"] = item.get("description") or ""
         out["make"] = item.get("make") or ""
         out["model"] = item.get("model") or ""
+        out["serial"] = item.get("serial") or ""
         out["enabled"] = bool(item.get("enabled", True))
         size = item.get("physical_size") or {}
         out["physical"] = (int(size.get("width", 0) or 0), int(size.get("height", 0) or 0))
@@ -188,35 +191,104 @@ def scale_choices(width, height=0):
     return choices or [1.0]
 
 
+def _single(value):
+    """VALUE as the compositor's single-precision number."""
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
 def logical_size(out, mode=None):
-    """The room the screen takes on the desktop: pixels over scale, turned."""
+    """The room the screen takes on the desktop: pixels over scale, turned.
+    The fraction is dropped, as wlroots does (wlr_output_effective_resolution):
+    rounded up, the next screen would begin a pixel too far away for the
+    pointer to get across."""
     mode = mode or current_mode(out)
     if not mode:
         return 0, 0
-    w, h = mode["width"] / out["scale"], mode["height"] / out["scale"]
+    scale = _single(out["scale"] or 1.0)
+    w, h = (int(_single(mode[k] / scale)) for k in ("width", "height"))
     if out["transform"] in ("90", "270", "flipped-90", "flipped-270"):
         w, h = h, w
-    return int(round(w)), int(round(h))
+    return w, h
 
 
 # ----------------------------------------------------------- two screens --
+def screen_id(out):
+    """Which screen this is, whatever it is plugged into: maker, model and
+    serial number (the connector for one that tells none of them)."""
+    parts = [str(out.get(k) or "").strip() for k in ("make", "model", "serial")]
+    parts = ["" if p.lower() == "unknown" else p for p in parts]
+    return "|".join(parts) if any(parts) else str(out.get("name", ""))
+
+
+def box(out):
+    """(x, y, width, height) on the desktop."""
+    return tuple(out["position"]) + logical_size(out)
+
+
+def side_of(a, b):
+    """The side of box A that box B touches ("right", "left", "above",
+    "below"), so that the pointer gets across; None when they overlap or
+    there is a gap (or only a corner) between them."""
+    (ax, ay, aw, ah), (bx, by, bw, bh) = a, b
+    beside = ay < by + bh and by < ay + ah
+    over = ax < bx + bw and bx < ax + aw
+    if beside and bx == ax + aw:
+        return "right"
+    if beside and bx + bw == ax:
+        return "left"
+    if over and by + bh == ay:
+        return "above"
+    if over and by == ay + ah:
+        return "below"
+    return None
+
+
+def overlap(a, b):
+    (ax, ay, aw, ah), (bx, by, bw, bh) = a, b
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def places(first, second, where):
+    """((x, y), (x, y)) for screens of the sizes FIRST and SECOND, the second
+    to the WHERE of the first, touching it. Beside each other they line up
+    at the top, one above the other in the middle. No place is negative."""
+    (fw, fh), (sw, sh) = first, second
+    x, y = {"right": (fw, 0), "left": (-sw, 0), "above": ((fw - sw) // 2, -sh), "below": ((fw - sw) // 2, fh)}[where]
+    left, top = min(0, x), min(0, y)
+    return (-left, -top), (x - left, y - top)
+
+
+def lined_up(first, second, where):
+    """Are the two where arrange() would put them (not moved by hand)?"""
+    one, two = places(logical_size(first), logical_size(second), where)
+    return all(two[i] - one[i] == second["position"][i] - first["position"][i] for i in (0, 1))
+
+
 def arrangement(first, second, second_mode_value=None):
-    """Where SECOND is against FIRST: "mirror", "left" or "right"."""
+    """Where SECOND is against FIRST: "mirror" or one of SIDES. Screens that
+    do not touch count by where their middles are."""
     if (second_mode_value or "").strip().startswith("mirror"):
         return "mirror"
-    return "left" if second["position"][0] < first["position"][0] else "right"
+    a, b = box(first), box(second)
+    return side_of(a, b) or side_by_middles(a, b)
+
+
+def side_by_middles(a, b):
+    """The side of box A that B is on, whether or not they touch."""
+    x = (b[0] + b[2] / 2.0) - (a[0] + a[2] / 2.0)
+    y = (b[1] + b[3] / 2.0) - (a[1] + a[3] / 2.0)
+    if abs(y) > abs(x):
+        return "above" if y < 0 else "below"
+    return "left" if x < 0 else "right"
 
 
 def arrange(first, second, where):
-    """The settings that put SECOND to the "left" or "right" of FIRST, or
+    """The settings that put SECOND to the WHERE (one of SIDES) of FIRST, or
     make it "mirror" FIRST: {output name: {key: value}}."""
     if where == "mirror":
         return {second["name"]: {"mode": "mirror %s" % first["name"]}}
-    fw, _fh = logical_size(first)
-    sw, _sh = logical_size(second)
-    if where == "left":
-        return {second["name"]: {"position": "0,0"}, first["name"]: {"position": "%d,0" % sw}}
-    return {first["name"]: {"position": "0,0"}, second["name"]: {"position": "%d,0" % fw}}
+    one, two = places(logical_size(first), logical_size(second), where)
+    return {first["name"]: {"position": "%d,%d" % one}, second["name"]: {"position": "%d,%d" % two}}
 
 
 def title(out):
@@ -243,10 +315,33 @@ def is_internal(name):
 
 
 def in_order(outputs):
-    """The built-in screen first, the others as they come (the compositor
-    may list the newest first): "the second screen" is the one plugged in,
-    and in Duplicate that one shows the built-in screen's picture."""
-    return sorted(outputs, key=lambda out: not is_internal(out["name"]))
+    """The first and the second screen, then the others. First is the
+    built-in one: "the second screen" is the one plugged in, and in Duplicate
+    that one shows the built-in screen's picture. Without a built-in one it
+    is one whose side was never chosen (`known`: mark_known()). Second is the
+    one whose side was chosen, else the one beside the first, so that a
+    third screen that is plugged in does not take its place. All else by
+    connector: the compositor lists the newest first."""
+    left = sorted(outputs, key=lambda out: (not is_internal(out["name"]), out["name"]))
+    if len(left) < 2:
+        return left
+    first = left[0]
+    if not is_internal(first["name"]):
+        first = next((out for out in left if not out.get("known")), first)
+    left.remove(first)
+
+    def beside(out):
+        if not (first.get("enabled") and out.get("enabled")):
+            return False
+        return side_of(*(o.get("box") or box(o) for o in (first, out))) is not None
+    return [first] + sorted(left, key=lambda out: (not out.get("known"), len(left) > 1 and not beside(out)))
+
+
+def mark_known(outputs, sides):
+    """OUTPUTS, each with `known`: is its side among SIDES (util.read_places)?"""
+    for out in outputs:
+        out["known"] = screen_id(out) in sides
+    return outputs
 
 
 def is_off(out, mode_value=None):
@@ -254,7 +349,7 @@ def is_off(out, mode_value=None):
 
 
 def arrangement_choice(first, second, settings):
-    """Which of the arrangement choices is in force: "left", "right",
+    """Which of the arrangement choices is in force: one of SIDES,
     "mirror", "first-only" or "second-only". SETTINGS: {name: the mode
     setting in force (kite-shell-config get output:NAME mode) or None}."""
     first_mode, second_mode = settings.get(first["name"]), settings.get(second["name"])
@@ -273,8 +368,9 @@ def only_label(out):
 
 
 def arrangement_items(first, second):
-    return [("right", "Extend to the right"), ("left", "Extend to the left"), ("mirror", "Show the same on both"),
-            ("first-only", only_label(first)), ("second-only", only_label(second))]
+    """The list in Settings; where an extended desktop goes on is the
+    picture's to say (screenplace.py)."""
+    return [("extend", "Extend"), ("mirror", "Show the same on both"), ("first-only", only_label(first)), ("second-only", only_label(second))]
 
 
 def arrange_with_off(first, second, where, settings, kept):

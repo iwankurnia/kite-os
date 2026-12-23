@@ -71,6 +71,7 @@ def follow_for(view, output):
     f.window, f.changed, f.watch, f.ids = FakeWindow(), None, None, []
     f.drag_watch, f.dragged = None, None
     f.view, f.output = view, output
+    f.outputs = {output[0]: output} if output else {}
     return f
 
 
@@ -109,6 +110,14 @@ def test_a_drag_report_moves_the_picture_with_the_window():
     assert f.origin() == (-40, 230)                       # partly off the left edge
     f.on_drag({"event": "view-drag-done", "view-id": 7})
     assert f.dragged is None and f.origin() == (100, 50)  # its geometry again (moved by then)
+
+
+def test_a_drag_over_another_screen_shows_that_screens_wallpaper():
+    f = follow_for({"id": 7, "geometry": {"x": 100, "y": 50, "width": 600, "height": 400}}, ("eDP-1", 1536, 960))
+    f.outputs["HDMI-A-1"] = ("HDMI-A-1", 1920, 1080)
+    f.refresh = lambda: None
+    f.on_drag({"event": "view-drag", "view-id": 7, "output": "HDMI-A-1", "x": 1500, "y": 900})
+    assert f.output[0] == "HDMI-A-1" and f.origin() == (1500, 900)       # low on the screen above: not wrapped
 
 
 def test_kite_place_reports_drags():

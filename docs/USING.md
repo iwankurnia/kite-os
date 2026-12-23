@@ -411,8 +411,8 @@ two screens on it) chooses how it is used, as on Windows:
 
 - **PC screen only**: the computer's own screen; the other one is off.
 - **Duplicate**: the same picture on both.
-- **Extend**: the desktop goes on to the second screen, on the side it was on
-  last. Windows can be dragged across.
+- **Extend**: the desktop goes on to the second screen, on the side that screen
+  was on last. Windows can be dragged across.
 - **Second screen only**: the other screen; the computer's own is off.
 
 Press Super+P again, or the arrows, to go to the next one, Enter to take it,
@@ -421,9 +421,20 @@ without an answer in 15 seconds (the monitor may be switched off) everything
 goes back. When you unplug the only screen that was on, the
 computer's own comes back by itself; plug the same screen in again and your
 choice is back too. With the lid closed only the other screen is used; what
-you chose counts again when you open it. **Settings → Display** has the rest: which side the second
-screen is on, the main screen (with the taskbar), and each screen's
-resolution, scale and rotation.
+you chose counts again when you open it.
+
+**Where the second screen is:** Settings → Display (or **Display settings** on
+the Super+P card) shows a small picture of the two. Choose the place where the
+second one stands: left, right, above or below the first, with a click, a tap,
+or Tab and Space. The pointer and your windows then go across at that edge.
+KiteOS remembers the place of every monitor and puts it there again when you
+plug it in, on another connector too; one it has not seen gets the side you
+chose last. Beside each other the screens line up at the top, one above the
+other in the middle, whatever their sizes and scales.
+
+**Settings → Display** also has the main screen (with the taskbar), and each
+screen's resolution, scale and rotation. A taskbar that hides itself, with the
+other screen below it: rest the pointer on the bottom edge for a moment.
 
 ## A wireless display (Cast)
 

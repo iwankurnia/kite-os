@@ -30,6 +30,18 @@ def test_window_rects_keep_only_real_windows():
     assert shots.window_rects(None) == []
 
 
+def test_window_rects_count_over_all_screens():
+    outputs = [{"id": 1, "geometry": {"x": 0, "y": 1080, "width": 1536, "height": 960}},
+               {"id": 2, "geometry": {"x": 0, "y": 0, "width": 1920, "height": 1080}}]
+
+    def view(output, x, title):
+        return {"app-id": "a", "title": title, "layer": "workspace", "output-id": output,
+                "geometry": {"x": x, "y": 40, "width": 600, "height": 400}}
+    views = [view(1, 100, "below"), view(2, 100, "above"), view(1, 1636, "next desktop"), view(1, -200, "at the edge")]
+    assert shots.window_rects(views, outputs) == [
+        (100, 1120, 600, 400, "below"), (100, 40, 600, 400, "above"), (-200, 1120, 600, 400, "at the edge")]
+
+
 def test_slurp_input_and_parse():
     text = shots.slurp_input([(1, 2, 30, 40, "a"), (5, 6, 7, 8, "b")])
     assert text == "1,2 30x40\n5,6 7x8\n"

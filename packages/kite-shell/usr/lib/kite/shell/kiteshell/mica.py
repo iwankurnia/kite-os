@@ -231,6 +231,7 @@ class Follow:
         self.changed = changed
         self.view = None         # the compositor's view dict for WINDOW
         self.output = None       # (name, width, height)
+        self.outputs = {}        # the same of every screen, by name
         self.watch = None
         self.drag_watch = None   # kite-place's drag reports
         self.dragged = None      # (x, y) while the window is dragged, output-local
@@ -304,11 +305,13 @@ class Follow:
         self.view = mine[0] if mine else None
         if self.view is None:
             return
+        self.outputs = {}
         for out in outputs or []:
+            geo = out.get("geometry") or {}
+            found = (out.get("name"), int(geo.get("width", 0)), int(geo.get("height", 0)))
+            self.outputs[found[0]] = found
             if out.get("id") == self.view.get("output-id") or out.get("name") == self.view.get("output-name"):
-                geo = out.get("geometry") or {}
-                self.output = (out.get("name"), int(geo.get("width", 0)), int(geo.get("height", 0)))
-                break
+                self.output = found
 
     def on_drag(self, event):
         """kite-place's report of a dragged window: while it is this one, its
@@ -320,6 +323,8 @@ class Follow:
                 self.dragged = (int(event["x"]), int(event["y"]))
             except (KeyError, TypeError, ValueError):
                 return
+            # its place counts from the screen it is dragged over
+            self.output = self.outputs.get(event.get("output"), self.output)
         elif event.get("event") == "view-drag-done":
             self.dragged = None
             self.refresh()
@@ -347,14 +352,15 @@ class Follow:
         if width <= 0 or height <= 0:
             return None
         box = self.view.get("geometry") or {}
-        w, h = int(box.get("width", 0)), int(box.get("height", 0))
+        w = int(box.get("width", 0))
         if self.dragged is not None:
             x, y = self.dragged
         else:
             x, y = int(box.get("x", 0)), int(box.get("y", 0))
         # The desktop it is on is the one under its middle; a window hanging
-        # off a screen edge keeps its place (not wrapped to the other side)
-        return x - ((x + w // 2) // width) * width, y - ((y + h // 2) // height) * height
+        # off a screen edge keeps its place (not wrapped to the other side).
+        # Desktops are side by side only.
+        return x - ((x + w // 2) // width) * width, y
 
 
 def window_corner(window):

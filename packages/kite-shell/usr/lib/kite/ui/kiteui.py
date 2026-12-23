@@ -1155,6 +1155,32 @@ class Card(Gtk.ListBox):
         self.add(row)
         return row
 
+    def do_focus(self, direction):
+        """Tab goes through the rows that do something and the rows'
+        controls. GtkListBox gives the focus to a row and stops there, also
+        at one that cannot take it (a row that does nothing itself): Tab
+        never got past the first of those. A card where every row takes the
+        focus keeps GtkListBox's way (one stop, then the arrows)."""
+        rows = [r for r in self.get_children() if r.get_visible() and r.get_sensitive()]
+        if all(r.get_can_focus() for r in rows):
+            return Gtk.ListBox.do_focus(self, direction)
+        back = direction in (Gtk.DirectionType.TAB_BACKWARD, Gtk.DirectionType.UP, Gtk.DirectionType.LEFT)
+        if back:
+            rows.reverse()
+        here = self.get_focus_child()
+        for row in rows[rows.index(here):] if here in rows else rows:
+            on_row, was_here = row.has_focus(), row is here
+            if not back and not on_row and not was_here and row.get_can_focus():
+                row.grab_focus()
+                return True
+            child = row.get_child()
+            if child is not None and not (back and on_row) and child.child_focus(direction):
+                return True
+            if back and not on_row and row.get_can_focus():
+                row.grab_focus()
+                return True
+        return False
+
     def clear(self):
         for child in self.get_children():
             self.remove(child)

@@ -1,5 +1,6 @@
 """Settings > Display: resolution, refresh rate, scale, rotation, and how two
-screens are used: side by side (left or right), the same picture on both, or
+screens are used: extended (the second one left, right, above or below:
+screenplace.py's picture), the same picture on both, or
 only one of them, as Super+P (kiteshell/project.py) and Windows' Win+P offer ("PC screen only", "Second
 screen only"): the other is switched off (`mode off`) and gets its own mode
 back when it is used again (randr.arrange_with_off).
@@ -34,15 +35,13 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import arrange, nightpanel, randr, refreshrate, util, widgets  # noqa: E402
+from .. import arrange, nightpanel, randr, refreshrate, screenplace, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 VIRTUAL_SIZES = ((1920, 1080), (1600, 900), (1366, 768), (1280, 720))
 MAIN_SETTING = ("kite-shell", "main_output")      # the shell's (kiteshell.screens)
 MAIN_KEY = "kite-shell:main_output"              # where read_state puts it in the settings
 ORDER_KEY = "compositor:order"                   # and the compositor's order of the screens
-ARRANGEMENTS = (("right", "Extend to the right"), ("left", "Extend to the left"), ("mirror", "Show the same on both"),
-                ("first-only", "Only the first screen"), ("second-only", "Only the second screen"))
 
 
 def offered_modes(out):
@@ -77,7 +76,7 @@ def read_state():
     mirrored screen), the scale that suits it, and whether the Battery
     saver switch applies here. Runs wlr-randr, kite-shell-config and
     kite-scale: call it off the main loop."""
-    outputs = name_cast_screens(randr.read_outputs(), cast_names())
+    outputs = randr.mark_known(name_cast_screens(randr.read_outputs(), cast_names()), util.read_places())
     settings = {out["name"]: util.wf_get("output:%s" % out["name"], "mode") for out in outputs}
     settings[MAIN_KEY] = util.wf_get(*MAIN_SETTING)
     if len(outputs) > 1:
@@ -154,6 +153,8 @@ class Page(BasePage):
             ("rotation", "Rotation", "orientation portrait landscape turn"),
             ("arrangement", "Several screens", "arrangement left right mirror duplicate extend external "
                                                 "projector second screen only this screen only win+p"),
+            ("place", "Where the second screen is", "arrangement left right above below top bottom position side "
+                                                    "extend arrange order"),
             ("main", "Main screen", "primary main display taskbar start notifications desktop icons"),
             ("wireless", "Connect to a wireless display",
              "cast miracast wireless display tv projector screen mirroring wi-fi direct super k"),
@@ -387,11 +388,22 @@ class Page(BasePage):
     def arrangement_section(self):
         first, second = arranged(self.outputs)[:2]
         where = randr.arrangement_choice(first, second, self.settings)
-        drop = widgets.dropdown(randr.arrangement_items(first, second), where, self.on_arrangement)
+        extended = where in randr.SIDES
+        drop = widgets.dropdown(randr.arrangement_items(first, second), "extend" if extended else where,
+                                self.on_arrangement)
         card = kiteui.Card()
         card.add_row(self.row("arrangement",
                               "How %s is used beside %s" % (randr.title(second), randr.title(first)),
                               drop, icon="video-display-symbolic"))
+        if extended:
+            card.add_row(self.row("place", "1 is %s, 2 is %s. Choose where 2 is." % (
+                "the built-in screen" if randr.is_internal(first["name"]) else randr.title(first),
+                randr.title(second))))
+            shown = Gtk.ListBoxRow(activatable=False, selectable=False, can_focus=False)
+            shown.add(screenplace.picture(first, second, where, self.on_arrangement))
+            shown.get_child().set_margin_top(14)
+            shown.get_child().set_margin_bottom(16)
+            card.add_row(shown)
         note = "Super+P changes this from anywhere."
         if len(arranged(self.outputs)) > 2:
             note = "Only the first two screens are arranged here. " + note
@@ -461,14 +473,21 @@ class Page(BasePage):
         kiteui.run_async(work, lambda _r: self.on_screen and not self.applying and self.reload())
 
     def on_arrangement(self, where):
+        """WHERE: a line of the list, or a place in the picture."""
         first, second = arranged(self.outputs)[:2]
-        kiteui.run_async(lambda: arrange.plan(first, second, where, self.settings),
+        if self.applying:
+            return
+        kiteui.run_async(lambda: arrange.plan(first, second, arrange.side(second) if where == "extend" else where,
+                                              self.settings),
                          lambda found: self.apply(*found))
 
     def apply(self, changes, follow=None):
         if self.applying:
             return
         self.applying = True
+        found = arranged(self.outputs)[:2]
+        if follow is None and arrange.CHOSEN not in changes and len(found) == 2:
+            follow = arrange.together(found[0], found[1], self.settings)    # another size: they touch again
         kiteui.run_async(lambda: arrange.apply(changes, follow), self.applied,
                          lambda e: self.applied(None))
 

@@ -647,6 +647,15 @@ class Keyboard:
         self.show(self.purpose)
 
     # ---- window ----
+    def to_main_screen(self):
+        """The screen it is measured for and the taskbar makes room on; without
+        being told, the compositor puts it where the last window was used."""
+        from . import screens
+        monitor = screens.main_monitor()
+        if self.L is not None and monitor is not None and monitor != self.monitor:
+            self.monitor = monitor
+            self.L.set_monitor(self.win, monitor)
+
     def monitor_size(self):
         display = Gdk.Display.get_default()
         monitor = None
@@ -841,6 +850,7 @@ class Keyboard:
         self.L = L if L.is_supported() else None
         if self.L is not None:
             self.L.set_exclusive_zone(win, -1)     # never reserves space: the taskbar carries it (oskmodel)
+        self.monitor = None
         win.connect("size-allocate", self.on_size)
 
     def mica_where(self):
@@ -941,6 +951,7 @@ class Keyboard:
         self.cancel_close_wait()             # opened again before the closing slide began
         self.tablet = self.layout_now()
         self.board.tablet = self.tablet
+        self.to_main_screen()
         plan = self.plan()
         sizes = plan[0]
         self.apply_sizes(plan)
@@ -964,6 +975,7 @@ class Keyboard:
         if self.win is not None:
             return
         self.build()
+        self.to_main_screen()
         plan = self.plan()
         self.apply_sizes(plan)
         self.board.offset = float(self.board.headroom + plan[0][3])

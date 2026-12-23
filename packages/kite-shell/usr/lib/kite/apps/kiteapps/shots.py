@@ -42,11 +42,15 @@ def unique_name(folder, now=None, word="Screenshot", ext=".png"):
     return path
 
 
-def window_rects(views, skip_app_ids=OWN_APP_IDS):
+def window_rects(views, outputs=None, skip_app_ids=OWN_APP_IDS):
     """Rectangles (x, y, w, h, title) of ordinary visible windows from the
-    list Wayfire's `window-rules/list-views` returns. Panels, wallpaper and
-    minimised windows are left out."""
+    list Wayfire's `window-rules/list-views` returns. Panels, wallpaper,
+    minimised windows and those on another desktop are left out. A window's
+    place counts from its own screen's corner; OUTPUTS (`list-outputs`) say
+    where that is, for slurp and grim count over all screens."""
     rects = []
+    screens = {o.get("id"): o["geometry"] for o in outputs or []
+               if isinstance(o, dict) and isinstance(o.get("geometry"), dict)}
     for v in views or []:
         if not isinstance(v, dict) or v.get("app-id") in skip_app_ids:
             continue
@@ -58,7 +62,13 @@ def window_rects(views, skip_app_ids=OWN_APP_IDS):
         w, h = int(g.get("width", 0)), int(g.get("height", 0))
         if w <= 0 or h <= 0:
             continue
-        rects.append((int(g.get("x", 0)), int(g.get("y", 0)), w, h, str(v.get("title") or v.get("app-id") or "")))
+        x, y = int(g.get("x", 0)), int(g.get("y", 0))
+        screen = screens.get(v.get("output-id"))
+        if screen:
+            if not 0 <= x + w // 2 < int(screen.get("width", 0)):
+                continue                        # on another desktop
+            x, y = x + int(screen.get("x", 0)), y + int(screen.get("y", 0))
+        rects.append((x, y, w, h, str(v.get("title") or v.get("app-id") or "")))
     return rects
 
 
@@ -95,8 +105,9 @@ def list_windows(kite_wf="kite-wf"):
     """Ask the compositor for its windows; [] when it cannot say."""
     exe = shutil.which(kite_wf) or "/usr/bin/kite-wf"
     try:
-        out = subprocess.run([exe, "call", "window-rules/list-views"], capture_output=True, text=True,
-                             timeout=4).stdout
-        return window_rects(json.loads(out))
+        views, outputs = (json.loads(subprocess.run([exe, "call", "window-rules/" + what], capture_output=True,
+                                                    text=True, timeout=4).stdout)
+                          for what in ("list-views", "list-outputs"))
+        return window_rects(views, outputs)
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
