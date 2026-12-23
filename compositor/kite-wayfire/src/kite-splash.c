@@ -15,7 +15,7 @@
  * - The console clears the screen when it gets it, and greetd does so once more when it starts a session: a flash of
  *   one colour, on every computer (owner, 2026-12-23: "it glitches a few times"). So the console is told not to draw
  *   meanwhile: /sys/class/graphics/fb0/state = 1, what the kernel itself does around sleep; the group video may set
- *   it (72-kite-splash.rules). The picture is in the framebuffer by then, and stays. The console draws again:
+ *   it (74-kite-splash.rules). The picture is in the framebuffer by then, and stays. The console draws again:
  *     - as soon as a compositor has the screen (its terminal is in graphics mode by then and shows no text),
  *     - when another terminal comes to the front, within TICK ms (Ctrl+Alt+F2 stays readable),
  *     - after QUIET ms, whatever happens; then the picture goes, too, and the terminal's text is there,
@@ -545,6 +545,7 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 	if (!hush)
 	{
 		console_quiet(state_fd, 0);                /* whoever had it so: this one draws by write() */
+		*quiet = 0;
 	}
 
 	probes_choose(&probes, &screen, cover);
@@ -702,6 +703,10 @@ static void splash(const char *pattern, const char *device, uint32_t limit, unsi
 	if ((fd >= 0) && (!vt || !front[0] || !strcmp(front, own)) && screen_read(&screen, fd) &&
 		splash_path(path, sizeof(path), pattern, screen.width, screen.height) && kite_cover_open(&cover, path))
 	{
+		/* The older one hands over a quiet console and forgets it. From here on it is this one's to end, also should it
+		 * die before it has drawn, or get no turn: its keeper sees to that (a console that draws loses nothing by it;
+		 * an older one that goes on makes it quiet again). */
+		*quiet = 1;
 		if ((cover.head->width == screen.width) && (cover.head->height == screen.height) && turn_take(fd))
 		{
 			screen_map(&screen);
@@ -884,7 +889,10 @@ int main(int argc, char **argv)
 		if (*quiet)
 		{
 			console_quiet(state_open(device), 0);
-			to_journal("splash %d: died (status %d); the console draws again", (int)child, status);
+			if (WIFSIGNALED(status))
+			{
+				to_journal("splash %d: died (signal %d); the console draws again", (int)child, WTERMSIG(status));
+			}
 		}
 
 		return 0;

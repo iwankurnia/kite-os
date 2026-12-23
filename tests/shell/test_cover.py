@@ -290,14 +290,19 @@ def handover(tmp_path, **more):
     stand_in("plymouth", more.get("plymouth", "case $1 in --ping) exit %d ;; esac" % (0 if more.get("splash", True)
                                                                                      else 1)),
              '[ "$1" = --ping ] ||')
-    stand_in("systemctl", 'case "$*" in *Job*) echo %s ;; *ActiveState*) echo %s ;; restart*) %s ;; esac'
-             % ('0; [ -e "%s/asked" ] || echo 123; : >"%s/asked"' % (tmp_path, tmp_path) if state == "failed"
-                else more.get("job", "123"), state, more.get("restart", ":").replace("THERE", str(there))),
-             '[ "$1" = show ] ||')
+    stand_in("systemctl", 'case "$*" in *Job*) echo %s ;; *ActiveState*) %s ;; *NRestarts*) %s ;; restart*) %s ;; '
+             'is-system-running) echo %s ;; esac'
+             % ('0; [ -e "%s/asked" ] || echo 123; : >"%s/asked"' % (tmp_path, tmp_path)
+                if state == "failed" or "active" in more else more.get("job", "123"),
+                more.get("active", "echo " + state).replace("DIR", str(tmp_path)),
+                more.get("restarts", "echo 0").replace("DIR", str(tmp_path)),
+                more.get("restart", ":").replace("THERE", str(there)), more.get("system", "running")),
+             'case $1 in show|is-system-running) ;; *) false ;; esac ||')
     stand_in("loginctl", 'case $1 in show-seat) echo "c1 3" ;; *) echo 2; echo; [ ! -e "%s" ] || echo 7 ;; esac' % there,
              "false &&")
     stand_in("setpriv", "exit %d" % more.get("make", 0))
     stand_in("logger", "", "false &&")
+    stand_in("sleep", "exec /usr/bin/sleep 0.15", "false &&")         # its seconds go by faster
     stand_in("chown", "", "false &&")
     stand_in("chvt", more.get("chvt", 'echo "tty$1" >"%s"' % active).replace("ACTIVE", str(active))
              .replace("THERE", str(there)))
@@ -307,7 +312,8 @@ def handover(tmp_path, **more):
            "KITE_ACTIVE_FILE": str(active), "KITE_SPLASH": str(bin_ / "kite-splash"),
            "KITE_PLYMOUTH_PID": str(tmp_path / "pid"), "KITE_BOOT_STEP": "0.6",
            "KITE_DRM": str(drm), "KITE_GREETD_CONF": str(tmp_path / "greetd.toml"),
-           "KITE_BOOT_LONGEST": "1", "KITE_BOOT_AGAIN": "1", "KITE_BOOT_RESTARTED": "2"}
+           "KITE_BOOT_LONGEST": "1", "KITE_BOOT_AGAIN": "1", "KITE_BOOT_RESTARTED": "2", "KITE_BOOT_PACE": "1",
+           "KITE_BOOT_STAYS": "2", "KITE_BOOT_MOST": "4"}
     began = time.monotonic()
     done = subprocess.run(["sh", os.path.join(SHELL, "kite-boot-handover")], env=env, check=True, timeout=30,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -316,7 +322,7 @@ def handover(tmp_path, **more):
     before = log.read_text().splitlines()
     held = more.get("wait", 0.0)
     if held:                                            # what is done in the background, afterwards
-        time.sleep(held)
+        time.sleep(0.5 + 0.4 * held)
     flag = os.path.exists(str(tmp_path / "run" / "boot-cover"))
     return before, log.read_text().splitlines()[len(before):], active.read_text().strip(), flag
 
@@ -349,8 +355,8 @@ def test_the_command_that_makes_them(theme, tmp_path, monkeypatch, capsys):
     assert pictures.main([]) == 2
 
 
-@pytest.mark.parametrize("more", [{"job": "0"}, {"job": "\"\""}, {"make": 1}, {"quiet": ":"}, {"quiet": "sleep 5"},
-                                  {"vt": 2}, {"vt": "\"next\""}, {"chvt": "sleep 5"}])
+@pytest.mark.parametrize("more", [{"job": "0"}, {"job": "\"\""}, {"make": 1}, {"quiet": ":"}, {"quiet": "/usr/bin/sleep 5"},
+                                  {"vt": 2}, {"vt": "\"next\""}, {"chvt": "/usr/bin/sleep 5"}])
 def test_the_boot_splash_ends_as_ever_when_something_does_not_work(tmp_path, more):
     before, _after, front, _flag = handover(tmp_path, **more)
     assert before[-1] == "plymouth quit" and front == "tty1"
@@ -370,7 +376,7 @@ def plymouthd(tmp_path):
     return daemon
 
 
-@pytest.mark.parametrize("answers", ["sleep 9", "[ $1 = --ping ] || sleep 9"])
+@pytest.mark.parametrize("answers", ["/usr/bin/sleep 9", "[ $1 = --ping ] || /usr/bin/sleep 9"])
 def test_a_boot_splash_that_does_not_answer_is_ended_and_the_start_goes_on(tmp_path, answers):
     daemon = plymouthd(tmp_path)
     try:
@@ -419,6 +425,70 @@ def test_a_greetd_that_has_given_up_is_not_waited_for(tmp_path):
     assert (after, front) == (["chvt 1"], "tty1")
 
 
+def test_a_login_screen_that_ends_at_every_start_has_not_come(tmp_path):
+    # greetd's own limit: it is started again a few times and has given up then
+    count = 'n=$(cat DIR/n 2>/dev/null || echo 0); echo $((n + 1)) >DIR/n; echo $n'
+    _before, after, front, _flag = handover(tmp_path, made=True, wait=9, restarts=count,
+                                            active='if [ "$(cat DIR/n)" -ge 4 ]; then echo failed; else echo active; fi')
+    assert (after, front) == (["chvt 1"], "tty1")
+
+
+def test_one_that_comes_and_goes_for_ever_is_stopped_at_last(tmp_path):
+    count = 'n=$(cat DIR/n 2>/dev/null || echo 0); echo $((n + 1)) >DIR/n; echo $n'
+    _before, after, front, _flag = handover(tmp_path, made=True, wait=26, restarts=count)
+    assert [line for line in after if not line.startswith("plymouth")] == \
+        ["chvt 7", "systemctl restart --no-block greetd.service", "systemctl stop --no-block greetd.service", "chvt 1"]
+    assert front == "tty1"
+
+
+@pytest.mark.parametrize("step", ["chvt 7", "systemctl restart --no-block greetd.service"])
+def test_somebody_who_signs_in_elsewhere_meanwhile_stays_there(tmp_path, step):
+    more = {"chvt": 'echo "tty$1" >ACTIVE; [ ! -e ACTIVE.1 ] || echo tty2 >ACTIVE; : >ACTIVE.1'} if "chvt" in step \
+        else {"restart": 'echo tty2 >"%s"' % (tmp_path / "active")}
+    _before, after, front, _flag = handover(tmp_path, made=True, greetd="stuck", wait=12, **more)
+    assert [line for line in after if not line.startswith("plymouth")][-1] == step and front == "tty2"
+
+
+def test_nothing_is_done_once_the_computer_is_switched_off(tmp_path):
+    _before, after, front, _flag = handover(tmp_path, made=True, greetd="never", wait=4, system="stopping")
+    assert (after, front) == ([], "tty7")
+
+
+def test_a_damaged_picture_is_made_again_at_once(tmp_path):
+    shown = '[ ! -e "%s" ] || echo 1 >"%s"; : >"%s"' % (tmp_path / "once", tmp_path / "fb0" / "state",
+                                                       tmp_path / "once")
+    before, _after, front, _flag = handover(tmp_path, made=True, quiet=shown)
+    assert [line.split()[0] for line in before] == ["kite-splash", "setpriv", "kite-splash", "chvt", "plymouth"]
+    assert before[1].endswith(" --mend %s/theme 1920x1080" % tmp_path) and front == "tty7"
+    other = tmp_path / "other"
+    other.mkdir()
+    before, _after, front, _flag = handover(other, made=True, quiet=":", make=1)
+    assert [line.split()[0] for line in before] == ["kite-splash", "setpriv", "plymouth"]       # nothing to mend
+    assert front == "tty1"
+
+
+@pytest.mark.parametrize("harm", ["short", "huge", "link", "pipe", "folder", "none"])
+def test_only_a_damaged_picture_is_mended_and_no_link_is_followed(theme, tmp_path, monkeypatch, capsys, harm):
+    monkeypatch.setattr(pictures, "FOLDER", str(tmp_path / "covers"))
+    os.makedirs(pictures.FOLDER)
+    assert pictures.main(["--boot", theme, "320x200"]) == 0
+    target, secret = pictures.path("boot", 320, 200), tmp_path / "secret"
+    secret.write_text("x" * os.path.getsize(target))
+    if harm == "short":
+        os.truncate(target, 1000)
+    elif harm == "huge":
+        os.truncate(target, 40 << 30)                       # it is never read into memory
+    elif harm != "none":
+        os.unlink(target)
+        {"link": lambda: os.symlink(str(secret), target), "pipe": lambda: os.mkfifo(target),
+         "folder": lambda: os.mkdir(target)}[harm]()
+    assert pictures.sane(target, 320, 200) is (harm == "none")
+    assert (pictures.read(target) is None) is (harm != "none")
+    assert pictures.main(["--mend", theme, "320x200"]) == (1 if harm in ("none", "folder") else 0)
+    assert pictures.sane(target, 320, 200) is (harm != "folder")
+    assert secret.read_text() == "x" * len(secret.read_text()) and secret.stat().st_size > 0
+
+
 def test_nobody_is_taken_away_from_another_terminal(tmp_path):
     _before, after, front, _flag = handover(tmp_path, made=True, greetd="stuck", wait=6, chvt="echo tty2 >ACTIVE")
     assert (after, front) == ([], "tty2")
@@ -432,12 +502,12 @@ def test_nothing_starts_while_the_boot_splash_still_has_its_terminal():
     assert "ExecStart=\nExecStart=-/bin/sh -c 'sh /usr/lib/kite/shell/kite-boot-handover || plymouth quit'" in ending
     assert not os.path.exists(os.path.join(units, "plymouth-quit-wait.service.d"))
     text = read(SHELL, "kite-boot-handover")
-    limits = sum(int(n) + 1 for n in (3, 2, 5, 2, 2, 5))    # each step's limit, and a second to be ended
+    limits = sum(int(n) + 1 for n in (3, 2, 5, 2, 5, 2, 2, 5))      # each step's limit, and a second to be ended
     assert int(re.search(r"TimeoutStartSec=(\d+)", ending).group(1)) > limits
     code = re.sub(r"(?m)^\s*#.*$", "", text)
     calls = [line for line in code.splitlines()
              if re.search(r'plymouth (quit|--ping)|systemctl |loginctl |chvt |setpriv |"\$SPLASH" --', line)]
-    assert len(calls) >= 11
+    assert len(calls) >= 14
     for call in calls:
         assert "within " in call, call                      # nothing is waited for without a limit
 
@@ -452,6 +522,12 @@ def test_the_console_may_be_kept_from_drawing_by_the_group_video_only():
     assert "alarm(KEEPER);" in keeper and "kill(child, SIGKILL);" in keeper         # one that stands still, too
     assert int(re.search(r"#define KEEPER (\d+)u", splash).group(1)) * 1000 > \
         int(re.search(r"#define QUIET (\d+)u", splash).group(1))
+
+
+def test_a_newer_splash_answers_for_the_quiet_console_before_it_gets_it():
+    splash = read(SRC, "src", "kite-splash.c")
+    part = splash[splash.index("static void splash("):splash.index("static void awake(")]
+    assert part.index("*quiet = 1;") < part.index("turn_take(fd)")
 
 
 def test_the_journal_holds_nobody_up():
@@ -541,6 +617,11 @@ def test_signing_out_shows_the_login_page_s_picture_with_its_own_words(monkeypat
     assert os.path.isfile(shown["file"].replace("%ux%u", "400x300"))
     pictures.save_person("nobody-of-that-name", str(tmp_path / "covers"))
     assert cover.goodbye() is False
+    # nobody has signed in at the login page yet (an automatic sign-in): on the boot splash's look
+    os.rename(pictures.path("login", 400, 300), pictures.path("boot", 400, 300))
+    del said[:]
+    Plugin(monkeypatch, OPEN, COVERED)
+    assert cover.goodbye() is True and [text for _spin, _scale, text in said] == ["Signing out"]
 
 
 def test_the_last_picture_of_a_session_outlives_it(monkeypatch, tmp_path):

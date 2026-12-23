@@ -530,7 +530,9 @@ def run(windowed):
                 names += ["tone", "person"]
                 keep.update(names + [os.path.basename(cover.path("boot", width, height))])
                 key = "%dx%d" % (width, height)
-                if index.get(key) == mark and all(os.path.isfile(os.path.join(cover.FOLDER, n)) for n in names):
+                if index.get(key) == mark and all(os.path.isfile(os.path.join(cover.FOLDER, n)) for n in names) \
+                        and all(cover.sane(cover.path(kind, width, height), width, height)
+                                for kind in ("login", "welcome")):
                     continue
                 frosted = wallpaper.load_cached(background, width, height) if background else None
                 if background and frosted is None:

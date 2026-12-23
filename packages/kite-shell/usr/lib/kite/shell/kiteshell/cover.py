@@ -136,14 +136,17 @@ def ready(done=None):
 # ----------------------------------------------------------- signing out --
 def goodbye_files(word=WORD):
     """The login page's picture for each screen that has one, with WORD under the spinner, in this session's own
-    runtime folder. Returns the pattern, or None when there is none."""
+    runtime folder; the boot splash's look where nobody has signed in at the login page yet (an automatic sign-in).
+    Returns the pattern, or None when there is none."""
     from kitelock import cover as pictures
     folder = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "kite", "cover")
     made = False
-    if not pictures.person_is_there():
-        return None                     # of somebody whose account is gone
     try:
-        names = [n for n in os.listdir(pictures.FOLDER) if n.startswith("login-") and n.endswith(".cover")]
+        there = [n for n in os.listdir(pictures.FOLDER) if n.endswith(".cover")]
+        kind = "login" if any(n.startswith("login-") for n in there) else "boot"
+        if kind == "login" and not pictures.person_is_there():
+            return None                 # of somebody whose account is gone
+        names = [n for n in there if n.startswith(kind + "-")]
         os.makedirs(folder, mode=0o700, exist_ok=True)
     except OSError:
         return None
@@ -152,8 +155,9 @@ def goodbye_files(word=WORD):
         if not found:
             continue
         width, height, still, spin, frames, step = found
-        pictures.words(still, spin, spin[2] / float(pictures.RING + 4), word)
-        made = pictures.write(os.path.join(folder, "goodbye" + name[len("login"):]), width, height, still, spin,
+        scale = spin[2] / float(pictures.RING + 4) if kind == "login" else max(1, spin[2] // 32)
+        pictures.words(still, spin, scale, word)
+        made = pictures.write(os.path.join(folder, "goodbye" + name[len(kind):]), width, height, still, spin,
                               frames, step) or made
     return pictures.pattern("goodbye", folder) if made else None
 

@@ -26,6 +26,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import struct
 
 FOLDER = os.environ.get("KITE_COVER_DIR", "/var/cache/kite-cover")
@@ -80,18 +81,47 @@ def write(target, width, height, still, spin, frames, step=STEP):
         return False
 
 
+def _open(source):
+    """(open file, header) of a whole, sane cover file, or None: as kite-cover-file.h does it, without reading its
+    pixels. Never a link, never something that is not a file, never one of another length than its header says."""
+    try:
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        head = HEADER.unpack(os.pread(fd, HEADER.size, 0)) if stat.S_ISREG(info.st_mode) else None
+        if head:
+            magic, width, height, x, y, w, h, count, step = head
+            if magic == MAGIC and 0 < width <= MAX_SIDE and 0 < height <= MAX_SIDE \
+                    and x + w <= width and y + h <= height and count <= 240 and (not count or step >= 10) \
+                    and info.st_size == HEADER.size + 4 * width * height + 4 * w * h * count:
+                return os.fdopen(fd, "rb"), head
+    except (OSError, struct.error):
+        pass
+    os.close(fd)
+    return None
+
+
+def sane(source, width, height):
+    """Whether SOURCE is a cover file for that size that can be shown."""
+    found = _open(source)
+    if not found:
+        return False
+    found[0].close()
+    return found[1][1:3] == (width, height)
+
+
 def read(source):
     """(width, height, still, spin, frames, step) with cairo surfaces that own their pixels, or None."""
     import cairo
-    try:
-        with open(source, "rb") as f:
-            data = f.read()
-        magic, width, height, x, y, w, h, count, step = HEADER.unpack_from(data)
-    except (OSError, struct.error):
+    found = _open(source)
+    if not found:
         return None
-    if magic != MAGIC or not 0 < width <= MAX_SIDE or not 0 < height <= MAX_SIDE \
-            or x + w > width or y + h > height or count > 240 \
-            or len(data) != HEADER.size + 4 * width * height + 4 * w * h * count:
+    f, (_magic, width, height, x, y, w, h, count, step) = found
+    with f:
+        data = f.read()
+    if len(data) != HEADER.size + 4 * width * height + 4 * w * h * count:
         return None
 
     def surface(offset, wide, high):
@@ -368,21 +398,29 @@ def tidy(keep, folder=None):
 
 
 def main(args):
-    if len(args) < 3 or args[0] != "--boot":
-        print("usage: cover.py --boot THEME_FOLDER WIDTHxHEIGHT...  (kite-boot-handover)")
+    """--boot makes the boot splash's pictures, --mend only those that are damaged: 0 when it made one."""
+    if len(args) < 3 or args[0] not in ("--boot", "--mend"):
+        print("usage: cover.py --boot|--mend THEME_FOLDER WIDTHxHEIGHT...  (kite-boot-handover)")
         return 2
-    good = True
+    good, made = True, False
     for size in dict.fromkeys(args[2:]):
         try:
             width, height = (int(n) for n in size.split("x"))
             if not 0 < width <= MAX_SIDE or not 0 < height <= MAX_SIDE:
                 raise ValueError("a screen of %s" % size)
+            target = path("boot", width, height)
+            if args[0] == "--mend":
+                if sane(target, width, height):
+                    continue
+                if os.path.lexists(target):
+                    os.unlink(target)               # a link itself, never what it leads to
             still, spin, frames, step = boot_picture(width, height, args[1])
-            good = write(path("boot", width, height), width, height, still, spin, frames, step) and good
+            good = write(target, width, height, still, spin, frames, step) and good
+            made = True
         except Exception as e:          # the splash ends without it
             print("kitelock.cover: the boot splash's picture: %s: %s" % (type(e).__name__, e))
             good = False
-    return 0 if good else 1
+    return 0 if good and (made or args[0] == "--boot") else 1
 
 
 if __name__ == "__main__":
