@@ -19,6 +19,9 @@ PREVIEW = os.path.join(ROOT, "packages", "kite-shell", "usr", "lib", "kite", "ap
 PHONE = os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "kite", "phone")
 EDITOR = os.path.join(PHONE, "kitephone", "client", "editor.py")
 
+sys.path.insert(0, os.path.dirname(PREVIEW))
+from kiteapps import preview as pv  # noqa: E402
+
 gi = pytest.importorskip("gi")
 try:
     gi.require_version("Gdk", "3.0")
@@ -28,7 +31,8 @@ except (ImportError, ValueError):
     pytest.skip("GTK 3 is not there", allow_module_level=True)
 
 CANCEL = NS(type=Gdk.EventType.TOUCH_CANCEL)
-BEGIN = NS(type=Gdk.EventType.TOUCH_BEGIN)
+BEGIN = NS(type=Gdk.EventType.TOUCH_BEGIN, touch=NS(emulating_pointer=True))
+SECOND = NS(type=Gdk.EventType.TOUCH_BEGIN, touch=NS(emulating_pointer=False))
 
 
 def read(path):
@@ -42,7 +46,7 @@ def method(cls, name):
         if isinstance(node, ast.ClassDef) and node.name == cls:
             for f in node.body:
                 if isinstance(f, ast.FunctionDef) and f.name == name:
-                    space = {"Gdk": Gdk}
+                    space = {"Gdk": Gdk, "pv": pv}
                     exec(compile(ast.Module([f], []), PREVIEW, "exec"), space)
                     return space[name]
     raise AssertionError("no %s.%s" % (cls, name))
@@ -62,6 +66,36 @@ def test_preview_picture_keeps_nothing_of_a_cancelled_drag():
     assert 'self.drag.connect("cancel", self._cancelled)' in read(PREVIEW)
 
 
+def test_preview_pinch_draws_nothing_until_all_fingers_are_up():
+    """The second finger makes GTK end the first one's drag as a lift does,
+    and the drag begins again with the finger that stays."""
+    names = ("_touch", "_press", "_begin", "_cancelled")
+    cls = type("View", (), {n: method("ImageView", n) for n in names})
+    press = NS(type=Gdk.EventType.BUTTON_PRESS, button=1)
+    for tool in ("pen", "line", "blur", "text", "select", None):
+        view = cls()
+        view.pixbuf, view.pinched, view.drag_mode, view.draft = object(), False, None, None
+        view.ox = view.oy = view.zoom = 1.0
+        view.grab_focus = lambda: None
+        view.to_pic = lambda x, y: (x, y)
+        view.selection_on_screen = lambda: None
+        view.win = NS(tool=tool, selection=(1, 2, 3, 4), settings={"markup_width": 4, "markup_colour": "#000"})
+        assert view._touch(None, BEGIN) is False
+        view._press(None, press)
+        view._begin(None, 5, 5)
+        assert view.drag_mode is not None, tool
+        assert view._touch(None, SECOND) is False               # before GTK's drag-end
+        assert view.drag_mode is None and view.draft is None and view.win.selection == (1, 2, 3, 4), tool
+        view._begin(None, 9, 9)                                 # one finger lifted, the other stays
+        assert view.drag_mode is None and view.draft is None, tool
+        view._press(None, press)                                # the next finger, a mouse or a pen
+        view._begin(None, 5, 5)
+        assert view.drag_mode is not None, tool
+    source = read(PREVIEW)
+    image = source[source.index("class ImageView("):source.index("class PdfView(")]
+    assert 'self.connect("touch-event", self._touch)' in image
+
+
 def test_preview_pdf_page_lets_go_of_a_cancelled_press():
     touch = method("PdfView", "_touch")
     win = NS(text_selection="new")
@@ -69,6 +103,9 @@ def test_preview_pdf_page_lets_go_of_a_cancelled_press():
     view = NS(press=(0, (1, 1)), before="old", win=win)
     assert touch(view, None, BEGIN) is False and view.press is not None
     assert touch(view, None, CANCEL) is False
+    assert view.press is None and win.text_selection == "old"
+    view.press, win.text_selection = (0, (1, 1)), "new"
+    touch(view, None, SECOND)                                   # a pinch: the highlighter marks nothing
     assert view.press is None and win.text_selection == "old"
     win.text_selection = "kept"
     touch(view, None, CANCEL)                                   # nothing pressed: nothing changes
@@ -135,3 +172,29 @@ def test_key_editor_asks_for_touch_events():
     source = read(EDITOR)
     mask = source[source.index("self.canvas.add_events("):source.index('self.canvas.connect("draw"')]
     assert "Gdk.EventMask.TOUCH_MASK" in mask and 'self.canvas.connect("touch-event", self.on_touch)' in source
+
+
+@pytest.mark.parametrize("there", [None, "a note"])
+def test_a_pdf_note_waits_for_the_lift(there):
+    """The Note tool, and a tap on a note: on the lift, so that a second
+    finger still makes a pinch of it (the dialog came up under two fingers)."""
+    press, release, touch = (method("PdfView", name) for name in ("_press", "_release", "_touch"))
+    asked = []
+    win = NS(tool="note", note_at=lambda *_a: there, text_selection=None,
+             add_note=lambda pos, point: asked.append(("add", pos, point)), edit_note=lambda n: asked.append(("edit", n)))
+    view = NS(win=win, press=None, noting=None, before=None, area=NS(grab_focus=lambda: None),
+              page_at=lambda x, y: 0, to_page=lambda pos, x, y: (x, y), page_scale=lambda pos: 1.0)
+    want = ("edit", there) if there else ("add", 0, (50, 60))
+    down = NS(x=50, y=60, button=1, type=Gdk.EventType.BUTTON_PRESS)
+    assert press(view, None, down) and asked == []
+    assert release(view, None, NS(x=52, y=61, button=1)) and asked == [want]
+    assert release(view, None, NS(x=52, y=61, button=1)) is False and asked == [want]     # once
+    for end in (NS(type=Gdk.EventType.TOUCH_BEGIN, touch=NS(emulating_pointer=False)),
+                NS(type=Gdk.EventType.TOUCH_CANCEL, touch=NS(emulating_pointer=True))):
+        press(view, None, down)
+        touch(view, None, end)
+        release(view, None, NS(x=50, y=60, button=1))
+        assert asked == [want]                                          # a pinch, a hold, an edge swipe
+    press(view, None, down)
+    release(view, None, NS(x=90, y=60, button=1))
+    assert asked == [want]                                              # pulled away: thought better of it

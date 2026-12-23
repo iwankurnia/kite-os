@@ -511,6 +511,7 @@ def make_app():
             self.anim_iter, self.anim_source = None, 0
             self.draft = None              # the shape being drawn
             self.drag_mode = None
+            self.pinched = False           # a second finger came: nothing is drawn until all are up
             self.straighten = None         # degrees while Straighten is open: drawn turned, with its frame
             self._grids = []               # (pixbuf, marks up to one, its grid): blur and pixelate, worked out once
             self.set_can_focus(True)
@@ -526,6 +527,7 @@ def make_app():
             self.pinch.connect("begin", lambda *_: setattr(self, "_pinch_start", self.zoom))
             self.pinch.connect("scale-changed", self._pinch)
             self.connect("scroll-event", self._scroll)
+            self.connect("touch-event", self._touch)
             self.connect("button-press-event", self._press)
             self.connect("motion-notify-event", self._motion)
             self.connect("enter-notify-event", self._motion)     # the right pointer on arrival too
@@ -657,7 +659,18 @@ def make_app():
             self.zoom_by(factor, (event.x, event.y))
             return True
 
+        def _touch(self, _w, event):
+            """A second finger (GDK lets only one that lands alone act as the
+            pointer) makes it a pinch, before GTK ends the first one's drag
+            as if it had lifted: what that finger began goes, and the finger
+            that stays longest begins nothing."""
+            if event.type == Gdk.EventType.TOUCH_BEGIN and not event.touch.emulating_pointer:
+                self.pinched = True
+                self._cancelled()
+            return False
+
         def _press(self, _w, event):
+            self.pinched = False           # a mouse, a pen or a finger on its own
             self.grab_focus()
             if event.button == 3:
                 self.win.image_menu(event)
@@ -703,7 +716,7 @@ def make_app():
         def _begin(self, _g, x, y):
             self.start = (x, y)
             tool = self.win.tool
-            if self.pixbuf is None:
+            if self.pixbuf is None or self.pinched:
                 self.drag_mode = None
                 return
             if tool is None:
@@ -773,8 +786,9 @@ def make_app():
 
         def _cancelled(self, *_):
             """The compositor took the finger's touch back (its edge swipe, a
-            hold that becomes the right click). GTK ends the drag next as if
-            the finger had lifted: nothing it drew or selected is kept."""
+            hold that becomes the right click), or a second finger came. GTK
+            ends the drag next as if the finger had lifted: nothing it drew
+            or selected is kept."""
             mode, self.drag_mode, self.draft = self.drag_mode, None, None
             if mode == "new-selection":
                 self.win.selection = self.before
@@ -966,6 +980,7 @@ def make_app():
             self.cache = collections.OrderedDict()
             self.anchor = None
             self.press = None
+            self.noting = None             # a note asked for by the button or finger that is down
             self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
                                  Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK |
                                  Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.TOUCH_MASK)
@@ -1229,13 +1244,10 @@ def make_app():
                 return False
             point = self.to_page(pos, event.x, event.y)
             note = self.win.note_at(pos, point, 10 / self.page_scale(pos))
-            if note is not None:
+            if note is not None or self.win.tool == "note":
+                # on the lift: until then a second finger may still make it a pinch
                 self.press = None
-                self.win.edit_note(note)
-                return True
-            if self.win.tool == "note":
-                self.press = None
-                self.win.add_note(pos, point)
+                self.noting = (note, pos, point, event.x, event.y)
                 return True
             if event.type == Gdk.EventType._2BUTTON_PRESS:
                 self.press = None
@@ -1250,10 +1262,15 @@ def make_app():
             """The compositor took the finger's touch back (its edge swipe, a
             hold that becomes the right click): no lift comes, so the text it
             selected is let go here, and what was selected before is back.
-            (GDK hands the cancel over only with TOUCH_MASK.)"""
-            if event.type == Gdk.EventType.TOUCH_CANCEL and self.press is not None:
+            (GDK hands the cancel over only with TOUCH_MASK.) The same when a
+            second finger comes, which never acts as the pointer: two fingers
+            select and mark nothing."""
+            second = event.type == Gdk.EventType.TOUCH_BEGIN and not event.touch.emulating_pointer
+            if (second or event.type == Gdk.EventType.TOUCH_CANCEL) and self.press is not None:
                 self.press = None
                 self.win.set_text_selection(self.before)
+            if second or event.type == Gdk.EventType.TOUCH_CANCEL:
+                self.noting = None
             return False
 
         def _motion(self, _w, event):
@@ -1265,6 +1282,15 @@ def make_app():
             return True
 
         def _release(self, _w, event):
+            noting, self.noting = self.noting, None
+            if noting is not None and event.button == 1:
+                note, pos, point, x, y = noting
+                if abs(event.x - x) + abs(event.y - y) < 12:        # still there: a click, a tap
+                    if note is not None:
+                        self.win.edit_note(note)
+                    else:
+                        self.win.add_note(pos, point)
+                return True
             if self.press is None:
                 return False
             self.press = None
