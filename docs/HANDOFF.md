@@ -5126,3 +5126,19 @@ missing were Win+P's card and care for the moment the second screen goes.
   does not); a cast with the lid closed keeps the built-in screen in the desktop, where closing the lid does not sleep.
 - **Still missing beside Windows:** the taskbar on every screen, dragging screens into place or one above the other, more than two
   screens, Super+Shift+arrow to send a window across.
+
+## Phone windows as sharp as the phone's encoder allows (2026-12-24, for KiteOS 2026.12.13: kite-phone 1.3.24)
+
+Owner: "when the request screen is bigger from the max resolution, please lower the quality (scale), until it inside the maximum resolution ...
+when resize scale again as bigger as possible ... the cap is our manual setting". The same rule as KiteOS Phone for Windows 1.1.10.
+- **Size:** a window asks for its picture quality's share of pixels, or the largest picture of its shape the phone's encoder takes at that frame
+  rate (`kitephone/encoder.py`, read once per phone from `dumpsys media.player`, kept as `encoder_limits` in phones.json), again at every resize. It was
+  1920 pixels at most; that is still so when a phone does not say, and in Battery saver (`for_power`: 30 frames a second would allow larger ones).
+  Up to 1.9 times the pixels at 60 frames a second, 2.25 at 30; the bit rates are as they were.
+- **"Capture/encoding error"** above 1280 x 720 opens the window again at three quarters of that load, four times at most, kept until the agent
+  ends. It used to switch the phone to H.264 for good.
+- **A companion that does not answer** (a short Wi-Fi drop) is asked once more after 2 s and later again; it counted as not installed.
+- **Slices:** H.265 frames in one to three slices up to 2880 x 1720 went through the own window's pipeline with a software decoder: the first frame shows,
+  and all after it. (The Windows edition lost the first one.)
+- **Not proven:** a real phone, the graphics chip's decoder at these sizes, what it costs on battery. A window opened again is not maximised again;
+  scrcpy's own window is limited at opening only. To try: a maximised window at 100 % on a cable; the agent says "smaller now" when it steps down.
