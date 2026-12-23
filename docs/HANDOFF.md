@@ -4653,6 +4653,8 @@ page dismiss. put some loading while waiting. do the same for login/logout, lock
 
 ## A new icon set: Depth (2026-12-22, for KiteOS 2026.12.11: kite-shell 2.1.80, kite-notes 1.1.1, kite-machines 1.0.1, kite-phone 1.3.22, kite-qt-style 1.0.1)
 
+**Superseded on 2026-12-23 by Petal** (see "The coloured icons: Petal"): the look below is gone; the names, the fitting to pixels and the packaging still hold.
+
 Owner: "lets redefine kite os whole icon, I want it look more professional and sharp like windows". Three directions were
 drawn for 16 icons (A Depth, B Plate, C Facet) and compared at 100 % and 125 %, light and dark; he chose **A Depth**.
 - **The look:** the real object seen from the front, in layers; light from above with a fine rim on top; what lies behind is
@@ -4973,3 +4975,54 @@ model yet.**
   store a disk's key may not take (they tend to want LUKS2); no anti-malware. SSTP VPNs work with Debian's
   `network-manager-sstp` and `network-manager-sstp-gnome` (the plug-in loads, `nmcli` makes the connection, and its password dialog
   has the mode the shell's prompt uses; no real server tried).
+
+## The coloured icons: Petal (2026-12-23, for KiteOS 2026.12.13: kite-shell)
+
+Owner: "we need to redefine app icon (color icon), the symbol already ok. I want professional looks like windows you can use Tela icon
+packs as reference"; then "make it looks good with overall kiteos design", and, after choosing, "I dont want the icon the same
+rectangular shape. make it more variatif like current". Three directions were drawn for 18 icons (A Petal, B Flat near Tela, C one tile
+for every app) and shown beside Depth on the desktop; the owner chose **A Petal**. It replaces Depth. The one-colour symbols are byte for byte as they were.
+- **The look:** the real object in two or three soft planes, lit from the top left to the bottom right corner in colours that turn on the
+  way (sky, indigo, violet, as in the default wallpaper and the kite); a soft shadow only on what a part covers, or what lies behind shows
+  through; round corners (5 to 7 of 48 units) and round line ends, as Fluent's symbols and the shell's pills. No rims, no outline round paper.
+- **How it was done** (`artwork/icons/kite-icons.py`): the finish is in one place, so it reached all drawings at once: TONES, the painter in
+  `coloured_svg()`, `shade()`, `softer()` (R() and P() round the corners of older drawings), SHARP off. Then drawn anew: KiteOS's apps, the folder,
+  picture(), pencil(), brush(), camera(), calendar(), clock_face(), and what is listed below. New building blocks: `card()` (a corner as given),
+  `cog()`, `notes()`, `through()`, `lg()` with any number of colours.
+- **Outlines of their own:** the 16 groups of apps and settings (scalable/categories) are objects now (scissors, flask, toolbox, mouse, ...),
+  the thing their symbol shows, no signs on one square. So are fingerprint, face, gaming, flight mode, calls, sliders, character map. About 45 apps
+  of other makers that stood on the same square have the object itself, or a bubble, hexagon, shield or disc. Apps whose own icon is a
+  square (JetBrains', Notion, ...) keep one.
+- **The 53 white line drawings are gone** (what "Symbols" above left open). An icon that shares its subject with a symbol takes the same
+  Fluent icon in its **filled** form (`sign()`, `thing48()`; the names are SIGNS in symbols.py): thin lines faded at 24 px. 27 filled icons were
+  added to `fluent/icons.json` by the import, from the same package (1.1.348, checksum checked). Fluent has nothing that truly matches
+  Linear's columns, HubSpot's funnel and Evernote's note: those three stay KiteOS's own drawings; the mouse and the game console too.
+- **Names:** the same 1,429 drawings and 1,718 second names; 3,700 files of the theme change (LICENSE is one); scalable/apps still lists 1,671.
+- **Rights:** Tela is GPL-3.0: a reference for the style only, no file of it (or of Windows' icons) was opened, copied or traced. Canva made
+  three concept pictures, to look at; none is in the repository. Its terms could not be read by a program; a search extract of them says
+  that whoever makes a picture owns it, unless it holds content of Canva's library. Whether such files may be passed on alone was not confirmed.
+  Other makers' apps: this change took no logo as a source. The long-standing ones that keep the shape people look for (WhatsApp, Gmail,
+  Drive, Chrome, Discord, ...) keep KiteOS's own drawing of it from before, in the new finish; the marks are their owners'.
+- **Footprint:** the theme takes 16.7 MB on disk when installed, as before (small files of which each fills 4 KB).
+- **Battery:** nothing runs. Icons are drawn once per size and kept, as before. They are quicker to draw than Depth's (see Checked); not measured on the N4020.
+- **Audited as if somebody else had drawn it** (owner: "audit and fix until it confident for release"). Every one of the 868 drawings was
+  looked at at 16, 24, 32, 42, 48 and 96 px, and at Start's size as a 125 % screen shows it, on white or on dark; and measured, on all of them: parts
+  outside the box, outlines that do not show on white, #202020, black or #383838, sizes, and every pair of apps compared at 24 px. Found and put right:
+  - **Curved lines were lumpy** at 96 px (Blanket, Emacs, the coffee's steam, the kite's own tail): a line was a chain of pieces and
+    fitting moved each by itself. `_outline()` now makes one piece of it, with round ends and joins.
+  - Look-alikes: Google Docs and LibreOffice Writer were one picture, Google Earth was our globe; Lutris and Flycast, Help and About,
+    RustDesk and TeamViewer, RPCS3 and Zoom, Google Cloud and Cloud, Travel and Traveloka were too close.
+  - The big A of Font Viewer and FontForge was cut by 2 px; steam, wind and the logo's tail by less than one.
+  - Too faint: Monday, Airtable and Sudoku on white (`PANEL`); the near-black grounds (X, Uber, Wire, Netflix, ...) on dark grey.
+- **Tests:** new: signs are filled Fluent icons and all listed, groups have outlines of their own.
+- **Checked**, on wip/2026.12.13: all of tests/shell but the icon tests in five parts (3,564 passed, 159 skipped, none failed) and the 35 icon
+  tests (one of them needs a display: in the rig). kite-shell built before and after with build-packages.sh: the same 9,054 names, no
+  broken link, every symbol folder identical, nothing outside the icon theme differs, 26 KB more to download (4.18 MB). The links of
+  kite-qt-style's name theme (654 names) come out identical. Drawing the 518 app icons at Start's size takes 0.26 ms each, was 0.39 (on a PC).
+  Pictures from the rig with the packaged theme: Start, taskbar, Files with 20 file types, Settings, the launcher editor and its icon
+  picker, light at 100 %, dark at 125 %, and high contrast. The login and lock screens show no coloured icon of
+  the theme; the installer has one, `kiteos-install` on its welcome page (looked at as a drawing, not in the installer).
+- **Not proven:** a real screen, the N4020, a KDE or Qt app on screen, the ISO, `kite-update`.
+  At the update an open session shows the new icons after signing out and in.
+- **Versions:** not bumped. Only **kite-shell** changes; Notes, Machines, Phone and kite-qt-style carry symbols only.
+- **Wallpapers and login screens** are the next step (owner, the same day): three directions are drawn, none is chosen or in the repository.

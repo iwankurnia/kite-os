@@ -545,3 +545,24 @@ def test_keys_are_not_blank_with_another_icon_pack():
     folder = os.path.join(ROOT, "packages/kite-shell/usr/share/icons/hicolor/scalable/actions")
     for name in names | {"kite-text-size-symbolic"}:
         assert os.path.isfile(os.path.join(folder, name + ".svg")), name
+
+
+def test_signs_are_filled_fluent_icons():
+    """What a coloured icon shares with a symbol is the same Fluent icon, filled (owner, 2026-12-23)."""
+    m = load_generator()
+    with open(GENERATOR, encoding="utf-8") as fh:
+        used = set(re.findall(r'(?:sign|thing48)[(]"([a-z0-9_]+)"', fh.read()))
+    assert used == set(m.symbols.SIGNS)
+    assert all(m.FLUENT[name + "*"] for name in used)
+
+
+def test_groups_have_outlines_of_their_own(theme):
+    """The groups of apps and of settings are objects, not signs on one tile (owner, 2026-12-23:
+    "I dont want the icon the same rectangular shape")."""
+    m = load_generator()
+    first = {}
+    for folder, name in m.FILES:
+        if folder == "scalable/categories":
+            with open(os.path.join(theme, folder, name + ".svg"), encoding="utf-8") as fh:
+                first[name] = re.search(r'</defs><path d="([^"]+)"', fh.read())[1]
+    assert len(first) >= 16 and len(set(first.values())) == len(first)

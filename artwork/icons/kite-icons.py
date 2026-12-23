@@ -12,11 +12,13 @@ Options:  --copies   aliases become small copies, not symlinks (a Windows
                      written this way)
           --list     print "directory/name" of every icon and alias, no files
 
-The look is called Depth (owner, 2026-12-22: "I want it look more professional and
-sharp like windows"; three directions were drawn and he chose this one). Every
-coloured icon is the real object seen from the front, in two or three layers: light
-comes from above, the layer behind is darker, a front part drops its shadow only on
-what it covers, corners are small and line ends square. Each app keeps a tone of its
+The look is called Petal (owner, 2026-12-23: "I want professional looks like windows",
+"make it looks good with overall kiteos design"; he chose it out of three). Every coloured
+icon is the real object seen from the front, in two or three soft planes, lit from corner
+to corner in colours that turn on the way (as the petals of KiteOS's wallpaper and the
+kite itself: sky, indigo, violet). A front part drops a soft shadow only on what it
+covers, corners and line ends are round, and nothing has an outline. Each has an outline
+of its own ("I dont want the icon the same rectangular shape"): no picture on a tile. Each app keeps a tone of its
 own (TONE_OF); folders are amber with a small object in its own colours on the
 front, devices slate and grey, file types a white page with a picture or a coloured
 label. The set goes as far as Windows' own (apps, Windows Tools, pages of Settings,
@@ -168,7 +170,8 @@ def _capsule(x1, y1, x2, y2, w, hole=False):
 
 
 def _outline(pts, w, r=0.0, closed=False):
-    """The outline of a line through the points: mitred or rounded (r) corners, square ends."""
+    """The outline of a line through the points, in one piece (so that fitting to pixels cannot
+    make it lumpy): square ends and mitred corners while SHARP, else round ones; r: the corners' radius."""
     h, n = w / 2, len(pts)
 
     def way(a, b):
@@ -183,14 +186,14 @@ def _outline(pts, w, r=0.0, closed=False):
             q = (p[0] + t[0] * e, p[1] + t[1] * e)
             for k, sg in ((0, 1), (1, -1)):
                 sides[k].append((q[0] - t[1] * h * sg, q[1] + t[0] * h * sg))
-                radii[k].append(0)
+                radii[k].append(0 if SHARP else h)
             continue
         turn = u[0] * v[1] - u[1] * v[0]
         m = max(1 + u[0] * v[0] + u[1] * v[1], 0.18)       # a very sharp corner is cut, not drawn out
         mx, my = (-(u[1] + v[1]) / m, (u[0] + v[0]) / m)
         for k, sg in ((0, 1), (1, -1)):
             sides[k].append((p[0] + mx * h * sg, p[1] + my * h * sg))
-            radii[k].append(0 if r <= 0 else max(r - h if turn * sg > 0 else r + h, 0))
+            radii[k].append(0 if r <= 0 and SHARP else max(r - h if turn * sg > 0 else r + h, 0))
     if closed:
         a, b = sides
         big = 0 if abs(_area(a)) > abs(_area(b)) else 1
@@ -199,13 +202,10 @@ def _outline(pts, w, r=0.0, closed=False):
 
 
 def pline(pts, w=W, closed=False):
-    """Lines through the points, mitred joins and square ends."""
+    """Lines through the points."""
     w = wt(w)
     pts = snapp(pts, w)
-    if SHARP:
-        return _outline(pts, w, 0, closed)
-    pairs = list(zip(pts, pts[1:])) + ([(pts[-1], pts[0])] if closed else [])
-    return "".join(_capsule(a[0], a[1], b[0], b[1], w) for a, b in pairs)
+    return _outline(pts, w, 0, closed)
 
 
 def polar(cx, cy, r, a):
@@ -321,24 +321,7 @@ def rline(pts, r, w=W, closed=False):
     """Lines through the points with corners of radius r, square ends."""
     w = wt(w)
     pts = snapp(pts, w)
-    if SHARP:
-        return _outline(pts, w, r if GRID else r * CORNERS, closed)
-    n = len(pts)
-    idx = range(n) if closed else range(1, n - 1)
-    cs = {i: _corner(pts[i - 1], pts[i], pts[(i + 1) % n], r) for i in idx}
-    out = []
-    for i in range(n if closed else n - 1):
-        j = (i + 1) % n
-        a = cs[i][1] if cs.get(i) else pts[i]
-        b = cs[j][0] if cs.get(j) else pts[j]
-        if math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6:
-            out.append(_capsule(a[0], a[1], b[0], b[1], w))
-    for i in idx:
-        if cs[i]:
-            t1, t2, c, rr, cw = cs[i]
-            p, q = (t1, t2) if cw else (t2, t1)
-            out.append(arcp(c, p, q, w))
-    return "".join(out)
+    return _outline(pts, w, r if GRID else r * CORNERS, closed)
 
 
 def rotp(pts, a, c=(8, 8)):
@@ -433,176 +416,51 @@ def alias(target, *names):
 
 
 # ───────────────────────────── signs on coloured tiles ─────────────────────────────
-# Line drawings of 16 x 16 that coloured icons show in white on a tile (glyph() and G()
-# below). They were the symbolic icons until these became Fluent's (symbols.py,
-# 2026-12-23); the coloured set stayed as the owner likes it, so what it uses stays here.
-SIGNS = {}
+# What an icon has in common with the one-colour symbols comes from the same Fluent icon, in its
+# filled form (owner, 2026-12-23: Windows' symbols on the coloured icons too; thin lines fade on a
+# colour). sign() is white on something, or the object itself with a tone. symbols.py lists them
+# (SIGNS). A sign is fitted by itself: it does not move the edges of what it stands on.
+_spec = importlib.util.spec_from_file_location("kite_symbols", os.path.join(os.path.dirname(os.path.abspath(__file__)), "symbols.py"))
+symbols = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(symbols)
+FLUENT = symbols.load()
+# Drawings that fitting would dent: slanted and free lines.
+LOOSE = {"cut", "wrench_screwdriver", "fingerprint", "translate", "weather_squalls", "pin", "sparkle", "vehicle_bicycle", "map", "call"}
 
 
-def sign(name, *layers):
-    SIGNS[name] = layers
+def fluent(name, wide, cx, cy, s):
+    """The contours of a filled Fluent icon for the grid s, its box so many units wide, its middle at cx, cy."""
+    sizes = FLUENT[name + "*"]
+    n = next(n for n in (("16", "20") if s == SMALL or wide <= 34 else ("20", "16")) if n in sizes)
+    k = wide / int(n)
+    return moved(symbols.contours(sizes[n]), (k, 0, 0, k, cx - wide / 2, cy - wide / 2))
 
 
-def sym_d(name):
-    """The plain path data of a sign (what cut() takes away is ignored)."""
-    def flat(x):
-        return x if isinstance(x, str) else "".join(flat(y) for y in (x[1] if x[:1] == ("cut",) else x))
-    return flat(SIGNS[name])
+def sign(name, wide=32, cx=24, cy=24, tone=None, step=0):
+    """A Fluent icon in the 48-unit frame, its box so many units wide: white, or in a tone."""
+    return dict(shp("", ("tone", tone, step) if tone else W_, cast=False, free=name in LOOSE), sign=(name, wide, cx, cy))
 
 
-def cut(layers, *cutters):
-    """The layers with the cutters' shapes taken out of them."""
-    return ("cut", layers, cutters)
-
-
-
-
-def s_page():
-    return rline([(3.25, 2.25), (9, 2.25), (12.75, 6), (12.75, 13.75), (3.25, 13.75)], 1.4, closed=True)
-
-
-def s_lens(r=4.4):
-    return ring(6.9, 6.9, r) + line(10.35, 10.35, 13.6, 13.6)
-
-
-def s_padlock():
-    return box(3, 6.9, 10, 7.6, 2) + line(8, 10, 8, 11.4, 1.6) + arc(8, 5.4, 2.75, -90, 90) + line(5.25, 5.4, 5.25, 7.2) + line(10.75, 5.4, 10.75, 7.2)
-
-
-def s_person(cx=8.0, k=1.0):
-    return ring(cx, 4.9, 2.4 * k) + arc(cx, 15.2, 5.4 * k, -68, 68)
-
-
-def s_film():
-    return box(1.5, 3.75, 9.5, 8.5, 2) + rpoly([(10.9, 7.3), (14.4, 4.9), (14.4, 11.1), (10.9, 8.7)], 0.7)
-
-
-sign("edit-cut", ring(4.1, 11.9, 1.9) + ring(11.9, 11.9, 1.9)
-    + line(5.3, 10.4, 11.4, 2.6) + line(10.7, 10.4, 4.6, 2.6))
-sign("view-grid", "".join(box(x, y, 5.4, 5.4, 1.6) for x in (1.9, 8.7) for y in (1.9, 8.7)))
-sign("view-more-horizontal", "".join(circle(x, 8, 1.3) for x in (3, 8, 13)))
-sign("system-search", s_lens())
-sign("media-playback-start", rpoly([(4.4, 2.6), (13.4, 8), (4.4, 13.4)], 1.4))
-
-
-def ellipse_line(cx, cy, rx, ry, w=1.25):
-    """An upright ellipse as a line; rx, ry reach to its outer edge."""
-    a, b = rx - w, ry - w
-    return ellipse(cx, cy, rx, ry) + (f"M{pt(cx - a, cy)}A{f(a)} {f(b)} 0 1 0 {pt(cx + a, cy)}A{f(a)} {f(b)} 0 1 0 {pt(cx - a, cy)}Z")
-
-
-sign("pin", line(5.1, 2.6, 10.9, 2.6)
-    + rline([(6.1, 2.6), (6.1, 6.6), (3.9, 9.6), (12.1, 9.6), (9.9, 6.6), (9.9, 2.6)], 0.7)
-    + line(8, 9.6, 8, 14))
-sign("kite-start", "".join(circle(x, y, 1.6) for y in (3, 8, 13) for x in (3, 8, 13)))
-SIGNS["kite-search"] = SIGNS["system-search"]
-sign("kite-taskview", box(1.5, 4.5, 9.5, 9.5, 2.1) + rline([(5.3, 2.4), (13.6, 2.4), (13.6, 10.7)], 1.9))
-sign("emblem-shared",
-    circle(4, 8, 2.1) + circle(11.8, 3.9, 2.1) + circle(11.8, 12.1, 2.1)
-    + line(4, 8, 11.8, 3.9, 1.3) + line(4, 8, 11.8, 12.1, 1.3))
 S_PLANE = [(8, 0.9), (9.1, 2.3), (9.1, 5.7), (14.9, 9.3), (14.9, 10.9), (9.1, 9.3), (9.1, 12.1), (10.9, 13.5),
            (10.9, 14.7), (8, 13.9), (5.1, 14.7), (5.1, 13.5), (6.9, 12.1), (6.9, 9.3), (1.1, 10.9), (1.1, 9.3),
            (6.9, 5.7), (6.9, 2.3)]
-sign("changes-prevent", s_padlock())
-sign("avatar-default", s_person())
-sign("folder-documents", s_page() + line(5.9, 8.3, 10.1, 8.3, 1.3) + line(5.9, 11, 10.1, 11, 1.3))
-sign("folder-videos", s_film())
-SIGNS["camera-video"] = SIGNS["folder-videos"]
-sign("computer", box(2.75, 2.75, 10.5, 8, 1.9) + line(1.4, 12.9, 14.6, 12.9))
-SIGNS["computer-laptop"] = SIGNS["computer"]
-sign("phone", box(4, 1.25, 8, 13.5, 2.2) + line(7, 12, 9, 12, 1.2))
-SIGNS["call-start"] = SIGNS["phone"]
-sign("input-mouse", box(4.1, 1.5, 7.8, 13, 3.9) + line(8, 4.4, 8, 6.6, 1.4))
-sign("audio-headphones",
-    arc(8, 8.6, 5.35, -90, 90) + rrect(1.9, 8.4, 3.3, 5.6, 1.4) + rrect(10.8, 8.4, 3.3, 5.6, 1.4))
-sign("fingerprint",
-    arc(8, 9, 6.5, -58, 58, 1) + arc(8, 9, 4, -90, 90, 1)
-    + line(4.5, 9, 4.5, 12.5, 1) + line(11.5, 9, 11.5, 13.5, 1)
-    + arc(8, 9, 1.5, -90, 90, 1) + line(6.5, 9, 6.5, 14.5, 1) + line(9.5, 9, 9.5, 12.5, 1))
-sign("preferences-system-drivers",
-    box(3.6, 3.6, 8.8, 8.8, 1.9) + rrect(6.4, 6.4, 3.2, 3.2, 0.7)
-    + "".join(line(*a, *b, 1.3) for v in (6.25, 9.75)
-              for a, b in (((v, 1.5), (v, 3.2)), ((v, 12.8), (v, 14.5)), ((1.5, v), (3.2, v)), ((12.8, v), (14.5, v)))))
-SIGNS["cpu"] = SIGNS["preferences-system-drivers"]
-
-
-def s_palette():
-    """A painter's palette: a round board with a thumb notch at the lower right."""
-    p, q = polar(8, 8, 5.75, 112), polar(8, 8, 5.75, 168)
-    n = polar(8, 8, 6.9, 140)
-    # the notch runs round n on the side that faces the middle of the board
-    a, b = ang(n, q), ang(n, p)
-    mid = polar(n[0], n[1], 1, (a + ((b - a) % 360) / 2))
-    notch = arcp(n, q, p) if math.hypot(mid[0] - 8, mid[1] - 8) < math.hypot(n[0] - 8, n[1] - 8) else arcp(n, p, q)
-    return (arc(8, 8, 5.75, 168, 472) + notch
-            + circle(5.1, 8.6, 1) + circle(6.3, 5.3, 1) + circle(9.7, 5.1, 1))
-
-
-sign("preferences-desktop-appearance", s_palette())
-sign("utilities-terminal",
-    box(1.25, 2.5, 13.5, 11, 2.1) + pline([(4.2, 6), (6.4, 8), (4.2, 10)], 1.3) + line(8, 10.2, 11.2, 10.2, 1.3))
-sign("accessories-calculator",
-    box(2.9, 1.5, 10.2, 13, 2.1) + rrect(5.2, 3.9, 5.6, 2.5, 0.7)
-    + "".join(circle(x, y, 0.85) for x in (6, 10) for y in (8.9, 11.6)))
-sign("go-bottom", line(2.5, 13.5, 13.5, 13.5, 1) + line(8, 2, 8, 11, 1) + pline([(4, 7), (8, 11), (12, 7)], 1))
-sign("mail-read", rline([(1.5, 7), (8, 2.5), (14.5, 7), (14.5, 13.5), (1.5, 13.5)], 1.5, 1, closed=True)
-    + pline([(2.5, 7.5), (8, 11), (13.5, 7.5)], 1))
-sign("input-gaming", box(0.5, 4, 15, 8.5, 4) + line(3.5, 8.5, 6.5, 8.5, 1) + line(5, 7, 5, 10, 1)
-    + circle(10.5, 7.5, 0.8) + circle(12, 9.5, 0.8))
-sign("media-floppy", rline([(2.5, 2.5), (11, 2.5), (13.5, 5), (13.5, 13.5), (2.5, 13.5)], 1.5, 1, closed=True)
-    + box(5, 2, 5, 4, 0.5) + box(4.5, 9, 7, 5, 0.5))
-sign("auth-face", "".join(rline(rotp([(1.5, 5), (1.5, 1.5), (5, 1.5)], a), 1.5, 1) for a in (0, 90, 180, 270))
-    + circle(6, 6.5, 0.8) + circle(10, 6.5, 0.8) + arc(8, 8, 3.5, 115, 245, 1))
-sign("applications-engineering", pline([(3.5, 14), (8, 4), (12.5, 14)], 1) + ring(8, 3.5, 1.5, 1)
-    + line(4.5, 10.5, 11.5, 10.5, 1))
-sign("applications-science", rline([(6, 2), (6, 6.5), (2.5, 13.5), (13.5, 13.5), (10, 6.5), (10, 2)], 1, 1)
-    + line(5, 2, 11, 2, 1) + line(4.5, 10, 11.5, 10, 1))
-sign("accessories-dictionary", box(2.5, 1.5, 11, 13, 1.5) + line(5.5, 2, 5.5, 14, 1)
-    + line(7.5, 5, 11, 5, 1) + line(7.5, 7.5, 11, 7.5, 1))
-sign("weather-windy", line(1.5, 6.5, 9.5, 6.5) + arc(9.5, 4.25, 2.25, -80, 180, cap=False) + line(1.5, 9.5, 12, 9.5) + arc(12, 11.5, 2, 0, 250, cap=False) + line(3.5, 12.5, 7.5, 12.5))
-sign("application-x-addon", cut([rrect(2, 5, 9, 9, 0.6) + circle(6.5, 4, 2.2) + circle(12, 9.5, 2.2)], circle(2.4, 9.5, 1.7), circle(6.5, 13.6, 1.7)))
-S_BUBBLE = rline([(1.5, 2.5), (14.5, 2.5), (14.5, 11.5), (7.5, 11.5), (4.5, 14.5), (4.5, 11.5), (1.5, 11.5)], 1, closed=True)
-
-
-def s_spark(cx, cy, r):
-    """A four-pointed star, solid."""
-    return ("M" + pt(cx, cy - r) + f"Q{pt(cx + r * .16, cy - r * .16)} {pt(cx + r, cy)}Q{pt(cx + r * .16, cy + r * .16)} {pt(cx, cy + r)}"
-            f"Q{pt(cx - r * .16, cy + r * .16)} {pt(cx - r, cy)}Q{pt(cx - r * .16, cy - r * .16)} {pt(cx, cy - r)}Z")
-
-S_CAR = rline([(1.5, 11.5), (1.5, 8), (3.5, 7), (5, 3.5), (11, 3.5), (12.5, 7), (14.5, 8), (14.5, 11.5)], 1, closed=True) + line(3.5, 7, 12.5, 7) + rrect(3, 12, 2, 2) + rrect(11, 12, 2, 2)
-sign("sparkle", s_spark(6.5, 9, 6) + s_spark(12.5, 3.5, 3))
-sign("translate", line(1.5, 3.5, 8.5, 3.5) + line(5, 1.5, 5, 3.5) + _outline([(7, 4), (5.4, 7.4), (2, 9.8)], 1.15) + _outline([(3, 5), (5, 7.6), (7.6, 9.4)], 1.15) + _outline([(7.6, 14.4), (11, 6.4), (14.4, 14.4)], 1.2) + line(9, 11.5, 13, 11.5))
-sign("sticker", rline([(2.5, 2.5), (13.5, 2.5), (13.5, 9), (9, 13.5), (2.5, 13.5)], 1.5, closed=True) + pline([(9, 13.5), (9, 9), (13.5, 9)]))
-sign("film", box(1, 3, 14, 10, 1) + line(4.5, 3.5, 4.5, 12.5) + line(11.5, 3.5, 11.5, 12.5) + "".join(rrect(x, y, 1, 1) for x in (2, 13) for y in (5, 8, 10)))
-sign("view-filter", rline([(1.8, 2.5), (14.2, 2.5), (9.5, 8.5), (9.5, 13.5), (6.5, 11.5), (6.5, 8.5)], 0.6, closed=True))
-sign("kanban", box(1, 2, 4, 12, 0.8) + box(6, 2, 4, 7, 0.8) + box(11, 2, 4, 10, 0.8))
-sign("checklist", pline([(1.5, 4), (3, 5.5), (5.5, 2.5)]) + pline([(1.5, 11), (3, 12.5), (5.5, 9.5)]) + line(8, 4.5, 14.5, 4.5) + line(8, 11.5, 14.5, 11.5))
-sign("chart-line", pline([(1.5, 1.5), (1.5, 14.5), (14.5, 14.5)]) + _outline([(3.6, 11), (6.6, 7.4), (9.4, 9.4), (14, 3.6)], 1.2))
-sign("code", pline([(5, 4), (1.5, 8), (5, 12)]) + pline([(11, 4), (14.5, 8), (11, 12)]) + _outline([(9.4, 2.6), (6.6, 13.4)], 1.15))
-sign("comment", S_BUBBLE + line(4.5, 5.5, 11.5, 5.5) + line(4.5, 8.5, 9.5, 8.5))
-sign("comments", cut([box(1, 1, 10, 8, 1.5) + poly([(3, 8.5), (3, 12), (6.4, 8.5)])], rrect(4.4, 4.4, 12, 11)), box(5, 5, 10, 7, 1.5) + poly([(13, 11.5), (13, 15), (9.6, 11.5)]))
-sign("megaphone", rline([(2.5, 6.5), (6, 6.5), (13.5, 2.5), (13.5, 12.5), (6, 9.5), (2.5, 9.5)], 0.6, closed=True) + pline([(5, 10), (5, 13.5), (7.5, 13.5), (7.5, 10.5)]))
-sign("map", _outline([(1.6, 3.6), (5.6, 1.8), (10.4, 3.8), (14.4, 2), (14.4, 12.4), (10.4, 14.2), (5.6, 12.2), (1.6, 14)], 1.15, 0, True) + line(5.5, 2.5, 5.5, 12) + line(10.5, 4, 10.5, 13.5))
-sign("shop", pline([(2.5, 7), (2.5, 13.5), (13.5, 13.5), (13.5, 7)]) + rline([(2.5, 2.5), (13.5, 2.5), (14.5, 6.5), (1.5, 6.5)], 0.4, closed=True) + pline([(6.5, 13.5), (6.5, 9.5), (9.5, 9.5), (9.5, 13.5)]))
-sign("school", _outline([(8, 2.6), (15, 6), (8, 9.4), (1, 6)], 1.15, 0, True) + pline([(4.5, 8.5), (4.5, 12), (8, 13.5), (11.5, 12), (11.5, 8.5)]) + line(14.5, 6.5, 14.5, 11))
-sign("car", S_CAR)
-sign("bicycle", ring(4, 10.5, 2.5) + ring(12, 10.5, 2.5) + _outline([(4, 10.5), (6.4, 5.6), (10.4, 5.6), (7.8, 10.5), (4, 10.5)], 1.1) + _outline([(12, 10.5), (9.8, 3.6), (11.6, 3.6)], 1.1) + _outline([(7.8, 10.5), (5.8, 4), (4.8, 4), (7, 4)], 1.1))
-sign("payment-card", box(1, 3, 14, 10, 1.5) + rrect(1, 5, 14, 2) + line(3.5, 10.5, 6.5, 10.5))
-sign("gift", box(2, 7, 12, 8, 0.8) + box(1, 4, 14, 4, 0.8) + line(8, 4.5, 8, 14.5) + _outline([(8, 4), (5, 1.6), (4, 3), (5.6, 4)], 1.1) + _outline([(8, 4), (11, 1.6), (12, 3), (10.4, 4)], 1.1))
-sign("game-console", box(1, 5, 9, 9, 1) + rrect(3, 7, 5, 1) + box(11, 3, 4, 11, 1) + rrect(12.5, 5, 1, 2))
 
 
 # ───────────────────────────── coloured sets ─────────────────────────────
-# "Depth" (owner, 2026-12-22: "more professional and sharp like windows"; he chose
-# direction A). A coloured icon is the real object seen from the front, in layers:
-#   * light comes from above: every main surface runs from its light tone at the top
-#     to its main tone at the bottom, with a rim of light one unit deep on top;
-#   * what lies behind is darker, never paler, and gets a shadow where the front
-#     part covers it (shade(), which gap() now is). Nothing outside the outline;
-#   * line ends are square and corners small (3 to 4 of 48 units outside, 1 to 2 inside);
-#   * neighbouring parts are at least two tones apart, so they still read at 125 %,
-#     where the screen shows a picture of twice the size shrunk to 1.25.
-# Sharp edges are not left to the hand: hint() moves every straight edge and every
+# "Petal" (owner, 2026-12-23; before it Depth, whose compositions many drawings keep). A
+# coloured icon is the real object seen from the front, in soft planes:
+#   * light runs from the top left to the bottom right corner of every main surface, in
+#     the three first steps of its tone (TONES), whose hue turns on the way;
+#   * what lies behind is a step darker and gets a soft shadow where the front part covers
+#     it (shade(), which gap() is too); or it shows through (through()), as the petals of
+#     the wallpaper do. No rims, no outlines, nothing outside the shape;
+#   * outer corners are 5 to 7 of 48 units (card()), lines end round (bars(), pline());
+#   * an icon has the outline of its object. A round or square ground is for the apps of
+#     other makers that have one, and those differ too (disc48(), hex48(), shield48(), talk());
+#   * few and large details, white or in a second tone, at least two tones from what they
+#     are on, so they still read at 125 %, where the screen shows a picture of twice the
+#     size shrunk to 1.25.
+# Sharp edges are not left to the hand: hinted() moves every straight edge and every
 # top of a curve onto whole pixels, once for 16 px (the folders 16x16) and once
 # for 24 (the folders scalable, which is exact at 24, 48, 72 and 96).
 #
@@ -611,28 +469,26 @@ sign("game-console", box(1, 5, 9, 9, 1) + rrect(3, 7, 5, 1) + box(11, 3, 4, 11, 
 # 46), "108" (28 to 80, the frame of the drawings made before) and "64" (the box
 # the file types were first drawn in).
 GRID = False
-SHARP = True
-CORNERS = 0.55                             # of the radius given: the older drawings' corners were generous
+SHARP = False                              # line ends are round, as Fluent's symbols and KiteOS's pills
+CORNERS = 1.0
+SOFTER = 1.7                               # R() and P(): what a corner of 2 units and more is multiplied by, up to 7
 
 FRAMES = {"48": (1.0, 0.0), "108": (22 / 26, 24 - 54 * 22 / 26), "64": (0.75, 0.0)}      # scale, shift
 MASTER, SMALL = 24, 16                     # the pixel grids a drawing is fitted to
 START = 42                                 # ... and one for the apps in Start, at the size it draws them (start.py, APP_ICON)
-RIM, RIM_LIGHT = 1.0, 0.5                  # the light edge along the top: depth, and how far towards white
-SHADE = "#0B1730"
+SHADE = "#0A1230"
 
 
-def lg(x1, y1, x2, y2, c1, c2):
-    """A gradient between two final colours, in the frame's units."""
-    return ("lg", x1, y1, x2, y2, c1, c2)
+def lg(x1, y1, x2, y2, *colours):
+    """A gradient between final colours, evenly spaced, in the frame's units."""
+    return ("lg", x1, y1, x2, y2, *colours)
 
 
-def shp(d, fill, opacity=1.0, transform=None, clip=None, evenodd=False, cast=None, joined=False, rim=None, edge=None, free=False):
-    """One shape. cast: a main surface (rim of light); None leaves it to the fill.
-    edge: a colour for a fine line along the inside of its outline (paper on a white window).
-    free: not fitted to pixels (the parts of a slanted tool, which must stay together).
-    joined is only kept for the callers: overlapping pieces need no care any more."""
+def shp(d, fill, opacity=1.0, transform=None, clip=None, evenodd=False, cast=None, joined=False, free=False):
+    """One shape. clip: only where this other shape is. free: fitting leaves it as it is (slanted,
+    free-form). cast and joined are from the looks before this one and do nothing now."""
     return {"d": d, "fill": fill, "opacity": opacity, "transform": transform, "clip": clip,
-            "evenodd": evenodd, "cast": cast, "rim": rim, "edge": edge, "free": free}
+            "evenodd": evenodd, "free": free}
 
 
 def mix(c1, c2, t):
@@ -1174,21 +1030,21 @@ def path(cs):
 
 # ── tones: light, main, dark, deep ──
 TONES = {
-    "kite": ("#5F92FC", "#3F5FE6", "#2E46C2", "#1F2F8E"),        # Start and Task view
-    "blue": ("#46AEF7", "#1E80E0", "#0E5DBE", "#0A4390"),
-    "sky": ("#5CCAF7", "#1F9FE2", "#0E78BF", "#0A5590"),
-    "teal": ("#3ECFB5", "#139C92", "#0B7783", "#075560"),
-    "green": ("#5FCF77", "#2AA556", "#178048", "#0D5C36"),
-    "amber": ("#FFD869", "#F9B52F", "#DE9116", "#B86E08"),
-    "orange": ("#FFA648", "#F37A24", "#D65A12", "#A84208"),
-    "coral": ("#FB8E75", "#E95B4C", "#C93D4F", "#952841"),
-    "red": ("#FB6E60", "#E03C37", "#BC2430", "#8C1624"),
-    "pink": ("#F98BC0", "#D94C9F", "#A3389E", "#6A2A86"),
-    "violet": ("#A88BFA", "#7C54E6", "#5F39C4", "#432591"),
-    "slate": ("#6E7D9A", "#48556F", "#303A4F", "#1C2230"),
-    "grey": ("#A9B6CD", "#7988A5", "#566480", "#3C475F"),
-    "silver": ("#E3E9F2", "#B4C0D3", "#8C9AB3", "#65738D"),
-    "paper": ("#FFFFFF", "#E6EEF9", "#B9CAE3", "#7F97BA"),
+    "kite": ("#5CC4FF", "#4A6CF5", "#7A45E6", "#4C2FAE"),        # Start and Task view: the kite's own colours
+    "blue": ("#6FD0FF", "#2C7DF5", "#4A45E0", "#2E2C9C"),
+    "sky": ("#8CE6FF", "#27A9EE", "#2C6FE0", "#1C479E"),
+    "teal": ("#5FEBCB", "#18B3A0", "#0A7F8C", "#075566"),
+    "green": ("#74E69A", "#1FAE70", "#0A7D6A", "#06534C"),
+    "amber": ("#FFE27A", "#FFC23A", "#FB9E1B", "#D9730B"),
+    "orange": ("#FFC45A", "#FB7F2A", "#E6455A", "#A42C50"),
+    "coral": ("#FFAA85", "#F05A62", "#D92F6F", "#8F1F5C"),
+    "red": ("#FF8F7C", "#EA3E4C", "#C2205A", "#7C1446"),
+    "pink": ("#FF9A8B", "#F2468F", "#8A3BE8", "#5A2499"),
+    "violet": ("#C994FF", "#8A50EE", "#5C2FC9", "#3B1D8C"),
+    "slate": ("#8C9CC0", "#526189", "#303B5A", "#1B2238"),
+    "grey": ("#C3D0E6", "#8296BB", "#556792", "#364468"),
+    "silver": ("#F1F5FB", "#C6D2E6", "#97A8C6", "#6B7DA0"),
+    "paper": ("#EEF4FE", "#DAE5F8", "#B5C8EA", "#8199C6"),
 }
 
 
@@ -1199,7 +1055,7 @@ def tone4(pair):
     if len(pair) == 4:
         return pair
     c1, c2 = pair
-    return mix(c1, "#FFFFFF", 0.12), mix(c1, c2, 0.8), mix(c2, "#000000", 0.14), mix(c2, "#000000", 0.4)
+    return mix(c1, "#FFFFFF", 0.14), mix(c1, c2, 0.55), c2, mix(c2, "#000000", 0.35)
 
 
 def front(d, box_=None, tone=None, step=0, **kw):
@@ -1266,8 +1122,14 @@ def coloured_svg(shapes, frame="108", s=MASTER):
     """The SVG text of a coloured icon fitted to the pixel grid s."""
     k, shift = FRAMES[frame]
     base = (k, 0, 0, k, shift, shift)
-    groups, where = [], []
+    groups, where, signs = [], [], {}
     for sh in shapes:
+        if "sign" in sh:                   # fitted by itself, below
+            where.append((len(groups), None))
+            name, wide, cx, cy = sh["sign"]
+            signs[len(groups)] = hinted([fluent(name, wide, cx, cy, s)], s, {0} if sh["free"] else ())[0]
+            groups.append([])
+            continue
         m = _times(base, matrix(sh["transform"]))
         where.append((len(groups), len(groups) + 1 if sh["clip"] else None))
         groups.append(moved(contours(sh["d"]), m))
@@ -1302,52 +1164,34 @@ def coloured_svg(shapes, frame="108", s=MASTER):
         a += "/>"
         out.append(f'<g clip-path="url(#{clip(clipped)})">{a}</g>' if clipped else a)
 
-    rim_h = RIM if s == MASTER else 0.6 * px
-    for sh, (i, j) in zip(shapes, where):
-        cs = fitted[i]
+    for i, (sh, (at, j)) in enumerate(zip(shapes, where)):
+        if at in signs:
+            cs = signs[at]
+        else:
+            cs = fitted[at]
         d, on, fill = path(cs), path(fitted[j]) if j is not None else None, sh["fill"]
-        x0, y0, x1, y1 = _bounds(cs)
-        if sh["edge"]:
-            t = tone4(fill[1]) if isinstance(fill, tuple) else (fill, fill)
-            out.append(f'<path d="{d}" fill="{grad(0, y0, 0, y1, (0, t[0]), (1, t[1]))}" stroke="{sh["edge"]}" '
-                       f'stroke-width="{n2(2 * max(1, px / 2 if s == MASTER else px))}" clip-path="url(#{clip(d)})"/>')
-            continue
         if isinstance(fill, str):
             put(d, fill, sh["opacity"], on, rule=sh["evenodd"])
             continue
         if fill[0] == "lg":
-            _, gx1, gy1, gx2, gy2, c1, c2 = fill
-            put(d, grad(gx1 * k + shift, gy1 * k + shift, gx2 * k + shift, gy2 * k + shift, (0, c1), (1, c2)),
+            _, gx1, gy1, gx2, gy2, *c = fill
+            put(d, grad(gx1 * k + shift, gy1 * k + shift, gx2 * k + shift, gy2 * k + shift, *((v / (len(c) - 1), w) for v, w in enumerate(c))),
                 sh["opacity"], on, rule=sh["evenodd"])
             continue
-        if fill[0] == "shade":
-            put(d, SHADE, 0.2 * fill[1], on, max(1.0, 0.7 * px))
-            if s == MASTER:
-                put(d, SHADE, 0.11 * fill[1], on, 2.2)
+        if fill[0] == "shade":             # soft: the shape again, a little wider each time
+            halo = ((0.2, .13), (2, .09)) if s == SMALL else ((0.2, .10), (1.6, .07), (3.2, .05), (5, .035))
+            out.append(f'<g clip-path="url(#{clip(on)})"><g transform="translate(0 {n2(max(1.2, 0.5 * px))})" fill="{SHADE}" stroke="{SHADE}" stroke-linejoin="round">'
+                       + "".join(f'<path d="{d}" stroke-width="{f(w)}" opacity="{f(round(o * fill[1], 3))}"/>' for w, o in halo) + "</g></g>")
             continue
+        # a tone: light from the top left to the bottom right corner, its colour turning on the way
         t = tone4(fill[1])
-        c1, c2 = t[fill[2]], t[min(fill[2] + 1, 3)]
-        rim = sh["cast"] is not False and y1 - y0 > 5 * px / 2 and not sh["evenodd"]
-        if not rim:
-            put(d, grad(0, y0, 0, y1, (0, c1), (1, c2)), sh["opacity"], on, rule=sh["evenodd"])
-            continue
-        lit = sh["rim"] or mix(c1, "#FFFFFF", RIM_LIGHT if fill[2] == 0 else 0.3)
-        flat = 0                           # a flat top gets its rim from the gradient, a curved one by moving the shape
-        if len(cs) == 1:
-            p = cs[0][0]
-            for sg in list(cs[0][1]) + [("L", cs[0][0])]:
-                if sg[0] == "L" and abs(p[1] - y0) < 0.02 and abs(sg[1][1] - y0) < 0.02:
-                    flat += abs(p[0] - sg[1][0])
-                p = sg[-1]
-        if flat > 0.45 * (x1 - x0):
-            o = rim_h / (y1 - y0)
-            put(d, grad(0, y0, 0, y1, (0, lit), (o, lit), (o, c1), (1, c2)), sh["opacity"], on)
-            continue
-        if on:                             # already clipped: the rim is not worth a second clip
-            put(d, grad(0, y0, 0, y1, (0, c1), (1, c2)), sh["opacity"], on)
-            continue
-        put(d, lit, sh["opacity"])
-        put(d, grad(0, y0, 0, y1, (0, c1), (1, c2)), sh["opacity"], d, rim_h)
+        x0, y0, x1, y1 = _bounds(cs)
+        c = [v for v in t if v][fill[2]:fill[2] + 3]
+        if fill[2] and len(c) == 3:        # a darker part: not all the way down to the deep tone
+            c[2] = mix(c[1], c[2], 0.5)
+        stops = ((0, c[0]), (0.52, c[1]), (1, c[2])) if len(c) == 3 else ((0, c[0]), (1, c[-1]))
+        dx, dy = (x1 - x0) * 0.1, (y1 - y0) * 0.04
+        put(d, grad(x0 + dx, y0 + dy, x1 - dx, y1 + dy, *stops), sh["opacity"], on, rule=sh["evenodd"])
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">'
             + (f'<defs>{"".join(defs)}</defs>' if defs else "") + "".join(out) + "</svg>\n")
 
@@ -1411,17 +1255,28 @@ TONE_OF = {name: tone for tone, names_ in {
 # ── building blocks in the 48-unit frame (artwork 2 to 46; even numbers are whole pixels
 # at 24 and 48, multiples of 3 at 16) ──
 
+def softer(r):
+    """A corner of a drawing from before Petal, as round as the set's are now."""
+    return [softer(v) for v in r] if isinstance(r, (list, tuple)) else r if r < 2 else max(r, min(r * SOFTER, 7))
+
+
 def R(x0, y0, x1, y1, r=0.0, hole=False):
-    """A rectangle by its edges, with the corner radius as it is."""
+    """A rectangle by its edges, its corners made softer()."""
+    return _rpoly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], min(softer(r), (x1 - x0) / 2, (y1 - y0) / 2), hole)
+
+
+def card(x0, y0, x1, y1, r, hole=False):
+    """R() with the corner as it is given (5 to 7 for the outside of an icon)."""
     return _rpoly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], min(r, (x1 - x0) / 2, (y1 - y0) / 2), hole)
 
 
 def P(pts, r=0.0):
-    return _rpoly(pts, r)
+    return _rpoly(pts, softer(r))
 
 
 def bars(*rects):
-    return "".join(R(*r) for r in rects)
+    """Rectangles with round ends: lines of text, columns, keys."""
+    return "".join(R(*r, min(r[2] - r[0], r[3] - r[1], 4) / 2) for r in rects)
 
 
 def scaled(d, k, x=0.0, y=0.0):
@@ -1525,15 +1380,18 @@ def globe(cx, cy, r):
     return [front(ball, tone="blue"), *[front(scaled(d, k, cx - 24 * k, cy - 24 * k), tone="green", cast=False, clip=ball, free=True) for d in _LANDS]]
 
 
-EDGE = "#8198BC"                           # the fine line round paper
 INK_BLUE, INK_DARK = "#2B78D4", "#2B3448"
+
+
+# A pale panel that has to stand on a white window by itself.
+PANEL = ("#DCE7FA", "#C3D3F0", "#9DB4E0", "#7E97C8")
 
 
 def paper(x0, y0, x1, y1, fold=0, r=2.5, tone="paper"):
     """A sheet: white, a fine edge, its corner folded down."""
     if not fold:
-        return [shp(R(x0, y0, x1, y1, r), ("tone", tone, 0), edge=EDGE)]
-    return [shp(P([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], [r, 0.5, 0.5, r, r]), ("tone", tone, 0), edge=EDGE),
+        return [shp(R(x0, y0, x1, y1, r), ("tone", tone, 0))]
+    return [shp(P([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], [r, 0.5, 0.5, r, r]), ("tone", tone, 0)),
             shp(P([(x1 - fold, y0), (x1, y0 + fold), (x1 - fold, y0 + fold)], [0, 0, 1]), lg(x1 - fold, y0 + fold, x1 - fold / 2, y0 + fold / 2, "#CBD8EC", "#8CA3C6"), cast=False)]
 
 
@@ -1544,17 +1402,37 @@ def slanted(pts, x, y, a=45):
     return [(x + u * math.cos(t) + v * math.sin(t), y - u * math.sin(t) + v * math.cos(t)) for u, v in pts]
 
 
-def pencil(x, y, long=33, k=4.6, back=None, tone="orange", a=45):
-    """A pencil with its point at x, y; back: the shape it lies on (for its shadow)."""
+def pencil(x, y, long=30, k=4.0, back=None, tone="orange", a=45):
+    """A pen with its point at x, y: one body, its end in a second colour, a dark tip. back: what it lies on."""
     def part(pts, r=0.0):
-        return P(slanted(pts, x, y, a), r)
-    t = TONES[tone]
-    parts = ([shade(part([(0, 0), (9, -k), (long, -k), (long, k), (9, k)], [.6, .8, 1.6, 1.6, .8]), back, 1.1)] if back else []) + [
-        ink(part([(0, 0), (9.4, -k), (9.4, k)], [.5, 0, 0]), "#FBE3BE"), ink(part([(0, 0), (3.6, -k * .4), (3.6, k * .4)], [.4, 0, 0]), "#2B3346"),
-        ink(part([(9, -k), (long - 7, -k), (long - 7, 0), (9, 0)]), mix(t[0], t[1], .15)), ink(part([(9, 0), (long - 7, 0), (long - 7, k), (9, k)]), t[2]),
-        ink(part([(long - 7.4, -k), (long - 4, -k), (long - 4, k), (long - 7.4, k)]), "#D5DCE8"),
-        ink(part([(long - 4.4, -k), (long, -k), (long, k), (long - 4.4, k)], [0, 1.6, 1.6, 0]), "#F0657A")]
+        return _rpoly(slanted(pts, x, y, a), r)
+    t, end = TONES[tone], {"orange": ("#FF8FA3", "#E83E6B"), "kite": ("#E3E6FF", "#B9C0FA")}.get(tone, ("#FFE27A", "#FB9E1B"))
+    n = 2.1 * k
+    (ax, ay), (bx, by) = slanted([(long, -k), (n, k)], x, y, a)
+    parts = ([shade(part([(0, 0), (n, -k), (long, -k), (long, k), (n, k)], [.8, 0, k * .6, k * .6, 0]), back)] if back else []) + [
+        ink(part([(n - .1, -k), (long, -k), (long, k), (n - .1, k)], [0, k * .6, k * .6, 0]), lg(ax, ay, bx, by, *t[:3])),
+        ink(part([(long - 1.9 * k, -k), (long, -k), (long, k), (long - 1.9 * k, k)], [0, k * .6, k * .6, 0]), lg(ax, ay, bx, by, *end)),
+        ink(part([(0, 0), (n, -k), (n, k)], [.8, 0, 0]), "#33284A")]
     return [dict(q, free=True) for q in parts]
+
+
+def cog(cx, cy, ro, rr, hole=0, teeth=8, r=3.0):
+    """A gear with soft teeth."""
+    pts = [polar(cx, cy, rad, (i + off) * 360 / teeth) for i in range(teeth) for rad, off in ((rr, -.30), (ro, -.20), (ro, .20), (rr, .30))]
+    return _rpoly(pts, r) + (circle(cx, cy, hole, hole=True) if hole else "")
+
+
+def notes(x0, x1, y0, y1, w, slope, rx, ry):
+    """Two notes on a rising beam."""
+    return (_rpoly([(x0, y0 + slope), (x1, y0), (x1, y0 + 2.2 * w), (x0, y0 + slope + 2.2 * w)], [w * .7, w * .7, 0, 0])
+            + _rpoly([(x0, y0 + slope + w), (x0 + w, y0 + slope + w), (x0 + w, y1 + slope), (x0, y1 + slope)], 0)
+            + _rpoly([(x1 - w, y0 + w), (x1, y0 + w), (x1, y1), (x1 - w, y1)], 0)
+            + ellipse(x0 + w - rx, y1 + slope, rx, ry, -18) + ellipse(x1 - rx, y1, rx, ry, -18))
+
+
+def through(back, front_, tone, opacity=0.4):
+    """What lies behind showing through the front one, as the petals of KiteOS's wallpaper do."""
+    return shp(back, ("tone", tone, 1), opacity, clip=front_, cast=False)
 
 
 def screen(x0, y0, x1, y1, r=1.4, tone="sky"):
@@ -1619,44 +1497,42 @@ def word(text, cx, y, k=1.0):
 
 
 # The folder (Files, and every folder icon): a deep back with its tab, a bright front.
-FOLDER_BACK = P([(2, 6), (17, 6), (21, 10), (46, 10), (46, 40), (2, 40)], [3, 1.5, 1, 3, 3, 3])
+FOLDER_BACK = _rpoly([(4, 6), (18, 6), (23, 11), (44, 11), (44, 38), (4, 38)], [5, 2.5, 2, 5, 5, 5])
 
 
 def folder(top=16, tone=None, within=()):
     """The folder; within: shapes that stand in it, behind the front."""
-    fr = R(2, top, 46, 42, 3)
-    return [behind(FOLDER_BACK, tone=tone), *within, shade(R(2, top - 1.5, 46, 40, 3), FOLDER_BACK, 0.6), front(fr, tone=tone)]
+    fr = card(2, top, 46, 42, 5.5)
+    return [behind(FOLDER_BACK, tone=tone, step=2), *within, shade(fr, FOLDER_BACK + "".join(w["d"] for w in within)), front(fr, tone=tone)]
 
 
-app("kite-files", folder(20, within=[ink(R(8, 12, 40, 30, 1.5), lg(0, 12, 0, 20, "#4FB4FA", "#1B78DA")), ink(R(6, 16, 42, 34, 1.5), W_)]), "48",
-    folder(21, within=[ink(R(9, 12, 39, 30), "#2F8FE8"), ink(R(9, 15, 39, 30), W_)]))
+app("kite-files", folder(18, within=[ink(card(8, 9, 40, 30, 3.5), lg(8, 9, 40, 24, "#7FD8FF", "#1C7BF0"))]), "48",
+    folder(18, within=[ink(card(9, 9, 39, 30, 3), "#2C8DF5")]))
+_term = card(2, 6, 46, 42, 7)
+TERMINAL = ("#66779E", "#38445F", "#1C2438", "#101522")
 app("kite-terminal", [
-    front(R(2, 6, 46, 42, 4), step=1), front(P([(2, 6), (46, 6), (46, 14), (2, 14)], [4, 4, 0, 0]), tone="grey", step=1, rim="#B4C0D6"),
-    white(P([(8, 19), (13, 19), (21, 27), (13, 35), (8, 35), (16, 27)], 0.4)), ink(R(24, 32, 38, 36), "#5CCBFF")], "48", [
-    front(R(3, 6, 45, 42, 3), step=1), front(P([(3, 6), (45, 6), (45, 12), (3, 12)], [3, 3, 0, 0]), tone="grey", step=1),
-    white(P([(8, 17), (13, 17), (22, 26), (13, 35), (8, 35), (17, 26)], 0.4)), ink(R(24, 33, 39, 36), "#5CCBFF")])
-# Text Editor: a page and the pencil that writes on it.
-_pencil = rotp([(-5.2, -19), (5.2, -19), (5.2, 12), (0, 20.5), (-5.2, 12)], 45, (0, 0))
-_pencil = rpoly([(x + 65, y + 57) for x, y in _pencil], [3, 3, 1.5, 1.6, 1.5])
-# Text Editor: a pad and the pencil that writes on it.
-_pad48 = R(4, 2, 38, 46, 3)
+    front(_term, tone=TERMINAL), ink(R(2, 6, 46, 14), W_, 0.16, clip=_term),
+    white(pline([(11, 21), (18, 27.5), (11, 34)], 4)), ink(card(23, 32, 37, 36, 2), lg(23, 32, 37, 36, "#5FE6D0", "#2BA8F7"))], "48", [
+    front(card(3, 6, 45, 42, 5), tone=TERMINAL), white(pline([(11, 18), (18, 25), (11, 32)], 4.5)), ink(R(24, 30, 36, 34.5), "#5FE6D0")])
+# Text Editor: a page and the pen that writes on it.
+_doc_a = _rpoly([(6, 2), (28, 2), (38, 12), (38, 46), (6, 46)], [6, 2, 2, 6, 6])
+_doc_s = _rpoly([(6, 3), (27, 3), (36, 12), (36, 45), (6, 45)], [4, 1, 1, 4, 4])
 app("kite-text", [
-    *paper(4, 2, 38, 46, r=3), front(P([(4, 2), (38, 2), (38, 11), (4, 11)], [3, 3, 0, 0])),
-    ink(bars((10, 16, 32, 18), (10, 22, 28, 24), (10, 28, 22, 30)), "#3C7CC9"), *pencil(18, 42, back=_pad48)], "48", [
-    *paper(3, 3, 36, 45, r=2), front(P([(3, 3), (36, 3), (36, 12), (3, 12)], [2, 2, 0, 0])),
-    ink(bars((9, 18, 33, 21), (9, 24, 24, 27), (9, 30, 18, 33)), "#3C7CC9"), *pencil(18, 42, k=5, back=R(3, 3, 36, 45))])
+    front(_doc_a), ink(_rpoly([(28, 2), (38, 12), (28, 12)], [0, 0, 3]), "#D3F1FF"),
+    white(card(12, 16, 24, 20, 2)), white(card(12, 24, 28, 28, 2), 0.85), *pencil(20, 43, back=_doc_a)], "48", [
+    front(_doc_s), white(R(12, 15, 27, 19.5)), *pencil(18, 43, 32, 5, back=_doc_s)])
 app("kite-calc", [
-    front(R(6, 2, 42, 46, 4)), ink(R(10, 6, 38, 16, 1), "#0B4A2E"), ink(bars((28, 9, 35, 13)), "#A9F5BE"),
-    white("".join(R(x, y, x + 8, y + 6, 1) for x in (10, 20, 30) for y in (20, 28, 36) if (x, y) not in ((30, 28), (30, 36)))),
-    front(R(30, 28, 38, 42, 1), tone="orange", cast=False)], "48", [
-    front(R(6, 3, 42, 45, 3)), ink(R(9, 6, 39, 15), "#0B4A2E"),
-    white("".join(R(x, y, x + 6, y + 6) for x in (12, 21, 30) for y in (18, 27, 36)))])
+    front(card(6, 2, 42, 46, 7)), ink(card(10, 8, 38, 18, 3), lg(10, 8, 38, 18, "#F4FFFA", "#C6F5E0")),
+    white("".join(card(x, y, x + 8, y + 8, 2.5) for x, y in ((10, 22), (20, 22), (30, 22), (10, 32), (20, 32))), 0.93),
+    front(card(30, 32, 38, 40, 2.5), tone="amber", cast=False)], "48", [
+    front(card(6, 3, 42, 45, 5)), white(R(12, 9, 36, 15)),
+    white("".join(R(x, y, x + 6, y + 6) for x, y in ((12, 21), (21, 21), (30, 21), (12, 33), (21, 33)))), ink(R(30, 33, 36, 39), "#FFC23A")])
 # Font Viewer (kite-fonts, 2026-12-20): a page of text and the letter A in
 # front of it, the one place a letter is the picture (Windows' font files too).
 _fv_a = pline([(49.5, 76.5), (63.5, 37), (77.5, 76.5)], 7.5) + line(54.5, 64.5, 72.5, 64.5, 6.5)
 # Font Viewer: a page of text and the letter A in front of it, the one place a
 # letter is the picture.
-_fv_a = _outline([(17, 44.6), (31.5, 11), (46, 44.6)], 6.4) + bars((22, 32, 41, 37))
+_fv_a = _outline([(18.6, 42.4), (31, 11), (43.4, 42.4)], 6.2) + bars((22, 32, 41, 37))
 app("kite-fonts", [
     *paper(4, 2, 32, 42, 8), ink(bars((9, 12, 20, 14), (9, 18, 18, 20), (9, 24, 15, 26)), "#8198BC"),
     shade(_fv_a, R(4, 2, 32, 42)), front(_fv_a)], "48", [
@@ -1667,22 +1543,20 @@ app("kite-screenshot", [
     ink(circle(24, 24.5, 7), W_), front(circle(24, 24.5, 4.6), step=1, cast=False)], "48", [
     front("".join(_outline(rotp([(4.5, 13), (4.5, 4.5), (13, 4.5)], a, (24, 24)), 3) for a in (0, 90, 180, 270)), tone="slate"),
     front(R(12, 15, 36, 36, 1)), ink(circle(24, 25.5, 4.5), W_)])
-# Settings: a gear on a blue axle ring.
-_gear = gear(24, 24, 22, 17, 8, 6.2, top=0.40, root=0.64, r=1.6)
-app("kite-settings", [front(_gear, rim="#D3DBE8"), shade(circle(24, 23, 11.4) + circle(24, 23, 6.2, hole=True), _gear, 1.4),
-                      front(circle(24, 24, 11.4) + circle(24, 24, 6.2, hole=True), tone="blue", cast=False)], "48", [
-    front(gear(24, 24, 21, 15.4, 8, 4.5, top=0.42, root=0.66, r=0)), front(circle(24, 24, 10.5) + circle(24, 24, 4.5, hole=True), tone="blue", cast=False)])
+# Settings: a gear on a blue axle.
+_gear, _hub = cog(24, 24, 22, 16.6, 5), circle(24, 24, 11) + circle(24, 24, 5, hole=True)
+app("kite-settings", [front(_gear), shade(circle(24, 24, 11), _gear, 0.9), front(_hub, tone="blue")], "48", [
+    front(cog(24, 24, 22, 15.5, 4.5, r=1.5)), front(circle(24, 24, 10.5) + circle(24, 24, 4.5, hole=True), tone="blue")])
 app("kite-tasks", [
     *stand(), front(R(2, 4, 46, 36, 3), tone="slate"), ink(R(4, 7, 44, 34, 1.4), lg(0, 7, 0, 34, "#1D3448", "#0E1C2A")),
     ink(bars((8, 24, 12, 32), (15, 18, 19, 32), (22, 21, 26, 32), (29, 11, 33, 32), (36, 15, 40, 32)), lg(0, 10, 0, 32, "#7CF3DC", "#1DB9A6"))], "48", [
     behind(R(21, 36, 27, 42), tone="slate"), front(R(15, 42, 33, 45), tone="grey"), front(R(3, 3, 45, 36, 2), tone="slate", step=1), ink(R(6, 6, 42, 33), "#152738"),
     ink(bars((9, 21, 15, 30), (21, 12, 27, 30), (33, 18, 39, 30)), "#38D9C2")])
-_bag = R(6, 12, 42, 46, 4)
+_bag, _handle = card(4, 14, 44, 46, 7), arc(24, 15, 8, -90, 90, 4) + R(14, 14, 18, 22) + R(30, 14, 34, 22)
 app("kite-apps", [
-    front(circle(24, 12, 10) + circle(24, 12, 6.4, hole=True), step=1), front(_bag),
-    white(R(22, 19, 26, 30) + P([(14, 28), (34, 28), (24, 38)], 0.6))], "48", [
-    behind(R(15, 3, 33, 15, 5) + R(18, 6, 30, 18, 3, True), step=1), front(R(6, 12, 42, 45, 2)),
-    white(R(21, 18, 27, 30) + P([(13.5, 28), (34.5, 28), (24, 39)], 0))])
+    front(_handle, step=2), front(_bag), dict(white(line(24, 21.5, 24, 36, 4) + pline([(17, 30), (24, 37), (31, 30)], 4)), free=True)], "48", [
+    front(arc(24, 15, 7.5, -90, 90, 4) + R(14.5, 14, 18.5, 20) + R(29.5, 14, 33.5, 20), step=2), front(card(3, 14, 45, 45, 5)),
+    white(line(24, 20.5, 24, 36, 4.5) + pline([(16.5, 30), (24, 37), (31.5, 30)], 4.5))])
 _chip = R(10, 10, 38, 38, 3)
 app("kite-drivers", [
     front("".join(R(v, 3, v + 4, 45) + R(3, v, 45, v + 4) for v in (14, 22, 30)), tone="silver", step=1), front(_chip),
@@ -1705,35 +1579,31 @@ PERSON = [front(_disc), ink(circle(24, 17.5, 8), W_), ink(_bust, lg(0, 30, 0, 46
 app("kite-login-settings", PERSON, "48")
 # Any app without an icon of its own: a window.
 app("kite-generic", [
-    *paper(2, 6, 46, 42, r=4), front(P([(2, 6), (46, 6), (46, 15), (2, 15)], [4, 4, 0, 0]), tone="grey", step=1, rim="#B4C0D6"),
+    *paper(2, 6, 46, 42, r=4), front(P([(2, 6), (46, 6), (46, 15), (2, 15)], [4, 4, 0, 0]), tone="grey", step=1),
     white(circle(7.5, 10.6, 1.6) + circle(13, 10.6, 1.6)), front(R(8, 20, 20, 36, 1), tone="blue", cast=False),
     ink(bars((24, 20, 40, 23), (24, 27, 40, 30), (24, 33, 34, 36)), "#A9B9D3")], "48", [
     *paper(3, 6, 45, 42, r=2), front(P([(3, 6), (45, 6), (45, 15), (3, 15)], [2, 2, 0, 0]), tone="grey", step=1),
     ink(R(9, 21, 21, 36), TONES["blue"][1]), ink(bars((27, 21, 39, 24), (27, 30, 39, 33)), "#A9B9D3")])
 # Preview (kite-preview, 2026-12-03: pictures and PDFs in one app): a page with
 # a picture in front of it. The old name kite-images, and image-viewer, too.
-def picture(x0, y0, x1, y1, sky="blue", land="green", r=2.5, small=False):
-    """A photograph: a white border, a sky, a sun and two hills."""
-    b = 3 if small else 2
-    ix0, iy0, ix1, iy1 = x0 + b, y0 + b, x1 - b, y1 - b
-    w, h, inside = ix1 - ix0, iy1 - iy0, R(ix0, iy0, ix1, iy1, 1)
-    hill = P([(ix0 - 2, iy1 + 2), (ix0 - 2, iy1 - h * .28), (ix0 + w * .32, iy0 + h * .42), (ix0 + w * .72, iy1 + 2)], [0, 0, 1.5, 0])
-    near = P([(ix0 + w * .3, iy1 + 2), (ix0 + w * .7, iy0 + h * .56), (ix1 + 2, iy1 - h * .1), (ix1 + 2, iy1 + 2)], [0, 1.5, 0, 0])
-    return [*paper(x0, y0, x1, y1, r=r), front(inside, tone=sky, cast=False), ink(circle(ix0 + w * .74, iy0 + h * .27, max(2.6, h * .12)), "#FFE58A"),
-            front(hill, tone=land, cast=False, clip=inside), front(near, tone=land, step=1, cast=False, clip=inside)]
+def picture(x0, y0, x1, y1, sky="blue", land="green", r=4.0, small=False):
+    """A photograph: a sky, a sun and two hills, no border."""
+    w, h, inside = x1 - x0, y1 - y0, card(x0, y0, x1, y1, min(r, 3) if small else r)
+    far = _rpoly([(x0 - 6, y1 + 6), (x0 + w * .34, y0 + h * .44), (x0 + w * .84, y1 + 6)], [0, w * .09, 0])
+    near = _rpoly([(x0 + w * .3, y1 + 6), (x0 + w * .72, y0 + h * .6), (x1 + w * .16, y1 + 6)], [0, w * .09, 0])
+    return [front(inside, tone=sky), ink(circle(x0 + w * .7, y0 + h * .28, max(2.4, h * .11)), "#FFF1B8"),
+            front(far, tone=land, cast=False, clip=inside), front(near, tone=land, step=1, cast=False, clip=inside)]
 
 
 # Preview: a page with a picture in front of it.
 app("kite-preview", [
-    *paper(16, 2, 44, 36, 8), ink(bars((21, 8, 32, 10)), "#8198BC"), shade(R(2, 16, 36, 46, 2.5), R(16, 2, 44, 36)), *picture(2, 16, 36, 46)], "48", [
-    *paper(18, 3, 45, 36, 9, 1), shade(R(3, 15, 36, 45), R(18, 3, 45, 36)), *picture(3, 15, 36, 45, r=1, small=True)])
+    *paper(16, 2, 44, 36, 8), ink(bars((21, 8, 32, 10)), "#8199C6"), shade(card(2, 16, 36, 46, 5), R(16, 2, 44, 36)), *picture(2, 16, 36, 46, r=5)], "48", [
+    *paper(18, 3, 45, 36, 9, 1), shade(R(3, 15, 36, 45), R(18, 3, 45, 36)), *picture(3, 15, 36, 45, small=True)])
 _sun = circle(45, 43, 13)
 _sun48 = circle(18, 16, 11)
 _cloud48 = cloud(5, 40, 41)
-app("kite-weather", [front(_sun48, tone="amber"), shade(_cloud48, _sun48), front(_cloud48, tone=("#EDF4FF", "#94B8EC", "", ""), rim="#FFFFFF")], "48")
-app("kite-music", [front(
-    P([(14, 4), (44, 4), (44, 37), (40, 37), (40, 13), (18, 13), (18, 37), (14, 37)], [1.5, 1.5, 0, 0, 0, 0, 0, 0])
-    + ellipse(10, 37, 8, 7) + ellipse(36, 37, 8, 7), tone=("#F774B4", "#7C3ACB", "#5B2A9E", "#3B1470"))], "48")
+app("kite-weather", [front(_sun48, tone="amber"), shade(_cloud48, _sun48), front(_cloud48, tone=("#FFFFFF", "#D3E4FC", "#93B7EC", ""))], "48")
+app("kite-music", [dict(front(notes(13, 44, 4, 35, 5.4, 5, 7.4, 6)), free=True)], "48", [front(notes(12, 45, 4, 34, 6, 5, 7.6, 6.4))])
 _reel = rrect(28, 31, 52, 46, 8)
 _reel48 = R(2, 6, 46, 42, 4)
 app("kite-video", [
@@ -1742,14 +1612,11 @@ app("kite-video", [
     front(R(3, 6, 45, 42, 2), step=1), ink("".join(R(x, y, x + 3, y + 6) for x in (6, 39) for y in (12, 21, 30)), "#D9CBFF"), white(P([(18, 14), (18, 34), (33, 24)], 0))])
 # Phone (kite-phone, an extra): the phone in front of one of its apps as a
 # window. Here, not in kite-phone, so App Centre shows it before it is installed.
-_ph_win = rrect(28, 32, 42, 38, R_APP)
-# Phone (kite-phone, an extra): the phone in front of one of its apps as a
-# window. Here, not in kite-phone, so App Centre shows it before it is installed.
-_ph_win, _ph48 = R(2, 6, 38, 38, 3), R(24, 2, 46, 46, 4)
+_ph_win, _ph48 = card(2, 6, 38, 38, 6), card(24, 10, 46, 46, 5.5)
 app("kite-phone", [
-    *paper(2, 6, 38, 38, r=3), front(P([(2, 6), (38, 6), (38, 14), (2, 14)], [3, 3, 0, 0])), ink(bars((7, 19, 20, 21), (7, 25, 17, 27)), "#8198BC"),
-    shade(R(23, 2, 46, 46, 4), _ph_win), front(_ph48, tone="slate"), screen(26, 6, 44, 40, 1), white(R(32, 42, 38, 44, 1))], "48", [
-    *paper(3, 9, 36, 36, r=1), front(R(3, 9, 36, 15)), front(R(24, 3, 45, 45, 2), tone="slate", step=1), screen(27, 6, 42, 39, 0)])
+    front(_ph_win, tone="sky"), white(R(2, 6, 38, 14), 0.32, clip=_ph_win), white(card(8, 20, 20, 24, 2), 0.92), white(card(8, 28, 16, 32, 2), 0.7),
+    shade(_ph48, _ph_win), front(_ph48, tone="slate"), ink(card(27, 13, 43, 43, 3), lg(26, 12, 44, 44, "#7BF0E0", "#27B4E8", "#5A62F0")), white(card(32, 38, 38, 40, 1))], "48", [
+    front(card(3, 6, 36, 36, 4), tone="sky"), white(R(9, 15, 18, 19.5)), shade(R(24, 9, 45, 45), card(3, 6, 36, 36, 4)), front(card(24, 9, 45, 45, 4), tone="slate"), ink(R(28.5, 14, 40.5, 40), "#3FC6E8")])
 PRINTER = [*paper(12, 2, 36, 20, r=1.5), shade(R(2, 14, 46, 36, 4), R(12, 2, 36, 20)), front(R(2, 14, 46, 36, 4), tone="grey"),
            ink(R(8, 26, 40, 30, 1), "#2B3448"), *paper(10, 28, 38, 46, r=1.5), ink(bars((15, 33, 33, 35), (15, 38, 28, 40)), "#6F9FDC"),
            ink(R(36, 18, 40, 21), "#5BF08C")]
@@ -1797,39 +1664,36 @@ _cal = rrect(28, 33, 52, 46, 8)
 # accessories
 
 
-def calendar(tone=None, marked=(1, 2)):
-    head = P([(4, 6), (44, 6), (44, 18), (4, 18)], [4, 4, 0, 0])
-    days = [(x, y) for y in range(3) for x in range(4) if (x, y) not in (marked, (3, 2))]
-    return ([*paper(4, 6, 44, 46, r=4), front(head, tone=tone), front(bars((12, 2, 16, 11), (32, 2, 36, 11)), tone="slate"),
-             ink("".join(R(10 + 8 * x, 22 + 8 * y, 14 + 8 * x, 26 + 8 * y) for x, y in days), "#9FB2CF"),
-             front(R(9 + 8 * marked[0], 21 + 8 * marked[1], 15 + 8 * marked[0], 27 + 8 * marked[1], 1), tone=tone, cast=False)],
-            [*paper(3, 6, 45, 45, r=2), front(P([(3, 6), (45, 6), (45, 18), (3, 18)], [2, 2, 0, 0]), tone=tone), front(bars((12, 3, 15, 12), (33, 3, 36, 12)), tone="slate"),
-             ink("".join(R(x, y, x + 6, y + 6) for x, y in ((9, 24), (30, 24), (9, 33), (30, 33))), "#9FB2CF"), front(R(18, 24, 27, 39), tone=tone, cast=False)])
+def calendar(tone=None, marked=(1, 1)):
+    """A page of a wall calendar, one day marked."""
+    page, at = card(4, 6, 44, 44, 7), [(x, y) for y in range(2) for x in range(3)]
+    days = [q for q in at if q != marked and q != (2, 1)]
+    return ([ink(page, lg(0, 14, 0, 44, "#F4F8FF", "#C6D6F2")), front(R(4, 6, 44, 18), tone=tone, clip=page), front(card(12, 2, 16, 11, 2) + card(32, 2, 36, 11, 2), tone="slate"),
+             ink("".join(card(8 + 12 * x, 22 + 10 * y, 16 + 12 * x, 28 + 10 * y, 2) for x, y in days), "#8FA5CC"),
+             front(card(8 + 12 * marked[0], 22 + 10 * marked[1], 16 + 12 * marked[0], 28 + 10 * marked[1], 2), tone=tone)],
+            [ink(card(3, 6, 45, 45, 5), "#DCE6F8"), front(R(3, 6, 45, 18), tone=tone, clip=card(3, 6, 45, 45, 5)), front(bars((12, 3, 16.5, 12), (31.5, 3, 36, 12)), tone="slate"),
+             ink("".join(R(x, y, x + 6, y + 6) for x, y in ((9, 24), (21, 24), (33, 24), (9, 33))), "#8FA5CC"), front(R(21, 33, 27, 39), tone=tone)])
 
 
 app("kite-calendar", calendar()[0], "48", calendar()[1])
-# Clock: an alarm clock, its two bells behind the face (Windows' Clock is a face too).
-# Clock: a white face in an orange case; its hands stand on whole pixels.
-_ticks = "".join(P(rotp([(23, 9), (25, 9), (25, 12), (23, 12)], a, (24, 24))) for a in range(0, 360, 90))
+# Clock: a white face in a coloured case.
+def clock_face(tone, paper_, hand, dot):
+    case, face = circle(24, 24, 22), circle(24, 24, 16)
+    return ([front(case, tone=tone), shade(face, case, 0.8), ink(face, lg(14, 8, 34, 42, "#FFFFFF", paper_)),
+             ink(line(24, 15, 24, 24, 4), hand), ink(line(24, 24, 31, 28, 4), hand, free=True), ink(circle(24, 24, 1.4), dot)],
+            [front(circle(24, 24, 22.5), tone=tone), white(circle(24, 24, 16)), ink(bars((21.6, 13, 26.1, 27), (21.6, 22.5, 33, 27)), hand)])
 
 
-def clock_face(tone, hands):
-    return ([front(circle(24, 24, 22), tone=tone), ink(circle(24, 23.6, 17.8), "#5A1E00", 0.3), ink(circle(24, 24, 17.2), lg(0, 7, 0, 41, "#FFFFFF", "#E4EAF4")),
-             ink(_ticks, "#98A5BB"), ink(hands[0], INK_DARK)],
-            [front(circle(24, 24, 22.5), tone=tone), white(circle(24, 24, 16.5)), ink(hands[1], INK_DARK)])
-
-
-_clock = clock_face(None, (bars((22, 9, 25, 25), (22, 22, 34, 25)), bars((21, 12, 24, 27), (24, 24, 33, 27))))
+_clock = clock_face(None, "#FFE6D3", "#4A3150", "#FFB45A")
 app("kite-clock", _clock[0], "48", _clock[1])
-# Date and time (Settings), and a plain "clock": the face alone, as Clock's was until 2026-12-20.
 # Date and time (Settings), and a plain "clock".
-_clock = clock_face("blue", (bars((22, 9, 25, 25), (22, 22, 34, 25)), bars((21, 12, 24, 27), (24, 24, 33, 27))))
+_clock = clock_face("blue", "#DCE9FF", "#2A3566", "#5CC4FF")
 app("preferences-system-time", _clock[0], "48", _clock[1])
 _env48, _flap48 = R(2, 8, 46, 42, 3), P([(2, 10), (46, 10), (26, 29), (22, 29)], [1, 1, 2, 2])
 app("internet-mail", [
     front(_env48, step=1), front(P([(2, 40), (20, 23), (28, 23), (46, 40), (46, 42), (2, 42)], [0, 1, 1, 0, 3, 3]), cast=False),
-    shade(_flap48, _env48, 1.4), front(P([(3.5, 8), (44.5, 8), (46, 10.5), (26.5, 28.6), (21.5, 28.6), (2, 10.5)], [2, 2, 1, 2.5, 2.5, 1]), rim="#D9F6FF")], "48", [
-    front(R(3, 9, 45, 42, 1), step=1), front(P([(3, 9), (45, 9), (45, 12), (26, 29), (22, 29), (3, 12)], 0), rim="#D9F6FF")])
+    shade(_flap48, _env48, 1.4), front(P([(3.5, 8), (44.5, 8), (46, 10.5), (26.5, 28.6), (21.5, 28.6), (2, 10.5)], [2, 2, 1, 2.5, 2.5, 1]))], "48", [
+    front(R(3, 9, 45, 42, 1), step=1), front(P([(3, 9), (45, 9), (45, 12), (26, 29), (22, 29), (3, 12)], 0))])
 _book48 = R(8, 2, 44, 46, 4)
 app("kite-contacts", [
     front(bars((4, 9, 12, 13)), tone="red"), front(bars((4, 22, 12, 26)), tone="amber"), front(bars((4, 35, 12, 39)), tone="green"), front(_book48),
@@ -1847,50 +1711,47 @@ app("internet-news-reader", [
     behind(rrect(60, 40, 20, 38, R_APP), (60, 40, 80, 78)), gap(rrect(28, 30, 44, 48, 8), rrect(60, 40, 20, 38, R_APP)),
     front(rrect(28, 30, 44, 48, 8), (28, 30, 72, 78)),
     white(rrect(36, 38, 28, 13, 3) + line(38, 59, 62, 59, 4) + line(38, 68.5, 54, 68.5, 4))])
-# Notes: a notebook, its spine darker, a label on the cover, its pages at the open side.
-_cover = R(4, 2, 42, 44, 3)
+# Notes: a notebook with a darker spine, and the pen.
+_cover = card(6, 2, 40, 46, 6)
 app("kite-notes", [
-    front(R(10, 6, 45, 41, 1), tone="silver", cast=False), front(_cover), front(P([(4, 2), (12, 2), (12, 44), (4, 44)], [3, 0, 0, 3]), step=2, cast=False),
-    ink(R(12, 2, 13, 44), "#FFEDB5", 0.7), shade(R(18, 10, 38, 24, 1), _cover, 0.8), white(R(18, 10, 38, 24, 1)), ink(R(21, 13, 35, 15), "#8A5A10"), ink(R(21, 18, 30, 20), "#C79544")],
-    "48", [front(R(9, 6, 45, 42), tone="silver", cast=False), front(R(3, 3, 42, 45, 2)), front(R(3, 3, 12, 45, 1.5), step=2, cast=False), white(R(18, 9, 36, 24)),
-           ink(R(21, 15, 33, 18), "#8A5A10")])
+    front(_cover), front(R(6, 2, 14, 46), step=2, clip=_cover), white(card(19, 10, 34, 14, 2)), white(card(19, 18, 28, 22, 2), 0.85), *pencil(23, 43, 28, 3.7, back=_cover, tone="kite")], "48", [
+    front(card(6, 3, 39, 45, 4)), front(R(6, 3, 15, 45), step=2, clip=card(6, 3, 39, 45, 4)), white(R(19.5, 9, 33, 13.5)), *pencil(21, 43, 31, 4.6, back=card(6, 3, 39, 45, 4), tone="kite")])
 app("kite-todo", [
     front(R(4, 4, 44, 46, 4)), front(R(16, 2, 32, 9, 2), tone="silver", step=1), ink(R(8, 11, 40, 42, 1), W_),
     ink(pline([(11.5, 18), (14.5, 21), (20, 15)], 2.6) + pline([(11.5, 28), (14.5, 31), (20, 25)], 2.6), "#2FAE5B"), ink(R(11, 34, 17, 40, 1), "#C3CFE2"),
     ink(bars((24, 17, 36, 19), (24, 27, 36, 29), (24, 36, 34, 38)), "#8198BC")], "48", [
     front(R(3, 3, 45, 45, 2)), white(R(6, 9, 42, 42)), ink(pline([(10.5, 18), (14, 21), (19.5, 15)], 3) + pline([(10.5, 32), (14, 35), (19.5, 29)], 3), "#2FAE5B"),
     ink(bars((24, 17, 38, 20), (24, 31, 38, 34)), "#8198BC")])
-PALETTE48 = ("M24 4C11 4 2 13.2 2 24.6C2 36 11 44.4 21.6 44.4C26 44.4 27.4 41.2 26.2 37.8C24.8 33.8 27.6 31 31.6 31H37.4C43 31 46 27.8 46 22.8"
-             "C46 12 36.4 4 24 4Z")
+PALETTE48 = ("M24 5C11 5 2 13.4 2 24.5C2 35.6 11 43 23 43C26.4 43 27.4 40 29 36.6C31 32.6 33 31 37 31C42.4 31 46 27.6 46 22.6"
+             "C46 12.4 36.6 5 24 5Z")
 
 
 def paint_wells(places, r=4.0):
-    return [front(circle(x, y, r), tone=tone, step=1, cast=False) for x, y, tone in places]
+    return [ink(circle(x, y, r), {"red": "#FF6B6B", "amber": "#FFD14A", "green": "#5BE3A4", "blue": "#5CC4FF", "violet": "#8A50EE"}[tone]) for x, y, tone in places]
 
 
-def brush(x, y, back, k=3.1, long=39):
+def brush(x, y, back, k=3.2, long=38, a=52):
     """A brush with its tip at x, y, its paint blue."""
     def part(pts, r=0.0):
-        return P(slanted(pts, x, y), r)
-    hair = part([(-2, 1.5), (4, -4.6), (12, -k - .8), (12, k + .8), (4, 4.6)], [1, 3, .4, .4, 3])
-    parts = [shade(hair + part([(11, -k), (long, -k * .75), (long, k * .75), (11, k)]), back, 1.2),
-            ink(part([(16, -k), (long, -k * .8), (long, 0), (16, 0)], [0, 1.8, 0, 0]), "#FFA544"), ink(part([(16, 0), (long, 0), (long, k * .8), (16, k)], [0, 0, 1.8, 0]), "#DE5F18"),
-            ink(part([(11.4, -k - .4), (17.4, -k), (17.4, 0), (11.4, 0)]), "#DDE4EF"), ink(part([(11.4, 0), (17.4, 0), (17.4, k), (11.4, k + .4)]), "#A3B0C6"),
-            front(hair, tone="blue", cast=False)]
+        return _rpoly(slanted(pts, x, y, a), r)
+    (ax, ay), (bx, by) = slanted([(long, -k), (12, k)], x, y, a)
+    hair = part([(0, 0), (6, -k - .3), (12.2, -k), (12.2, k), (6, k + .3)], [.8, 2, 0, 0, 2])
+    parts = [shade(hair + part([(12, -k), (long, -k), (long, k), (12, k)]), back),
+             ink(part([(12, -k), (long, -k), (long, k), (12, k)], [0, k * .8, k * .8, 0]), lg(ax, ay, bx, by, "#FFD45C", "#FF9A2E", "#F2662B")),
+             ink(hair, lg(*slanted([(12, 0)], x, y, a)[0], x, y, "#6FD8FF", "#1E6FEA"))]
     return [dict(q, free=True) for q in parts]
 
 
-_lilac = ("#E9DFFF", "#B79CF2", "#7D58CE", "#4F3296")
-app("kite-paint", [front(PALETTE48, tone=_lilac), *paint_wells(((11, 24, "red"), (14.5, 14, "amber"), (25, 10.6, "green"), (12.6, 34, "blue"))),
-                   *brush(19, 36, PALETTE48)], "48", [
-    front(PALETTE48, tone=_lilac), *paint_wells(((10.5, 22.5, "red"), (16.5, 13.5, "amber"), (13.5, 33, "green")), 3), *brush(19, 36, PALETTE48, 3.6)])
+TONE_OF["kite-paint"] = "violet"
+app("kite-paint", [front(PALETTE48), *paint_wells(((12, 26, "red"), (15.4, 15.6, "amber"), (26, 12.6, "green"))), *brush(22, 45, PALETTE48)], "48", [
+    front(PALETTE48), *paint_wells(((12, 25.5, "red"), (18, 14, "amber")), 4), *brush(21, 45, PALETTE48, 4.4)])
 app("kite-recorder", [
     behind(arc(54, 50, 20, 90, 270, 6) + line(54, 70, 54, 77, 6) + line(45, 77, 63, 77, 6), (31, 47, 77, 80), tone="grey", pale=0.2, joined=True),
     front(rrect(43, 28, 22, 35, 11), (43, 28, 65, 63))])
 app("accessories-dictionary", [
     front(R(8, 6, 44, 46, 3), step=1), ink(R(10, 38, 43, 43, 1), lg(0, 38, 0, 43, "#FFFFFF", "#CCD6E6")), front(P([(8, 2), (44, 2), (44, 39), (12, 39), (8, 42)], [4, 3, 0, 2, 0])),
     white(letter_a(26, 10, 31, 20, 4.8))], "48")
-app("accessories-character-map", [front(R(4, 4, 44, 44, 4)), white(arc(24, 22, 10.5, 215, 505, 4.4) + P([(10, 33.5), (21, 33.5), (21, 37.5), (10, 37.5)]) + P([(27, 33.5), (38, 33.5), (38, 37.5), (27, 37.5)]))], "48")
+app("accessories-character-map", [front(arc(24, 21, 16, 212, 508, 7.4) + card(4, 37, 21, 44.4, 3.7) + card(27, 37, 44, 44.4, 3.7))], "48")
 _zip48 = "".join(R(21 + 3 * (i % 2), y, 24 + 3 * (i % 2), y + 3) for i, y in enumerate(range(16, 28, 3)))
 app("utilities-file-archiver", folder(16) + [ink(R(20, 16, 28, 30), "#C77C0B"), ink(_zip48, "#FFF1C9"), shade(R(19, 28, 29, 38, 2), R(2, 16, 46, 42)), front(R(19, 28, 29, 38, 2), tone="slate"),
                                              ink(R(22, 32, 26, 35, 0.6), "#FFF1C9")], "48")
@@ -1913,12 +1774,13 @@ _wall = "".join(rrect(x, y, w, 7, 1.8) for x, y, w in (
 app("kite-firewall", shield(white(_wall)))
 # KiteOS Machines (kite-machines, an extra, 2026-12-21): a virtual machine's
 # screen behind, a shipping container (its ribs) in front.
-_mc_screen, _mc_box = rrect(28, 28, 44, 33, 8), rrect(44, 45, 36, 32, 7)
+_mc_screen, _mc_box = card(2, 4, 36, 32, 6), card(14, 18, 46, 44, 6)
 TONE_OF["kite-machines"] = "kite"
 app("kite-machines", [
-    behind(_mc_screen, (28, 28, 72, 61)), white(line(35.5, 36.5, 44, 36.5, 3.4)),
-    gap(_mc_box, _mc_screen), front(_mc_box, (44, 45, 80, 77), tone="teal"),
-    white("".join(line(x, 52.5, x, 69.5, 3.6) for x in (53, 62, 71)))])
+    front(_mc_screen, tone=("#7FA0FF", "#4A5FEA", "#3B3BC4", "#2A2A92")), white(card(8, 10, 20, 14, 2), 0.92), shade(_mc_box, _mc_screen, 0.7),
+    front(_mc_box, tone="teal"), through(_mc_screen, _mc_box, "blue"), white("".join(card(x, 24, x + 4, 38, 2) for x in (20, 28, 36)))], "48", [
+    front(card(3, 3, 33, 30, 4), tone=("#7FA0FF", "#4A5FEA", "#3B3BC4", "#2A2A92")), shade(R(15, 18, 45, 45), card(3, 3, 33, 30, 4)),
+    front(card(15, 18, 45, 45, 4), tone="teal"), white(bars((21, 24, 25, 39), (28, 24, 32, 39), (35, 24, 39, 39)))])
 app("kite-security", shield(white(TICK)))
 app("preferences-system-network-vpn", shield(white(circle(54, 49.5, 6) + rpoly([(51, 52), (57, 52), (59.5, 66), (48.5, 66)], 1.8))))
 app("kite-disks", [
@@ -1951,9 +1813,8 @@ app("utilities-log-viewer", [
 _sg = gear(66, 65, 13.5, 9.8, 7, 4.4, top=0.42, root=0.68, r=1.4)
 _bg = gear(47, 47, 19, 14, 8, 6.2, top=0.42, root=0.68, r=1.8, turn=22.5)
 app("preferences-system-services", [behind(_sg, (52, 51, 80, 79)), gap(_bg, _sg), front(_bg, (28, 28, 66, 66))])
-app("kite-config", [
-    front(rrect(29, 29, 50, 50, 9), (29, 29, 79, 79)),
-    white("".join(line(x, 39.5, x, 68.5, 4) for x in (41, 54, 67)) + circle(41, 60, 5.6) + circle(54, 47, 5.6) + circle(67, 57, 5.6))])
+_rails = "".join(card(x, 2, x + 6, 46, 3) for x in (6, 21, 36))
+app("kite-config", [front(_rails, tone="grey"), front(circle(9, 32, 7.5) + circle(24, 14, 7.5) + circle(39, 27, 7.5))], "48")
 app("preferences-desktop-remote-desktop", monitor(
     white(pline([(40, 38.5), (47.5, 46), (40, 53.5)], 5) + pline([(67, 43.5), (59.5, 51), (67, 58.5)], 5))))
 app("kite-magnifier", [
@@ -2086,9 +1947,12 @@ app("kite-assistant", [front(spark(50, 57, 25, 0.34), (28, 32, 75, 82)), behind(
 app("kite-finance", [
     behind(rrect(30, 54, 13, 26, 4.5), (30, 54, 43, 80)), front(rrect(47.5, 42, 13, 38, 4.5), (47, 42, 61, 80)),
     front(rrect(65, 28, 13, 52, 4.5), (65, 28, 78, 80))])
+_photo, _photo2 = card(2, 10, 38, 46, 6), card(12, 2, 46, 34, 6)
+_warm = ("#FFCB6B", "#FF7D7D", "#E8469F", "#A02A86")
+_warm_photo = picture(2, 10, 38, 46, _warm, "violet", 6)
 app("kite-photos", [
-    front(R(12, 2, 46, 34, 3), step=1), shade(R(2, 12, 38, 46, 3), R(12, 2, 46, 34)), *picture(2, 12, 38, 46, ("#FFB4D8", "#E05AA6", "", ""), "violet")], "48", [
-    front(R(12, 3, 45, 36, 1), step=1), *picture(3, 12, 39, 45, ("#FFB4D8", "#E05AA6", "", ""), "violet", 1, True)])
+    front(_photo2, tone=("#8AA8FF", "#6A4DF0", "#5A2FCF", "#3B1D8C")), shade(_photo, _photo2, 0.7), *_warm_photo[:1], through(_photo2, _photo, "violet", 0.35), *_warm_photo[1:]], "48", [
+    front(card(12, 3, 45, 36, 4), tone=("#8AA8FF", "#6A4DF0", "#5A2FCF", "#3B1D8C")), shade(R(3, 12, 36, 45), R(12, 3, 45, 36)), *picture(3, 12, 36, 45, _warm, "violet", 4, True)])
 
 
 # The weather, as the Weather app and forecasts show it: sun, moon, cloud and what falls.
@@ -2144,16 +2008,16 @@ alias("scalable/apps/system-users", "preferences-system-users")
 
 # Camera (kite-camera, 2026-12-03): the body in front of its paler finder, a
 # white lens ring.
-_top48, _body48 = R(14, 6, 34, 18, 2.5), R(2, 12, 46, 42, 4)
 
 
 def camera(tone="slate"):
     """A camera; its lens is glass in a pale ring."""
-    return ([behind(_top48, tone=tone, step=1), front(_body48, tone=tone), ink(P([(2, 13), (46, 13), (46, 18), (2, 18)]), "#A9B6CD", 0.45),
-             shade(circle(24, 27, 13), _body48, 1.3), ink(circle(24, 27, 13), lg(0, 14, 0, 40, "#FFFFFF", "#B9C5D8")), ink(circle(24, 27, 10), "#1F2738"),
-             ink(circle(24, 27, 7.6), lg(18, 20, 30, 34, "#63C6FF", "#0E4FAE")), ink(circle(21.4, 24, 2), "#E8F7FF"), ink(R(38, 14, 42, 17, 0.6), "#FFD869")],
-            [behind(R(15, 6, 33, 15, 1), tone=tone, step=1), front(R(3, 12, 45, 42, 2), tone=tone, step=1), ink(circle(24, 27, 12), "#F2F6FC"),
-             ink(circle(24, 27, 9), lg(0, 18, 0, 36, "#58BDFB", "#0E5DBE")), ink(R(39, 15, 42, 18), "#FFD869")])
+    hump, body = _rpoly([(14, 14), (17, 6), (31, 6), (34, 14)], [0, 3.5, 3.5, 0]), card(2, 12, 46, 42, 8)
+    return ([behind(hump, tone=tone, step=1), front(body, tone=tone), shade(circle(24, 27, 12), body),
+             ink(circle(24, 27, 12), lg(0, 15, 0, 39, "#F5F8FF", "#C3D0E8")), ink(circle(24, 27, 9), lg(17, 19, 31, 36, "#59E0FF", "#2B74F0", "#5A2FD0")),
+             white(circle(20.6, 23.6, 2.4), 0.9), ink(card(37, 17, 41, 20, 1.5), "#FFD45C")],
+            [behind(_rpoly([(14, 14), (17, 6), (31, 6), (34, 14)], [0, 2, 2, 0]), tone=tone, step=1), front(card(3, 12, 45, 42, 6), tone=tone), ink(circle(24, 27, 12), "#EEF3FC"),
+             ink(circle(24, 27, 8.5), lg(17, 19, 31, 36, "#59E0FF", "#2B74F0", "#5A2FD0"))])
 
 
 app("kite-camera", camera()[0], "48", camera()[1])
@@ -2186,7 +2050,7 @@ def kite_mark(cx, cy, size, tail=True):
     return out
 
 
-app("kiteos", kite_mark(54, 54, 56))
+app("kiteos", kite_mark(54, 53.4, 54.6))
 app("kiteos-install", kite_mark(54, 43, 38)
     + [front(rline([(32, 62), (32, 76.5), (76, 76.5), (76, 62)], 5, 6.5), (28, 58, 80, 80), joined=True)])
 
@@ -2212,7 +2076,9 @@ app("kite-launcher", start_launcher(), "48")
 # Task view in Start's style (owner, 2026-12-15: "make task view icon kiteos
 # style like start"): two window cards in the same blue to violet, the one
 # behind paler, a gap between them.
-app("kite-taskview", layered(rrect(29, 30, 39, 32, 6), None, rrect(38, 41, 42, 37, 6), None))
+_tv1, _tv2 = card(2, 4, 34, 32, 6), card(14, 14, 46, 42, 6)
+app("kite-taskview", [front(_tv1, tone=("#C3A2FF", "#8A5BF2", "#6A3FE0", "#4C2FAE")), shade(_tv2, _tv1, 0.7), front(_tv2, tone=("#6CCBFF", "#3B8DF8", "#3F5FE6", "#2C3FB0")), through(_tv1, _tv2, "kite")], "48", [
+    front(card(3, 3, 33, 30, 4), tone=("#C3A2FF", "#8A5BF2", "#6A3FE0", "#4C2FAE")), shade(R(15, 15, 45, 42), card(3, 3, 33, 30, 4)), front(card(15, 15, 45, 42, 4), tone=("#6CCBFF", "#3B8DF8", "#3F5FE6", "#2C3FB0"))])
 
 alias("scalable/apps/kite-files", "system-file-manager", "org.xfce.thunar", "thunar", "kite-file-manager")
 alias("scalable/apps/kite-terminal", "utilities-terminal", "org.xfce.terminal")
@@ -2277,13 +2143,15 @@ on_folder("user-desktop", [front(R(20, 20, 44, 36, 1.4), tone="slate", step=1), 
           [ink(R(21, 21, 42, 36), "#303A4F"), ink(R(24, 24, 39, 33), "#46BEF2"), ink(R(27, 36, 36, 39), "#303A4F")])
 # an open one: its sheet comes out, its front leans forward
 _open = P([(11, 20), (46, 20), (39, 42), (3, 42)], [2, 2, 3, 3])
-place("folder-open", [behind(FOLDER_BACK), white(R(7, 13, 41, 34, 1)), shade(_open, FOLDER_BACK, 0.7), front(_open)])
+place("folder-open", [
+    behind(FOLDER_BACK, step=2), ink(card(8, 9, 40, 34, 3), lg(8, 9, 40, 30, "#FFFFFF", "#D9E5F8")),
+    shade(_open, FOLDER_BACK + card(8, 9, 40, 34, 3)), front(_open)])
 _bin, _lid48 = P([(9, 14), (39, 14), (36, 46), (12, 46)], [0, 0, 3, 3]), R(5, 9, 43, 14, 1)
 _ribs = ink(P([(15, 19), (18, 19), (19, 41), (16.6, 41)]) + R(22.6, 19, 25.4, 41) + P([(30, 19), (33, 19), (31.4, 41), (29, 41)]), "#3E4A64", 0.55)
 _ribs16 = ink(bars((16.5, 21, 19.5, 39), (22.5, 21, 25.5, 39), (28.5, 21, 31.5, 39)), "#3E4A64", 0.6)
 place("user-trash", tone="silver", shapes=[front(_outline([(18, 10), (18, 4), (30, 4), (30, 10)], 3, 2), step=1), front(_bin), front(_lid48, step=1), _ribs], small=[
     front(bars((18, 3, 30, 6), (18, 6, 21, 9), (27, 6, 30, 9)), step=1, cast=False), front(R(9, 12, 39, 45, 1)), front(R(6, 9, 42, 12), step=2, cast=False), _ribs16])
-_sheets = [shp(P([(12, 5), (24, 2), (28, 18), (16, 21)], 0.6), ("tone", "paper", 0), edge=EDGE, free=True), front(P([(25, 6), (36, 4), (38, 18), (27, 20)], 0.6), tone="sky", cast=False, free=True)]
+_sheets = [shp(P([(12, 5), (24, 2), (28, 18), (16, 21)], 0.6), ("tone", "paper", 0), free=True), front(P([(25, 6), (36, 4), (38, 18), (27, 20)], 0.6), tone="sky", cast=False, free=True)]
 place("user-trash-full", tone="silver", shapes=[*_sheets, front(_bin), _ribs], small=[
     white(R(12, 3, 24, 18)), ink(R(24, 6, 36, 18), "#46BEF2"), front(R(9, 12, 39, 45, 1)), _ribs16])
 coloured("scalable/places", "start-here", kite_mark(54, 54, 54))
@@ -2485,7 +2353,7 @@ mime_label("application-yaml", "violet", "YML")
 mime_picture("application-x-cd-image", [front(circle(24, 28, 12), tone="silver", step=1), ink(P([(24, 28), (33, 17), (37, 24)], 0), "#8FD0F5", 0.9, clip=circle(24, 28, 11)),
                                         ink(P([(24, 28), (15, 39), (11, 32)], 0), "#C3A6F2", 0.9, clip=circle(24, 28, 11)), white(circle(24, 28, 4)), ink(circle(24, 28, 2), "#65738D")],
              [front(circle(24, 27, 12), tone="silver", step=1), white(circle(24, 27, 3))])
-mime_picture("font-x-generic", [front(_outline([(13, 40), (24, 14.5), (35, 40)], 4) + R(17, 30, 31, 33.4), tone="violet", step=1, cast=False)])
+mime_picture("font-x-generic", [front(_outline([(15, 38), (24, 19), (33, 38)], 3.6) + R(18.5, 30.6, 29.5, 33.8), tone="violet", cast=False)])
 mime_picture("application-x-desktop", [front("".join(R(x, y, x + 9, y + 9, 1) for x, y in ((14, 18), (25, 18), (14, 29))), tone="blue", cast=False), front(R(25, 29, 34, 38, 1), tone="orange", cast=False)],
              [ink("".join(R(x, y, x + 9, y + 9) for x, y in ((15, 18), (27, 18), (15, 30))), TONES["blue"][1]), ink(R(27, 30, 36, 39), TONES["orange"][1])])
 mime_picture("unknown", [ink(question(24, 28, 1.05), "#8FA3C2")],
@@ -2515,22 +2383,8 @@ alias("scalable/mimetypes/unknown", "application-octet-stream")
 # ───────────────────────── coloured: the rest of the standard set ─────────────────────────
 # Settings pages, categories, dialogs and emblems that KiteOS did not draw yet
 # (see COVERAGE.md). Category and settings apps are tiles: a rounded square in one
-# hue with the matching symbolic glyph in white; dialogs and emblems are round
+# hue with the matching symbol in white (sign()); dialogs and emblems are round
 # badges with a white mark.
-
-def glyph(name, k=2.1, cx=54.0, cy=54.0, colour=W_):
-    """A symbolic drawing reused in white (or `colour`), scaled about its middle."""
-    if name in ("applications-system", "emblem-system"):     # the outline gear: a solid white gear with a hole here
-        return shp(gear(cx, cy, 6.9 * k, 5.2 * k, 8, 2.3 * k, top=0.36, root=0.66, r=0.45 * k), colour, cast=False)
-    return shp(sym_d(name), colour, transform=f"translate({f(cx - 8 * k)} {f(cy - 8 * k)}) scale({f(k)})", cast=False)
-
-
-def tile(directory, name, tone, glyph_name, k=2.75):
-    """A category: its sign, a little bolder, on a card in the apps' style."""
-    sign = glyph(glyph_name, k)
-    coloured("scalable/" + directory, name, toned([
-        front(rrect(28, 28, 52, 52, 9), (29, 29, 79, 79)), sign], tone))
-
 
 def badge(directory, name, tone, marks, r=25.5):
     """A round badge in the apps' style; marks are white shapes in the 108-unit frame."""
@@ -2541,24 +2395,6 @@ def badge(directory, name, tone, marks, r=25.5):
 
 MK = 6.0                                   # weight of a mark on a badge
 
-for _name, _tone, _glyph in (
-        ("applications-accessories", "teal", "edit-cut"),
-        ("applications-development", "slate", "utilities-terminal"),
-        ("applications-engineering", "orange", "applications-engineering"),
-        ("applications-games", "green", "input-gaming"),
-        ("applications-graphics", "coral", "preferences-desktop-appearance"),
-        ("applications-multimedia", "violet", "media-playback-start"),
-        ("applications-office", "kite", "folder-documents"),
-        ("applications-other", "grey", "view-grid"),
-        ("applications-science", "teal", "applications-science"),
-        ("applications-system", "grey", "applications-system"),
-        ("applications-utilities", "green", "accessories-calculator"),
-        ("preferences-desktop-peripherals", "slate", "input-mouse"),
-        ("preferences-desktop-personal", "violet", "avatar-default"),
-        ("preferences-other", "grey", "view-more-horizontal")):
-    tile("categories", _name, _tone, _glyph)
-coloured("scalable/categories", "system-help", toned([front(R(2, 2, 46, 46, 5)), white(question(24, 24, 1.3))], "blue"), "48")
-coloured("scalable/categories", "applications-internet", toned([front(R(2, 2, 46, 46, 5)), *globe_lines(24, 24, 14.5, 3)], "blue"), "48")
 alias("scalable/apps/blueman", "blueman-device", "preferences-system-bluetooth")
 alias("scalable/apps/kiteos-install", "install-debian")
 alias("scalable/apps/kite-terminal", "org.xfce.terminal-settings")
@@ -2622,7 +2458,7 @@ mime_picture("text-x-generic-template", [ink(
     [ink("".join(R(x, y, x + 3, y + 3) for x in (15, 21, 27, 33) for y in (18, 36)) + "".join(R(x, y, x + 3, y + 3) for x in (15, 33) for y in (24, 30)), "#8FA3C2")])
 mime_picture("x-office-address-book", [front(circle(24, 22, 5) + "M14 39C14.5 32 18 29 24 29S33.5 32 34 39Q34 40 33 40H15Q14 40 14 39Z", tone="violet", step=1, cast=False)])
 def small_calendar(mark):
-    return [shp(R(12, 18, 36, 40, 1.5), ("tone", "paper", 0), edge="#8198BC"), front(P([(12, 18), (36, 18), (36, 24), (12, 24)], [1.5, 1.5, 0, 0]), tone="red", step=1, cast=False), mark]
+    return [shp(R(12, 18, 36, 40, 1.5), ("tone", "paper", 0)), front(P([(12, 18), (36, 18), (36, 24), (12, 24)], [1.5, 1.5, 0, 0]), tone="red", step=1, cast=False), mark]
 
 
 mime_picture("x-office-calendar", small_calendar(ink(bars(*((x, y, x + 3, y + 3) for x in (16, 22, 28) for y in (28, 34))), "#9FB2CF")),
@@ -2644,16 +2480,11 @@ def app2(name, tone, shapes):
     app(name, shapes)
 
 
-def signed(shape, sign, k=2.3, cy=54.0):
-    """A main shape with a sign of the symbolic set in white, a little bolder."""
-    return [shape, glyph(sign, k, cy=cy)]
-
-
 CARD, CARD_BOX = rrect(28, 31, 52, 46, 8), (28, 31, 80, 77)
 
 
 def plane(k, cy=54.0, **kw):
-    """The airplane-mode sign, which sym_d() cannot give (it is a turned drawing)."""
+    """The airplane of flight mode and travel, KiteOS's own."""
     return dict(white(rpoly(S_PLANE, 0.7)), transform=f"translate(54 {f(cy)}) rotate(45) scale({f(k)}) translate(-8 -8)", **kw)
 
 
@@ -2708,7 +2539,7 @@ FORK_KNIFE = ("M11 10H14V19H15.6V10H18.4V19H20V10H23V20A6 6 0 0 1 19.4 25.4V38H1
               "M28 27C27.4 17 29.6 11 36 9.6V38H31.4V28.4H29.4Q28.1 28.4 28 27Z")
 app("kite-food", [front(circle(24, 24, 22)), white(FORK_KNIFE)], "48", [
     front(circle(24, 24, 22)), white(R(12, 9, 15, 21) + R(18, 9, 21, 21) + R(12, 18, 21, 24) + R(15, 24, 18, 39) + R(30, 9, 36, 27) + R(33, 27, 36, 39))])
-app2("kite-travel", "sky", [front(circle(54, 54, 26)), plane(2.7)])
+app2("kite-travel", "teal", [front(circle(54, 54, 26)), plane(2.7)])
 _bsk = rpoly([(38, 42), (79, 42), (73.5, 64), (43, 64)], [2, 4, 6, 6])
 app2("kite-shopping", "green", [
     behind(pline([(29, 32), (35.5, 32), (43, 64)], 5.4), (28, 29, 46, 67), tone="slate", pale=0.0, joined=True),
@@ -2736,7 +2567,8 @@ app2("kite-tv", "slate", [
 _vb, _vl = rrect(28, 36, 37, 36, 8), rpoly([(64, 50), (80, 40), (80, 68), (64, 58)], [2, 4, 4, 2])
 app2("kite-meeting", "blue", [behind(_vl, (62, 38, 80, 70), pale=0.3), gap(_vb, _vl), front(_vb, (28, 36, 65, 72)),
                               white(circle(46.5, 49, 5) + "M37 64C37.5 58.5 41 56 46.5 56S55.5 58.5 56 64Z")])
-app2("kite-calls", "green", signed(front(circle(54, 54, 26)), "call-start", 2.4))
+TONE_OF["kite-calls"] = "green"
+app("kite-calls", [sign("call", 52, tone="green")], "48")
 app2("kite-find-device", "teal", [
     front(circle(54, 54, 26)), white(ring(54, 54, 18, 2.6), 0.55), white(ring(54, 54, 10.6, 2.6), 0.8), white(circle(54, 54, 4.6))])
 app2("kite-family", "coral", [
@@ -2771,7 +2603,8 @@ app2("preferences-desktop-night-light", "orange", [front(_MOON, (31, 29, 78, 80)
 app2("preferences-system-hotspot", "sky", [
     behind(arc(54, 58, 23, -130, 130, 6), (30, 34, 78, 76), joined=True), front(arc(54, 58, 12, -130, 130, 6), (40, 44, 68, 70), joined=True),
     front(circle(54, 58, 5))])
-app2("preferences-system-airplane-mode", "orange", [front(rrect(28, 28, 52, 52, 9)), plane(2.7)])
+app2("preferences-system-airplane-mode", "orange", [
+    dict(front(rpoly(S_PLANE, 0.7)), transform="translate(54 54) rotate(45) scale(3.9) translate(-8 -8)", free=True)])
 app2("preferences-system-storage", "grey", [
     front(circle(54, 54, 26), tone="grey"), front("M54 54V28A26 26 0 0 1 77 66.5Z", (54, 28, 80, 67), tone="blue", cast=False),
     front("M54 54L77 66.5A26 26 0 0 1 46 78.8Z", (46, 54, 77, 80), tone="amber", cast=False),
@@ -2790,29 +2623,33 @@ _clb, _clt = rrect(32, 32, 44, 48, 8), rrect(43, 27.5, 22, 11, 4.5)
 app2("preferences-desktop-clipboard", "orange", [
     front(_clb, (32, 32, 76, 80)), white(line(41, 51, 67, 51, 4.2) + line(41, 61, 67, 61, 4.2) + line(41, 71, 56, 71, 4.2)),
     gap(_clt, _clb, 2), front(_clt, (43, 27, 65, 39), tone="slate")])
-app2("preferences-desktop-fingerprint", "teal", signed(front(rrect(28, 28, 52, 52, 9)), "fingerprint", 2.5))
-app2("preferences-desktop-face-sign-in", "violet", signed(front(rrect(28, 28, 52, 52, 9)), "auth-face", 2.4))
+TONE_OF["preferences-desktop-fingerprint"] = "teal"
+app("preferences-desktop-fingerprint", [sign("fingerprint", 52, tone="teal")], "48")
+TONE_OF["preferences-desktop-face-sign-in"] = "violet"
+app("preferences-desktop-face-sign-in", [sign("scan_person", 52, tone="violet")], "48")
 app2("preferences-desktop-developer", "slate", [
     front(CARD, CARD_BOX), shp(pline([(43, 45), (34.5, 54), (43, 63)], 4.8) + pline([(65, 45), (73.5, 54), (65, 63)], 4.8), "#8FD0F5", cast=False),
     contacts(line(57, 42, 51, 66, 4.4))])
 app2("preferences-system-recovery", "coral", [
     front(_turning(40, 326, r=20, w=7.5), joined=True), front(gear(54, 54, 10.5, 7.6, 7, 3.4, top=0.42, root=0.68, r=1.2), (43, 43, 65, 65), tone="slate")])
-app2("preferences-system-about", "blue", [front(rrect(28, 28, 52, 52, 9)), white(circle(54, 41.5, 3.8) + line(54, 52, 54, 66, 6))])
+TONE_OF["preferences-system-about"] = "blue"
+app("preferences-system-about", [front(card(2, 7, 46, 41, 7)), white(circle(14, 17, 3.2) + card(11.4, 22.6, 16.6, 34, 2.4)), white(bars((24, 16, 39, 19.6), (24, 28, 34, 31.6)), 0.85)], "48")
 app2("preferences-desktop-text-to-speech", "green", [
     front(bubble(28, 31, 52, 38, 9, 41), (28, 31, 80, 77), joined=True),
     white("".join(line(x, 50 - h, x, 50 + h, 4.4) for x, h in ((39, 3), (46.5, 8), (54, 11.5), (61.5, 6), (69, 3))))])
 app2("preferences-desktop-captions", "slate", [
     front(CARD, CARD_BOX), white(line(37, 58, 52, 58, 4.4) + line(61, 58, 71, 58, 4.4) + line(37, 67, 45, 67, 4.4) + line(54, 67, 71, 67, 4.4))])
 app2("preferences-desktop-contrast", "slate", [front(circle(54, 54, 26)), white("M54 35A19 19 0 0 1 54 73Z"), white(ring(54, 54, 17.7, 2.8))])
-app2("preferences-desktop-gaming", "green", signed(front(rrect(28, 28, 52, 52, 9)), "input-gaming", 2.5))
+app2("preferences-desktop-gaming", "kite", [
+    front(_pad), white(line(37.5, 50.5, 47.5, 50.5, 4.4) + line(42.5, 45.5, 42.5, 55.5, 4.4) + circle(64, 54, 3.2) + circle(70, 47, 3.2))])
 app2("preferences-desktop-touchscreen", "sky", [
     front(rrect(28, 31, 52, 38, 8), (28, 31, 80, 69)), white(ring(54, 48, 9, 3.4)),
     gap("M50.5 49.5A3.8 3.8 0 0 1 58.1 49.5V58L68 60.5Q72 61.6 71.4 65.6L69.6 75Q68.6 80 64 80H55.5Q52 80 50 77L42.5 66Q41.5 63 44.5 62T50.5 64Z", CARD, 2),
     front("M50.5 49.5A3.8 3.8 0 0 1 58.1 49.5V58L68 60.5Q72 61.6 71.4 65.6L69.6 75Q68.6 80 64 80H55.5Q52 80 50 77L42.5 66Q41.5 63 44.5 62T50.5 64Z",
           (42, 45, 72, 80), tone="amber")])
-app2("preferences-desktop-pen", "orange", [
-    front(_pencil, (50, 42, 79, 72), transform="translate(-9 -3) translate(54 54) scale(1.18) translate(-54 -54)"),
-    behind(pline(bezier((30, 70), (38, 60), (44, 84), (54, 76)), 5), (28, 62, 58, 82), tone="slate", pale=0.0, joined=True)])
+TONE_OF["preferences-desktop-pen"] = "orange"
+app("preferences-desktop-pen", [
+    front(pline(bezier((4, 36), (12, 22), (16, 54), (28, 41)), 4.4), tone="slate"), *pencil(17, 34, 38, 5.2)], "48")
 app2("preferences-desktop-multitasking", "kite", [
     front(rrect(28, 31, 24, 46, 6.5), (28, 31, 52, 77)), behind(rrect(56, 31, 24, 21, 6.5) + rrect(56, 56, 24, 21, 6.5), (56, 31, 80, 77))])
 app2("preferences-system-date-time", "blue", [
@@ -2958,7 +2795,7 @@ for _name, _tone, _w in (("battery-full", "green", 37), ("battery-good", "green"
     coloured("scalable/status", _name, toned(_case + _lvl, "grey"), small=False)
     coloured("scalable/status", _name + "-charging", toned(_case + _lvl + [
         white(to108(bolt(22, 24, 0.98)), free=True)], "grey"), small=False)
-weather("windy", front(rline([(30, 46), (60, 46)], 1, 6) + arc(60, 38.5, 7.5, -90, 180, 6), (28, 28, 72, 50), joined=True),
+weather("windy", front(rline([(30, 47), (60, 47)], 1, 6) + arc(60, 39.5, 7.5, -90, 180, 6), (28, 28, 72, 50), joined=True),
         behind(line(34, 58, 70, 58, 6) + arc(70, 65, 7, 0, 250, 6), (32, 54, 80, 76), pale=0.3, joined=True),
         behind(line(40, 70, 54, 70, 6), (37, 66, 58, 74)))
 coloured("scalable/status", "weather-tornado", toned([
@@ -3004,7 +2841,7 @@ mime("audio-x-mpegurl", VIOLET, line(19, 28, 38, 28, MW) + line(19, 35.5, 33, 35
      + line(38.6, 47, 38.6, 35.5, 2.4) + line(38.6, 35.5, 44.5, 38, 2.8))
 mime("audio-midi", VIOLET, rrect(18, 29, 28, 19, 2.6) + "".join(rrect(x, 29, 3.2, 11, 0.6, hole=True) for x in (23.2, 30.4, 37.6)))
 mime_label("application-vnd.android.package-archive", "green", "APK")
-mime_picture("application-x-ms-dos-executable", [shp(R(10, 18, 38, 40, 1.5), ("tone", "paper", 0), edge="#8198BC"), front(P([(10, 18), (38, 18), (38, 24), (10, 24)], [1.5, 1.5, 0, 0]), tone="blue", cast=False),
+mime_picture("application-x-ms-dos-executable", [shp(R(10, 18, 38, 40, 1.5), ("tone", "paper", 0)), front(P([(10, 18), (38, 18), (38, 24), (10, 24)], [1.5, 1.5, 0, 0]), tone="blue", cast=False),
                                                  front(P([(20, 27), (20, 37), (29, 32)], 0.5), tone="blue", step=1, cast=False)],
              [ink(R(9, 18, 39, 39), "#D5DFEF"), ink(R(9, 18, 39, 24), TONES["blue"][1]), ink(P([(20, 26), (20, 38), (30, 32)]), TONES["blue"][2])])
 mime("application-x-appimage", "#4F5BD5", line(32, 24.5, 32, 38, 3.4) + pline([(25.5, 32.5), (32, 39), (38.5, 32.5)], 3.4)
@@ -3096,6 +2933,19 @@ def tile48(*details):
     return [front(SQ48), *details]
 
 
+def hex48(*details):
+    return [front(_rpoly([polar(24, 24, 23.6, a) for a in range(0, 360, 60)], 4)), *details]
+
+
+def shield48(*details):
+    return [front("M24 2C30 6 36 8 43 8.6V23C43 34 35 42 24 46C13 42 5 34 5 23V8.6C12 8 18 6 24 2Z"), *details]
+
+
+def thing48(name, wide=50):
+    """The object itself, from a filled Fluent icon, in the app's colours."""
+    return [dict(sign(name, wide, tone="own"), fill=("tone", None, 0))]
+
+
 def disc48(*details):
     return [front(DISC48), *details]
 
@@ -3106,6 +2956,7 @@ def also(target, names_):
 
 
 DISC, SQUARE = circle(54, 54, 26), rrect(28, 28, 52, 52, 9)
+to108_hex = _rpoly([polar(54, 54, 28, a) for a in range(0, 360, 60)], 5)
 
 
 def on_disc(*details):
@@ -3209,7 +3060,7 @@ _tm_a, _tm_b = circle(70, 42, 7) + rrect(58, 51, 22, 21, 7), circle(52, 37, 9) +
 brand("teams com.microsoft.Teams teams-for-linux com.github.IsmaelMartinez.teams_for_linux", ("#8D8BEE", "#4A49B8"), [
     behind(_tm_a, (58, 35, 80, 72), pale=0.3), gap(_tm_b, _tm_a), front(_tm_b, (39, 28, 65, 76)),
     white(rrect(25.5, 44, 29, 29, 7)), front(rrect(28, 46.5, 24, 24, 5), (28, 46, 52, 70), tone=("#6765DC", "#37369C")), white(letters("T", 40, 58.5, 11, 12.5, 3.8))])
-brand("zoom Zoom us.zoom.Zoom", ("#5A9CFF", "#1F5BE0"), on_square(white(rrect(36, 45, 23, 18.5, 5) + rpoly([(61.5, 51.5), (71.5, 45), (71.5, 63.5), (61.5, 57)], 1.6))))
+brand("zoom Zoom us.zoom.Zoom", ("#5A9CFF", "#1F5BE0"), on_disc(white(rrect(36, 45, 23, 18.5, 5) + rpoly([(61.5, 51.5), (71.5, 45), (71.5, 63.5), (61.5, 57)], 1.6))))
 brand("element im.riot.Riot element-desktop", ("#35D0A0", "#0E8F6E"), on_disc(white("".join(arc(*polar(54, 54, 8.5, a), 8.5, a - 95, a + 40, 4.6) for a in (0, 90, 180, 270)))))
 brand("skype skypeforlinux com.skype.Client", ("#4FC8F5", "#1583D0"), [front(circle(54, 54, 22) + circle(41, 41, 12.5) + circle(67, 67, 12.5), (28, 28, 80, 80), joined=True), white(pline(bezier((66, 42), (36, 34), (36, 56), (56, 55)), 5.4) + pline(bezier((56, 55), (74, 54), (68, 76), (43, 67)), 5.4), free=True)])
 
@@ -3252,7 +3103,7 @@ brand("jellyfin org.jellyfin.JellyfinDesktop org.jellyfin.JellyfinServer com.git
     front(rpoly([(54, 26), (82, 79), (26, 79)], [8, 9, 9]), (34, 28, 80, 79)), white(rpoly([(54, 44), (68, 71), (40, 71)], [5, 5, 5])), front(rpoly([(54, 54.5), (61.5, 67), (46.5, 67)], 3), (46, 54, 62, 67), cast=False)])
 brand("mpv io.mpv.Mpv io.github.celluloid_player.Celluloid", ("#9A5BB8", "#4E2468"), on_disc(white(circle(56, 52, 15)), front(rpoly([(51.5, 43.5), (51.5, 60.5), (66, 52)], 2), cast=False)))
 brand("org.openshot.OpenShot openshot-qt openshot", ("#5CB4F2", "#1F66C2"), on_disc(white(ring(54, 54, 18, 3.6)), white(rpoly([(48.5, 44), (48.5, 64), (65, 54)], 2.6))))
-brand("org.shotcut.Shotcut shotcut", ("#3FC4D6", "#14708F"), on_square(white(pline([(42, 42), (50, 54), (42, 66)], 5.4) + rpoly([(54, 44), (54, 64), (69, 54)], 2.4))))
+brand("org.shotcut.Shotcut shotcut", ("#3FC4D6", "#14708F"), on_disc(white(pline([(42, 42), (50, 54), (42, 66)], 5.4) + rpoly([(54, 44), (54, 64), (69, 54)], 2.4))))
 brand("no.mifi.losslesscut losslesscut", "kite", on_disc(white(ring(44, 64, 5, 3.8) + ring(64, 64, 5, 3.8) + line(47, 60, 63, 38, 4.4) + line(61, 60, 45, 38, 4.4))))
 brand("org.strawberrymusicplayer.strawberry strawberry", "red", [
     front("M54 41C66 35 79 42 77 55C75 68 63 80 54 80S33 68 31 55C29 42 42 35 54 41Z", (30, 38, 78, 80)), front(rpoly([(54, 44), (40, 33), (51, 34), (54, 27), (57, 34), (68, 33)], [3, 2, 1, 2, 1, 2]), (40, 27, 68, 45), tone="green"),
@@ -3260,14 +3111,14 @@ brand("org.strawberrymusicplayer.strawberry strawberry", "red", [
 brand("org.ardour.Ardour ardour", ("#E8504F", "#8E1B2C"), on_square(white(pline([(34, 57), (43, 57), (49, 39), (56, 69), (62, 50), (66, 57), (74, 57)], 4.6))))
 brand("org.musescore.MuseScore musescore mscore", ("#5A8BFF", "#1F47C8"), on_disc(white(pline(bezier((37, 64), (43, 30), (50, 40), (52, 64)), 5.2) + pline(bezier((52, 64), (57, 30), (64, 40), (68, 66)), 5.2))))
 brand("lmms io.lmms.LMMS", ("#49C96A", "#146B3A"), on_square(white(rrect(37, 38, 34, 32, 4), 0.25), white(rrect(40, 42, 13, 6, 2) + rrect(49, 51, 11, 6, 2) + rrect(58, 60, 10, 6, 2))))
-brand("de.haeckerfelix.Shortwave shortwave", "blue", on_square(white(circle(43, 65, 4) + arc(42, 66, 12.5, 0, 90, 4.8) + arc(42, 66, 22, 0, 90, 4.8))))
+brand("de.haeckerfelix.Shortwave shortwave", "blue", on_disc(white(circle(43, 65, 4) + arc(42, 66, 12.5, 0, 90, 4.8) + arc(42, 66, 22, 0, 90, 4.8))))
 brand48("net.pcsx2.PCSX2", "blue", tile48(white(_outline([(24, 7.6), (30, 17), (18, 17)], 2.8, 0.6, True) + ring(35, 24, 4.6, 2.8) + _outline([(8.6, 19.6), (17.4, 19.6), (17.4, 28.4), (8.6, 28.4)], 2.8, 0.4, True) + line(20, 31.4, 28, 39.4, 2.8) + line(28, 31.4, 20, 39.4, 2.8), free=True)))
 
 # work
 _lo_page = "M39 28H60L77 45V72A8 8 0 0 1 69 80H39A8 8 0 0 1 31 72V36A8 8 0 0 1 39 28Z"
 for _names, _tone, _sign in (
         ("libreoffice-startcenter libreoffice libreoffice-main org.libreoffice.LibreOffice", ("#5A6072", "#2A2D38"), rrect(40, 52, 28, 5, 2) + rrect(40, 62, 18, 5, 2)),
-        ("libreoffice-writer org.libreoffice.LibreOffice.writer", "blue", line(41, 52, 67, 52, 4) + line(41, 60.5, 67, 60.5, 4) + line(41, 69, 57, 69, 4)),
+        ("libreoffice-writer org.libreoffice.LibreOffice.writer", "blue", rrect(39, 50, 13, 13, 2) + line(58, 52, 67, 52, 4) + line(58, 60.5, 67, 60.5, 4) + line(41, 69, 67, 69, 4)),
         ("libreoffice-calc org.libreoffice.LibreOffice.calc", "green", "".join(rrect(x, y, 8, 6, 1.4) for x in (39.5, 50, 60.5) for y in (50, 58.5, 67))),
         ("libreoffice-impress org.libreoffice.LibreOffice.impress", "orange", line(43.5, 70, 43.5, 61, 5.4) + line(54, 70, 54, 52, 5.4) + line(64.5, 70, 64.5, 57, 5.4)),
         ("libreoffice-draw org.libreoffice.LibreOffice.draw", "amber", ring(48, 56, 7, 3.8) + box(52, 58, 15, 14, 2.6, 3.8)),
@@ -3296,7 +3147,7 @@ brand("calibre-gui calibre com.calibre_ebook.calibre", "orange", [
 brand48("com.adobe.Reader acroread adobe-reader AdobeReader", ("#F2544C", "#A81220"), tile48(white(P([(12, 8), (28, 8), (36, 16), (36, 40), (12, 40)], [1.6, 0.4, 0.4, 1.6, 1.6])), ink(P([(28, 8), (36, 16), (28, 16)], [0, 0, 1]), "#F6B3AE"), ink(bars((16, 20, 32, 24), (16, 28, 32, 30), (16, 33, 26, 35)), "#C9262C")))
 brand("anki net.ankiweb.Anki", ("#58B7F5", "#1E5FB8"), [behind(rrect(40, 28, 38, 46, 7), (40, 28, 78, 74)), gap(rrect(30, 34, 38, 46, 7), rrect(40, 28, 38, 46, 7)),
       front(rrect(30, 34, 38, 46, 7), (30, 34, 68, 80)), white(rpoly([polar(49, 57, r, a) for a, r in zip(range(0, 360, 36), [12.5, 5.6] * 5)], 1.4))])
-brand("com.github.xournalpp.xournalpp xournalpp", "kite", [front(_sheet, (31, 28, 77, 80)), white(line(40, 41, 62, 41, 3.8) + line(40, 50, 54, 50, 3.8)), gap(_pencil, _sheet), front(_pencil, (50, 42, 79, 72), tone="amber")])
+brand48("com.github.xournalpp.xournalpp xournalpp", "kite", [front(card(4, 2, 40, 46, 6)), white(bars((11, 12, 32, 16), (11, 21, 24, 25))), *pencil(20, 43, 30, 4, back=card(4, 2, 40, 46, 6))])
 brand("figma figma-linux io.github.Figma_Linux.figma_linux", "violet", [
     front("M54 28H47A8.6 8.6 0 0 0 47 45.3H54Z", (38, 28, 54, 45), tone="red"), front("M54 28H61A8.6 8.6 0 0 1 61 45.3H54Z", (54, 28, 70, 45), tone="coral"),
     front("M54 45.3H47A8.6 8.6 0 0 0 47 62.6H54Z", (38, 45, 54, 63)), front(circle(62.6, 54, 8.6), (54, 45, 71, 63), tone="sky"), front("M54 62.6H47A8.6 8.6 0 1 0 54 71.2Z", (38, 62, 54, 80), tone="green")])
@@ -3308,7 +3159,7 @@ for _names, _tone in (("vscode com.visualstudio.code com.visualstudio.code-oss c
     brand(_names, _tone, [front(_ribbon, (28, 28, 80, 80)), white(rpoly([(65, 44), (65, 64), (52, 54)], 2)), white("M66 27.5L80 34V74L66 80.5Z", 0.16, clip=_ribbon)])
 brand("cursor co.anysphere.cursor cursor-desktop", ("#5C6170", "#1E2027"), [
     front(rpoly(_cube, 4), (31, 28, 77, 80)), white(rpoly([(34, 43), (74, 43), (54, 76)], 1.6)), front(rpoly([(54, 54), (74, 43), (54, 76)], 0.6), tone=("#A9AEBB", "#7D8392"), cast=False)])
-brand("windsurf com.codeium.windsurf", ("#3FD0B0", "#0F7C74"), on_square(white(pline(bezier((37, 46), (46, 32), (52, 64), (70, 44)), 5.2) + pline(bezier((37, 64), (46, 50), (52, 78), (70, 60)), 5.2))))
+brand("windsurf com.codeium.windsurf", ("#3FD0B0", "#0F7C74"), on_disc(white(pline(bezier((37, 46), (46, 32), (52, 64), (70, 44)), 5.2) + pline(bezier((37, 64), (46, 50), (52, 78), (70, 60)), 5.2))))
 PIXELS = {"I": "111 010 010 010 111", "J": "001 001 001 101 111", "P": "111 101 111 100 100", "C": "111 100 100 100 111", "W": "101 101 111 111 101", "S": "111 100 111 001 111",
           "R": "110 101 110 101 101", "D": "110 101 101 101 110", "G": "111 100 101 101 111", "L": "100 100 100 100 111", "O": "111 101 101 101 111"}
 
@@ -3344,9 +3195,9 @@ brand("github-desktop io.github.shiftey.Desktop github", ("#8F6BF0", "#4A2FA8"),
     front(ellipse(47, 58.5, 2.8, 3.8) + ellipse(61, 58.5, 2.8, 3.8), cast=False)))
 brand("sublime-text sublime_text com.sublimetext.three com.sublimetext.Sublime-Text", ("#62666F", "#2B2D33"), on_square(
     front(rpoly([(41, 45), (67, 36.5), (67, 45.5), (41, 54)], 1.4) + rpoly([(41, 48), (67, 56.5), (67, 63), (41, 54.5)], 1.4) + rpoly([(41, 64), (67, 55.5), (67, 64), (41, 72.5)], 1.4), (41, 36, 67, 72), tone="amber", cast=False)))
-brand("com.github.dail8859.NotepadNext notepad-next notepadqq com.notepadqq.Notepadqq notepad-plus-plus", "green", [
-    front(rrect(32, 31, 44, 49, 7), (32, 31, 76, 80)), white(line(41, 46, 60, 46, 3.8) + line(41, 55, 55, 55, 3.8)), front("".join(line(x, 28.5, x, 36, 4) for x in (41, 49.6, 58.3, 67)), tone="slate"),
-    gap(_pencil, rrect(32, 31, 44, 49, 7)), front(_pencil, (50, 42, 79, 72), tone="amber")])
+brand48("com.github.dail8859.NotepadNext notepad-next notepadqq com.notepadqq.Notepadqq notepad-plus-plus", "green", [
+    front(card(4, 5, 40, 46, 6)), front(bars((9, 2, 12, 10), (17, 2, 20, 10), (25, 2, 28, 10), (33, 2, 36, 10)), tone="slate"),
+    white(bars((11, 16, 32, 20), (11, 25, 24, 29))), *pencil(20, 43, 30, 4, back=card(4, 5, 40, 46, 6))])
 brand("geany org.geany.Geany", ("#F5C04A", "#C77A1C"), [
     front("M30 56C38 56 42 50 54 50H66C70 50 72 46 78 44C78 54 72 60 68 63C64 69 58 71 50 71C40 71 36 62 30 60Q28 58 30 56Z" + rrect(44, 72, 20, 6, 3), (28, 44, 78, 78), joined=True),
     front(circle(56, 45, 5) + line(56, 40, 56, 36, 4), (50, 33, 62, 50)), behind(arc(36, 38, 6, 180, 420, 4), (28, 30, 44, 46), tone="sky", pale=0.2)])
@@ -3377,7 +3228,7 @@ brand("org.virt_manager.virt-manager virt-manager", "slate", monitor(white(pline
 
 # tools
 brand("keepassxc org.keepassxc.KeePassXC keepass2 keepassx", ("#6FCB5A", "#23803A"), on_disc(white(circle(54, 46, 9.5) + rpoly([(50, 50), (58, 50), (58, 71), (50, 71)], 2) + rrect(56, 62, 8, 4.6, 1.6)), front(circle(54, 44.5, 3.4), cast=False)))
-brand("bitwarden com.bitwarden.desktop", ("#4B93F5", "#1746B0"), on_square(white(rpoly([(54, 36), (69, 40.5), (69, 55), (54, 72.5), (39, 55), (39, 40.5)], [2, 4, 8, 4, 8, 4])), front("M54 41.5L64 44.5V55C62.5 60 59 63.5 54 67Z", cast=False)))
+brand("bitwarden com.bitwarden.desktop", ("#4B93F5", "#1746B0"), shield(white(rpoly([(54, 36), (69, 40.5), (69, 55), (54, 70.5), (39, 55), (39, 40.5)], [2, 4, 8, 4, 8, 4])), front("M54 41.5L64 44.5V54C62.5 59 59 62 54 65Z", cast=False)))
 brand("1password com.onepassword.OnePassword", ("#4FA0F7", "#1746C4"), on_disc(white(circle(54, 54, 18.5)), front(rrect(50, 43, 8, 22, 3), (50, 43, 58, 65), cast=False)))
 brand("proton-pass me.proton.Pass", ("#B58BFA", "#6A35D8"), [behind(rhomb(54, 54, 56, 56, 8)), front(rpoly([(54, 26), (68, 40), (54, 54), (68, 68), (54, 82), (26, 54)], [6, 4, 4, 4, 6, 6]), (28, 28, 70, 80))])
 brand("proton-vpn com.protonvpn.www protonvpn-logo protonvpn proton-vpn-logo", ("#8A5BFA", "#2FC0A8"), [front(rpoly([(27, 34), (81, 38), (52, 81)], [7, 8, 6]), (28, 34, 80, 80)), white(rpoly([(41, 45), (64, 46.5), (51.5, 65)], 3))])
@@ -3385,8 +3236,8 @@ brand("transmission com.transmissionbt.Transmission transmission-gtk transmissio
     front(rrect(31, 62, 46, 17, 6), (31, 62, 77, 79), tone="grey"), front(line(54, 36, 54, 66, 8), (48, 36, 60, 70), tone="slate"), front(rrect(38, 28, 32, 14, 7), (38, 28, 70, 42)), white(line(40, 71, 68, 71, 3.4))])
 brand("qbittorrent org.qbittorrent.qBittorrent", ("#5AA6F5", "#2350B8"), on_disc(white(ring(46.5, 55, 7.2, 4) + line(53.7, 47, 53.7, 69, 4) + line(57.5, 39, 57.5, 61, 4) + ring(64.6, 55, 7, 4))))
 brand("anydesk com.anydesk.Anydesk", ("#F5605A", "#C71F2D"), [behind(rhomb(64, 54, 34, 34, 3), (47, 37, 81, 71)), gap(rhomb(46, 54, 38, 38, 3), rhomb(64, 54, 34, 34, 3)), front(rhomb(46, 54, 38, 38, 3), (27, 35, 65, 73))])
-brand("teamviewer com.teamviewer.TeamViewer", ("#4F9BF5", "#134CC0"), on_square(white(circle(54, 54, 18.5)), front(line(43, 54, 65, 54, 4.6) + pline([(48, 48), (42, 54), (48, 60)], 4.6) + pline([(60, 48), (66, 54), (60, 60)], 4.6), cast=False)))
-brand("rustdesk com.rustdesk.RustDesk", ("#4FA8F5", "#1559D0"), on_square(white(arc(54, 54, 16, 60, 210, 6.4) + arc(54, 54, 16, 240, 390, 6.4))))
+brand("teamviewer com.teamviewer.TeamViewer", ("#4F9BF5", "#134CC0"), on_disc(white(circle(54, 54, 18.5)), front(line(43, 54, 65, 54, 4.6) + pline([(48, 48), (42, 54), (48, 60)], 4.6) + pline([(60, 48), (66, 54), (60, 60)], 4.6), cast=False)))
+brand("rustdesk com.rustdesk.RustDesk", ("#4FA8F5", "#1559D0"), [front(to108_hex), dict(white(arc(54, 54, 15, 62, 198, 6) + arc(54, 54, 15, 242, 378, 6)), free=True)])
 brand("dropbox com.dropbox.Client", ("#5AA0FF", "#1453E0"), [front(to108("".join(P([(x, y - 7), (x + 11, y), (x, y + 7), (x - 11, y)], 0.8) for x, y in ((13, 11), (35, 11), (13, 25), (35, 25), (24, 38)))), free=True)])
 brand("Nextcloud nextcloud com.nextcloud.desktopclient.nextcloud", ("#3FA9F0", "#0F62B0"), [front(ring(54, 54, 11.5, 6.4), (39, 39, 69, 69)), front(ring(34.5, 54, 6, 5) + ring(73.5, 54, 6, 5), (26, 45, 82, 63))])
 brand("onedrive onedrivegui OneDriveGUI", ("#4FB6F5", "#1553B8"), [behind(circle(48, 48, 14), (34, 34, 62, 62), pale=0.25), gap(circle(43, 63, 11) + circle(58, 56, 13) + circle(70, 64, 10) + rrect(43, 60, 27, 14, 0), circle(48, 48, 14)),
@@ -3409,7 +3260,7 @@ brand("io.github.linx_systems.ClamUI clamtk com.gitlab.davem.ClamTk clamav", "re
 # games
 brand("steam com.valvesoftware.Steam com.valvesoftware.SteamLink steam-launcher", ("#3F78B0", "#142540"), on_disc(
     white(ring(63, 46, 8, 3.8) + line(29, 59, 47, 66, 9) + circle(47.5, 65.5, 7) + pline([(50, 62), (58, 54)], 6), clip=DISC), front(ring(47.5, 65.5, 3, 2.6), tone=("#23466E", "#1B3350"), cast=False), white(circle(63, 46, 3.6))))
-brand("lutris net.lutris.Lutris", ("#FFB54A", "#DE6A1C"), on_disc(glyph("input-gaming", 2.6)))
+brand("lutris net.lutris.Lutris", ("#FFB54A", "#DE6A1C"), on_disc(sign("games", 32)))
 brand("heroic com.heroicgameslauncher.hgl heroic-games-launcher", ("#6F8BF0", "#3A2F9E"), shield(white(to108(R(14, 12, 20, 34) + R(28, 12, 34, 34) + R(20, 20, 28, 26)))))
 brand("minecraft-launcher com.mojang.Minecraft io.mrarm.mcpelauncher minecraft", ("#A9764F", "#5E3A26"), [
     front(rpoly(_cube, 3), (31, 28, 77, 80)), front(rpoly([(54, 28), (77, 40.5), (77, 47), (71, 50), (71, 45), (63, 54), (63, 49), (54, 60), (54, 53), (45, 56), (45, 49), (37, 50), (31, 47), (31, 40.5)], [3, 2] + [0.6] * 10 + [0.6, 2]), (31, 28, 77, 58), tone="green", cast=False),
@@ -3419,7 +3270,7 @@ brand("org.prismlauncher.PrismLauncher prismlauncher", "violet", [
     front(rpoly([(77, 43), (55.4, 55.5), (55.4, 80), (77, 67.5)], [2, 1, 3, 3]), (55, 43, 77, 80), tone="pink")])
 brand("retroarch org.libretro.RetroArch com.libretro.RetroArch", "slate", [
     front(rrect(36, 37, 36, 28, 4) + line(41, 39, 37, 31, 4.6) + line(67, 39, 71, 31, 4.6) + rrect(28, 47, 12, 12, 3) + rrect(68, 47, 12, 12, 3) + rrect(38, 62, 9, 12, 3) + rrect(61, 62, 9, 12, 3), (28, 30, 80, 74), joined=True), white(rrect(43, 45, 7, 8, 2) + rrect(58, 45, 7, 8, 2))])
-brand("com.epicgames.launcher epic-games epicgameslauncher", ("#5C6170", "#1B1D23"), [front(rpoly([(33, 28), (75, 28), (75, 68), (54, 80), (33, 68)], [5, 5, 3, 3, 3]), (33, 28, 75, 80)), white(letters("E", 54, 51, 16, 23, 5.6))])
+brand("com.epicgames.launcher epic-games epicgameslauncher", ("#7C8398", "#2C303C"), [front(rpoly([(33, 28), (75, 28), (75, 68), (54, 80), (33, 68)], [5, 5, 3, 3, 3]), (33, 28, 75, 80)), white(letters("E", 54, 51, 16, 23, 5.6))])
 brand("org.vinegarhq.Sober org.vinegarhq.Vinegar roblox", ("#5F83F5", "#2A3FC0"), [front(rpoly(rotp([(33, 33), (75, 33), (75, 75), (33, 75)], 14, (54, 54)), 5), (28, 28, 80, 80)), white(rpoly(rotp([(48, 48), (60, 48), (60, 60), (48, 60)], 14, (54, 54)), 1.5))])
 brand("osu sh.ppy.osu", ("#FF8AC0", "#D6317F"), on_disc(white(ring(54, 54, 20.5, 3.4)), white(circle(54, 54, 9))))
 brand("itch io.itch.itch", ("#FA6A6A", "#CC2A44"), [front("M33 31H75L80 43C80 48.5 72 49 71 44.5C70 49.5 63 49.5 62.5 44.5C62 49.5 46 49.5 45.5 44.5C45 49.5 38 49.5 37 44.5C36 49 28 48.5 28 43Z", (28, 31, 80, 49)),
@@ -3477,9 +3328,9 @@ brand("gemini", ("#5AA0F7", "#8A5BE0"), [front(spark(54, 54, 28, 0.26))])
 brand48("instagram", ("#FBA944", "#A531B8"), tile48(white(_outline([(12, 12), (36, 12), (36, 36), (12, 36)], 4, 7, True) + ring(24, 24, 5, 4)), white(circle(30.8, 17.2, 1.7), free=True)), tile48(white(_outline([(10.5, 10.5), (37.5, 10.5), (37.5, 37.5), (10.5, 37.5)], 3, 5, True) + ring(24, 24, 4.5, 3))))
 brand("facebook", ("#5A95F7", "#1F55D0"), on_disc(white("M58.5 80V60H65.5L67 52H58.5V47.5C58.5 44.5 60 43 63 43H67.5V36C66 35.6 63.5 35.3 61 35.3C54.5 35.3 50.5 39.3 50.5 46.5V52H43V60H50.5V80Z", clip=DISC)))
 brand("messenger", ("#4FA5FF", "#A044E8"), [front(ellipse(54, 52, 26, 24) + rpoly([(38, 80.5), (37, 64), (52, 74)], 2), joined=True), white(pline([(40, 58.5), (49.5, 47.5), (57, 54.5), (68, 45)], 5.6))])
-brand("x-twitter twitter", ("#5C6170", "#1B1D23"), on_square(white(letters("X", w=21, h=23, sw=6))))
+brand("x-twitter twitter", ("#7C8398", "#2C303C"), on_disc(white(letters("X", w=21, h=23, sw=6))))
 brand("linkedin", ("#4F9AE5", "#1450A0"), on_square(white(circle(42.5, 42.5, 3.8) + line(42.5, 51, 42.5, 66, 6) + line(53, 51, 53, 66, 6) + arc(60.5, 57, 6, -60, 90, 6) + line(66.5, 57, 66.5, 66, 6))))
-brand("netflix", ("#3A3D47", "#14151A"), on_square(front(letters("N", w=17, h=30, sw=7), (45, 38, 63, 70), tone="red", cast=False)))
+brand("netflix", ("#5A5F70", "#22252F"), on_square(front(letters("N", w=17, h=30, sw=7), (45, 38, 63, 70), tone="red", cast=False)))
 brand("reddit", ("#FF8A50", "#E0401C"), on_disc(white(ellipse(54, 58, 17, 12) + circle(38, 51, 4.4) + circle(70, 51, 4.4) + line(54, 46, 57, 37, 2.8) + circle(64.5, 38, 3.6) + line(57, 37, 64, 38, 2.6)), front(circle(47.5, 56, 3) + circle(60.5, 56, 3) + arc(54, 57, 8, 135, 225, 2.6), cast=False)))
 brand("jira", ("#5A9BFF", "#1746C0"), [front(rhomb(54, 54, 56, 56, 5)), white(rhomb(54, 54, 18, 18, 1.5)), white(pline([(54, 30), (67, 43), (54, 54)], 2.6) + pline([(54, 78), (41, 65), (54, 54)], 2.6), 0.6)])
 brand("trello", ("#5AA3F7", "#1A58C0"), on_square(white(rrect(37, 37, 14.5, 33, 3.4) + rrect(56.5, 37, 14.5, 21, 3.4))))
@@ -3491,11 +3342,6 @@ brand("bitbucket", ("#5A9BFF", "#1746C0"), [front(rpoly([(28, 32), (80, 32), (73
 # the maker's logo. An app that is a kind of thing already drawn only gets that drawing
 # under its name (the list after these). In the 48-unit frame. A web app installed from
 # Brave or Chrome finds its drawing by its name ("Google Meet": google-meet).
-
-
-def G(name, k=1.9, cx=24.0, cy=24.0, colour=W_):
-    """A symbol of the symbolic set as a sign, k units a pixel."""
-    return shp(sym_d(name), colour, transform=f"translate({f(cx - 8 * k)} {f(cy - 8 * k)}) scale({f(k)})", cast=False)
 
 
 def T_(text, k=2.0, cx=24.0, cy=24.0, colour=W_):
@@ -3522,7 +3368,7 @@ def doc48(*details):
     return [front(_doc48), front(_docfold, step=2, cast=False), *details]
 
 
-_dark, _amberish = ("#5C6170", "#1B1D23"), "#FFC83D"
+_dark, _amberish = ("#7C8398", "#2C303C"), "#FFC83D"
 
 def _turning48(a0, a1, r=16, w=6.4):
     """Half of a loop, an arrow at its end."""
@@ -3533,17 +3379,17 @@ def _turning48(a0, a1, r=16, w=6.4):
 brand48("google-meet meet", ("#4CC477", "#15803F"), [front(P([(30, 21), (45, 12), (45, 36), (30, 27)], [0, 2, 2, 0]), tone="amber", step=1), front(R(3, 10, 33, 38, 4)), white(circle(18, 20, 4.6) + "M9 33C9.6 28 13 25.6 18 25.6S26.4 28 27 33Z")])
 brand48("google google-search", "blue", [*[front(arc(20, 20, 13, a, b, 7, cap=False), tone=t, cast=False) for a, b, t in ((-45, 45, "red"), (45, 135, "blue"), (135, 225, "green"), (225, 315, "amber"))], front(line(31, 31, 41, 41, 7.5), tone="blue", step=1)])
 brand48("google-forms", ("#9C6BE8", "#5A2FA6"), doc48(white("".join(R(12, y, 16, y + 4, 0.6) for y in (18, 26, 34)) + bars((20, 19, 36, 21), (20, 27, 36, 29), (20, 35, 32, 37)))))
-brand48("google-cloud gcloud google-cloud-console google-cloud-sdk", "blue", [front(cloud(2, 39, 44)), white(_outline([polar(22.6, 26.6, 7, a) for a in range(0, 360, 60)], 3.2, 0.6, True), free=True)])
+brand48("google-cloud gcloud google-cloud-console google-cloud-sdk", "blue", [front(cloud(2, 39, 44), tone=("#FF7A6B", "#FFB52E", "#2FB56A", "#1B7F4A")), white(_outline([polar(22.6, 26.6, 7, a) for a in range(0, 360, 60)], 3.2, 0.6, True), free=True)])
 brand48("google-classroom", "green", [front(R(2, 6, 46, 42, 4), tone="amber"), front(R(6, 10, 42, 38, 1), step=1, cast=False), white(circle(24, 20, 4.4) + "M15 33C15.6 28 19 26 24 26S32.4 28 33 33Z")])
-brand48("google-earth", "blue", globe(24, 24, 22))
-brand48("google-analytics", ("#FFB04A", "#EE7F1A"), tile48(G("chart-line", 1.9)))
+brand48("google-earth", "blue", [*globe(21, 27, 19), dict(front("M36 27C31 20.4 28.6 16.6 28.6 12A7.4 7.4 0 0 1 43.4 12C43.4 16.6 41 20.4 36 27Z", tone="red"), free=True), white(circle(36, 11.6, 2.8))])
+brand48("google-analytics", ("#FFB04A", "#EE7F1A"), [front(card(4, 28, 14, 46, 5), step=1), front(card(19, 15, 29, 46, 5)), front(card(34, 2, 44, 46, 5))])
 brand48("google-play play-store", "green", bag48(eyes=False) + [white(P([(18, 22), (18, 40), (33, 31)], 1))])
 for _name, _pair, _letter in (("microsoft-word", ("#5A9CF0", "#1B4FA8"), "W"), ("microsoft-excel", ("#4DBB7C", "#0E6B3C"), "X"), ("microsoft-powerpoint", ("#FF8F5E", "#C43E1C"), "P")):
     brand48(_name + " " + _name.split("-")[1] + "-online", _pair, doc48(T_(_letter, 2.0, 24, 29)))
 brand48("microsoft-onenote onenote p3x-onenote", ("#B070E0", "#6B2FA0"), [front(R(8, 2, 44, 46, 4)), *[ink(R(40, y, 46, y + 9, 1), c) for y, c in ((8, "#D79BF5"), (19, "#C07BEA"), (30, "#A85BDB"))], front(R(4, 2, 12, 46, 2), step=2, cast=False), T_("N", 2, 26, 24)])
-brand48("sharepoint microsoft-sharepoint", ("#3FB8B0", "#0B5F66"), tile48(G("emblem-shared", 1.9)))
+brand48("sharepoint microsoft-sharepoint", ("#3FB8B0", "#0B5F66"), disc48(sign("share_android", 32, 23)))
 brand48("microsoft-365 microsoft-office office", ("#FF8A5C", "#D8382A"), [front(R(20, 2, 45, 34, 3), tone="blue"), shade(R(12, 7, 37, 40, 3), R(20, 2, 45, 34, 3)), front(R(12, 7, 37, 40, 3), tone="green"), shade(R(3, 13, 28, 46, 3), R(12, 7, 37, 40, 3)), front(R(3, 13, 28, 46, 3)), white(bars((8, 20, 23, 23), (8, 27, 23, 30), (8, 34, 18, 37)))])
-brand48("copilot microsoft-copilot", ("#4FC3F7", "#8A4FE0"), [front(talk(3, 3, 45, 36, 12, 7)), G("sparkle", 1.8, 24, 20)])
+brand48("copilot microsoft-copilot", ("#4FC3F7", "#8A4FE0"), [front(talk(3, 3, 45, 36, 12, 9)), sign("sparkle", 30, 24, 19.5)])
 brand48("microsoft-loop", "violet", [front(_turning48(-64, 60)), front(_turning48(116, 240), step=1)])
 brand48("power-bi microsoft-power-bi", ("#FFD257", "#D99A12"), tile48(ink(circle(20, 25, 12), "#7A4A05"), white(P([(24, 21), (24, 8), (34, 12), (38, 21)], [0, 1, 6, 1]))))
 brand48("azure microsoft-azure azure-portal", "blue", [front(cloud(2, 40, 44)), white(letter_a(22, 18, 36, 18, 4.6))])
@@ -3551,28 +3397,28 @@ brand48("powershell pwsh", ("#5A9BE8", "#1F4E94"), [front(P([(10, 6), (46, 6), (
 
 # planning, code and work in the browser
 brand48("confluence", ("#5AA0FF", "#1A50C8"), [front(R(14, 2, 44, 38, 3), step=1), shade(R(4, 10, 34, 46, 3), R(14, 2, 44, 38, 3)), front(R(4, 10, 34, 46, 3)), white(bars((9, 17, 29, 20), (9, 24, 29, 27), (9, 31, 23, 34)))])
-brand48("gitlab", ("#FF9A5A", "#D8481F"), tile48(white(line(15, 12, 15, 36, 3) + pline([(33, 18), (33, 24), (15, 31)], 3) + circle(15, 11, 4.4) + circle(15, 37, 4.4) + circle(33, 14, 4.4))))
-brand48("asana", ("#FF8C82", "#E0405E"), disc48(G("checklist", 1.8)))
-brand48("clickup", ("#8A6BFF", "#E0489A"), tile48(white(pline([(11, 27), (19, 35), (37, 15)], 5))))
-brand48("monday monday.com monday-com", "red", [*paper(3, 6, 45, 42, r=4), front(R(8, 12, 40, 18, 2), cast=False), front(R(8, 21, 32, 27, 2), tone="amber", cast=False), front(R(8, 30, 36, 36, 2), tone="green", cast=False)])
-brand48("linear", ("#8A92F5", "#3F46B8"), tile48(G("kanban", 1.9)))
+brand48("gitlab", ("#FF9A5A", "#D8481F"), hex48(white(line(15, 12, 15, 36, 3) + pline([(33, 18), (33, 24), (15, 31)], 3) + circle(15, 11, 4.4) + circle(15, 37, 4.4) + circle(33, 14, 4.4))))
+brand48("asana", ("#FF8C82", "#E0405E"), disc48(sign("task_list_square_ltr", 30)))
+brand48("clickup", ("#8A6BFF", "#E0489A"), disc48(white(pline([(11, 27), (19, 35), (37, 15)], 5))))
+brand48("monday monday.com monday-com", "red", [front(card(3, 6, 45, 42, 6), tone=PANEL), front(R(8, 12, 40, 18, 2), cast=False), front(R(8, 21, 32, 27, 2), tone="amber", cast=False), front(R(8, 30, 36, 36, 2), tone="green", cast=False)])
+brand48("linear", ("#8A92F5", "#3F46B8"), hex48(white(card(12, 13, 18, 35, 2) + card(21, 13, 27, 27, 2) + card(30, 13, 36, 31, 2))))
 brand48("miro", ("#FFD84A", "#F0A91E"), [front(R(3, 3, 23, 23, 1.4)), front(R(25, 5, 45, 25, 1.4), tone="pink"), front(R(5, 25, 25, 45, 1.4), tone="sky"), front(R(27, 27, 45, 45, 1.4), tone="green"), ink(bars((7, 9, 18, 11), (7, 14, 15, 16)), "#7A4A05")])
 brand48("canva", ("#33C5D6", "#7A3FE0"), disc48(white(arc(25, 24, 10.5, 40, 320, 5))))
-brand48("airtable", "sky", [*paper(2, 6, 46, 42, r=3), front(R(8, 10, 16, 18, 1), tone="amber", cast=False), front(R(20, 10, 28, 18, 1), tone="red", cast=False), front(R(32, 10, 40, 18, 1), tone="sky", cast=False), ink("".join(R(x, y, x + 8, y + 4, 0.6) for x in (8, 20, 32) for y in (22, 28, 34)), "#C3CFE2")])
-brand48("hubspot", ("#FF9270", "#E0502C"), tile48(G("view-filter", 1.9)))
+brand48("airtable", "sky", [front(card(2, 6, 46, 42, 6), tone=PANEL), front(R(8, 10, 16, 18, 1), tone="amber", cast=False), front(R(20, 10, 28, 18, 1), tone="red", cast=False), front(R(32, 10, 40, 18, 1), tone="sky", cast=False), ink("".join(R(x, y, x + 8, y + 4, 0.6) for x in (8, 20, 32) for y in (22, 28, 34)), "#C3CFE2")])
+brand48("hubspot", ("#FF9270", "#E0502C"), [front(_rpoly([(3, 5), (45, 5), (30, 24), (30, 43), (18, 35), (18, 24)], [5, 5, 3, 4, 4, 3]))])
 brand48("salesforce", ("#4FC0F2", "#0E7AC4"), [front(circle(12, 28, 9.5) + circle(19, 18, 10.5) + circle(31, 19, 10) + circle(38, 28, 8) + circle(24, 32, 10)), white(line(13, 25.5, 35, 25.5, 3) + line(17, 31.5, 31, 31.5, 3))])
-brand48("shopify", ("#A6CF5A", "#4F8A2B"), tile48(G("shop", 1.9)))
+brand48("shopify", ("#A6CF5A", "#4F8A2B"), thing48("building_shop"))
 brand48("stack-overflow stackoverflow", ("#FF9A4A", "#E0661A"), [front(R(10, 3, 45, 32, 3), step=1), shade(R(3, 11, 38, 40, 3), R(10, 3, 45, 32, 3)), front(talk(3, 11, 38, 38, 9, 3)), white(question(20.5, 24.5, 1.05))])
 brand48("wikipedia com.github.hugolabe.Wike org.wikipedia", "grey", disc48(white(ring(24, 24, 18, 1.6), 0.6), white(letter_w(24, 15, 33, 25, 3.6), free=True)))
 brand48("medium", _dark, doc48(T_("M", 1.9, 24, 26), white(bars((13, 38, 35, 40)))))
-brand48("substack", ("#FF8A4A", "#E0551A"), tile48(G("mail-read", 1.9)))
-brand48("pinterest", ("#FF6A62", "#B8122A"), disc48(G("pin", 2)))
+brand48("substack", ("#FF8A4A", "#E0551A"), thing48("mail_read"))
+brand48("pinterest", ("#FF6A62", "#B8122A"), disc48(sign("pin", 32)))
 brand48("twitch tv.twitch chatterino com.chatterino.chatterino", ("#A97BFF", "#6A2FD8"), [front(R(3, 9, 45, 39, 4)), front(bars((14, 41, 34, 45)), step=1), white(P([(17, 16), (17, 32), (30, 24)], 1)), front(circle(37, 16, 3.4), tone="red", cast=False)])
 brand48("tiktok", _dark, [front(R(10, 2, 38, 46, 5)), ink(R(13, 6, 35, 41, 1.4), "#4A5062"), white(P([(20, 16), (20, 30), (31, 23)], 0.8)), ink(R(13, 35, 24, 38), "#4DE4E0"), ink(R(24, 35, 35, 38), "#FF4D6D")])
 brand48("snapchat", ("#FFE95A", "#F2C200"), [front(P([(15, 6), (33, 6), (36, 12), (45, 12), (45, 42), (3, 42), (3, 12), (12, 12)], [2, 2, 0, 4, 4, 4, 4, 0])), white(circle(24, 27, 11)), ink(P([(26, 17), (18, 28), (23, 28), (21.6, 37), (30, 25.4), (25, 25.4)], 0.4), "#D99A12")])
-brand48("threads threads-net", _dark, tile48(G("comments", 1.9)))
+brand48("threads threads-net", _dark, [front(talk(2, 3, 34, 26, 8, 7), tone="grey"), shade(talk(15, 15, 46, 37, 40, 7), talk(2, 3, 34, 26, 8, 7)), front(talk(15, 15, 46, 37, 40, 7), tone="slate"), white("".join(circle(x, 26, 2.3) for x in (23, 30.5, 38)))])
 brand48("bluesky dev.geopjr.Tuba", "sky", [front(talk(3, 3, 45, 36, 12, 7)), white(circle(16, 22, 5) + circle(23.6, 17.4, 6.6) + circle(32, 22, 5) + R(16, 21, 32, 27))])
-brand48("mastodon org.joinmastodon", ("#8C8DFF", "#4F3AC8"), disc48(G("megaphone", 1.9)))
+brand48("mastodon org.joinmastodon", ("#8C8DFF", "#4F3AC8"), disc48(sign("megaphone", 30)))
 brand48("line", ("#5AD67A", "#0E9A3F"), [front(ellipse(24, 21, 21.5, 17.5) + P([(18, 35), (32, 35), (23, 46)], [0, 0, 1.5])), white("".join(R(x, 16, x + 4, 24, 0.6) for x in (12, 22, 32)))])
 brand48("wechat com.tencent.WeChat com.tencent.wechat", ("#7BD66A", "#1F9A3C"), [front(talk(2, 3, 34, 27, 8, 7)), white(bars((8, 11, 28, 14), (8, 17, 20, 20))), shade(talk(17, 18, 46, 38, 40, 7), talk(2, 3, 34, 27, 8, 7)), front(talk(17, 18, 46, 38, 40, 7), tone="silver"), ink(circle(25.4, 27, 2.4) + circle(31.5, 27, 2.4) + circle(37.6, 27, 2.4), "#566480")])
 brand48("kakaotalk kakao", ("#FFE45A", "#F2C200"), [front(ellipse(24, 21, 21.5, 17.5) + P([(11, 34), (22, 36), (12, 45)], [0, 0, 1.5])), ink("".join(circle(x, 21, 2.8) for x in (14.5, 24, 33.5)), "#4A2C12")])
@@ -3584,54 +3430,54 @@ brand48("ebay", "red", bag48(eyes=False) + [ink(R(10, 24, 16, 34, 1), "#FFC83D")
 brand48("aliexpress", ("#FF7A5C", "#D8261C"), bag48(eyes=False) + [white(letter_a(24, 20, 40, 20, 4.8))])
 brand48("tokopedia", ("#5FD07A", "#0E8A3C"), bag48(eyes=False) + [T_("T", 2, 24, 31)])
 brand48("shopee", ("#FF8A5A", "#E03E1A"), [front(arc(24, 20, 14, -80, 80, 3.6), step=1), front(P([(3, 19), (45, 19), (40, 45), (8, 45)], [2, 2, 3, 3])), white("".join(R(x, 25, x + 3, 39, 1) for x in (14, 22.5, 31)))])
-brand48("lazada", ("#FF7ACB", "#3A2FD0"), tile48(G("gift", 1.9)))
+brand48("lazada", ("#FF7ACB", "#3A2FD0"), thing48("gift", 52))
 brand48("traveloka tiket.com tiket", "sky", disc48(dict(plane(2.2, 24), transform="translate(24 24) rotate(60) scale(2.1) translate(-8 -8)")))
-brand48("gojek", ("#4FCB6A", "#0B8A34"), disc48(G("bicycle", 1.7)), disc48(white(ring(13, 30, 6, 3) + ring(35, 30, 6, 3) + R(18, 15, 33, 18) + R(18, 12, 24, 15)), white(line(13, 30, 21, 17, 3) + line(33, 16, 35, 30, 3) + line(21, 17, 24, 30, 3), free=True)))
-brand48("grab", ("#3FCB74", "#06803C"), tile48(G("car", 1.9)))
-brand48("uber", _dark, tile48(T_("U", 2.4)))
+brand48("gojek", ("#4FCB6A", "#0B8A34"), disc48(sign("vehicle_bicycle", 32)))
+brand48("grab", ("#3FCB74", "#06803C"), thing48("vehicle_car", 52))
+brand48("uber", _dark, disc48(T_("U", 2.4)))
 brand48("airbnb", ("#FF8A8C", "#E0304F"), [front("M24 46C14 35 6 26 6 18.6A18 18 0 0 1 42 18.6C42 26 34 35 24 46Z"), white(P([(24, 9), (34, 18), (31, 18), (31, 27), (17, 27), (17, 18), (14, 18)], 0.8))])
 brand48("booking booking.com booking-com", ("#4A7BE0", "#0F2F80"), tile48(white(R(8, 13, 11.4, 38) + R(8, 27, 40, 33) + R(36.6, 24, 40, 38) + P([(20, 20), (36, 20), (40, 25), (40, 27), (20, 27)], [1, 3, 1, 0, 0]) + circle(15.6, 22.6, 3.2))))
 brand48("paypal", ("#4FA0F0", "#123C8C"), [front(R(3, 9, 45, 41, 4)), front(R(3, 15, 45, 21), step=2, cast=False), T_("P", 1.5, 36, 32), white(bars((8, 27, 22, 30), (8, 33, 17, 36)))])
-brand48("wise com.wise", ("#A8E86A", "#5CB82C"), tile48(ink(P([(9, 15), (27, 15), (27, 9), (39, 18), (27, 27), (27, 21), (9, 21)], 0.6) + P([(39, 28), (21, 28), (21, 22.6), (9, 32), (21, 41), (21, 35), (39, 35)], 0.6), "#123B1C")))
-brand48("stripe", ("#8A86FF", "#4A3FD0"), tile48(G("payment-card", 1.9)))
+brand48("wise com.wise", ("#A8E86A", "#5CB82C"), disc48(ink(P([(9, 15), (27, 15), (27, 9), (39, 18), (27, 27), (27, 21), (9, 21)], 0.6) + P([(39, 28), (21, 28), (21, 22.6), (9, 32), (21, 41), (21, 35), (39, 35)], 0.6), "#123B1C")))
+brand48("stripe", ("#8A86FF", "#4A3FD0"), [front(card(2, 8, 46, 40, 6)), ink(R(2, 15, 46, 22), "#241B7A", 0.55), white(card(8, 29, 20, 33, 2))])
 
 # music, films and series in the browser
 brand48("prime-video primevideo amazon-prime-video", ("#4FB0F5", "#0E4FA8"), [front(R(2, 7, 46, 37, 3.4)), white(P([(19, 14), (19, 30), (32, 22)], 1)), front(R(13, 40, 35, 44, 1), step=1)])
-brand48("disney disney-plus disneyplus", ("#3F63D0", "#0E1C5C"), tile48(ink(spark(20, 22, 13), "#FFFFFF"), ink(spark(35, 12, 5) + spark(35, 36, 6), "#A9C1F5")))
-brand48("max hbo-max hbomax", ("#5A7BFF", "#4A1FC0"), tile48(G("film", 1.9)))
-brand48("apple-music cider sh.cider.Cider", ("#FF7A8C", "#E0284F"), tile48(G("audio-headphones", 1.9)))
+brand48("disney disney-plus disneyplus", ("#3F63D0", "#0E1C5C"), disc48(ink(spark(20, 22, 13), "#FFFFFF"), ink(spark(35, 12, 5) + spark(35, 36, 6), "#A9C1F5")))
+brand48("max hbo-max hbomax", ("#5A7BFF", "#4A1FC0"), thing48("filmstrip", 52))
+brand48("apple-music cider sh.cider.Cider", ("#FF7A8C", "#E0284F"), disc48(sign("headphones", 30)))
 brand48("apple-tv", _dark, tile48(white(box(9, 13, 30, 19, 2, 3) + line(18, 37, 30, 37, 3))))
-brand48("soundcloud", ("#FF9A4A", "#E8501A"), tile48(white("".join(R(x, 24 - h, x + 3, 24 + h, 0.8) for x, h in ((7, 4), (12.2, 8), (17.4, 13), (22.6, 9), (27.8, 15), (33, 10), (38.2, 5))))))
-brand48("deezer dev.aunetx.deezer", "violet", tile48(white("".join(R(x, 38 - h, x + 5, 38, 1) for x, h in ((9, 12), (17, 22), (25, 16), (33, 27))))))
-brand48("tidal com.mastermindzh.tidal-hifi tidal-hifi high-tide io.github.nokse22.high-tide", _dark, tile48(white(pline(bezier((8, 20), (18, 8), (28, 32), (40, 18), 14), 3.6)), ink(pline(bezier((8, 31), (18, 19), (28, 43), (40, 29), 14), 3.6), "#4FD0E8")))
+brand48("soundcloud", ("#FF9A4A", "#E8501A"), disc48(white("".join(R(x, 24 - h, x + 3, 24 + h, 0.8) for x, h in ((7, 4), (12.2, 8), (17.4, 13), (22.6, 9), (27.8, 15), (33, 10), (38.2, 5))))))
+brand48("deezer dev.aunetx.deezer", "violet", disc48(white("".join(R(x, 38 - h, x + 5, 38, 1) for x, h in ((9, 12), (17, 22), (25, 16), (33, 27))))))
+brand48("tidal com.mastermindzh.tidal-hifi tidal-hifi high-tide io.github.nokse22.high-tide", _dark, hex48(white(pline(bezier((8, 20), (18, 8), (28, 32), (40, 18), 14), 3.6)), ink(pline(bezier((8, 31), (18, 19), (28, 43), (40, 29), 14), 3.6), "#4FD0E8")))
 brand48("crunchyroll", ("#FF9F4A", "#E8641A"), disc48(white(P([(18, 14), (18, 34), (34, 24)], 1)), white(spark(37, 11, 5))))
 brand48("bandcamp", "teal", disc48(ink(ring(24, 24, 16.4, 1.2) + ring(24, 24, 12.6, 1.2), "#FFFFFF", 0.4), white(circle(24, 24, 7)), front(circle(24, 24, 2.4), step=2, cast=False)))
 
 # assistants
-brand48("perplexity perplexity-ai", ("#3FB5B8", "#0E5C66"), [front(talk(3, 3, 45, 36, 12, 7)), G("system-search", 1.7, 24, 19.5)])
+brand48("perplexity perplexity-ai", ("#3FB5B8", "#0E5C66"), [front(talk(3, 3, 45, 36, 12, 9)), sign("search", 26, 24, 19.5)])
 brand48("deepseek", ("#6A8CFF", "#2A44D0"), [front(talk(3, 3, 45, 36, 12, 7)), white(pline(bezier((10, 17), (18, 9), (28, 25), (38, 15), 14), 3) + pline(bezier((10, 26), (18, 18), (28, 34), (38, 24), 14), 3))])
 brand48("grok", _dark, [front(talk(3, 3, 45, 36, 12, 7)), white(bolt(24, 19.6, 1.05))])
-brand48("mistral le-chat", ("#FFB04A", "#E8501A"), tile48(G("weather-windy", 1.9)))
+brand48("mistral le-chat", ("#FFB04A", "#E8501A"), thing48("weather_squalls", 54))
 brand48("hugging-face huggingface", ("#FFD84A", "#F0A41E"), disc48(ink(circle(16.6, 20, 3) + circle(31.4, 20, 3) + arc(24, 23, 9, 110, 250, 3.4), "#6B3F04"), front(circle(10, 37, 6) + circle(38, 37, 6), tone="orange")))
-brand48("ollama", _dark, tile48(G("cpu", 1.9)))
+brand48("ollama", _dark, disc48(sign("developer_board", 32)))
 brand48("midjourney", _dark, [*picture(3, 8, 39, 44, "violet", "slate"), front(spark(38, 11, 9), tone="amber")])
 brand48("poe", "violet", [front(talk(3, 3, 45, 36, 12, 7)), white("".join(circle(x, 19.5, 2.9) for x in (14.6, 24, 33.4)))])
 
 # learning, notes, sport
-brand48("duolingo", ("#8BE04A", "#3FA01A"), tile48(G("translate", 1.9)))
-brand48("coursera", ("#4F8CFF", "#0F3FC0"), tile48(G("school", 1.9)))
+brand48("duolingo", ("#8BE04A", "#3FA01A"), [front(talk(3, 3, 45, 38, 12, 12)), sign("translate", 32, 24, 20.5)])
+brand48("coursera", ("#4F8CFF", "#0F3FC0"), shield48(sign("hat_graduation", 32, 24, 23)))
 brand48("udemy", ("#B47BFF", "#6A24C8"), tile48(white(R(8, 11, 40, 33, 2)), front(P([(20, 16), (20, 28), (30, 22)], 0.6), step=1, cast=False), white(bars((8, 36, 40, 39)), 0.6)))
-brand48("khan-academy", ("#4FCBA0", "#0E8060"), tile48(G("accessories-dictionary", 1.9)))
-brand48("strava", ("#FF8A4F", "#E0441A"), tile48(G("bicycle", 1.9)), tile48(white(ring(12, 30, 6, 3) + ring(36, 30, 6, 3) + R(18, 15, 33, 18) + R(18, 12, 24, 15)), white(line(12, 30, 21, 17, 3) + line(33, 16, 36, 30, 3) + line(21, 17, 24, 30, 3), free=True)))
-brand48("evernote", ("#4FD07A", "#0E8F42"), tile48(G("sticker", 1.9)))
-brand48("logseq com.logseq.Logseq", ("#3F8FA8", "#0B3440"), tile48(white(line(14, 15, 33, 12, 2) + line(14, 15, 22, 32, 2) + line(33, 12, 22, 32, 2) + line(22, 32, 38, 34, 2) + circle(14, 15, 4.6) + circle(33, 12, 3.6) + circle(22, 32, 5.6) + circle(38, 34, 3.6))))
-brand48("icloud icloud-drive", "sky", [front(cloud(2, 39, 44), tone=("#FFFFFF", "#A9D4F8", "", ""), rim="#FFFFFF")])
+brand48("khan-academy", ("#4FCBA0", "#0E8060"), hex48(sign("book_letter", 28)))
+brand48("strava", ("#FF8A4F", "#E0441A"), disc48(sign("vehicle_bicycle", 32)))
+brand48("evernote", ("#4FD07A", "#0E8F42"), [front(_rpoly([(4, 4), (44, 4), (44, 30), (30, 44), (4, 44)], [7, 7, 2, 2, 7])), ink(_rpoly([(44, 30), (30, 44), (30, 30)], [0, 0, 4]), "#D7F7E2"), white(bars((12, 13, 36, 17), (12, 22, 28, 26)))])
+brand48("logseq com.logseq.Logseq", ("#3F8FA8", "#0B3440"), hex48(white(line(14, 15, 33, 12, 2) + line(14, 15, 22, 32, 2) + line(33, 12, 22, 32, 2) + line(22, 32, 38, 34, 2) + circle(14, 15, 4.6) + circle(33, 12, 3.6) + circle(22, 32, 5.6) + circle(38, 34, 3.6))))
+brand48("icloud icloud-drive", "sky", [front(cloud(2, 39, 44), tone=("#FFFFFF", "#C9E4FB", "#8DBDF0", ""))])
 
 # more ways to talk
-brand48("mattermost com.mattermost.Desktop mattermost-desktop", ("#4A78E0", "#142E80"), tile48(G("comment", 1.9)))
+brand48("mattermost com.mattermost.Desktop mattermost-desktop", ("#4A78E0", "#142E80"), [front(talk(2, 3, 46, 37, 12, 10)), white(bars((12, 13, 36, 17), (12, 22, 28, 26)))])
 brand48("rocket.chat chat.rocket.RocketChat rocket-chat rocketchat", ("#FF7A6A", "#D0222E"), [front(P([(24, 1), (33, 9), (35, 22), (31, 34), (17, 34), (13, 22), (15, 9)], [3, 8, 8, 1, 1, 8, 8])), front(P([(13, 20), (13, 34), (4, 41), (4, 30)], 1) + P([(35, 20), (35, 34), (44, 41), (44, 30)], 1), step=1), white(circle(24, 17, 5)), front(P([(18, 37), (30, 37), (24, 47)], 1), tone="amber")])
 brand48("zulip org.zulip.Zulip zulip-desktop", ("#7FB0FF", "#4F4FE0"), disc48(white(P([(14, 11), (35, 11), (35, 17), (22, 29), (34, 29), (34, 36), (13, 36), (13, 30), (26, 18), (14, 18)], 1))))
-brand48("webex", ("#3FC8A0", "#0E7AC4"), tile48(G("camera-video", 2)))
+brand48("webex", ("#3FC8A0", "#0E7AC4"), disc48(sign("video", 30)))
 brand48("mumble info.mumble.Mumble teamspeak com.teamspeak.TeamSpeak teamspeak3 com.teamspeak.TeamSpeak3", ("#5A8AE0", "#1B3A8C"), disc48(white(arc(24, 25, 12, -100, 100, 3.6) + R(9, 24, 15, 35, 2) + R(33, 24, 39, 35, 2)), white(_outline([(36, 33), (36, 39), (27, 39)], 2.6, 3) + R(22, 37, 29, 41, 2))))
 brand48("jitsi-meet org.jitsi.jitsi-meet jitsi", ("#5AA5F5", "#1450B0"), disc48(white(talk(10, 11, 38, 31, 16, 4)), ink(R(16, 16, 27, 26, 1) + P([(28, 20), (33, 17), (33, 25), (28, 22)]), "#1E63C4")))
 brand48("session network.loki.Session", ("#4FE0A0", "#0B7A50"), [front(talk(3, 3, 45, 36, 12, 7)), white(P([(24, 7), (34, 10.6), (34, 20), (24, 32), (14, 20), (14, 10.6)], [1, 1, 5, 2, 5, 1]))])
@@ -3639,18 +3485,18 @@ brand48("wire", _dark, disc48(white(letter_w(24, 15, 33, 25, 3.6), free=True)))
 brand48("threema ch.threema.threema-desktop", _dark, [front(talk(3, 3, 45, 36, 12, 7)), white(R(15, 18, 33, 31, 2) + _outline([(18.6, 20), (18.6, 9), (29.4, 9), (29.4, 20)], 3.2, 5))])
 
 # games: launchers and emulators
-brand48("com.modrinth.ModrinthApp modrinth-app modrinth", ("#4FD98A", "#0F9A52"), tile48(G("application-x-addon", 1.9)))
-brand48("com.overwolf.curseforge curseforge", ("#FF8A4A", "#D8461A"), tile48(G("application-x-addon", 1.9)))
+brand48("com.modrinth.ModrinthApp modrinth-app modrinth", ("#4FD98A", "#0F9A52"), hex48(sign("puzzle_piece", 28)))
+brand48("com.overwolf.curseforge curseforge", ("#FF8A4A", "#D8461A"), thing48("puzzle_piece", 52))
 brand48("net.davidotek.pupgui2 com.vysp3r.ProtonPlus com.github.Matoking.protontricks ru.linux_gaming.PortProton protontricks protonup-qt", ("#A987FF", "#5A34C8"), [front(ring(24, 24, 20, 3)), front(circle(24, 24, 7)), front(circle(24, 4.6, 4), step=1), front(circle(7.4, 34, 4), step=1), front(circle(40.6, 34, 4), step=1)])
-brand48("org.scummvm.ScummVM scummvm", ("#6FC84A", "#2C7A1E"), tile48(G("media-floppy", 1.9)))
+brand48("org.scummvm.ScummVM scummvm", ("#6FC84A", "#2C7A1E"), thing48("save", 54))
 brand48("net.kuribo64.melonDS melonds", ("#7FE07A", "#1F9A4A"), [front("M3 14H45A21 21 0 0 1 3 14Z"), ink("M8 14H40A16 16 0 0 1 8 14Z", "#FF6B6B"), ink("".join(circle(x, y, 1.6) for x, y in ((16, 18), (24, 18), (32, 18), (20, 24), (28, 24))), "#4A1520")])
 brand48("app.ryujinx.Ryujinx org.ryujinx.Ryujinx ryujinx dev.eden_emu.eden", "slate", [front(P([(14, 8), (14, 40), (2, 40), (2, 8)], [1, 1, 7, 7]), tone="blue"), front(P([(46, 8), (46, 40), (34, 40), (34, 8)], [7, 7, 1, 1]), tone="red"), front(R(12, 8, 36, 40, 1)), screen(14, 11, 34, 37, 0.8), white(circle(7.6, 17, 2.4) + circle(40.4, 30, 2.4))])
 brand48("org.azahar_emu.Azahar azahar org.citra_emu.citra", "orange", [front("".join(ellipse(*polar(24, 24, 13, a), 7, 7) for a in range(0, 360, 72))), front(circle(24, 24, 7), tone="amber")])
-brand48("net.rpcs3.RPCS3 rpcs3", ("#5A9BFF", "#1A3FC0"), disc48(G("input-gaming", 1.8)))
+brand48("net.rpcs3.RPCS3 rpcs3", ("#5A9BFF", "#1A3FC0"), hex48(sign("games", 30)))
 brand48("org.duckstation.DuckStation duckstation", "amber", [front(circle(25, 15, 11.6) + ellipse(24, 34, 19, 11.6)), front(P([(13, 14), (13, 22), (3, 20), (3, 16)], 1.6), tone="orange", step=1), ink(circle(22, 12.6, 2), "#4A2C12")])
 brand48("info.cemu.Cemu cemu", "sky", [front(R(2, 10, 46, 38, 5), tone="slate"), screen(13, 14, 35, 34, 1), white(circle(7.6, 19, 2.6) + circle(40.4, 19, 2.6)), white("".join(circle(40.4, y, 1.4) for y in (27, 32)))])
-brand48("app.xemu.xemu xemu", ("#6FD06A", "#1F7A2A"), tile48(G("game-console", 1.9)))
-brand48("org.flycast.Flycast flycast", "orange", disc48(G("input-gaming", 1.8)))
+brand48("app.xemu.xemu xemu", ("#6FD06A", "#1F7A2A"), [front(card(2, 5, 46, 21, 5), step=1), white(card(8, 11, 24, 15, 2) + circle(38, 13, 2.4)), front(card(6, 26, 42, 45, 9)), white(circle(16, 35.5, 3.6) + circle(32, 35.5, 3.6))])
+brand48("org.flycast.Flycast flycast", "orange", [front(circle(24, 24, 22), tone="silver"), shade(circle(24, 24, 14), circle(24, 24, 22), 0.7), front(circle(24, 24, 14)), white(P([(20, 17), (20, 31), (31, 24)], 1.5))])
 brand48("org.ppsspp.PPSSPP ppsspp io.mgba.mGBA mgba com.github.Rosalie241.RMG com.snes9x.Snes9x snes9x io.github.shiiion.primehack com.supermodel3.Supermodel ca._0ldsk00l.Nestopia net.retrodeck.retrodeck", "violet", [front(R(2, 11, 46, 37, 9)), screen(13, 15, 35, 33, 1, "sky"), white(bars((5, 21, 11, 23.4), (6.8, 19, 9.2, 25.4)) + circle(41, 20, 2) + circle(38, 26, 2))])
 brand48("io.github.streetpea.Chiaki4deck chiaki io.github.unknownskl.greenlight", "blue", [front(R(4, 3, 44, 27, 3), tone="slate"), screen(7, 6, 41, 24, 1), front("M13 28H35C41 28 45 34 45 41C45 45 42 47 39.6 45.4L34 40H14L8.4 45.4C6 47 3 45 3 41C3 34 7 28 13 28Z"), white(circle(15, 35, 2.4) + circle(33, 35, 2.4))])
 brand48("com.fightcade.Fightcade fightcade", "red", [front(R(16, 20, 21, 32), tone="slate"), front(circle(18.5, 13, 9.6)), front(R(3, 30, 45, 44, 4), tone="slate"), front(circle(32, 36, 3), tone="amber", cast=False), front(circle(39, 36, 3), tone="sky", cast=False)])
@@ -3671,7 +3517,7 @@ def game(name, tone, shapes, small=None):
 
 _pawn = circle(24, 12, 7.4) + P([(18, 19), (30, 19), (32, 34), (16, 34)], 1.4) + R(14, 17, 34, 21, 1.4)
 game("kite-chess", "slate", [front(_pawn), front(R(9, 36, 39, 44, 2)), front(R(12, 32, 36, 37, 1), step=1, cast=False)])
-game("kite-sudoku", "blue", [*paper(3, 3, 45, 45, r=3), ink(bars((16, 4, 18, 44), (30, 4, 32, 44), (4, 16, 44, 18), (4, 30, 44, 32)), "#5F92FC"), ink(R(7, 7, 13, 13, 1), "#2E46C2"), ink(R(21, 21, 27, 27, 1), "#2E46C2"), ink(R(35, 35, 41, 41, 1), "#2E46C2"), ink(R(35, 7, 41, 13, 1), "#A9C1F5")])
+game("kite-sudoku", "blue", [front(card(3, 3, 45, 45, 6), tone=PANEL), ink(bars((16, 4, 18, 44), (30, 4, 32, 44), (4, 16, 44, 18), (4, 30, 44, 32)), "#5F92FC"), ink(R(7, 7, 13, 13, 1), "#2E46C2"), ink(R(21, 21, 27, 27, 1), "#2E46C2"), ink(R(35, 35, 41, 41, 1), "#2E46C2"), ink(R(35, 7, 41, 13, 1), "#A9C1F5")])
 game("kite-cards", "red", [front(P(rotp([(6, 8), (28, 8), (28, 40), (6, 40)], -10, (17, 24)), 3), step=1), *paper(18, 5, 43, 43, r=3), ink("M30.5 34C25 29.6 21.6 26.4 21.6 21.8C21.6 18.6 24 16.6 26.4 16.6C28.4 16.6 29.8 17.6 30.5 19C31.2 17.6 32.6 16.6 34.6 16.6C37 16.6 39.4 18.6 39.4 21.8C39.4 26.4 36 29.6 30.5 34Z", "#E03C37")])
 game("kite-mines", "slate", [front("".join(line(*polar(24, 24, 13, a), *polar(24, 24, 20.6, a), 4.4) for a in range(0, 360, 45))), front(circle(24, 24, 15)), white(circle(18.6, 18.6, 3.2), 0.9)])
 def cells(at, n=11, x=2, y=2, inset=0.6):
@@ -3714,9 +3560,9 @@ brand48("python idle python3 org.spyder_ide.spyder spyder", ("#5A9BE0", "#255A96
 brand48("jupyter jupyterlab jupyter-notebook", ("#FF9A4A", "#E0601A"), [front(circle(24, 24, 14)), front(pline(bezier((3, 33), (16, 40), (44, 22), (45, 14), 16), 3.4), tone="grey"), front(circle(39, 40, 4), tone="grey", step=1)])
 brand48("rstudio", ("#8FB8EA", "#3F6FB8"), tile48(white(_outline([(9, 9), (15, 14), (9, 19)], 3) + R(18, 17, 27, 20)), white(R(9, 24, 12, 40) + R(9, 37, 39, 40)), ink(_outline([(15, 33), (22, 27), (28, 31), (38, 21)], 3), "#FFD869")))
 brand48("eclipse org.eclipse.Java", ("#7A6BC8", "#2E2060"), [front(circle(27, 21, 19), tone="amber"), front(circle(21, 27, 19))])
-brand48("org.qt-project.qtcreator io.qt.QtCreator qtcreator QtProject-qtcreator", ("#6FD07A", "#1F8A3C"), tile48(G("code", 1.9)))
+brand48("org.qt-project.qtcreator io.qt.QtCreator qtcreator QtProject-qtcreator", ("#6FD07A", "#1F8A3C"), hex48(sign("code", 30)))
 brand48("org.octave.Octave octave", "sky", tile48(white(R(9, 23, 40, 25) + R(10, 9, 12, 39), 0.6), ink(pline(bezier((10, 24), (18, -4), (27, 52), (40, 20), 16), 3.4), "#FFD24A")))
-brand48("org.qgis.qgis qgis", ("#A6D65A", "#4F9A2B"), tile48(G("map", 1.9)))
+brand48("org.qgis.qgis qgis", ("#A6D65A", "#4F9A2B"), thing48("map", 54))
 brand48("org.stellarium.Stellarium stellarium org.kde.kstars kstars space.gaiasky.GaiaSky org.siril.Siril", ("#4A5FC8", "#0E1440"), disc48(ink("M2 34C10 28 18 34 26 31S40 30 46 33V48H2Z", "#1F8A5A", clip=DISC48), white(spark(17, 14, 6) + spark(33, 19, 4) + circle(27, 9, 1.4) + circle(38, 11, 1.2) + circle(11, 24, 1.3)), ink(line(33, 19, 17, 14, 0.9), "#FFFFFF", 0.4)))
 brand48("org.openscad.OpenSCAD openscad", "amber", [front(R(4, 18, 30, 44, 2)), front(circle(30, 16, 13), tone="red"), white(circle(26, 12, 3.4), 0.6)])
 game("kite-cad", "blue", [front(P([(22, 8), (26, 8), (40, 42), (37, 46), (33, 43), (24, 20), (15, 43), (11, 46), (8, 42)], [0, 0, 1, 1, 1, 0, 1, 1, 1]), tone="slate"), front(circle(24, 8, 6)), front(arc(24, 14, 19, 145, 215, 4), step=0)])
@@ -3737,7 +3583,7 @@ brand48("org.upscayl.Upscayl upscayl io.gitlab.theevilskeleton.Upscaler", "red",
 # the desktop and its devices
 brand48("org.openrgb.OpenRGB openrgb polychromatic", "slate", [*[front(arc(24, 24, 17, a, a + 62, 9, cap=False), tone=t, cast=False) for a, t in ((0, "red"), (60, "amber"), (120, "green"), (180, "sky"), (240, "blue"), (300, "pink"))], front(circle(24, 24, 8), tone="slate")])
 brand48("io.github.pwr_solaar.solaar solaar piper org.freedesktop.Piper", "slate", [front(R(8, 4, 30, 44, 11), tone="grey"), ink(R(17.6, 10, 20.4, 20, 1), "#303A4F"), front(R(33, 22, 45, 34, 1.4), tone="green"), front(R(36, 15, 42, 23, 0.6), tone="silver", step=1)])
-brand48("com.rafaelmardojai.Blanket blanket", ("#5AA5F5", "#1E4FA8"), tile48(white(pline(bezier((8, 18), (18, 9), (28, 27), (40, 16), 14), 3.4)), white(pline(bezier((8, 27), (18, 18), (28, 36), (40, 25), 14), 3.4), 0.8), white(pline(bezier((8, 36), (18, 27), (28, 45), (40, 34), 14), 3.4), 0.6)))
+brand48("com.rafaelmardojai.Blanket blanket", ("#5AA5F5", "#1E4FA8"), disc48(white(pline(bezier((8, 18), (18, 9), (28, 27), (40, 16), 14), 3.4)), white(pline(bezier((8, 27), (18, 18), (28, 36), (40, 25), 14), 3.4), 0.8), white(pline(bezier((8, 36), (18, 27), (28, 45), (40, 34), 14), 3.4), 0.6)))
 brand48("it.mijorus.gearlever gearlever", "green", [front(R(4, 30, 44, 44, 4), tone="slate"), ink(R(10, 34, 38, 38, 2), "#1C2230"), front(P([(21, 36), (28, 14), (32, 15), (27, 37)], 0.6), tone="silver"), front(circle(31, 10, 7.4))])
 brand48("net.waterfox.waterfox waterfox", ("#4FC8F5", "#1546C8"), [front("M24 2C34 12 43 21 43 30A19 16 0 0 1 5 30C5 21 14 12 24 2Z"), white("M24 13C29 20 34 25 34 30.4A10 9 0 0 1 14 30.4C14 25 19 20 24 13Z", 0.85), front(circle(24, 30, 5), step=1, cast=False)])
 brand48("org.deskflow.deskflow deskflow barrier com.github.debauchee.barrier input-leap synergy", "sky", [front(R(2, 4, 28, 24, 2), tone="slate"), screen(4, 6, 26, 22, 0.8), front(R(20, 24, 46, 44, 2), tone="slate"), screen(22, 26, 44, 42, 0.8, "green"), white(P([(18, 15), (31, 28), (25, 28.4), (28, 34), (25, 35.4), (22, 29.8), (18, 33)], 0.4))])
@@ -3745,7 +3591,7 @@ brand48("com.geeks3d.furmark furmark s-tui", "orange", [front("M24 2C27 10 38 15
 brand48("kdeconnect org.kde.kdeconnect.app gsconnect", "blue", [front(R(2, 8, 34, 32, 2.5), tone="slate"), screen(4, 10, 32, 30, 0.8), front(R(8, 32, 28, 36, 1), tone="grey"), front(R(28, 14, 46, 46, 3), tone="slate"), screen(30, 18, 44, 40, 0.8, "green"), white(R(34, 42, 40, 43.6))])
 brand48("veracrypt", "blue", [front(R(3, 20, 45, 44, 4), tone="slate"), ink(R(8, 35, 24, 38), "#DCE4F0"), ink(R(36, 34, 40, 38), "#5BF08C"), front(circle(16, 14, 11) + circle(16, 14, 4.4, hole=True) + R(25, 11.6, 44, 16.6) + R(35, 14, 39, 23) + R(41, 14, 45, 21), tone="amber")])
 brand48("org.freefilesync.FreeFileSync freefilesync", "green", [front(P([(4, 14), (28, 14), (28, 6), (44, 18), (28, 30), (28, 22), (4, 22)], 1.4)), front(P([(44, 28), (22, 28), (22, 20), (4, 33), (22, 46), (22, 38), (44, 38)], 1.4), tone="blue", step=1)])
-brand48("duckduckgo", ("#FF8A5A", "#D8441F"), disc48(G("system-search", 1.9)))
+brand48("duckduckgo", ("#FF8A5A", "#D8441F"), disc48(sign("search", 28)))
 game("kite-smart-home", "sky", [front(P([(24, 3), (46, 22), (41, 26), (41, 44), (7, 44), (7, 26), (2, 22)], [1.4, 1.4, 1, 2, 2, 1, 1.4])), white(arc(24, 38, 15, -45, 45, 3.4, cap=False) + arc(24, 38, 8.4, -45, 45, 3.4, cap=False) + circle(24, 37, 2.8))])
 game("kite-web-services", "kite", [front(R(3, 3, 13, 45, 3), tone="slate"), front("".join(R(5, y, 11, y + 6, 1.4) for y in (8, 17, 26)), tone="sky", cast=False), *paper(16, 3, 45, 45, r=3), front(R(20, 8, 41, 22, 1), cast=False), ink(bars((20, 27, 41, 30), (20, 33, 36, 36)), "#A9B9D3")])
 game("kite-genealogy", "green", [front(line(24, 14, 24, 30, 3) + bars((9, 24, 39, 27), (9, 24, 12, 32), (36, 24, 39, 32)), tone="slate"), front(circle(24, 10, 7.6)), front(circle(10.5, 36, 7.6), tone="amber"), front(circle(37.5, 36, 7.6), tone="coral")])
@@ -3876,7 +3722,7 @@ thing("kite-gift", "red", [front(R(5, 20, 43, 45, 2)), front(R(3, 12, 45, 22, 1.
 thing("kite-trophy", "amber", [front(ring(10, 13, 7, 3.4) + ring(38, 13, 7, 3.4), step=1), front(P([(11, 3), (37, 3), (37, 18), (24, 31), (11, 18)], [1, 1, 5, 6, 5])), front(R(21, 29, 27, 38), step=1), front(R(12, 37, 36, 45, 1.4), tone="slate")])
 thing("kite-car", "red", [front(P([(12, 10), (34, 10), (40, 22), (8, 22)], [4, 4, 0, 0]), step=1), ink(P([(14, 13), (23, 13), (23, 21), (11, 21)], 0.8) + P([(25, 13), (33, 13), (36.6, 21), (25, 21)], 0.8), "#BFE9FF"), front(R(2, 20, 46, 36, 4)), ink(R(5, 25, 11, 29, 1) + R(37, 25, 43, 29, 1), "#FFE58A"), front(circle(13, 36, 6) + circle(35, 36, 6), tone="slate"), ink(circle(13, 36, 2.4) + circle(35, 36, 2.4), "#DCE4F0")])
 thing("kite-house", "sky", [ink(R(8, 22, 40, 45, 1), lg(0, 22, 0, 45, "#FFFFFF", "#DCE6F5")), front(P([(24, 3), (46, 22), (42, 27), (24, 11), (6, 27), (2, 22)], 0.8), tone="red"), front(R(20, 30, 28, 45), tone="blue", cast=False), ink(R(12, 28, 17, 33) + R(31, 28, 36, 33), "#8FD0F5")])
-thing("kite-coffee", "orange", [front(ring(37, 25, 7, 4), tone="silver", step=1), front(R(6, 14, 37, 38, 7), tone="silver"), ink(R(10, 16, 33, 20, 2), "#6E451B"), front(R(4, 41, 41, 45, 2)), ink(pline(bezier((16, 11), (12, 8), (20, 6), (16, 2), 8), 2.2) + pline(bezier((26, 11), (22, 8), (30, 6), (26, 2), 8), 2.2), "#A9B6CD")])
+thing("kite-coffee", "orange", [front(ring(37, 25, 7, 4), tone="silver", step=1), front(R(6, 14, 37, 38, 7), tone="silver"), ink(R(10, 16, 33, 20, 2), "#6E451B"), front(R(4, 41, 41, 45, 2)), ink(pline(bezier((16, 11), (12, 8.4), (20, 6.6), (16, 4), 8), 2.4) + pline(bezier((26, 11), (22, 8.4), (30, 6.6), (26, 4), 8), 2.4), "#A9B6CD", free=True)])
 thing("kite-plant", "green", [front("M24 30C24 16 32 6 45 5C46 19 37 29 24 30Z"), front("M24 34C23 23 16 15 4 14C4 26 12 34 24 34Z", step=1), front(P([(11, 32), (37, 32), (34, 46), (14, 46)], [1, 1, 3, 3]), tone="orange")])
 thing("kite-tree", "green", [front(R(20, 36, 28, 46), tone=("#B58A5C", "#7A5230")), front(P([(24, 18), (41, 39), (7, 39)], 2), step=1), front(P([(24, 9), (37, 27), (11, 27)], 2)), front(P([(24, 1), (33, 15), (15, 15)], 2))])
 thing("kite-sun-umbrella", "red", [front(R(22, 6, 26, 46, 1), tone="grey", step=1), front("M2 24A22 21 0 0 1 46 24Z"), white("M16 24C16 14 19 6 24 3C29 6 32 14 32 24Z", 0.9)])
@@ -4001,6 +3847,50 @@ alias("scalable/devices/drive-harddisk-encrypted", "drive-harddisk-locked")
 alias("scalable/apps/kite-inbox", "mail-folder-inbox")
 
 
+
+# ── the groups of apps and of settings ──
+# Each is the thing itself, its outline its own (owner, 2026-12-23: "I dont want the icon the same
+# rectangular shape"), and the thing is the one its one-colour symbol shows (symbols.py).
+def group(name, tone, shapes, small=None):
+    coloured("scalable/categories", name, toned(shapes, tone), "48", toned(small, tone) if small else None)
+
+
+_win, _prop = card(2, 5, 46, 43, 7), _rpoly([(6, 0), (49, 24), (6, 48)], [6, 6, 6])
+_back_doc = card(14, 2, 44, 38, 5)
+_front_doc = _rpoly([(4, 9), (24, 9), (34, 19), (34, 46), (4, 46)], [5, 2, 2, 5, 5])
+group("applications-accessories", "teal", [
+    front(P([(11, 2), (15, 4), (29, 31), (24, 33)], 1), tone="grey", step=1), front(P([(37, 2), (33, 4), (19, 31), (24, 33)], 1), tone="silver"),
+    front(ring(13, 37, 9, 4.6) + ring(35, 37, 9, 4.6)), ink(circle(24, 25.4, 1.6), "#303A4F")])
+group("applications-development", "slate", [
+    front(_win), front(R(2, 5, 46, 15), tone="blue", clip=_win), white(pline([(11, 22), (18, 28.5), (11, 35)], 4) + card(23, 33, 37, 37, 2))], [
+    front(card(3, 6, 45, 42, 5)), front(R(3, 6, 45, 15), tone="blue", clip=card(3, 6, 45, 42, 5)), white(pline([(11, 21), (17, 27), (11, 33)], 4.5) + R(22.5, 31, 36, 35.5))])
+group("applications-engineering", "orange", [sign("wrench_screwdriver", 50, tone="orange")])
+group("applications-games", "green", [
+    front(scaled(_pad, 22 / 26, 24 - 54 * 22 / 26, 24 - 54 * 22 / 26)),
+    white(scaled(line(37.5, 50.5, 47.5, 50.5, 4.4) + line(42.5, 45.5, 42.5, 55.5, 4.4) + circle(64, 54, 3.2) + circle(70, 47, 3.2), 22 / 26, 24 - 54 * 22 / 26, 24 - 54 * 22 / 26))])
+group("applications-graphics", "coral", [front(PALETTE48), *paint_wells(((12, 25, "blue"), (15.5, 15, "amber"), (26, 11.6, "green"))), white(circle(36.4, 18, 4))])
+group("applications-internet", "blue", [front(circle(24, 24, 22)), *globe_lines(24, 24, 16.5, 3)])
+group("applications-multimedia", "violet", [front(_prop)])
+group("applications-office", "blue", [
+    front(_back_doc, step=1), shade(_front_doc, _back_doc), front(_front_doc), ink(_rpoly([(24, 9), (34, 19), (24, 19)], [0, 0, 3]), "#D3F1FF"), white(bars((10, 25, 28, 28), (10, 32, 28, 35), (10, 39, 21, 42)))], [
+    front(card(15, 3, 45, 36, 4), step=1), front(card(3, 12, 33, 45, 4)), white(bars((9, 21, 27, 25), (9, 31, 27, 35)))])
+_blocks = ((4, 8), (4, 27), (23, 27))
+group("applications-other", "grey", [
+    front("".join(card(x, y, x + 17, y + 17, 4) for x, y in _blocks)), dict(front(_rpoly(rotp([(25, 6), (41, 6), (41, 22), (25, 22)], 45, (33, 14)), 3.6), tone="blue"), free=True)])
+group("applications-science", "teal", [
+    front(P([(18, 4), (30, 4), (30, 18), (43, 40), (39, 45), (9, 45), (5, 40), (18, 18)], [1, 1, 1, 3, 3, 3, 3, 1]), tone="silver"),
+    front(P([(13, 28), (35, 28), (41, 39), (38, 43), (10, 43), (7, 39)], [0, 0, 2, 2, 2, 2])), front(R(15, 2, 33, 6, 1), tone="grey"), white(circle(20, 35, 2) + circle(28, 38, 1.6))])
+group("applications-system", "grey", [front(cog(24, 24, 22, 16.6, 7))], [front(cog(24, 24, 22, 15.5, 6, r=1.5))])
+_case = card(2, 14, 46, 42, 6)
+group("applications-utilities", "green", [
+    front(_outline([(16, 16), (16, 6), (32, 6), (32, 16)], 4, 4), tone="slate"), front(_case), front(R(2, 26, 46, 42), step=1, clip=_case), white(card(12, 22, 17, 31, 2) + card(31, 22, 36, 31, 2))])
+group("preferences-desktop-peripherals", "grey", [front(card(10, 2, 38, 46, 14)), front(card(21.5, 10, 26.5, 21, 2.5), tone="blue")])
+group("preferences-desktop-personal", "violet", [front(circle(24, 13, 10.5)), front("M4 41C4 32 11 27 24 27S44 32 44 41Q44 46 39 46H9Q4 46 4 41Z")])
+group("preferences-other", "grey", [front(card(2, 13, 46, 35, 11)), white("".join(circle(x, 24, 3.4) for x in (13, 24, 35)))])
+_ask = talk(3, 3, 45, 36, 12, 9)
+group("system-help", "blue", [front(_ask), white(question(24, 19.6, 1.05))])
+
+
 # ───────────────────────────── symbols ─────────────────────────────
 # The one-colour icons of bars, buttons and lists are Microsoft's Fluent System Icons; which
 # one stands behind which name, and what is put together from their parts, is symbols.py.
@@ -4015,10 +3905,6 @@ alias("scalable/apps/kite-inbox", "mail-folder-inbox")
 SYM_COLOUR = "#2e3436"          # GTK replaces it with the text colour
 SYM_20 = ("status", "categories")
 NOT_20 = ("face-", "weather-", "orientation-", "appointment-", "task-", "mail-", "network-cellular-")     # not shown there: no file for them
-_spec = importlib.util.spec_from_file_location("kite_symbols", os.path.join(os.path.dirname(os.path.abspath(__file__)), "symbols.py"))
-symbols = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(symbols)
-FLUENT = symbols.load()
 EXTRAS = {}                                # symbols other packages carry: path in packages/ -> SVG text
 EXTRA_FOLDERS = {
     "notes": "kite-notes/usr/share/kite/notes/icons", "machines": "kite-machines/usr/share/kite/machines/icons",
@@ -4053,10 +3939,11 @@ def symbol(drawing, n, grid=None):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="{n}" height="{n}" viewBox="0 0 {n} {n}"><g fill="{SYM_COLOUR}">{body}</g></svg>\n'
 
 
-def notice():
+def notice(also=""):
     """The licence of Microsoft's drawings, which goes with them into every package that has some."""
     with open(os.path.join(symbols.HERE, "fluent", "LICENSE"), encoding="utf-8") as fh:
-        return ("The one-colour icons here (names that end in -symbolic, and the marks of ticked boxes) are Microsoft's\n"
+        return ("The one-colour icons here (names that end in -symbolic, and the marks of ticked boxes) "
+                f"{also}are Microsoft's\n"
                 f"Fluent System Icons {symbols.VERSION}, some of them fitted to pixels or put together from parts of them:\n"
                 f"{symbols.SOURCE}\n\n" + fh.read())
 
@@ -4155,7 +4042,7 @@ def write_theme(target, copies=False):
             fh.write(text)
 
     put("index.theme", index_theme())
-    put("LICENSE", notice())
+    put("LICENSE", notice("and the signs\nand shapes some of the coloured ones share with them "))
     for (d, n), svg in sorted(FILES.items()):
         rel = f"{d}/{n}.svg"
         wanted.add(rel)

@@ -1056,9 +1056,17 @@ PARTS = """wifi_1 wifi_lock speaker_2 cellular_data_1 cellular_3g flash_auto des
 weather_moon weather_moon* circle tablet sim print edit battery_warning link_dismiss""".split()
 
 
+# Filled icons the coloured set shows, white on something or as the object itself (sign() in kite-icons.py).
+SIGNS = """
+book_letter building_shop call code developer_board filmstrip fingerprint games gift hat_graduation headphones mail_read map
+megaphone pin puzzle_piece save scan_person search share_android sparkle task_list_square_ltr translate vehicle_bicycle
+vehicle_car video weather_squalls wrench_screwdriver
+""".split()
+
+
 def wanted():
-    """Every Fluent icon the table and the drawings above use."""
-    return {d for d, _names in table() if not d.startswith("=")} | set(PARTS)
+    """Every Fluent icon the table and the drawings above use, and the coloured set's signs."""
+    return {d for d, _names in table() if not d.startswith("=")} | set(PARTS) | {name + "*" for name in SIGNS}
 
 
 def load():
