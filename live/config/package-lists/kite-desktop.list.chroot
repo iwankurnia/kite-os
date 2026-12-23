@@ -76,7 +76,7 @@ rsync
 tracker-extract
 tinysparql
 gir1.2-tsparql-3.0
-# Touchpad gestures (kite-gestures reads libinput)
+# Only so that `kite-update --previous` works offline (kite-shell up to 2.1.81 needs it); can go in a later release
 libinput-tools
 # The polkit agent is the shell's own (kiteshell/polkitagent.py): kite-shell
 # Provides polkit-1-auth-agent, which satisfies network-manager-applet's

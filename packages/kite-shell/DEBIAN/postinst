@@ -71,11 +71,17 @@ if [ "$1" = configure ]; then
         install -d -m 0755 -o _greetd -g "$(id -gn _greetd)" /var/cache/kite-cover || true
     fi
     systemctl set-default graphical.target >/dev/null 2>&1 || true
-    # three-finger touchpad gestures (Task view, switching windows)
-    systemctl enable kite-gestures.service >/dev/null 2>&1 || true
+    # kite-gestures.service read the touchpad for three-finger swipes; the
+    # compositor's plug-ins do that now, and the unit is no longer shipped.
+    # A session from before the update may still need the running one (a
+    # compositor started by KiteOS 2026.12.10 or older): it is not stopped, it
+    # ends with the next restart. The reload is what keeps systemd from
+    # starting the missing program again and again should it end before that.
+    # libinput-tools stays in Depends only so that `kite-update --previous`
+    # works offline (the older kite-shell needs it); a later release can drop it.
+    rm -f /etc/systemd/system/graphical.target.wants/kite-gestures.service || true
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload >/dev/null 2>&1 || true
-        systemctl try-restart kite-gestures.service >/dev/null 2>&1 || true
     fi
     # The login screen: greetd with the KiteOS one, once, when KiteOS 2.0
     # arrives (a new system, or one coming from the XFCE desktop and LightDM).

@@ -105,7 +105,12 @@ check "every icon theme has its cache (KiteOS's own included), and no Papirus" t
 check "Mesa's GLX, not NVIDIA's from non-free (Wayfire asks for a GLX vendor)" bash -c "! chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' '*nvidia*' 2>/dev/null | grep -q '^ii '"
 check "the shell's polkit agent for password prompts (and no other agent started)" test -f "$CH/usr/lib/kite/shell/kiteshell/polkitagent.py" -a -f "$CH/usr/lib/x86_64-linux-gnu/girepository-1.0/PolkitAgent-1.0.typelib" -a ! -e "$CH/usr/libexec/polkit-mate-authentication-agent-1"
 check "KiteOS Terminal answers x-terminal-emulator" test "$(readlink -f "$CH/etc/alternatives/x-terminal-emulator")" = /usr/bin/kite-terminal
-check "three-finger gestures service enabled" test -L "$CH/etc/systemd/system/graphical.target.wants/kite-gestures.service"
+check "no kite-gestures service: the compositor reads the touchpad's swipes" bash -c \
+    "[ ! -e '$CH/usr/lib/systemd/system/kite-gestures.service' ] && [ ! -L '$CH/etc/systemd/system/graphical.target.wants/kite-gestures.service' ]"
+mkdir -p "$CH/etc/systemd/system/graphical.target.wants"
+ln -s /usr/lib/systemd/system/kite-gestures.service "$CH/etc/systemd/system/graphical.target.wants/kite-gestures.service"
+check "an update takes away the link an older kite-shell left for it" bash -c \
+    "chroot '$CH' /var/lib/dpkg/info/kite-shell.postinst configure 2.1.81 >/dev/null 2>&1 && [ ! -L '$CH/etc/systemd/system/graphical.target.wants/kite-gestures.service' ]"
 check "nothing of XFCE, LightDM or picom came with it" bash -c "! chroot '$CH' dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\n' 'xfce4*' xfwm4 'lightdm*' picom 2>/dev/null | grep -q '^ii '"
 # A stand-in Brave package installed after kite-shell. (The ISO build
 # unpacks Brave first; dpkg-divert --rename handles that order too.)

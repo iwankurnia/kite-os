@@ -161,20 +161,51 @@ def test_bottom_edge_swipe_takes_task_view_along():
     assert "task_view(True, follow=True)" in gestures and "autohide.reveal_by_touch()" in gestures
 
 
-def test_three_fingers_up_and_down_are_the_compositors(tmp_path, monkeypatch):
+def test_three_fingers_are_the_compositors():
+    """No daemon and no D-Bus name: kite-overview reads up and down, vswipe
+    sideways; the shell only has the touch screen's edges."""
+    overview = read(SRC, "src", "kite-overview.cpp")
+    for step in ("begin", "update", "end"):
+        assert "core.connect(&on_swipe_%s);" % step in overview, step
+    assert '("kite-overview", "scale")' in read(REPO, "packages", "kite-shell", "usr", "bin", "kite-shell-config")
+    gestures = read(SHELL, "kiteshell", "gestures.py")
+    assert "org.kiteos.Switcher" not in gestures and "def swipe(" not in gestures
+
+
+def test_the_edge_swipe_opens_task_view(monkeypatch):
+    """The shell's own Task view under the finger, never closed by it;
+    without the shell's one, the compositor's scale alone."""
     from kiteshell import gestures
-    g = gestures.Gestures.__new__(gestures.Gestures)
-    g.app, g.scale_on, g.switcher, g.overview, g.vswipe = None, False, None, None, True
     calls = []
     monkeypatch.setattr(gestures.wf, "call", lambda method, data=None: calls.append(method) or {})
-    monkeypatch.setattr(gestures, "compositor_plugins", lambda path=None: {"kite-overview", "vswipe"})
-    g.swipe("up")
-    g.swipe("down")
-    assert calls == []                               # it follows the fingers by itself
-    g.overview = None
-    monkeypatch.setattr(gestures, "compositor_plugins", lambda path=None: {"scale"})
-    g.swipe("up")
-    assert calls == ["scale/toggle"]                 # without the plug-in: as before
+    monkeypatch.setattr(gestures.wf, "methods", lambda: set())
+    monkeypatch.setattr(gestures.wf, "Watch", lambda *a, **k: None)
+    swipe = {"event": "edge-swipe", "edge": "bottom", "phase": "begin", "distance": 60, "speed": 0.5}
+
+    class View:
+        open = False
+        def start_open(self, follow=False):
+            calls.append("follow" if follow else "open")
+
+    class App:
+        parts = {"taskview": View()}
+        def lookup_action(self, name):
+            return object()
+
+    app = App()
+    edges = gestures.Edges(app, gestures.Gestures(app))
+    edges.on_event(swipe)
+    assert calls == ["follow"]
+    app.parts["taskview"].open = True
+    edges.on_event(swipe)
+    assert calls == ["follow"]
+    alone = gestures.Gestures(None)
+    edges = gestures.Edges(None, alone)
+    edges.on_event(swipe)
+    assert calls == ["follow", "scale/toggle"]
+    alone.on_event({"event": "plugin-activation-state-changed", "plugin": "scale", "state": True})
+    edges.on_event(swipe)
+    assert calls == ["follow", "scale/toggle"]
 
 
 def test_touchpad_long_press_stays_out_of_a_taken_touch():
@@ -206,38 +237,6 @@ def test_three_finger_sideways_is_vswipe():
     if os.path.isfile(stock):
         names = {o.get("name") for o in ET.parse(stock).getroot().iter("option")}
         assert set(v.keys()) <= names, set(v.keys()) - names
-
-
-def test_gestures_leave_sideways_to_vswipe(tmp_path, monkeypatch):
-    from kiteshell import gestures
-    ini = tmp_path / "wayfire.ini"
-    ini.write_text("[core]\nplugins = ipc scale vswipe vswitch\nbackground_color = \\#1b2a3aff\n")
-    assert "vswipe" in gestures.compositor_plugins(str(ini))
-    assert gestures.compositor_plugins(str(tmp_path / "none.ini")) == set()
-    assert gestures.desktop_step("h-next") == 1 and gestures.desktop_step("h-prev") == -1
-    assert gestures.desktop_step("h-end") == 0
-
-    class App:
-        parts = {}
-        def __init__(self):
-            self.activated = []
-        def lookup_action(self, name):
-            return object()
-        def activate_action(self, name, _param):
-            self.activated.append(name)
-
-    monkeypatch.setattr(gestures.wf, "Watch", lambda *a, **k: None)
-    monkeypatch.setattr(gestures.wf, "call", lambda *a, **k: pytest.fail("no Alt+Tab card any more"))
-    app = App()
-    g = gestures.Gestures(app)
-    g.vswipe = True
-    for kind in ("h-begin", "h-next", "h-next", "h-end"):
-        g.swipe(kind)
-    assert app.activated == []                      # the compositor's vswipe does it
-    g.vswipe = False
-    for kind in ("h-begin", "h-next", "h-next", "h-end", "h-begin", "h-prev", "h-end"):
-        g.swipe(kind)
-    assert app.activated == ["desktop-right", "desktop-left"]   # one step per swipe
 
 
 def test_edge_events_reach_task_view_and_the_calendar(monkeypatch):

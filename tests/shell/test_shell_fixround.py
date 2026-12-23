@@ -1,5 +1,5 @@
 """The shell's audit fix round (docs/audit/2-shell.md, 3-windows-fluid.md,
-1-install-e2e-regressions.md): the taskbar's overflow, the sideways swipe,
+1-install-e2e-regressions.md): the taskbar's overflow,
 the shell's restart after a crash, the compositor's colours and fonts, the
 desktop's label plates, the notification list's clicks. No screen."""
 import importlib.machinery
@@ -84,33 +84,6 @@ def test_look_args():
     assert panel.look_args(Colour(), "bad") == ("#2760f2", "1")
     assert panel.look_args(Colour(), 9) == ("#2760f2", "1")
     assert panel.look_args(None, 1.0) is None
-
-
-# ---------------------------------------------------- sideways swipe (A3-2) --
-def test_swipe_opens_on_the_first_step_not_on_begin():
-    pytest.importorskip("gi")
-    from kiteshell import gestures
-    # one short swipe right: the previous window (one "next")
-    assert gestures.switcher_calls(["h-begin", "h-next", "h-end"]) == [
-        "kite-switcher/next", "kite-switcher/commit"]
-    # one short swipe left: the oldest window (one "prev"), not nothing
-    assert gestures.switcher_calls(["h-begin", "h-prev", "h-end"]) == [
-        "kite-switcher/prev", "kite-switcher/commit"]
-    # two steps right
-    assert gestures.switcher_calls(["h-begin", "h-next", "h-next", "h-end"]).count("kite-switcher/next") == 2
-    # a swipe that never made a step calls nothing
-    assert gestures.switcher_calls(["h-begin", "h-end"]) == []
-    assert gestures.switcher_calls(["h-begin", "h-cancel"]) == []
-    assert gestures.SWITCHER["h-begin"] is None
-
-
-def test_swipe_without_the_plugin_picks_by_steps():
-    pytest.importorskip("gi")
-    from kiteshell import gestures
-    order = ["now", "before", "oldest"]
-    assert gestures.pick(order, 1) == "before"
-    assert gestures.pick(order, -1) == "oldest"
-    assert gestures.pick(order, 0) is None
 
 
 # ------------------------------------------- the shell restarts (A2-3, A1-2) --

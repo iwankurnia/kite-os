@@ -17,8 +17,7 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   search words, and whether it runs in a terminal. **Text** shows the whole
   `.desktop` file. The app's own file is left alone: yours is a copy for your
   account, and **Restore the original** takes it away again.
-- **Switching windows:** Alt+Tab shows your windows as live pictures; a quick
-  three-finger swipe sideways does the same.
+- **Switching windows:** Alt+Tab shows your windows as live pictures.
 - **Task view:** the button beside Start, Super+W or Super+Tab, or three fingers
   up on the touchpad (it follows them; so does a finger up from the bottom edge of a touch
   screen). The desktop shrinks to a card with every window side by side; click

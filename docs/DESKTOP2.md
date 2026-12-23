@@ -1730,8 +1730,10 @@ Done and seen working in the rig:
   desktop.json, theme switched through GSettings); seen switching to
   `KiteOS-Accent-A`.
 - `kiteshell/wf.py` (IPC helper, event watch) and `kiteshell/gestures.py`
-  (answers kite-gestures.service's swipes: up/down = Task view, sideways =
-  earlier window). `wf.views()` and the pick logic ran in the rig; the D-Bus
+  (answered kite-gestures.service's swipes: up/down = Task view, sideways =
+  earlier window; that service is gone since the compositor's plug-ins read
+  the touchpad's swipes themselves, and gestures.py has the touch screen's
+  edge swipes). `wf.views()` and the pick logic ran in the rig; the D-Bus
   side has not been exercised (it needs `kite-shell`, which does not exist).
 
 **Not started: work packages A, B, C and D.** Four agents were started on
@@ -1762,8 +1764,8 @@ Found on the way:
   whatever the bar's colour, and no shadows. Light bars are unreadable. To
   decide: dark bars, client-side decorations (GTK draws Fluent's), or a
   decoration plug-in of our own.
-- **Open: touchpad gestures** (three-finger swipe to Task view): port
-  kite-gestures to call `kite-wf call scale/toggle`.
+- Touchpad gestures (three-finger swipe to Task view): done by the
+  compositor's plug-ins (`kite-overview` and `vswipe`); kite-gestures is gone.
 - **Open: accent colour** (kite-accent uses xfconf; needs a GSettings path),
   vivid colours (xrandr CTM has no Wayland equivalent in Wayfire 0.9),
   desktop-in-memory protection (kite-ui-protect names xfwm4 and picom).

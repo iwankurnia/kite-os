@@ -1723,23 +1723,30 @@ check "a theme chosen in Settings is left alone" ka_apply \
     'assert "left alone" in ka.apply((60, 95, 222), "/y.jpg"); assert open(sys.argv[2] + "/xf/xsettings_Net_ThemeName").read().strip() == "Adwaita"'
 rm -rf "$AT"
 
-echo "== kite-gestures (three-finger swipes)"
-KGE=$REPO/packages/kite-shell/usr/lib/kite/desktop/kite-gestures
-mod_py() { python3 -I -B - "$1" <<MODEOF
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("m", sys.argv[1])
-spec = importlib.util.spec_from_loader("m", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
-def swipe(dx, dy, secs, n=10, fingers=3, end=""):
-    return [" event11  GESTURE_SWIPE_BEGIN  +1.000s\t%d" % fingers] + [" event11  GESTURE_SWIPE_UPDATE  %d  +%.3fs\t%d  %.2f/%.2f ( 0/0 unaccelerated)" % (i, 1 + secs * i / n, fingers, dx / n, dy / n) for i in range(1, n + 1)] + [" event11  GESTURE_SWIPE_END  +%.3fs\t%d%s" % (1 + secs, fingers, end)]
-$2
-MODEOF
-}
-check "gestures: libinput lines with a repeat count are read (the device prints them)" mod_py "$KGE" 'assert list(m.parse(swipe(0, -300, 0.5))) == ["up"]'
-check "gestures: up or down at once, a quick short flick too" mod_py "$KGE" 'assert list(m.parse(swipe(0, -40, 0.08))) == ["up"] and list(m.parse(swipe(0, 300, 0.6))) == ["down"]'
-check "gestures: a quick sideways flick moves one window, a slow slide several" mod_py "$KGE" 'assert list(m.parse(swipe(450, 0, 0.15))) == ["h-begin", "h-next", "h-end"]; r = list(m.parse(swipe(300, 5, 0.8))); assert r[0] == "h-begin" and r.count("h-next") >= 3 and r[-1] == "h-end"'
-check "gestures: other finger counts ignored, a cancelled sideways swipe cancels" mod_py "$KGE" 'assert list(m.parse(swipe(0, 300, 0.5, fingers=4))) == [] and list(m.parse(swipe(300, 0, 0.8, end=" cancelled")))[-1] == "h-cancel"'
-check "gestures run as a system service (libinput needs root), enabled at install" bash -c \
-    "grep -qx 'ExecStart=/usr/lib/kite/desktop/kite-gestures' '$REPO/packages/kite-shell/usr/lib/systemd/system/kite-gestures.service' && grep -q 'systemctl enable kite-gestures.service' '$REPO/packages/kite-shell/DEBIAN/postinst' && grep -q 'libinput-tools' '$REPO/packages/kite-shell/DEBIAN/control'"
+echo "== three-finger swipes: the compositor's, no service (kite-gestures retired)"
+KS=$REPO/packages/kite-shell
+check "gestures: neither the service nor its program is shipped" bash -c \
+    "[ ! -e '$KS/usr/lib/systemd/system/kite-gestures.service' ] && [ ! -e '$KS/usr/lib/kite/desktop/kite-gestures' ]"
+# One that runs is left alone: a session from before the update may need it.
+check "gestures: an update takes the link away and reloads systemd, and stops nothing" bash -c \
+    "grep -q 'rm -f /etc/systemd/system/graphical.target.wants/kite-gestures.service' '$KS/DEBIAN/postinst' && grep -q 'systemctl daemon-reload' '$KS/DEBIAN/postinst' && ! grep -E '^[^#]*systemctl.*kite-gestures' '$KS/DEBIAN/postinst'"
+check "gestures: libinput-tools is still there for going back offline" bash -c \
+    "grep -q 'libinput-tools' '$KS/DEBIAN/control' && grep -qx libinput-tools '$REPO/live/config/package-lists/kite-desktop.list.chroot'"
+# postrm for real, on a scratch root with a systemctl that writes down its calls
+KG=$T/gestures; mkdir -p "$KG/bin" "$KG/run/systemd/system" "$KG/usr/lib/systemd/system"
+sed -e "s#/run/systemd/system#$KG&#g" -e "s#/usr/lib/systemd/system/#$KG&#g" "$KS/DEBIAN/postrm" > "$KG/postrm"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexit 1\n' "$KG" > "$KG/bin/systemctl"; chmod +x "$KG/bin/systemctl"
+kg_postrm() { rm -f "$KG/calls"; PATH="$KG/bin:$PATH" sh "$KG/postrm" "$@" && { cat "$KG/calls" 2>/dev/null || true; }; }
+check "gestures: an update to a version without the service starts nothing" test -z "$(kg_postrm upgrade 99)"
+: > "$KG/usr/lib/systemd/system/kite-gestures.service"
+check "gestures: going back starts the older version's service, and its failure stops nothing" test \
+    "$(kg_postrm upgrade 2.1.81 && echo fine)" = "daemon-reload
+--no-block start kite-gestures.service
+fine"
+check "gestures: any other step of the package manager starts nothing" test -z "$(kg_postrm failed-upgrade 2.1.81; kg_postrm abort-upgrade 2.1.81)"
+rmdir "$KG/run/systemd/system"
+check "gestures: nor where systemd does not run (a chroot)" test -z "$(kg_postrm upgrade 2.1.81)"
+rm -rf "$KG"
 
 echo "== kite-install (the environment the installer gets as root)"
 # tests/test-installer-app.sh covers the plain start from the session
