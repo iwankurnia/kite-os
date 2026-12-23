@@ -5124,9 +5124,7 @@ missing were Win+P's card and care for the moment the second screen goes.
 - **When testing in the rig:** Duplicate redraws all the time and the rig draws on the processor: use a tiny monitor (320 x 180), or
   the compositor answers too late. `wayfire/create-headless-output` crashes Wayfire when settings for the new name say `mirror`
   (it asks for the id of an output that a copy does not have): the simulator's own fault, a real monitor does not go that way.
-- **Known and left:** a computer that went dark for idling, whose lid is then closed and that is woken from another keyboard keeps the
-  closed screen in the desktop (old); "Only the second screen" chosen in Settings with the lid closed ends when it opens (Super+P's
-  does not); a cast with the lid closed keeps the built-in screen in the desktop, where closing the lid does not sleep.
+- **Known and left:** a cast with the lid closed keeps the built-in screen in the desktop, where closing the lid does not sleep.
 - **Still missing beside Windows:** the taskbar on every screen, dragging screens freely into place, more than two screens,
   Super+Shift+arrow to send a window across.
 
@@ -5236,7 +5234,6 @@ The owner: "I want to be able to decide where the second screen is (top, bottom,
   - X11 apps are told that the screens are side by side (`patches/wayfire/01-xwayland-scaling.patch`, `x11_output_box`): windows and
     menus are right, but something dragged from one X11 window to another across the upper and lower screen loses its way.
   - Snapping: the screens' shared edge still snaps (maximise at the lower screen's top, as left and right halves do already).
-  - A screen moved or turned while casting: the cast's screen is not placed again.
   - Two monitors of one make and model that tell no serial number share one side.
 
 ## Touch and pen with a second screen (2026-12-24, for KiteOS 2026.12.13: kite-wayfire-plugins, kite-shell)
@@ -5260,3 +5257,25 @@ The owner: "I want to be able to decide where the second screen is (top, bottom,
   title bar, long press, swipes from the left, right and bottom edge, Task view; then with the laptop's screen turned, off, a copy or
   the original, and the monitor pulled. A fresh reviewer found ten faults, most in which device is whose: mended.
 - **Only a real computer can tell:** what its devices say about port and size; a pen; a touch monitor.
+
+## The windows of a screen that goes (2026-12-24, for KiteOS 2026.12.13: kite-wayfire-plugins 0.5.42, kite-shell)
+
+- **Fault, in every version since 2.0, found by the Task view session in Wayfire's source:** pull a real monitor's cable, and its
+  windows were on no screen until it was back; the same for "PC screen only", "Second screen only" and a closed lid (all of the
+  laptop's own). preserve-output does that, and leaves simulated screens alone, so no rig had shown it.
+- **`kite-screens`** (compositor/kite-wayfire/README.md) moves them to a screen that is left and back again.
+- **Simulated screens that count as real:** preload into the compositor a library with its own `wlr_output_is_headless`, which looks at
+  the caller (`dladdr(__builtin_return_address(0))`) and says no to preserve-output, but for NOOP-1; and a `wlr_headless_add_output`
+  that sets `make` and `model` by size, so that a screen can come back under another name.
+- **Checked** in a small Wayfire session with that: before (all windows on no screen), without either plug-in (all desktops' windows
+  on one), with ours. The laptop's screen off and on, moved by hand meanwhile, another desktop, minimised, dialogs, focus, two
+  monitors swapped, off and on at once, no screen at all. Random runs under AddressSanitizer (windows opened, closed, dragged,
+  maximised, full screen; screens plugged, pulled, switched off, also in the middle of a drag): they found two faults, mended. A
+  fresh reviewer found eleven more, mended. In the whole desktop: Super+P, the laptop's screen off and on five times with the
+  taskbar moving along (no window creeps), a monitor that comes back while the session is locked (every key reaches the lock).
+- **An update takes effect at the next sign-in**: a running session keeps preserve-output (see the README).
+- **From the same day, once "known and left":** the lid closed while the screens were dark for idling counts when they are lit again
+  (`lid.py` listens to kite-powerd's State); "Only the second screen" chosen in Settings under the closed lid stays; a cast's screen
+  is put beside the others again; kite-ir-light no longer waits longer than 2 s for a camera that does not answer (a process of its
+  own asks, and is left behind).
+- **Only a real computer can tell:** real monitors' identities, what they do on the cable while asleep, a dock.

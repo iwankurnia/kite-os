@@ -27,6 +27,7 @@ SETTLE = 0.7                    # seconds the compositor gets to apply a change
 SIDE = ("kite-shell", "screen_side")        # shell.ini: one of randr.SIDES, the last one chosen
 PLACES = "screen-places.json"   # as KEPT: util.read_places()'s contents, the side of every screen seen
 KEPT = "display-off.json"       # beside the settings' sections: util.read_display_off()'s contents
+LID = "lid-output.json"         # as KEPT: kiteshell/lid.py's note of what the closed lid changed
 CHOSEN = "chosen"               # beside them too: this is about how the screens are used (not a scale, say)
 
 
@@ -63,6 +64,11 @@ def side(second=None):
 def plan(first, second, where, settings):
     """The settings for WHERE, and what to ask for once they are in force.
     With them the side, and what a screen that is switched off had."""
+    note = lid_note()
+    if where == "second-only" and note and note["name"] == first["name"]:
+        # The closed lid has switched it off already; now it stays off.
+        had = None if lid_dark(note.get("had")) else note.get("had")
+        return {CHOSEN: {}, KEPT: dict(util.read_display_off(), **{first["name"]: had}), LID: None}, None
     now = randr.arrangement_choice(first, second, settings)
     keep = where if where in randr.SIDES else now
     old = util.read_display_off()
@@ -84,6 +90,33 @@ def plan(first, second, where, settings):
     if where in randr.SIDES and now not in randr.SIDES:
         follow = Follow(first, second, where)
     return changes, follow
+
+
+def lid_note():
+    from kiteshell import lid
+    return lid.read_state()
+
+
+def lid_dark(mode):
+    from kiteshell import lid
+    return lid.dark(mode)
+
+
+def write_lid_note(data):
+    from kiteshell import lid
+    lid.write_state(data)
+
+
+def behind_the_lid(pair, settings, note):
+    """(first, second, settings) as they are with the lid open: NOTE is what
+    the closed lid changed (kiteshell/lid.py), not a choice."""
+    first, second = pair
+    if not note or note["name"] != first["name"]:
+        return first, second, settings
+    settings = dict(settings, **{first["name"]: note.get("had")})
+    if second["name"] in (note.get("copies") or []):
+        settings[second["name"]] = "mirror %s" % first["name"]
+    return dict(first, enabled=True), second, settings
 
 
 def together(first, second, settings):
@@ -117,7 +150,8 @@ def apply(changes, follow=None):
     def write(found):
         found = {section: keys for section, keys in found.items() if section != CHOSEN}
         files = [(name, found.pop(name), get, put) for name, get, put in
-                 ((KEPT, util.read_display_off, util.write_display_off), (PLACES, util.read_places, util.write_places))
+                 ((KEPT, util.read_display_off, util.write_display_off), (PLACES, util.read_places, util.write_places),
+                  (LID, lid_note, write_lid_note))
                  if name in found]
         rows = [(section, key, value) for section, keys in found.items() for key, value in keys.items()]
         for section, key, _value in rows:

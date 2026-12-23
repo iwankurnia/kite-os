@@ -423,6 +423,10 @@ computer's own comes back by itself; plug the same screen in again and your
 choice is back too. With the lid closed only the other screen is used; what
 you chose counts again when you open it.
 
+**Your windows stay in reach:** when a screen goes (unplugged, switched off, the
+lid closed), its windows move to the screen that is left, on the same desktops.
+When it is back, the ones you have not touched return to where they were.
+
 **Where the second screen is:** Settings → Display (or **Display settings** on
 the Super+P card) shows a small picture of the two. Choose the place where the
 second one stands: left, right, above or below the first, with a click, a tap,

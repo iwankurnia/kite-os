@@ -40,6 +40,7 @@ from ..page import BasePage  # noqa: E402
 
 VIRTUAL_SIZES = ((1920, 1080), (1600, 900), (1366, 768), (1280, 720))
 MAIN_SETTING = ("kite-shell", "main_output")      # the shell's (kiteshell.screens)
+LID_KEY = "the closed lid"         # in the settings read_state() returns: kiteshell/lid.py's note
 MAIN_KEY = "kite-shell:main_output"              # where read_state puts it in the settings
 ORDER_KEY = "compositor:order"                   # and the compositor's order of the screens
 
@@ -79,6 +80,7 @@ def read_state():
     outputs = randr.mark_known(name_cast_screens(randr.read_outputs(), cast_names()), util.read_places())
     settings = {out["name"]: util.wf_get("output:%s" % out["name"], "mode") for out in outputs}
     settings[MAIN_KEY] = util.wf_get(*MAIN_SETTING)
+    settings[LID_KEY] = arrange.lid_note()
     if len(outputs) > 1:
         settings[ORDER_KEY] = compositor_order()
     return outputs, settings, suggested_scales(), refreshrate.enabled()
@@ -387,9 +389,11 @@ class Page(BasePage):
 
     def arrangement_section(self):
         first, second = arranged(self.outputs)[:2]
-        where = randr.arrangement_choice(first, second, self.settings)
+        note = self.settings.get(LID_KEY)                    # with the lid closed: what counts when it opens
+        where = randr.arrangement_choice(*arrange.behind_the_lid((first, second), self.settings, note))
         extended = where in randr.SIDES
-        drop = widgets.dropdown(randr.arrangement_items(first, second), "extend" if extended else where,
+        drop = widgets.dropdown([item for item in randr.arrangement_items(first, second)
+                                 if not (note and item[0] == "first-only")], "extend" if extended else where,
                                 self.on_arrangement)
         card = kiteui.Card()
         card.add_row(self.row("arrangement",
@@ -493,7 +497,8 @@ class Page(BasePage):
 
     def applied(self, before):
         """The change is on screen: ask whether it stays."""
-        keep = before is None or widgets.keep_or_revert(
+        changed = any(section.startswith("output:") for section in before or ())     # a note alone moves no screen
+        keep = not changed or widgets.keep_or_revert(
             self.window, "Keep these display settings?",
             "The display goes back to how it was in %d seconds.", seconds=15,
             keep="Keep", revert="Go back")

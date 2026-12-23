@@ -135,6 +135,27 @@ the drag's own transformer, which everybody reads.
 **A pen's next tap is not lost** after something came over the app it was pressed on (Alt+Tab, minimised, an app that died):
 `patches/wayfire/09-pen-lift-owed.patch`.
 
+## The windows of a screen that goes (0.5.42, 2026-12-24)
+
+`kite-screens` takes the place of Wayfire's preserve-output (`kite-shell-config`, OWN_PLUGINS: also in a list somebody made). That
+plug-in kept the windows of a real monitor that went on a workspace set of no screen, out of reach until the same monitor was back:
+a pulled cable took the monitor's windows along, and a closed lid all of the laptop's. It leaves simulated screens alone, so no rig
+showed it. Without it Wayfire brings them over itself, but clamps the windows of every desktop onto the one in front.
+
+- **A screen goes** (`output_pre_remove_signal`, whatever the reason): its windows go to the screen that has or gets the focus, on
+  the same desktop, inside the work area, against the same edges, in the same order; maximised, snapped, full-screen and minimised
+  ones stay that, dialogs go along. With no screen left they wait on Wayfire's NOOP-1.
+- **It returns** (maker, model, serial number; any connector): on the next idle the windows nobody touched go back to where they
+  were, on the desktop they are on now. A window that lost two screens in turn remembers both.
+- **Touched** is a window somebody dragged, moved, resized, snapped or took to another screen. What windows do by themselves in
+  the two seconds after a move, or when a taskbar or a scale changes, is not (`settle()`). In that time the taskbar follows to the
+  other screen: the windows are made to fit anew, from how they stood at home. Back at home each has its old place to the pixel.
+- **While the session is locked** the windows move, the keyboard stays with the lock screen (`output->is_inhibited()`).
+- **An update in a running session** changes nothing until signing out (`kite-shell-config`, `until_sign_out`): preserve-output may
+  hold windows then, and unloading it frees the workspace set they hang on.
+- The arithmetic is in `kite-screens-rules.hpp` (`tests/screens-rules.cpp`). To see any of it in the rig, simulated screens must
+  count as real: a preload library that answers `wlr_output_is_headless` for preserve-output (its source is in HANDOFF).
+
 ## Only what changed is copied (0.5.36, 2026-12-17)
 
 `kite-damage`: an app that draws into shared memory reports which part of its window changed, and wlroots copies just that
@@ -713,8 +734,7 @@ beside the one in the middle goes there and stays. Nine at most, then "New deskt
 
 **Several screens** share one row of desktops, and it is the plug-in's (`desks`),
 never read back from a screen: every set of windows is made as wide as the row,
-also that of a screen which was unplugged (preserve-output keeps it until the
-screen returns). A new screen starts with as many desktops as the others, on the
+also one that has no screen. A new screen starts with as many desktops as the others, on the
 same one. When something else changes one screen's desktop, the others follow. A
 screen that comes or goes shuts Task view.
 

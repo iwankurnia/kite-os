@@ -76,7 +76,9 @@ Description: KiteOS's own Wayfire plug-ins
  stops responding dimmed and "Not responding", and asks the shell for its
  dialog to wait, close or reopen the program. kite-damage copies only the part
  of a window that changed to the graphics chip. kite-pen-dot shows a dot for
- the pointer while a pen is in use. kite-cover keeps a picture over the
+ the pointer while a pen is in use. kite-screens brings the windows of a screen
+ that is unplugged or switched off to one that is left, and back when it
+ returns. kite-cover keeps a picture over the
  screen while the desktop or the lock screen is made ready behind it. Each is
  loaded when listed in [core] plugins. The program kite-splash shows the same
  picture while no compositor runs, between the login screen and the desktop.

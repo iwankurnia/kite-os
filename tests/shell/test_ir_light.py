@@ -6,6 +6,9 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import subprocess
+import sys
+import time
 
 import pytest
 
@@ -42,7 +45,8 @@ def tool(tmp_path, monkeypatch):
     loader = importlib.machinery.SourceFileLoader("kite_ir_light_under_test", TOOL)
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
-    monkeypatch.setattr(module.signal, "alarm", lambda _s: 0)
+    module.in_its_own_process = module.in_time
+    monkeypatch.setattr(module, "in_time", lambda work: work())        # the stand-in camera is this process's
     (tmp_path / "dev").mkdir()
     return module
 
@@ -126,3 +130,42 @@ def test_the_table_is_whole_and_half_lines_are_left_out(tool, tmp_path):
                       "04f2:b7f5\t02\t0\t6\t01\n04f2:b7f5\t02\t14\t6\t\n")
     assert tool.table(str(broken)) == []
     assert tool.table(str(tmp_path / "none")) == []
+
+
+def test_a_camera_that_does_not_answer_holds_nothing_up(tool, capfd):
+    """The kernel waits up to 5 s for one request, and no signal ends that."""
+    started = time.monotonic()
+    assert tool.in_its_own_process(lambda: time.sleep(3) or 0, seconds=0.3) == 1
+    assert time.monotonic() - started < 1.5
+    assert "does not answer" in capfd.readouterr().err
+
+
+def test_the_one_left_behind_holds_on_to_nothing_of_the_sign_ins(tool):
+    """A caller that reads our output (kite-face) must see its end at once."""
+    code = ("import importlib.machinery,importlib.util,time,sys\n"
+            "l=importlib.machinery.SourceFileLoader('t',%r)\n"
+            "m=importlib.util.module_from_spec(importlib.util.spec_from_loader('t',l)); l.exec_module(m)\n"
+            "sys.exit(m.in_time(lambda: time.sleep(4) or 0, 0.2))" % TOOL)
+    started = time.monotonic()
+    done = subprocess.run([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    assert done.returncode == 1 and time.monotonic() - started < 2.5
+
+
+def test_what_the_process_of_its_own_says_comes_through(tool, capfd):
+    assert tool.in_its_own_process(lambda: 0) == 0
+    assert tool.in_its_own_process(lambda: print("no such setting", file=sys.stderr) or 1) == 1
+    assert "no such setting" in capfd.readouterr().err
+    assert tool.in_its_own_process(lambda: 1 // 0) == 1                # a fault of ours is no sign-in's
+
+
+def test_a_caller_without_descriptors_or_ears_for_its_children(tool):
+    """SIGCHLD ignored, 0 to 2 closed: an answer all the same, in time."""
+    code = ("import importlib.machinery,importlib.util,os,signal,sys,time\n"
+            "l=importlib.machinery.SourceFileLoader('t',%r)\n"
+            "m=importlib.util.module_from_spec(importlib.util.spec_from_loader('t',l)); l.exec_module(m)\n"
+            "signal.signal(signal.SIGCHLD, signal.SIG_IGN)\n"
+            "[os.close(fd) for fd in (0, 1)]\n"
+            "good = m.in_time(lambda: 0, 2)\n"
+            "t = time.monotonic(); late = m.in_time(lambda: time.sleep(4) or 0, 0.3)\n"
+            "os._exit(0 if good == 0 and late == 1 and time.monotonic() - t < 1.5 else 3)" % TOOL)
+    assert subprocess.run([sys.executable, "-B", "-c", code], timeout=15).returncode == 0

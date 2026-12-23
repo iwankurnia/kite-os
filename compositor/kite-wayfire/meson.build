@@ -62,11 +62,12 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
 # as a touchpad, loaded only in Touch mode Touchpad) neither, nor kite-touch
 # (a finger leaves no hover behind), nor kite-damage (only the part of a window
 # that changed is copied to the graphics chip), nor kite-pen-dot (a dot for
-# the pointer while a pen is in use).
+# the pointer while a pen is in use), nor kite-screens (the windows of a screen
+# that goes, instead of preserve-output).
 # kite-touch asks libinput how large a touch screen is.
 libinput = dependency('libinput')
 foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad', 'kite-touch',
-                'kite-phone-keys', 'kite-damage', 'kite-pen-dot']
+                'kite-phone-keys', 'kite-damage', 'kite-pen-dot', 'kite-screens']
     shared_module(name, 'src/' + name + '.cpp',
         dependencies: [wayfire, wlroots, wfconfig] + (name == 'kite-touch' ? [libinput] : []),
         install: true,
@@ -113,6 +114,11 @@ test('taskview-touch', taskview_touch)
 touch_shield = executable('touch-shield', 'tests/touch-shield.cpp',
     include_directories: include_directories('src'))
 test('touch-shield', touch_shield)
+
+# Where a window goes on another screen (kite-screens, meson test).
+screens_rules = executable('screens-rules', 'tests/screens-rules.cpp',
+    include_directories: include_directories('src'))
+test('screens-rules', screens_rules)
 
 # Which screen a touch screen or a pen belongs to (kite-touch, meson test).
 touch_map = executable('touch-map', 'tests/touch-map.cpp',

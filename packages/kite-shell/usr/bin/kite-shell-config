@@ -299,6 +299,9 @@ def look_layer(accent=None, scale=None, scheme="light"):
 # neither (animations: yes; a missing decoration was the user's choice: no).
 OWN_PLUGINS = (("kite-animate", "animate", True),
                ("kite-decor", "decoration", False),
+               # the windows of a screen that goes; the stock one keeps a real
+               # monitor's out of reach until it is back
+               ("kite-screens", "preserve-output", True),
                ("kite-switcher", "switcher", False))      # Alt+Tab card
 # KiteOS's own plug-ins that work beside a stock one (they replace nothing):
 # added right after it when installed, taken out when not.
@@ -369,6 +372,19 @@ def own_plugins(config):
             seen.add(p)
             unique.append(p)
     core["plugins"] = " ".join(unique)
+    return config
+
+
+def until_sign_out(config):
+    """preserve-output may hold the windows of a monitor that is away, and
+    Wayfire cannot take it out then without losing them for good: a session
+    that began with it (the update came meanwhile) ends with it."""
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYFIRE_SOCKET")):
+        return config                       # kite-session: a new one begins
+    now = read(OUTPUT).get("core", {}).get("plugins", "").split()
+    if "preserve-output" in now:
+        core = config["core"]
+        core["plugins"] = " ".join("preserve-output" if p == "kite-screens" else p for p in core["plugins"].split())
     return config
 
 
@@ -642,7 +658,7 @@ def build_now():
                                motion_layer(choices),
                                choices,
                                live_layer()))
-    config = extra_plugins(config)
+    config = extra_plugins(until_sign_out(config))
     config = osk_plugin(config, choices)
     config = touchpad_plugin(config, choices)
     # `get kite-shell theme_mode` / `theme_shell` answer even before a first choice

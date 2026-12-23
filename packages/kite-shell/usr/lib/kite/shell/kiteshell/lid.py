@@ -335,6 +335,19 @@ def cast_screens():
         return set()
 
 
+def place_cast(screens, cast):
+    """A cast's screen beside the others again, when one of them moved, was
+    turned or got another size and it lies on top of one or beside none."""
+    boxes = {s["name"]: s["box"] for s in screens if s["enabled"] and s.get("box")}
+    for name in cast:
+        others = [b for n, b in boxes.items() if n not in cast]
+        if name in boxes and others and Look.loose(name, dict({name: boxes[name]}, **{
+                n: b for n, b in boxes.items() if n not in cast})):
+            x, y, w, _h = max(others, key=lambda b: b[0] + b[2])
+            code, _ = run(["wlr-randr", "--output", name, "--pos", "%d,%d" % (x + w, y)])
+            log("%s, a cast's screen, put at the end%s" % (name, "" if code == 0 else " FAILED"))
+
+
 def kept_modes():
     """{name: the mode it had before Settings or Super+P switched it off}."""
     from kitesettings import util
@@ -373,6 +386,7 @@ class Lid:
         self.client = None
         self.handlers = []
         self.monitors = None
+        self.power = None            # the bus and the subscription to kite-powerd's State
         self.pending = 0
         self.ready = False           # UPower has said whether there is a lid
         self.tries = 0
@@ -414,7 +428,25 @@ class Lid:
         if client.get_lid_is_present():
             self.client = client
             self.handlers.append(client.connect("notify::lid-is-closed", lambda *_a: self.changed()))
+            self.watch_power()
         self.begin()
+
+    def watch_power(self):
+        """The lid may close while everything is dark for idling: then
+        nothing is done until the screens are lit again (a key of another
+        keyboard), and that is no monitor's event."""
+        try:
+            from gi.repository import Gio
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            self.power = (bus, bus.signal_subscribe(
+                "org.kiteos.Power1", "org.freedesktop.DBus.Properties", "PropertiesChanged", "/org/kiteos/Power1",
+                None, Gio.DBusSignalFlags.NONE, lambda *a: self.on_power(a[5].unpack()[1].get("State"))))
+        except GLib.Error as e:
+            log("the power service: %s" % e.message)
+
+    def on_power(self, state):
+        if state in AWAKE and self.closed():
+            self.changed()
 
     def begin(self):
         """The lid is known (or there is none): the first look, which also
@@ -431,6 +463,9 @@ class Lid:
                 except Exception:
                     pass
         self.handlers = []
+        if self.power is not None:
+            self.power[0].signal_unsubscribe(self.power[1])
+            self.power = None
 
     def closed(self):
         return bool(self.client.get_lid_is_closed()) if self.client is not None else False
@@ -465,12 +500,14 @@ class Lid:
         self.pending = 0
         code, text = run(["wlr-randr", "--json"])
         cast = cast_screens()
-        screens = [s for s in parse_outputs(text) if s["name"] not in cast] if code == 0 else []
+        everything = parse_outputs(text) if code == 0 else []
+        screens = [s for s in everything if s["name"] not in cast]
         lid, only = read_state(), read_state(ONLY)
         if not screens:
             self.again()                         # the compositor did not answer
             return GLib.SOURCE_REMOVE
         if len(screens) == 1 and screens[0]["enabled"] and not lid and not only:
+            place_cast(everything, cast)
             return GLib.SOURCE_REMOVE            # the usual case: one wlr-randr and no more
         code, listing = run(["kite-shell-config", "list"])
         if code != 0:
@@ -509,6 +546,8 @@ class Lid:
                 self.dark_again()
         if found.changes or self.unlit:
             self.again()
+        else:
+            place_cast(everything, cast)
         return GLib.SOURCE_REMOVE
 
     def dark_again(self):

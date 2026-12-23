@@ -280,7 +280,7 @@ class World:
     def wake(self):
         self.power = "active"
         self.source = {n: SELF if s == IDLE else s for n, s in self.source.items()}
-        self.events()
+        self.part.on_power("active")            # no event of a monitor
         self.rest()
 
     def card(self):

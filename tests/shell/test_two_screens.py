@@ -197,6 +197,37 @@ def test_somebody_back_before_it_is_darkened_again(computer):
     assert w.seen() == ["eDP-1"]
 
 
+def test_the_lid_closed_in_the_dark_counts_when_the_screens_are_lit(computer):
+    """Woken from another keyboard, the closed screen stayed in the desktop."""
+    w = computer()
+    w.idle()
+    w.lid(True)
+    assert w.seen() == []
+    w.wake()
+    assert w.seen() == ["HDMI-A-1"]
+    w.lid(False)
+    assert w.seen() == ["HDMI-A-1", "eDP-1"]
+
+
+@pytest.mark.parametrize("before", ("extend", "mirror"))
+def test_second_screen_only_chosen_in_settings_under_the_closed_lid_stays(computer, before):
+    w = computer()
+    w.choose(before)
+    w.lid(True)
+    card = w.card()
+    shown = arrange.behind_the_lid(card["pair"], card["settings"], lid.read_state())
+    assert project.current(*shown) == before                # the page shows what counts when the lid opens
+    back = arrange.apply(*arrange.plan(*card["pair"], "second-only", card["settings"]))
+    w.rest()
+    assert w.seen() == ["HDMI-A-1"]
+    w.lid(False)
+    assert w.seen() == ["HDMI-A-1"] and w.card()["now"] == "second-only"
+    w.lid(True)
+    arrange.apply(back)                                     # Go back
+    w.lid(False)
+    assert w.seen() == ["HDMI-A-1", "eDP-1"] and w.card()["now"] == before
+
+
 def test_screens_darkened_by_the_idle_timer_are_left_alone(computer):
     w = computer()
     w.choose("second-only")
@@ -636,6 +667,32 @@ def test_an_edge_that_leads_to_a_screen_below():
     assert screens.leads_down(top, [top, below]) and not screens.leads_down(below, [top, below])
     assert not screens.leads_down(top, [top, (1920, 0, 1536, 960), (1920, 1080, 100, 100)])
     assert autohide.strip(False) == autohide.TRIGGER < autohide.strip(True)
+
+
+def test_a_cast_screen_is_put_beside_the_others_again(monkeypatch):
+    asked = []
+    monkeypatch.setattr(lid, "run", lambda cmd: asked.append(cmd) or (0, ""))
+    def screens(*boxes):
+        return [{"name": n, "enabled": True, "screen": n, "box": b} for n, b in boxes]
+    lid.place_cast(screens(("eDP-1", (0, 0, 1536, 960)), ("HEADLESS-1", (1536, 0, 1920, 1080))), {"HEADLESS-1"})
+    assert asked == []                                      # it touches
+    for box in ((1920, 0, 1920, 1080), (900, 0, 1920, 1080)):          # apart after a turn; on top
+        lid.place_cast(screens(("eDP-1", (0, 1080, 960, 1536)), ("HDMI-A-1", (0, 0, 1366, 1080)),
+                               ("HEADLESS-1", box)), {"HEADLESS-1"})
+        assert asked.pop() == ["wlr-randr", "--output", "HEADLESS-1", "--pos", "1366,0"] and not asked
+    lid.place_cast(screens(("HEADLESS-1", (1920, 0, 1920, 1080))), {"HEADLESS-1"})
+    assert asked == []                                      # second screen only: it is alone
+
+
+def test_super_p_goes_to_the_cast_page_while_casting(monkeypatch):
+    """Casting without a cable: its own four choices are there."""
+    from kiteshell import castui
+    opened, casting = [], type("Model", (), {"casting": True})
+    monkeypatch.setattr(castui, "controller", lambda: type("C", (), {"model": casting}))
+    monkeypatch.setattr(castui, "open_page", opened.append)
+    part = project.Project("the shell")
+    part.show({"pair": None, "settings": {}, "now": None, "closed": False, "more": False})
+    assert opened == ["the shell"] and part.dialog is None
 
 
 def test_a_cast_screen_is_beside_the_rightmost_one():

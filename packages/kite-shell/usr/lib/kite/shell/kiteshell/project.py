@@ -67,20 +67,8 @@ def look():
     found = {"pair": pair, "settings": arrange.modes_of(pair) if pair else {}, "now": None, "closed": lid.lid_closed(),
              "more": len([o for o in outputs if o["name"] not in cast]) > 2}
     if pair:
-        found["now"] = current(*behind_the_lid(pair, found["settings"], lid.read_state()))
+        found["now"] = current(*arrange.behind_the_lid(pair, found["settings"], lid.read_state()))
     return found
-
-
-def behind_the_lid(pair, settings, note):
-    """(first, second, settings) as they are with the lid open: NOTE is what
-    the closed lid changed (kiteshell/lid.py), not a choice."""
-    first, second = pair
-    if not note or note["name"] != first["name"]:
-        return first, second, settings
-    settings = dict(settings, **{first["name"]: note.get("had")})
-    if second["name"] in (note.get("copies") or []):
-        settings[second["name"]] = "mirror %s" % first["name"]
-    return dict(first, enabled=True), second, settings
 
 
 def use(found, choice):
@@ -88,7 +76,7 @@ def use(found, choice):
     before (arrange.apply takes it to go back), or None when nothing
     changed: it was in force already, or other screens are here now than on
     the card. Off the main loop."""
-    from kitesettings import arrange, util
+    from kitesettings import arrange
     from . import lid
     now = look()
     if not now["pair"] or [o["name"] for o in now["pair"]] != [o["name"] for o in found["pair"]]:
@@ -99,10 +87,7 @@ def use(found, choice):
     first, second = now["pair"]
     note = lid.read_state()
     if choice == "second-only" and note and note["name"] == first["name"]:
-        # The closed lid has switched it off already; now it stays off.
-        had = note.get("had")
-        util.write_display_off(dict(util.read_display_off(), **{first["name"]: None if lid.dark(had) else had}))
-        lid.write_state(None)
+        arrange.apply(*arrange.plan(first, second, choice, now["settings"]))      # changes no screen: nothing to ask
         return None
     where = arrange.side(second) if choice == "extend" else choice
     return arrange.apply(*arrange.plan(first, second, where, now["settings"]))
