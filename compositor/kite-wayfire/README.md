@@ -733,10 +733,30 @@ beside the one in the middle goes there and stays. Nine at most, then "New deskt
 **A pen near the screen points** as the mouse does (`pen_over()`): the X on a window and on a thumbnail shows for it.
 
 **Several screens** share one row of desktops, and it is the plug-in's (`desks`),
-never read back from a screen: every set of windows is made as wide as the row,
-also one that has no screen. A new screen starts with as many desktops as the others, on the
-same one. When something else changes one screen's desktop, the others follow. A
-screen that comes or goes shuts Task view.
+never read back from a screen: every set of windows is made as wide as the row.
+A new screen starts with as many desktops as the others, on the same one. When
+something else changes one screen's desktop, the others follow.
+
+**Screens come and go under an open Task view** (owner, 2026-12-24: "fix Task view closing when unplugging a screen too"). Before a
+screen goes (`output_pre_remove`), `leave_screen()` lets go of everything on it: its pictures, what the pointer or a finger is on, the chosen
+window, a window in the hand. No window is moved here: kite-screens does that, before or after. On the idle `settle_screens()` makes every
+set as wide as the row, looks at the windows again, and tells the shell `moved` when the search field and the row have to come up on another
+screen. A new screen joins the same way; another size, scale or place is drawn anew. Task view shuts only when no screen is left (also for a
+moment: "only this one" to "only that one" in one go); Wayfire's stand-in (`NOOP-1`) is never used and its going changes nothing.
+- **The ring and the window in the hand** wait (`chosen_before`, `held_over`) until the window turns up on a screen, now or later, and
+  `regain()` gives them back after every look at the windows. The same when kite-screens takes the window home to a screen that has come
+  back. The button, finger or tip is followed meanwhile: let go before the window is there, and it stays where it is.
+
+**A window that is being moved when Task view opens** stays in the hand (owner, 2026-12-24: "fix the Task view drag between screens").
+Wayfire's move plug-in holds the whole screen the pointer is on, so Task view could not come up there. `take_drag()` ends that move
+through Wayfire's shared `core_drag_t` as if the button had been let go, after telling every screen's plug-in that the drag is nowhere: that
+forgets the edge it would snap to and takes the preview away. `carry_on()` picks the window up at the same place and size.
+Nobody else is told that the button, finger or tip is still down, so it is followed here: the mouse by listening after Wayfire has
+handled its events (also over the taskbar), a finger by its events, which Wayfire goes on getting because it saw it land, the pen as in
+Task view otherwise. kite-decor's pen drag notices by itself that the move is over. A window being resized is left as it is.
+- **What else has a screen** when Task view opens: a slide between desktops is at its end at once (`make_way()`); one that takes a window
+  along is not cut short, as vswitch would leave that window hidden: then Task view does not open, or that screen joins when it is over.
+  `free_to_open()` asks before the window is taken from Wayfire's hand, so a refusal changes nothing.
 
 **Pictures' memory:** at most about 96 MB (`PIXEL_BUDGET`); beyond that the
 windows that are only seen small are kept small.
@@ -747,7 +767,8 @@ plain text when a running compositor loads the plug-in without its metadata (an
 update under way). `KITE_OVERVIEW_SLOW=20` in the compositor's environment makes
 every movement 20 times slower, to look at its frames.
 
-Battery: shut, one comparison per touchpad swipe and touch, and nothing when a
+Battery: shut, one comparison per touchpad swipe and touch, a note of each
+mouse button, finger and pen tip that goes down or up, and nothing when a
 window opens, closes or changes desktop. Open and still, no
 frame is drawn; a window whose contents change repaints its own place. In
 Battery saver such a window rests (nothing of it counts as visible) and gets its

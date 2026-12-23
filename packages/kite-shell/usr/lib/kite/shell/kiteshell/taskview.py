@@ -575,6 +575,8 @@ class TaskView:
             state = event.get("state")
             if state == "opening":
                 self.show()
+            elif state == "moved":
+                self.follow()
             elif state == "closing":
                 self.leave()
             elif state == "closed":
@@ -626,6 +628,8 @@ class TaskView:
         data = {"lift": self.hold_bar(True), "saving": battery_saver(), "follow": bool(follow)}
         if self.ask("open", data) is None:
             self.hold_bar(False)
+            if "open" in plugin_calls():
+                return                     # it cannot open now
             try:
                 wf.call("scale/toggle")    # a compositor without the plug-in
             except wf.Error as e:
@@ -679,6 +683,19 @@ class TaskView:
         self.set_text("")
         set_keyboard(self.search, "EXCLUSIVE")
         self.search.show()
+
+    def follow(self):
+        """The screen with the search field was unplugged, and Task view stays
+        open on another one. The field's surface went with the screen: it comes
+        up anew where the compositor has its focus now, with what was typed. A
+        name that was being typed is kept."""
+        if not self.open:
+            return
+        self.end_rename(save=True)
+        if self.search is not None:
+            self.search.hide()
+            set_keyboard(self.search, "EXCLUSIVE")
+            self.search.show()
 
     def leave(self):
         """It is closing: the keyboard goes back to the windows at once, and

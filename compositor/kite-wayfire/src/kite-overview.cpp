@@ -18,13 +18,15 @@
 // The shell (kiteshell/taskview.py) has the search field, the keyboard and
 // the desktops' names. It hears of everything on kite-overview/watch:
 //   {"event": "kite-overview", "state": "opening"|"open"|"closing"|"closed"}
+//   {"event": "kite-overview", "state": "moved", "output-id": n}  the screen
+//    with the search field went; it is on that one now, still open
 //   {"event": "kite-overview/desktops", "map": [old index|null...],
 //    "names": [...], "current": n}       desktops came, went or moved
 //   {"event": "kite-overview/rename", "desktop": n, "x", "y", "width",
 //    "height"}                            a click on a thumbnail's name, or a
 //                                         right click on the thumbnail
 // and asks (each answers the state: "open", "count", "current", "selected",
-// "matches", "windows"):
+// "dragged", "matches", "windows"):
 //   kite-overview/open {"output-id", "lift": px kept free at the foot,
 //     "saving": bool, "follow": bool (a finger from the edge is still down)}
 //   kite-overview/room {"lift", "saving"}   the same two, once it opens by itself
@@ -58,9 +60,11 @@
 #include "kite-touch-mark.hpp"
 
 #include <wayfire/nonstd/wlroots-full.hpp>
+#include <wayfire/input-device.hpp>
 #include <wayfire/output-layout.hpp>
 #include <wayfire/per-output-plugin.hpp>
 #include <wayfire/plugin.hpp>
+#include <wayfire/plugins/common/move-drag-interface.hpp>
 #include <wayfire/plugins/common/shared-core-data.hpp>
 #include <wayfire/plugins/common/util.hpp>
 #include <wayfire/plugins/ipc/ipc-helpers.hpp>
@@ -234,10 +238,13 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         core.connect(&on_touch_down);
         core.connect(&on_touch_motion);
         core.connect(&on_touch_up);
+        core.connect(&on_any_button);
+        core.connect(&on_device_gone);
         core.connect(&on_pen_tip);
         core.connect(&on_pen_axis);
         core.connect(&on_pen_proximity);
         core.connect(&on_shield);
+        core.connect(&on_other_wset);
         core.connect(&on_mapped);
         core.connect(&on_unmapped);
         core.connect(&on_plugin);
@@ -256,12 +263,15 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         on_client_gone.disconnect();
+        let_go_of_mouse();
         for (auto c : {(wf::signal::connection_base_t*)&on_swipe_begin, (wf::signal::connection_base_t*)&on_swipe_update,
                        (wf::signal::connection_base_t*)&on_swipe_end, (wf::signal::connection_base_t*)&on_edge,
                        (wf::signal::connection_base_t*)&on_touch_down, (wf::signal::connection_base_t*)&on_touch_motion,
                        (wf::signal::connection_base_t*)&on_touch_up, (wf::signal::connection_base_t*)&on_shield,
+                       (wf::signal::connection_base_t*)&on_any_button, (wf::signal::connection_base_t*)&on_device_gone,
                        (wf::signal::connection_base_t*)&on_pen_tip, (wf::signal::connection_base_t*)&on_pen_axis,
                        (wf::signal::connection_base_t*)&on_pen_proximity,
+                       (wf::signal::connection_base_t*)&on_other_wset,
                        (wf::signal::connection_base_t*)&on_mapped, (wf::signal::connection_base_t*)&on_unmapped,
                        (wf::signal::connection_base_t*)&on_plugin, (wf::signal::connection_base_t*)&on_config})
         {
@@ -315,20 +325,43 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         output->connect(&on_other_set);
         screens[output] = std::move(s);
         watch_grids();
-        if (phase != SHUT)
+        if (!desks.empty())
         {
-            finish_soon(); // a screen came while Task view is up: begin again from the desktop
+            match_grids(count()); // (at once: another plug-in may bring windows back to it)
         }
 
         welcome(output);
     }
 
+    /** Wayfire's stand-in while there is no screen at all: nobody sees it. */
+    static bool is_stand_in(wf::output_t *output)
+    {
+        return std::string(output->handle->name) == "NOOP-1";
+    }
+
     /** A screen that is new, or that got its windows back: as many desktops as
-     *  the others, on the same one. */
+     *  the others, on the same one. Task view, when it is open, comes up there
+     *  too. On the idle: Wayfire is still busy with it. */
     void welcome(wf::output_t *output)
     {
         newcomers.insert(output);
-        idle_welcome.run_once([this] ()
+        settle_soon();
+    }
+
+    void settle_soon()
+    {
+        idle_welcome.run_once([this] () { settle_screens(); });
+    }
+
+    /** Screens have come or gone. */
+    void settle_screens()
+    {
+        if (phase == CLOSING)
+        {
+            finish(); // (on its way out already)
+        }
+
+        if (phase == SHUT)
         {
             wf::output_t *old = nullptr;
             for (auto& [o, s] : screens)
@@ -336,38 +369,234 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 old = newcomers.count(o) ? old : o;
             }
 
-            finish(); // (it may still be on its way out: then the newcomer would be forgotten)
-            if (phase == SHUT)
+            held_over.reset();
+            sync_desks();
+            for (auto& [o, s] : screens)
             {
-                sync_desks();
-                for (auto& [o, s] : screens)
+                if (old && newcomers.count(o))
                 {
-                    if (old && newcomers.count(o))
-                    {
-                        put_on(o->wset().get(), old->wset()->get_current_workspace().x);
-                    }
+                    put_on(o->wset().get(), old->wset()->get_current_workspace().x);
                 }
             }
 
             newcomers.clear();
             tidy_now();
-        });
+            return;
+        }
+
+        // Task view stays (owner, 2026-12-24: "fix Task view closing when
+        // unplugging a screen too"). The row is as it was; every screen's
+        // windows, those that have just come over too, get their places in it.
+        const int number = number_of(std::clamp((int)std::round(scroll.to), 0, (int)desks.size() - 1));
+        match_grids(count());
+        for (auto& [o, s] : screens)
+        {
+            put_on(o->wset().get(), number);
+            if (!s->node && !is_stand_in(o) && !o->is_inhibited() && o->activate_plugin(&s->active))
+            {
+                raise(*s);
+            }
+        }
+
+        for (auto& [o, s] : screens)
+        {
+            s->frozen = false; // (its thaw may have been called off with the screen that went)
+        }
+
+        newcomers.clear();
+        if (home_went)
+        {
+            // The search field, the thumbnails and the keys are here now.
+            home_went = false;
+            wf::get_core().seat->focus_output(home);
+            tell_state("moved");
+        }
+
+        scan(true);
+        for (auto& [o, s] : screens)
+        {
+            if (s->node)
+            {
+                arrange(*s, SETTLE_MS);
+            }
+        }
+
+        regain();
+        if (drag.item)
+        {
+            drag_to(drag.at);
+        }
+
+        refocus();
+        look_under();
+        kick(true);
+        idle_tidy.run_once([this] () { tidy_now(); });
     }
 
+    /** After a look at the windows: the one in the hand and the one with the
+     *  ring may have gone to another screen meanwhile. Until they turn up
+     *  there (whoever brings them may take its time) both are remembered. */
+    void regain()
+    {
+        if ((phase != OPENING) && (phase != OPEN))
+        {
+            return;
+        }
+
+        if (drag.item && drag.item->gone && drag.item->view->is_mapped())
+        {
+            set_aside();
+        }
+
+        if (chosen_before)
+        {
+            choose_again();
+        }
+
+        if (held_over && carry_on(*held_over))
+        {
+            held_over.reset();
+        }
+    }
+
+    /** The window that had the ring on the screen that went: it has it again
+     *  when it is on the desktop in the middle here. */
+    void choose_again()
+    {
+        const auto view = chosen_before;
+        if (by_keys && selected.lock())
+        {
+            chosen_before = nullptr; // another one was chosen meanwhile
+            return;
+        }
+
+        for (auto& i : shown_here())
+        {
+            if (i->view == view)
+            {
+                by_keys  = true;
+                selected = i;
+                i->hover.go(1, clock_now(), look.still ? 0 : HOVER_MS);
+            }
+        }
+
+        for (auto& [o, s] : screens)
+        {
+            if (s->node && find_any(*s, view))
+            {
+                chosen_before = nullptr;
+            }
+        }
+    }
+
+    bool home_went = false;
+    wayfire_toplevel_view chosen_before = nullptr; // compared only
+
+    /** Before the screen goes: its windows are still on it, or on another one
+     *  already (kite-screens may have heard of it first). */
     void handle_output_removed(wf::output_t *output) override
     {
-        finish();
         newcomers.erase(output);
         if (leader == output)
         {
             leader = nullptr;
         }
 
-        idle_tidy.run_once([this] () { tidy_now(); });
+        const auto it = screens.find(output);
+        if (it == screens.end())
+        {
+            return;
+        }
+
+        const bool others = std::any_of(screens.begin(), screens.end(),
+            [output] (auto& one) { return (one.first != output) && one.second->node; });
+        if ((phase != SHUT) && it->second->node && !others)
+        {
+            finish(); // the last one: there is nothing left to show it on
+        }
+
+        if (phase != SHUT)
+        {
+            leave_screen(*it->second);
+        }
+
         screens.erase(output);
         if (home == output)
         {
             home = nullptr;
+            if (phase != SHUT)
+            {
+                // The one Wayfire gives the windows and the keys to, if Task view is on it.
+                home = wf::get_core().seat->get_active_output();
+                home = (home == output) ? wf::get_core().output_layout->get_next_output(output) : home;
+                for (auto& [o, s] : screens)
+                {
+                    if (!screens.count(home) || !screens.at(home)->node)
+                    {
+                        home = s->node ? o : home;
+                    }
+                }
+
+                home_went = true;
+            }
+        }
+
+        settle_soon();
+    }
+
+    /** Lets go of everything that is on S, which goes while Task view is open. */
+    void leave_screen(screen_t& s)
+    {
+        again.disconnect(); // (it may be about this one)
+        if (drag.item && (drag.from == &s))
+        {
+            // The window in the hand goes over to another screen with the
+            // others, and is picked up again there (regain).
+            set_aside();
+        } else if (drag.over == &s)
+        {
+            drag.over = nullptr;
+            drag.desk = drag.before = -1;
+            drag.on_strip = drag.on_add = false;
+        }
+
+        auto here = [&s] (const item_ptr& item)
+        {
+            return item && (std::find(s.items.begin(), s.items.end(), item) != s.items.end());
+        };
+        if (here(selected.lock()))
+        {
+            chosen_before = by_keys ? selected.lock()->view : nullptr;
+            selected.reset();
+            by_keys = false;
+        }
+
+        if (here(hovered.lock()))
+        {
+            hovered.reset();
+        }
+
+        if (here(pressed.item) || (pointer_on == &s))
+        {
+            pressed = {};
+        }
+
+        if (here(touch_hit.item) || (touch_on == &s))
+        {
+            touch_hold.disconnect();
+            touch_on  = nullptr;
+            touch_hit = {};
+        }
+
+        if (pointer_on == &s)
+        {
+            pointer_on = nullptr;
+            linger.disconnect();
+        }
+
+        if (s.node)
+        {
+            put_away(s);
         }
     }
 
@@ -404,7 +633,34 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         home = on ? on : wf::get_core().seat->get_active_output();
-        if (!home || !screens.count(home) || !home->activate_plugin(&screens[home]->active))
+        if (home && is_stand_in(home))
+        {
+            // Wayfire keeps it for a second after a real screen is back.
+            for (auto& [o, s] : screens)
+            {
+                home = is_stand_in(o) ? home : o;
+            }
+        }
+
+        if (!home || !screens.count(home) || home->is_inhibited() || is_stand_in(home))
+        {
+            home = nullptr;
+            return false;
+        }
+
+        if (!free_to_open(*screens[home]))
+        {
+            home = nullptr; // (a window that is being moved stays in Wayfire's hand)
+            return false;
+        }
+
+        const auto held = take_drag();
+        for (auto& [o, s] : screens)
+        {
+            make_way(o);
+        }
+
+        if (!home->activate_plugin(&screens[home]->active))
         {
             home = nullptr;
             return false;
@@ -426,10 +682,15 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         wf::get_core().connect(&on_title);
         for (auto& [o, s] : screens)
         {
-            if ((o == home) || o->activate_plugin(&s->active))
+            if ((o == home) || (!is_stand_in(o) && o->activate_plugin(&s->active)))
             {
                 raise(*s);
             }
+        }
+
+        if (held)
+        {
+            carry_on(*held);
         }
 
         place_pill();
@@ -551,6 +812,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         glide_t size;
         int64_t flash = 0;
         bool finger   = false;
+        bool carried  = false;               // it was in the air already when Task view opened
         // what it is over: a desktop on a screen, or between two thumbnails
         screen_t *over = nullptr;
         int desk = -1, before = -1;
@@ -697,11 +959,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     // ----------------------------------------------------------- the desks --
 
-    // Every screen's windows are in a workspace set; a screen that was
-    // unplugged leaves its set behind (preserve-output) until it returns. The
-    // row of desktops is this plug-in's (desks), and every set is made to
-    // match it, attached to a screen or not: a new screen's set starts with
-    // one desktop, and nothing may be read back from that.
+    // Every screen's windows are in a workspace set. The row of desktops is
+    // this plug-in's (desks), and every set is made to match it: a new screen's
+    // set starts with one desktop, and nothing may be read back from that. A set
+    // may be on no screen (Wayfire's preserve-output keeps the one of a screen
+    // that was unplugged; KiteOS moves its windows to the other screens instead).
 
     static std::vector<wf::workspace_set_t*> sets()
     {
@@ -770,6 +1032,12 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             d->share.jump(1);
         }
 
+        match_grids(n);
+    }
+
+    /** Every set of windows gets N desktops. */
+    void match_grids(int n)
+    {
         for (auto set : sets())
         {
             const auto grid = set->get_workspace_grid_size();
@@ -1161,18 +1429,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         s.node->keyboard = this;
         auto raw = &s;
         s.node->paint = [this, raw] (const wf::render_target_t& t, const wf::region_t& d) { paint(*raw, t, d); };
-        s.wallpaper = std::make_unique<wallpaper_picture_t>(o, [this, raw] ()
-        {
-            // The shell takes the desktop's icons away as Task view opens: what
-            // was there before is kept and faded out over the new picture.
-            if ((phase == OPENING) && !raw->icons_kept)
-            {
-                raw->icons_due = true;
-            }
-
-            raw->whole = true;
-            raw->output->render->schedule_redraw();
-        });
+        s.wallpaper = wallpaper_of(s);
         s.whole  = true;
         s.frozen = false;
         s.items.clear();
@@ -1186,9 +1443,21 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         wf::scene::damage_node(s.node, s.node->get_bounding_box());
     }
 
-    void finish_soon()
+    std::unique_ptr<wallpaper_picture_t> wallpaper_of(screen_t& s)
     {
-        idle_finish.run_once([this] () { finish(); });
+        auto raw = &s;
+        return std::make_unique<wallpaper_picture_t>(s.output, [this, raw] ()
+        {
+            // The shell takes the desktop's icons away as Task view opens: what
+            // was there before is kept and faded out over the new picture.
+            if ((phase == OPENING) && !raw->icons_kept)
+            {
+                raw->icons_due = true;
+            }
+
+            raw->whole = true;
+            raw->output->render->schedule_redraw();
+        });
     }
 
     /** Takes everything down at once. */
@@ -1201,6 +1470,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         phase = SHUT;
+        let_go_of_mouse();
         scroll.jump(scroll.to); // (nothing slides any more: desktops may come and go)
         last_click = {};
         drag  = {};
@@ -1228,24 +1498,12 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 continue;
             }
 
-            o->render->rem_effect(&s->hook);
-            wf::scene::damage_node(s->node, s->node->get_bounding_box());
-            wf::scene::remove_child(s->node);
-            s->node = nullptr;
-            wf::scene::set_node_enabled(o->node_for_layer(wf::scene::layer::TOP), false);
-            s->thaw.disconnect();
-            s->items.clear();
-            s->wallpaper = nullptr;
-            forget_icons(*s);
-            if (s->flat.fb != (uint32_t)-1)
-            {
-                OpenGL::render_begin();
-                s->flat.release();
-                OpenGL::render_end();
-            }
-
-            o->deactivate_plugin(&s->active);
+            put_away(*s);
         }
+
+        held_over.reset();
+        chosen_before = nullptr;
+        home_went     = false;
 
         restyle();
         home = nullptr;
@@ -1255,6 +1513,29 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         tell_state("closed");
         refocus();
         idle_tidy.run_once([this] () { tidy_now(); });
+    }
+
+    /** Takes Task view's picture off one screen. */
+    void put_away(screen_t& s)
+    {
+        auto o = s.output;
+        o->render->rem_effect(&s.hook);
+        wf::scene::damage_node(s.node, s.node->get_bounding_box());
+        wf::scene::remove_child(s.node);
+        s.node = nullptr;
+        wf::scene::set_node_enabled(o->node_for_layer(wf::scene::layer::TOP), false);
+        s.thaw.disconnect();
+        s.items.clear();
+        s.wallpaper = nullptr;
+        forget_icons(s);
+        if (s.flat.fb != (uint32_t)-1)
+        {
+            OpenGL::render_begin();
+            s.flat.release();
+            OpenGL::render_end();
+        }
+
+        o->deactivate_plugin(&s.active);
     }
 
     static void forget_icons(screen_t& s)
@@ -2951,6 +3232,310 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         kick(true);
     }
 
+    // ------------------------------------- a window in the air already --
+    //
+    // A window is being moved (Wayfire's move plug-in, for the mouse, a finger
+    // and, through kite-decor, the pen) and Task view opens. The move plug-in
+    // has the screen the pointer is on for itself, so Task view could not come
+    // up there (owner, 2026-12-24: "fix the Task view drag between screens").
+    // Wayfire's move ends where the window is, as if it had been let go but
+    // without snapping to an edge, and Task view picks it up at the same place:
+    // on the screen nothing changes hands. The button, finger or tip is still
+    // down and nobody else is told of its end, so it is followed here.
+
+    wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> wayfire_drag;
+    bool pen_down = false; // the pen's tip, wherever it is
+
+    struct held_t
+    {
+        wayfire_toplevel_view view;
+        wf::pointf_t at;              // in the layout
+        enum
+        {
+            MOUSE,
+            TOUCH,
+            TIP,
+        } by = MOUSE;
+        int finger = -1;
+        bool several = false;         // fingers: the window follows their middle, from here on this one
+        double width = 0;             // it was in Task view's hand already, this wide (its screen went)
+    };
+
+    template<class event_t>
+    using input_t = wf::signal::connection_t<wf::input_event_signal<event_t>>;
+
+    std::optional<held_t> held_over; // on its way from one screen to another
+
+    std::set<uint32_t> buttons_down; // the mouse's, whoever they are for
+    uint32_t hand_button = BTN_LEFT; // the one that holds the window
+    input_t<wlr_pointer_button_event> on_any_button = [this] (wf::input_event_signal<wlr_pointer_button_event> *ev)
+    {
+        if (ev->event && (ev->event->state == WL_POINTER_BUTTON_STATE_PRESSED))
+        {
+            buttons_down.insert(ev->event->button);
+        } else if (ev->event)
+        {
+            buttons_down.erase(ev->event->button);
+        }
+    };
+    wf::signal::connection_t<wf::input_device_removed_signal> on_device_gone =
+        [this] (wf::input_device_removed_signal *ev)
+    {
+        // Unplugged with something pressed: nobody hears of a lift.
+        const auto type = ev->device->get_wlr_handle()->type;
+        if (type == WLR_INPUT_DEVICE_POINTER)
+        {
+            buttons_down.clear();
+        } else if (type == WLR_INPUT_DEVICE_TOUCH)
+        {
+            fingers_down.clear();
+        }
+    };
+
+    /** Ends Wayfire's move; what was moved and by what. */
+    std::optional<held_t> take_drag()
+    {
+        if (!wayfire_drag->view)
+        {
+            return {};
+        }
+
+        held_t held;
+        held.view = wf::find_topmost_parent(wayfire_drag->view);
+        const auto cursor = wf::get_core().get_cursor_position();
+        auto tr = wayfire_drag->view->get_transformed_node()->get_transformer<wf::move_drag::scale_around_grab_t>();
+        // The mouse may move it while a palm rests on the screen (Wayfire's move follows the palm then).
+        const bool by_mouse = !buttons_down.empty();
+        hand_button = !by_mouse || buttons_down.count(BTN_LEFT) ? BTN_LEFT : *buttons_down.begin();
+        // (In touch mode Touchpad a finger moves the pointer: that is a mouse here.)
+        if (!by_mouse && !fingers_down.empty() && (option<std::string>("kite-touchpad/mode", "") != "touchpad"))
+        {
+            // The window follows the fingers' middle (move.cpp).
+            held.by = held_t::TOUCH;
+            held.finger = *fingers_down.begin();
+            held.several = fingers_down.size() > 1;
+            held.at = tr ? wf::pointf_t{(double)tr->grab_position.x, (double)tr->grab_position.y} : cursor;
+        } else
+        {
+            held.by = (pen_down && !by_mouse) ? held_t::TIP : held_t::MOUSE;
+            held.at = cursor;
+        }
+
+        // No screen has it any more: every move plug-in forgets the edge it
+        // would snap to and takes its preview away.
+        wf::move_drag::drag_focus_output_signal nowhere;
+        nowhere.previous_focus_output = wayfire_drag->current_output;
+        nowhere.focus_output = nullptr;
+        wayfire_drag->emit(&nowhere);
+        wayfire_drag->handle_input_released();
+        return held;
+    }
+
+    /** The desktops slide on this screen (a key, three fingers sideways). */
+    static bool slides(wf::output_t *o)
+    {
+        return o->is_plugin_active("vswitch") || o->is_plugin_active("vswipe");
+    }
+
+    /** They slide and take a window along: vswitch hides it meanwhile, and
+     *  shows it again only at the end. */
+    static bool slides_with_window(wf::output_t *o)
+    {
+        if (!o->is_plugin_active("vswitch"))
+        {
+            return false;
+        }
+
+        const auto views = o->wset()->get_views();
+        return std::any_of(views.begin(), views.end(), [] (auto& v)
+        {
+            return v->get_transformed_node()->template get_transformer<wf::scene::view_2d_transformer_t>(
+                "vswitch-transformer") != nullptr;
+        });
+    }
+
+    /** Nothing but what make_way() ends keeps Task view off this screen. */
+    static bool free_to_open(screen_t& s)
+    {
+        auto o = s.output;
+        if (slides(o))
+        {
+            return !slides_with_window(o);
+        }
+
+        return o->is_plugin_active("move") || o->is_plugin_active("resize") || o->can_activate_plugin(&s.active);
+    }
+
+    /** A window being resized would keep its screen out: it stays as large as
+     *  it is. So would a slide between desktops: it is at its end at once. */
+    static void make_way(wf::output_t *o)
+    {
+        if (o->is_plugin_active("resize") || (slides(o) && !slides_with_window(o)))
+        {
+            o->cancel_active_plugins();
+        }
+    }
+
+    /** The window in the hand goes to another screen: until it is there it is
+     *  in nobody's, but the button, finger or tip is still followed. */
+    void set_aside()
+    {
+        held_t held;
+        held.view   = drag.item->view;
+        held.at     = drag.at;
+        held.by     = !drag.finger ? held_t::MOUSE : (touch_id == PEN) ? held_t::TIP : held_t::TOUCH;
+        held.finger = touch_id;
+        held.width  = drag.w * drag.size.at(clock_now());
+        if (!drag.carried)
+        {
+            hand_button = BTN_LEFT;
+        }
+
+        drag = {};
+        for (auto& [o, s] : screens)
+        {
+            s->cut.go(0, clock_now(), look.still ? 0 : SETTLE_MS);
+        }
+
+        held_over = held;
+        if (held.by == held_t::MOUSE)
+        {
+            follow_mouse();
+        }
+    }
+
+    /** Task view is up: the window HELD is in the hand again. */
+    bool carry_on(held_t held)
+    {
+        if (held.width)
+        {
+            held.at = (held.by == held_t::MOUSE) ? wf::get_core().get_cursor_position() : touch_at;
+        }
+
+        item_ptr item;
+        screen_t *from = nullptr;
+        for (auto& [o, s] : screens)
+        {
+            if (auto found = s->node ? find_any(*s, held.view) : nullptr)
+            {
+                item = found;
+                from = s.get();
+            }
+        }
+
+        if (!item || item->minimised || item->real.empty() || item->slot.empty())
+        {
+            return false; // (no window of the desktops', or its screen is locked)
+        }
+
+        const auto now = clock_now();
+        const auto c   = from->corner();
+        const wf::pointf_t at{held.at.x - c.x, held.at.y - c.y};
+        const auto real = item->real;
+        pick_up(*from, item, at, held.by != held_t::MOUSE);
+        // It is held where it was held, and as large as it was: it gets
+        // smaller in the hand while the desktops do.
+        drag.carried = true;
+        drag.flash   = 0;
+        drag.gx = std::clamp((at.x - real.x) / real.w, 0.0, 1.0);
+        drag.gy = std::clamp((at.y - real.y) / real.h, 0.0, 1.0);
+        drag.size.jump(look.still ? drag_scale(drag.w, drag.h) : (held.width ? held.width : real.w) / drag.w);
+        drag.size.go(drag_scale(drag.w, drag.h), now, look.still ? 0 : OPEN_MS);
+        if (held.width)
+        {
+            drag.gx = drag.gy = 0.5; // (where it was held says nothing about where it is now)
+        }
+
+        if (held.by == held_t::MOUSE)
+        {
+            follow_mouse();
+        } else if (!held.width) // (else it is this plug-in's touch already)
+        {
+            const int id     = (held.by == held_t::TIP) ? PEN : held.finger;
+            const uint32_t t = wf::get_current_time();
+            touch.reset();
+            touch.down(id, t, held.at.x, held.at.y, true);
+            touch.fire(t + touch.config.hold_ms); // held long enough
+            touch_ids = {id};
+            touch_id  = id;
+            touch_on  = from;
+            touch_at  = held.at;
+            touch_hit = {};
+            if (held.by == held_t::TOUCH)
+            {
+                // Wayfire saw this finger land, so it has to see it move and lift.
+                shared_finger = id;
+                finger_off    = {0, 0};
+                finger_off_due = held.several;
+            }
+
+            kite::touch::set_taken(true);
+        }
+
+        if (held.width)
+        {
+            touch_on = drag.finger ? from : touch_on;
+        }
+
+        drag_to(held.at);
+        return true;
+    }
+
+    std::set<int> fingers_down; // on the screen, whoever they are for
+    int shared_finger = -1;
+    wf::pointf_t finger_off{0, 0};
+    bool finger_off_due = false; // known when it moves next
+
+    // The mouse, wherever it goes (the taskbar and the search field are over
+    // Task view), until the button is up again.
+    template<class event_t>
+    using after_input_t = wf::signal::connection_t<wf::post_input_event_signal<event_t>>;
+
+    after_input_t<wlr_pointer_motion_event> on_mouse_moved = [this] (auto) { carried_by_mouse(); };
+    after_input_t<wlr_pointer_motion_absolute_event> on_mouse_moved_to = [this] (auto) { carried_by_mouse(); };
+    after_input_t<wlr_pointer_button_event> on_mouse_button =
+        [this] (wf::post_input_event_signal<wlr_pointer_button_event> *ev)
+    {
+        if (ev->event && (ev->event->state == WL_POINTER_BUTTON_STATE_RELEASED) && (ev->event->button == hand_button))
+        {
+            const bool ours = drag.item && drag.carried && !drag.finger;
+            let_go_of_mouse();
+            if (held_over && (held_over->by == held_t::MOUSE))
+            {
+                held_over.reset(); // let go while it was on its way to another screen
+            }
+
+            if (ours)
+            {
+                drop();
+                look_under();
+            }
+        }
+    };
+
+    void carried_by_mouse()
+    {
+        if (drag.item && drag.carried && !drag.finger)
+        {
+            drag_to(wf::get_core().get_cursor_position());
+        }
+    }
+
+    void follow_mouse()
+    {
+        let_go_of_mouse(); // (never twice)
+        wf::get_core().connect(&on_mouse_moved);
+        wf::get_core().connect(&on_mouse_moved_to);
+        wf::get_core().connect(&on_mouse_button);
+    }
+
+    void let_go_of_mouse()
+    {
+        on_mouse_moved.disconnect();
+        on_mouse_moved_to.disconnect();
+        on_mouse_button.disconnect();
+    }
+
     /** The dragged window is at AT (layout) now. */
     void drag_to(wf::pointf_t at)
     {
@@ -3035,6 +3620,15 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     void drop()
     {
         const auto now = clock_now();
+        if (drag.item && drag.from && drag.item->view->is_mapped() &&
+            (drag.item->view->get_output() != drag.from->output))
+        {
+            scan(true); // it has just been taken to another screen
+            regain();
+        }
+
+        let_go_of_mouse();
+        held_over.reset();
         auto d = drag;
         drag   = {};
         for (auto& [o, s] : screens)
@@ -3159,6 +3753,9 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             fly_home(*d.from, *d.item, clock_now(), d);
         }
 
+        let_go_of_mouse();
+        held_over.reset();
+        chosen_before = nullptr;
         drag = {};
         for (auto& [o, s] : screens)
         {
@@ -3415,9 +4012,6 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     // ------------------------------------------- three fingers, one edge --
 
-    template<class event_t>
-    using input_t = wf::signal::connection_t<wf::input_event_signal<event_t>>;
-
     input_t<wlr_pointer_swipe_begin_event> on_swipe_begin =
         [this] (wf::input_event_signal<wlr_pointer_swipe_begin_event> *ev)
     {
@@ -3666,10 +4260,15 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     input_t<wlr_touch_down_event> on_touch_down = [this] (wf::input_event_signal<wlr_touch_down_event> *ev)
     {
+        if (ev->event)
+        {
+            fingers_down.insert(ev->event->touch_id);
+        }
+
         if (ev->event && ev->event->touch &&
             (touch.busy() || (ev->mode != wf::input_event_processing_mode_t::IGNORE)) &&
             taken_down(ev->event->touch_id, ev->event->time_msec,
-                in_layout(&ev->event->touch->base, ev->event->x, ev->event->y)))
+                kite::touch::point(ev->event->touch, ev->event->x, ev->event->y)))
         {
             ev->mode = wf::input_event_processing_mode_t::IGNORE;
         }
@@ -3738,9 +4337,21 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             return;
         }
 
-        ev->mode = wf::input_event_processing_mode_t::IGNORE;
-        taken_motion(ev->event->touch_id, ev->event->time_msec,
-            in_layout(&ev->event->touch->base, ev->event->x, ev->event->y));
+        auto at = kite::touch::point(ev->event->touch, ev->event->x, ev->event->y);
+        if (ev->event->touch_id == shared_finger)
+        {
+            if (std::exchange(finger_off_due, false))
+            {
+                finger_off = {touch_at.x - at.x, touch_at.y - at.y};
+            }
+
+            at = {at.x + finger_off.x, at.y + finger_off.y};
+        } else
+        {
+            ev->mode = wf::input_event_processing_mode_t::IGNORE;
+        }
+
+        taken_motion(ev->event->touch_id, ev->event->time_msec, at);
     };
 
     void taken_motion(int id, uint32_t ms, wf::pointf_t p)
@@ -3765,6 +4376,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             return;
         }
 
+        if (held_over)
+        {
+            return; // the window it holds is on its way to another screen
+        }
+
         if (drag.item && drag.finger)
         {
             drag_to(touch_at);
@@ -3785,7 +4401,19 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     input_t<wlr_touch_up_event> on_touch_up = [this] (wf::input_event_signal<wlr_touch_up_event> *ev)
     {
-        if (ev->event && taken_up(ev->event->touch_id, ev->event->time_msec))
+        if (!ev->event)
+        {
+            return;
+        }
+
+        fingers_down.erase(ev->event->touch_id);
+        const bool shared = ev->event->touch_id == shared_finger;
+        if (shared)
+        {
+            shared_finger = -1;
+        }
+
+        if (taken_up(ev->event->touch_id, ev->event->time_msec) && !shared)
         {
             ev->mode = wf::input_event_processing_mode_t::IGNORE;
         }
@@ -3802,6 +4430,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         const auto now     = clock_now();
         const bool ours    = id == touch_id;
         const auto outcome = touch.up(id, ms, touch_at.x, touch_at.y);
+        if (ours && held_over && (held_over->by != held_t::MOUSE))
+        {
+            held_over.reset(); // let go while it was on its way to another screen
+        }
+
         if (ours && (phase != SHUT))
         {
             if (drag.item && drag.finger)
@@ -3853,7 +4486,13 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             return;
         }
 
-        if (ev->event->state == WLR_TABLET_TOOL_TIP_UP)
+        if (std::isnan(ev->event->x) && (ev->event->state == WLR_TABLET_TOOL_TIP_UP))
+        {
+            return; // only for the app under it, whose window the pen moves now (kite-pen.hpp, end_for_app)
+        }
+
+        pen_down = ev->event->state == WLR_TABLET_TOOL_TIP_DOWN;
+        if (!pen_down)
         {
             taken_up(PEN, ev->event->time_msec);
         } else if ((phase != SHUT) && !touch_ids.count(PEN))
@@ -3911,6 +4550,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     {
         if (ev->event && is_pen(ev->event->tool) && (ev->event->state == WLR_TABLET_TOOL_PROXIMITY_OUT))
         {
+            pen_down = false;
             taken_up(PEN, ev->event->time_msec);
             if ((phase != SHUT) && pointer_on)
             {
@@ -3977,7 +4617,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     {
         if (phase != SHUT)
         {
-            idle_scan.run_once([this] () { scan(true); look_under(); });
+            idle_scan.run_once([this] () { scan(true); regain(); look_under(); });
             idle_tidy.run_once([this] () { tidy_now(); }); // (a drag may have ended with its window)
         }
     }
@@ -4001,6 +4641,12 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             return;
         }
 
+        if (held_over && (held_over->view == view))
+        {
+            held_over.reset();
+        }
+
+        chosen_before = (chosen_before == view) ? nullptr : chosen_before;
         for (auto& [o, s] : screens)
         {
             if (!s->node)
@@ -4099,9 +4745,13 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     {
         if (phase != SHUT)
         {
-            idle_scan.run_once([this] () { scan(true); });
+            idle_scan.run_once([this] () { scan(true); regain(); });
         }
     };
+
+    /** A window went to another screen (one of a screen that was unplugged, or
+     *  back to it when it returned: whoever does that, and whenever). */
+    wf::signal::connection_t<wf::view_moved_to_wset_signal> on_other_wset = [this] (auto) { soon(); };
 
     /** Something else set how many desktops there are (vwidth in the settings
      *  file, put back by "Reset the desktop"): the row is this plug-in's. */
@@ -4167,16 +4817,28 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         if (ev->output && screens.count(ev->output))
         {
             watch_grids();
-            if (phase != SHUT)
-            {
-                finish_soon();
-            }
-
             welcome(ev->output);
         }
     };
 
-    wf::signal::connection_t<wf::output_configuration_changed_signal> on_resized = [this] (auto) { finish_soon(); };
+    /** A screen has another size, scale or place (after a cable was pulled
+     *  the others often move): Task view is drawn anew for it. */
+    wf::signal::connection_t<wf::output_configuration_changed_signal> on_resized =
+        [this] (wf::output_configuration_changed_signal *ev)
+    {
+        const auto it = ev->output ? screens.find(ev->output) : screens.end();
+        if ((it == screens.end()) || !it->second->node)
+        {
+            return;
+        }
+
+        auto& s = *it->second;
+        forget_icons(s);
+        s.wallpaper = wallpaper_of(s);
+        restyle();
+        wf::scene::update(s.node, wf::scene::update_flag::GEOMETRY);
+        settle_soon(); // (it is no newcomer: which desktop is on screen, it knows)
+    };
     wf::signal::connection_t<wf::workarea_changed_signal> on_workarea = [this] (auto)
     {
         for (auto& [o, s] : screens)
@@ -4191,6 +4853,14 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     wf::signal::connection_t<wf::output_plugin_activated_changed_signal> on_plugin =
         [this] (wf::output_plugin_activated_changed_signal *ev)
     {
+        // Something had a screen for itself when Task view opened: it joins now.
+        const auto late = screens.find(ev->output);
+        if (!ev->activated && ((phase == OPENING) || (phase == OPEN)) && (late != screens.end()) &&
+            !late->second->node && (ev->plugin_name != late->second->active.name))
+        {
+            settle_soon();
+        }
+
         if (!ev->activated && ((ev->plugin_name == "vswitch") || (ev->plugin_name == "vswipe")))
         {
             idle_tidy.run_once([this] () { tidy_now(); }); // the slide between desktops is over
@@ -4250,10 +4920,18 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         j["count"]     = std::max(1, count());
         j["names"]     = names_json();
         j["current"]   = current_number();
+        j["home"]      = home ? nlohmann::json(home->get_id()) : nlohmann::json(nullptr); // the screen with the row
         j["selected"]  = nullptr;
         if (auto chosen = selected.lock(); by_keys && chosen)
         {
             j["selected"] = chosen->view->get_id();
+        }
+
+        j["dragged"] = drag.item ? nlohmann::json(drag.item->view->get_id()) : nlohmann::json(nullptr);
+        if (drag.item && drag.from)
+        {
+            const auto c = drag.from->corner(); // where the picture in the hand is, in the layout
+            j["hand"] = wf::ipc::geometry_to_json(to_box(drag_rect(*drag.from, now).moved(c.x, c.y)));
         }
 
         const auto t = (phase == SHUT) ? nullptr : target();

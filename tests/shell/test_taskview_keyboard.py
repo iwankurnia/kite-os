@@ -241,8 +241,89 @@ def test_without_the_plugin_the_stock_one_opens(tv, monkeypatch):
     monkeypatch.setattr(taskview.TaskView, "listen", lambda self: None)
     monkeypatch.setattr(taskview.TaskView, "hold_bar", lambda self, on: 0)
     tv.answers["kite-overview/open"] = taskview.wf.Error("No such method found!")
+    monkeypatch.setattr(taskview.wf, "methods", lambda: {"scale/toggle"})
     tv.start_open()
     assert tv.calls[-1][0] == "scale/toggle"
+    # the plug-in is there but cannot open now (the session is locked): then nothing does, or Wayfire's own overview
+    # would stay behind and keep Task view shut after it
+    monkeypatch.setattr(taskview.wf, "methods", lambda: {"scale/toggle", "kite-overview/open"})
+    tv.answers["kite-overview/open"] = taskview.wf.Error("Task view cannot open now")
+    tv.start_open()
+    assert tv.calls[-1][0] == "kite-overview/open"
+
+
+def test_the_search_field_follows_to_another_screen(tv, monkeypatch):
+    seen = []
+    tv.search = type("Search", (), {"show": lambda s: seen.append("shown"), "hide": lambda s: seen.append("hidden"),
+                                    "queue_draw": lambda s: None})()
+    monkeypatch.setattr(taskview, "set_keyboard", lambda _w, mode: seen.append(mode))
+    named = []
+    tv.model.rename = lambda index, name: named.append((index, name))
+    tv.text, tv.renaming, tv.renamed_from = "mail", 1, "Work"
+    tv.rename, tv.rename_entry = Field(), Field("Home")
+    tv.on_overview({"event": "kite-overview", "state": "moved", "output-id": 1})
+    assert named == [(1, "Home")] and tv.open and tv.text == "mail"
+    assert seen[-3:] == ["hidden", "EXCLUSIVE", "shown"]
+    tv.open = False
+    seen.clear()
+    tv.on_overview({"event": "kite-overview", "state": "moved", "output-id": 1})
+    assert seen == []
+
+
+def test_task_view_outlives_a_screen():
+    """The screen goes: everything that is on it is let go of before Wayfire gives its windows to the others, and the
+    rest waits for the idle. (Whether that holds, the random runs with AddressSanitizer say.)"""
+    gone = OVERVIEW[OVERVIEW.index("void handle_output_removed("):OVERVIEW.index("void leave_screen(")]
+    assert gone.index("finish();") < gone.index("leave_screen(") < gone.index("screens.erase(output)")
+    assert gone.index("screens.erase(output)") < gone.index("settle_soon()")
+    leave = OVERVIEW[OVERVIEW.index("void leave_screen("):OVERVIEW.index("// ------------------------------------------------- opening and closing --")]
+    for name in ("again.disconnect()", "drag.from", "drag.over", "selected", "hovered", "pressed", "touch_hit",
+                 "touch_on", "pointer_on", "put_away(s)"):
+        assert name in leave, name
+
+
+def between(start, end):
+    return OVERVIEW[OVERVIEW.index(start):OVERVIEW.index(end, OVERVIEW.index(start))]
+
+
+def test_what_is_in_the_hand_waits_for_its_window():
+    """The window in the hand, or the one with the ring, went to another screen: it is given back after every look at
+    the windows, until the button, finger or tip is let go or Task view closes."""
+    assert OVERVIEW.count("scan(true); regain();") == 2  # (the desktop's news; a new size or desktop)
+    settle = between("    void settle_screens()", "    void regain()")
+    assert settle.index("scan(true);") < settle.index("regain();")
+    for start, end in (("on_mouse_button =", "void carried_by_mouse()"), ("    bool taken_up(", "touch_forget();"),
+                       ("    void drop_nothing()", "    // ----"), ("    void finish()\n", "    void put_away(")):
+        assert "held_over.reset();" in between(start, end), start
+
+
+def test_a_window_in_the_air_is_carried_over():
+    """Task view opened in the middle of a move: Wayfire's move ends, without snapping, before Task view asks for the
+    screens, and the window is picked up after they are up. The mouse is followed only for that."""
+    opening = OVERVIEW[OVERVIEW.index("bool open(wf::output_t *on, bool gesture)"):]
+    # (asked before the window leaves Wayfire's hand: when Task view cannot open, it stays there)
+    assert (opening.index("free_to_open(") < opening.index("take_drag()") < opening.index("make_way(o)")
+            < opening.index("activate_plugin(")
+            < opening.index("raise(*s)") < opening.index("carry_on(*held)"))
+    take = OVERVIEW[OVERVIEW.index("std::optional<held_t> take_drag()"):]
+    assert take.index("nowhere.focus_output = nullptr") < take.index("handle_input_released()")
+    finish = OVERVIEW[OVERVIEW.index("    void finish()\n"):]
+    assert "let_go_of_mouse();" in finish[:finish.index("tell_state(")]
+    fini = OVERVIEW[OVERVIEW.index("void fini() override"):OVERVIEW.index("void handle_new_output")]
+    assert "let_go_of_mouse();" in fini
+
+
+def test_the_keys_open_it_while_a_window_is_being_moved():
+    """Wayfire's command plug-in leaves a plain binding alone while a window is moved: the whole desktop showed it."""
+    from kitesettings import xkb
+    text = read(PKG, "usr", "share", "kite", "shell", "wayfire.ini")
+    command = xkb.parse_ini(text)["command"]
+    for name, key in (("taskview", "<super> KEY_W"), ("taskview_tab", "<super> KEY_TAB")):
+        assert command["always_binding_" + name] == key and "binding_" + name not in command
+        assert command["command_" + name] == "kite-shell-action task-view"
+    keys = [k for _g, words, k in xkb.shortcuts(text) if words.startswith("Task view")]
+    assert keys == ["Super + W", "Super + Tab"]                  # Settings > Keyboard still lists them,
+    assert xkb.bindings_in_use(text)["<super> KEY_TAB"].startswith("Task view")  # and knows the keys are taken
 
 
 def test_opening_takes_the_icons_away_and_closing_brings_them_back(tv, monkeypatch):

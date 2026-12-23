@@ -159,6 +159,11 @@ def key_words(binding):
     return " or ".join(spoken)
 
 
+# Wayfire's kinds of [command] keys: those that repeat, those that also work
+# while a window is being moved (Task view's), and the plain ones.
+BINDINGS = ("repeatable_binding_", "always_binding_", "binding_")
+
+
 def shortcuts(text):
     """[(group, what it does, keys in words)] from the compositor's settings
     file, grouped and in a steady order."""
@@ -170,7 +175,7 @@ def shortcuts(text):
             found.append((group, words, keys))
     commands = config.get("command", {})
     for key, binding in commands.items():
-        for prefix in ("repeatable_binding_", "binding_"):
+        for prefix in BINDINGS:
             if not key.startswith(prefix):
                 continue
             name = key[len(prefix):]
@@ -351,7 +356,7 @@ def bindings_in_use(text, skip=None):
         note(config.get(section, {}).get(option), words)
     commands = config.get("command", {})
     for key, value in commands.items():
-        for prefix in ("repeatable_binding_", "binding_"):
+        for prefix in BINDINGS:
             if key.startswith(prefix):
                 name = key[len(prefix):]
                 if name == skip:

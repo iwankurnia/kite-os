@@ -5186,13 +5186,10 @@ cards, the movement, the search and the look stay.
 - **Together with the second screen's work,** on kite-wayfire 0.9.0-5+kite2 in the whole desktop session: desktops added, removed and
   renamed under each of Super+P's four choices, chosen with Task view open too, and the cable pulled while the second screen was the only
   one, once in the middle of a slide with a desktop closed: all desktops, names and windows there on the built-in screen each time.
-  Task view shuts when a screen goes, and once more if opened within about 1.5 s after a pull (Wayfire's stand-in screen goes then).
 - **Found by that and mended: Super+P also opened Wayfire's own overview** (`scale`, whose default key it is) behind the card, every other
   time; while it was up Task view did not open. `[scale] toggle = none`. The other plug-ins' default keys were compared with
   KiteOS's: no other clash.
 - **The audit's scripts and 12 more random runs (12,116 actions)** on that patched Wayfire, the last four with patch 07: no report.
-- **Known and left (in 2026.12.11 too):** while a window is being dragged on one screen, that screen does not join a Task view opened on
-  another one; opened again, it does.
 - **Known and left:** Wayfire drops what it has to tell a shell that is frozen for hundreds of changes (some 130 unread events fit), so
   `desktop.json` is then behind until the next change of a desktop.
 - **Not tried:** any real computer; a lid closed and opened; the on-screen keyboard under the name field; `kite-update` itself from a release (its steps were: new shell
@@ -5323,3 +5320,40 @@ Owner, from a real computer: "check and fix login screen animation, it glich few
 - **Battery:** nothing runs outside these seconds.
 - **Not tried:** a real computer (a panel that goes dark at a mode set, i915), NVIDIA, a turned panel, two different screens. A kernel panic during a hand-over is not
   seen on the screen, as before. If it still flashes: the time of it and `journalctl -b -t kite-login -o short-precise`.
+
+## Task view with two screens: a window in the hand, a cable pulled (2026-12-24, for KiteOS 2026.12.13: kite-wayfire-plugins, kite-shell)
+
+Owner: "fix the Task view drag between screens in this release too", then "fix Task view closing when unplugging a screen too". How both
+work: compositor/kite-wayfire/README.md, "kite-overview".
+
+- **A window that is being dragged when Task view opens stays in the hand**, held by the mouse, a finger or the pen, and every screen joins.
+  Before, Wayfire's move plug-in kept the screen the pointer was on to itself. It can be dropped on any screen's card, a thumbnail or New
+  desktop. At an edge the snap preview goes and the window is not snapped. A window being resized stays as large as it is.
+- **Task view stays open when a screen is unplugged.** The windows that come over appear among the others; when the search field was
+  there, another screen has it now, with the text and the chosen window; a window in the hand stays in it; a name being typed is kept. A screen
+  that is plugged in joins. Task view shuts only when there is no screen left.
+- **No old overview in the background any more:** when Task view cannot open (the session is locked), the shell no longer asks for Wayfire's own.
+- **Task view opens right after a change of desktop too:** it did not for 0.3 s, while the desktops slid; the slide is at its end at once now.
+- **Two fingers on the glass, a palm while the mouse drags, a right click in the middle of a drag:** the window stays with what holds it.
+- **preserve-output** and the rig's screens: see "The windows of a screen that goes"; the preload library is `tests/rig/real-screens.c`.
+- **Checked** in small sessions of the patched Wayfire (patches 01-07 and 09; the main cases and
+  the whole desktop again with 01-11) with kite-screens, by mouse, finger and pen. Dragged into Task
+  view and between cards: 84 of 84 in each of five arrangements (beside, above, below; 100 to 200 %; other sizes; Reduce motion), and in six more before the review's fixes. Pulled off
+  maximised just before: 69 of 69, twice. Let go early, Escape, closed or locked in the hand, resize, three fingers: 91 of 91, three times.
+  Screens pulled and plugged in every state: 62 of 62; with a window in the hand 86 of 86, twice; the last screen 51 of 51.
+- **A fresh reviewer** found no crash, but eight faults, all mended, each with a test (145 of 145): a refused opening dropped the window; it
+  was lost when its screen came back, or when the windows came over late; let go in the very moment of the unplug it stuck to the
+  pointer; a screen whose desktops still slid did not join; any button's release dropped it; a palm took it from the mouse. Its other cases
+  after that: 394 of 394, with the shell's real Task view among them (93).
+- **Random runs** of everything together, screens plugged and pulled in the middle: 13 under AddressSanitizer after the fixes (some 60 before),
+  no report. Two screens on different desktops were seen once, before `settle_soon()`; never again in more than 60 runs since.
+- **Tests:** meson 23 of 23, tests/shell 3,839 passed; 3 more need symbolic links, which the Windows checkout they were copied from lacks.
+- **In the whole desktop** with the real shell and keys, two screens: a window dragged by its title bar, Super+Tab or Super+W, dropped on the other screen;
+  the search field's screen pulled after "fi": Task view on the other one, "l" typed there, Enter opens Files; plugged in again it joins (16 of 16). Super+P (20 of 20) and the cable (14 of 14), as for the desktops, too.
+  That showed what the small sessions could not: **the two keys did nothing while a window was moved**, as Wayfire's command plug-in
+  leaves plain bindings alone then. They are `always_binding_` now (wayfire.ini); Settings > Keyboard knows that kind (`xkb.BINDINGS`). On the lock
+  screen and during Alt+Tab they do nothing, as before.
+- **Known and left:** "only this screen" to "only that screen" in one go shuts Task view, as for a moment there is none. The pen put down while
+  the mouse moves a window: the window then hangs on the pointer until the next click. That is Wayfire's move, without Task view too, and as in 2026.12.12.
+- **In a session from before the update** (preserve-output until the next sign-in) a window in the hand of a pulled monitor is gone with it, as its others are.
+- **Only a real computer can tell:** a real cable, a dock, a touch screen and a pen beside a second screen.

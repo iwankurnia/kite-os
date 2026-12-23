@@ -28,6 +28,8 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   the end of the row adds one, up to nine. A desktop stays until you remove it, also when it is empty, and they are all there
   again after signing out or restarting. Click a picture to go to that desktop; drag a window onto one to move it there, or onto
   New desktop, or between two, to give it a new one.
+  - With two screens, drag a window from one screen's picture to the other's. You can also press Super+Tab while you are already
+    dragging a window: it stays in your hand.
   - **Name:** click the name under the picture, or press F2 for the desktop you are on. A right click on the picture, or holding
     a finger or the pen on it, does the same. Leave the field empty to go back to "Desktop 2".
   - **Remove:** the X on the picture under the pointer (on every picture while you use a finger). The windows on it move to the
