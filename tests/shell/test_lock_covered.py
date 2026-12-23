@@ -141,3 +141,20 @@ def test_frames_before_the_start_do_not_count():
 def test_negative_start_is_clamped():
     timings = {0: (True, 7)}
     assert covered.presented_since(timings.get, -4, 0)
+
+
+def test_an_unplugged_screens_window_is_kept():
+    """Destroying it is a protocol error (gtk-session-lock takes the surface
+    away before its lock surface): the compositor ended kite-lock, and the
+    screen that was left showed the desktop until the next one had drawn
+    (2026-12-24). Wayfire patch 11 makes keeping it safe."""
+    import ast
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.join(here, "..", "..")
+    with open(os.path.join(root, "packages", "kite-shell", "usr", "lib", "kite", "shell", "kite-lock"),
+              encoding="utf-8") as f:
+        source = f.read()
+    method = next(n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef) and n.name == "remove_monitor")
+    called = {n.func.attr for n in ast.walk(method) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert "destroy" not in called and {"append", "forget"} <= called
+    assert os.path.isfile(os.path.join(root, "patches", "wayfire", "11-lock-surface-of-a-screen-that-goes.patch"))

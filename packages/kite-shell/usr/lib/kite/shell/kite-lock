@@ -468,6 +468,7 @@ def screen(notify_fd, ping_fd=None):
             self.covered = covered.Covered(self.on_covered)
             self.checking = False
             self.views = {}             # monitor -> (window, ui.Screen)
+            self.unplugged = []         # windows of monitors that went (remove_monitor)
             self.me = people.me()
             self.face = people.picture(self.me)
             self.picture = wallpaper.desktop_wallpaper()
@@ -697,7 +698,9 @@ def screen(notify_fd, ping_fd=None):
         def remove_monitor(self, monitor):
             window, _view = self.views.pop(monitor, (None, None))
             if window is not None:
-                window.destroy()
+                # Kept, not destroyed: gtk-session-lock takes the wl_surface away before its lock surface, a
+                # protocol error, and the compositor would end this program (and with it the lock screen).
+                self.unplugged.append(window)
             self.covered.forget(monitor)
 
         def each(self):
