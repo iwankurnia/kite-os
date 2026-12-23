@@ -4,12 +4,26 @@
 // a compositor.
 #pragma once
 
-#include <cmath>
+#include <cstdint>
 
 namespace kite
 {
 namespace pen
 {
+/** The serials (wl_display's counter) that were given out while Wayfire handled
+ *  one tip: after BEFORE, up to and including AFTER. An app that asks to be
+ *  moved or resized must name one of them, not one of an earlier press. */
+struct serials_t
+{
+    uint32_t before = 0, after = 0;
+
+    bool has(uint32_t serial) const
+    {
+        // (Unsigned, so right too when the counter starts again at 0.)
+        return (uint32_t)(serial - before - 1) < (uint32_t)(after - before);
+    }
+};
+
 /** Whose the pen's tip is, from landing to lifting. One tip at a time: with
  *  two drawing tablets, or a pen whose lift never came, the newest tip counts. */
 class hold_t

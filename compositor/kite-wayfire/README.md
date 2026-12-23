@@ -90,9 +90,20 @@ How it works:
   second pen takes over from the first; a puck or lens is a mouse and is not handled.
 - **A fault of a finger's, mended on the way:** a finger resizing by kite-decor's frame while a pen was near left the resize plug-in
   running, and the window then followed the pen, down to 9 px wide. A finger now starts no resize there while a pen is near.
-- **Not covered:** apps that draw their own title bar (all GTK apps). They ask Wayfire to move the window, and Wayfire 0.9 accepts only
-  a mouse press's or a touch's serial (`xdg-toplevel-view.cpp`, `last_press_release_serial`), so the pen does not move them.
-  Alt+Tab's card and the previews do not answer a finger. The pen shows no hover fill on a caption button before it is pressed.
+- **Not covered:** Alt+Tab's card and the previews do not answer a finger. The pen shows no hover fill on a caption button before it is pressed.
+
+**An app's own title bar** (GTK's, so most KiteOS apps). There the tip is the app's, and the app asks to be moved or resized
+(`xdg_toplevel.move`, `.resize`) with the serial of the press. Wayfire 0.9 takes only the last serial of a mouse button or a finger
+(`xdg-toplevel-view.cpp`, `last_press_release_serial`), so the pen moved nothing. kite-decor answers such a request itself:
+
+- **Who may:** only the window the pen's tip is down on, while it is down (that window's requests are listened to from the landing to the
+  lift, no other's), only with a serial that its client was given for this very tip (`serials_t`), and once per tip. Everything else is
+  left to Wayfire, which refuses it as before.
+- **The app's tip ends properly:** it hears `up` and then `proximity_out` when the window starts to move (`end_for_app`), through
+  Wayfire's own handling of a lift. Only taking the surface away would leave wlroots with a tip that is down, and the next tap would not
+  reach any app.
+- From there on it is the same as pulling kite-decor's bar: lift, pen lost, a finger landing, the window closing.
+- Not for X11 apps (they name no serial).
 
 Rules in `src/kite-pen-rules.hpp`, checked by `tests/pen-rules.cpp`. Battery: no timer, nothing without a pen; with one, a
 comparison or two per event (kite-switcher and kite-peek listen only while their card is up), one look at what lies under the tip when it lands,

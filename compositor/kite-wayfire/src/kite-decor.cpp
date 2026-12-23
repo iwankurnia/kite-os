@@ -40,7 +40,9 @@
 //
 // A pen (2026-12-23): Wayfire gives a pen's tip to apps only, so the bar takes
 // it itself (kite-pen.hpp): the same presses as a finger's, and a move or a
-// resize that follows the pen.
+// resize that follows the pen. An app that draws its own bar asks for the move
+// or the resize, but Wayfire takes such a request only for a press of the mouse
+// or a finger; with the pen's tip down on that app it is answered here.
 //
 // Battery: the bar is drawn into a texture with cairo only when the title,
 // the focus, the size, the tiling or the hovered/pressed button change; then
@@ -1591,6 +1593,21 @@ class kite_decor_t : public wf::plugin_interface_t
         pen.lift = [this] (uint32_t ms, bool lost) { pen_lifts(ms, lost); };
         pen.reach = [this] (bool near) { theme->pen_near = near; };
         pen.listen();
+        wf::get_core().connect(&on_tip_before);
+        on_app_move.set_callback([this] (void *data)
+        {
+            auto ev = static_cast<wlr_xdg_toplevel_move_event*>(data);
+            app_asks(ev->seat, ev->serial, 0);
+        });
+        on_app_resize.set_callback([this] (void *data)
+        {
+            auto ev = static_cast<wlr_xdg_toplevel_resize_event*>(data);
+            if (ev->edges)
+            {
+                app_asks(ev->seat, ev->serial, ev->edges);
+            }
+        });
+        on_app_gone.set_callback([this] (void*) { leave_app(); });
         for (auto& view : wf::get_core().get_all_views())
         {
             update_view(view);
@@ -1605,6 +1622,7 @@ class kite_decor_t : public wf::plugin_interface_t
         }
 
         pen.stop();
+        leave_app();
         for (auto& view : wf::get_core().get_all_views())
         {
             if (auto toplevel = wf::toplevel_cast(view))
@@ -1630,7 +1648,12 @@ class kite_decor_t : public wf::plugin_interface_t
     bool pen_lands(const wf::scene::node_ptr& node, uint32_t ms)
     {
         auto frame = std::dynamic_pointer_cast<frame_node_t>(node);
-        auto view  = frame ? frame->get_view() : nullptr;
+        if (!frame)
+        {
+            return node && lands_on_app(node);
+        }
+
+        auto view = frame->get_view();
         // With a finger on the screen a move would follow the finger (move.cpp,
         // get_global_input_coords): the first one there has it.
         if (!view || finger_down())
@@ -1646,15 +1669,94 @@ class kite_decor_t : public wf::plugin_interface_t
         const uint32_t edges = frame->pen_down(ms, kite::pen::local_to(frame.get(), pen_landed));
         if (edges)
         {
-            pen_begins([=] ()
-            {
-                // (Else the pointer's input is not handed to the resize plug-in.)
-                wf::get_core().seat->focus_output(view->get_output());
-                wf::get_core().default_wm->resize_request(view, edges);
-            });
+            pen_begins([=] () { resize_by_pen(view, edges); });
         }
 
         return true;
+    }
+
+    // ---- an app's own title bar ----
+    //
+    // GTK's, and any other that draws its own. The tip is the app's, as always;
+    // once it sees a pull it asks to be moved or resized (xdg_toplevel), naming
+    // the serial of the press. Wayfire 0.9 knows only the last serial of a mouse
+    // button or a finger (xdg-toplevel-view.cpp, last_press_release_serial), so
+    // with a pen nothing happened. Here the request counts only while the pen's
+    // tip is down on that very window (the listeners are there no longer), only
+    // for a serial its client was given for this tip, and once per tip.
+
+    wf::wl_listener_wrapper on_app_move, on_app_resize, on_app_gone;
+    wayfire_toplevel_view pen_app = nullptr; // the window; null unless the tip is on one
+    uint32_t serial_before_tip = 0;
+    kite::pen::serials_t tip_serials;        // given out for the tip on pen_app
+
+    wf::signal::connection_t<wf::input_event_signal<wlr_tablet_tool_tip_event>> on_tip_before =
+        [this] (wf::input_event_signal<wlr_tablet_tool_tip_event>*)
+    {
+        serial_before_tip = wl_display_get_serial(wf::get_core().display);
+    };
+
+    bool lands_on_app(const wf::scene::node_ptr& node)
+    {
+        auto view     = wf::toplevel_cast(wf::node_to_view(node));
+        auto surface  = view ? view->get_wlr_surface() : nullptr;
+        auto toplevel = surface ? wlr_xdg_toplevel_try_from_wlr_surface(surface) : nullptr;
+        if (!toplevel)
+        {
+            return false;
+        }
+
+        tip_serials = {serial_before_tip, wl_display_get_serial(wf::get_core().display)};
+        pen_landed = wf::get_core().get_cursor_position();
+        pen_frame.reset();
+        pen_app = view;
+        on_app_move.connect(&toplevel->events.request_move);
+        on_app_resize.connect(&toplevel->events.request_resize);
+        on_app_gone.connect(&toplevel->events.destroy);
+        return true;
+    }
+
+    void leave_app()
+    {
+        on_app_move.disconnect();
+        on_app_resize.disconnect();
+        on_app_gone.disconnect();
+        pen_app = nullptr;
+    }
+
+    /** The app under the tip asks to be moved, or resized by EDGES. */
+    void app_asks(wlr_seat_client *client, uint32_t serial, uint32_t edges)
+    {
+        auto view = pen_app;
+        if (!view || !pen.holding() || !client || !tip_serials.has(serial) ||
+            !wlr_seat_client_validate_event_serial(client, serial) || finger_down() ||
+            !view->is_mapped() || (edges ? !can_resize(view) : !can_move(view)))
+        {
+            return;
+        }
+
+        leave_app();
+        pen.end_for_app();
+        pen_begins([=] () { edges ? resize_by_pen(view, edges) : move_by_pen(view); });
+    }
+
+    bool can_move(wayfire_toplevel_view view)
+    {
+        return !drag_helper->view && view->is_mapped() && view->get_output() &&
+               (view->get_allowed_actions() & wf::VIEW_ALLOW_MOVE);
+    }
+
+    static bool can_resize(wayfire_toplevel_view view)
+    {
+        return view->get_output() && !view->pending_fullscreen() &&
+               (view->get_allowed_actions() & wf::VIEW_ALLOW_RESIZE);
+    }
+
+    static void resize_by_pen(wayfire_toplevel_view view, uint32_t edges)
+    {
+        // (Else the pointer's input is not handed to the resize plug-in.)
+        wf::get_core().seat->focus_output(view->get_output());
+        wf::get_core().default_wm->resize_request(view, edges);
     }
 
     // (get_touch_state() cannot be read here: wayfire-dev lacks its header.)
@@ -1708,8 +1810,7 @@ class kite_decor_t : public wf::plugin_interface_t
     // snapping to the edges and its drop.
     void move_by_pen(wayfire_toplevel_view view)
     {
-        if (drag_helper->view || !view->is_mapped() || !view->get_output() ||
-            !(view->get_allowed_actions() & wf::VIEW_ALLOW_MOVE))
+        if (!can_move(view))
         {
             return;
         }
@@ -1761,6 +1862,7 @@ class kite_decor_t : public wf::plugin_interface_t
     void pen_lifts(uint32_t ms, bool lost)
     {
         on_finger.disconnect();
+        leave_app();
         const bool dragging = pen_drag.running();
         pen_drag.end(ms);
         if (dragging)

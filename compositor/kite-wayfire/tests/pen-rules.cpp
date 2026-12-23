@@ -87,6 +87,20 @@ int main()
         expect(h.lifts(pen) == end_t::NONE, "and its lift is nothing");
     }
 
+    // The serials an app may name.
+    {
+        const kite::pen::serials_t tip{100, 103};
+        expect(!tip.has(100), "an earlier press's serial is not this tip's");
+        expect(tip.has(101) && tip.has(103), "those given out for the tip are");
+        expect(!tip.has(104) && !tip.has(0) && !tip.has(0xffffffffu), "later ones and made-up ones are not");
+        const kite::pen::serials_t none{100, 100};
+        expect(!none.has(100) && !none.has(101) && !none.has(99), "a tip that gave none out has none");
+        const kite::pen::serials_t round{0xfffffffeu, 1};
+        expect(round.has(0xffffffffu) && round.has(0) && round.has(1), "the counter starting again");
+        expect(!round.has(0xfffffffeu) && !round.has(2), "and its ends");
+        expect(!kite::pen::serials_t{}.has(0), "nothing before the first tip");
+    }
+
     // 100,000 random events of two tools: every taken tip ends once, as LIFT
     // or LOST or dropped, and nothing is ours in between.
     {

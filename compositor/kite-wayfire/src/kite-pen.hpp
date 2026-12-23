@@ -18,6 +18,10 @@
 //
 // A puck or a lens on a drawing tablet counts as a mouse and is not for here.
 //
+// An app that draws its own title bar gets the tip and asks for the move or
+// the resize itself (kite-decor.cpp, "an app's own title bar"): then the app is
+// told that the tip lifted (end_for_app), as it hears nothing more of it.
+//
 // drag_t moves or resizes a window with the pen: Wayfire's move and resize
 // plug-ins take the pointer's input for themselves (input_grab_t), but with a
 // pen near the pointer gets none, so theirs is handed to them here.
@@ -41,6 +45,7 @@
 
 #include <linux/input-event-codes.h>
 
+#include <cmath>
 #include <functional>
 #include <memory>
 
@@ -126,23 +131,48 @@ class pen_t
         return hold.holding();
     }
 
-  private:
-    hold_t hold;
-    bool listening = false;
-
-    wf::signal::connection_t<wf::post_input_event_signal<wlr_tablet_tool_tip_event>> on_tip =
-        [this] (wf::post_input_event_signal<wlr_tablet_tool_tip_event> *ev)
+    /** The app under the tip hears that it lifted; it stays ours. Through
+     *  Wayfire, so that its state and wlroots' are those of a lifted tip:
+     *  taking the surface away alone leaves wlroots thinking the tip is down
+     *  (proximity_out), and the next tap would not reach any app. */
+    void end_for_app()
     {
-        if (!ev->event || !is_pen(ev->event->tool))
+        if (!hold.holding())
         {
             return;
         }
 
-        const auto tool   = ev->event->tool;
+        wlr_tablet_tool_tip_event ev{};
+        ev.tablet    = tablet;
+        ev.tool      = tool;
+        ev.time_msec = wf::get_current_time();
+        ev.x     = NAN; // where the cursor is (wlr_cursor_warp_absolute)
+        ev.y     = NAN;
+        ev.state = WLR_TABLET_TOOL_TIP_UP;
+        ending   = true;
+        wl_signal_emit_mutable(&wf::get_core().get_wlr_cursor()->events.tablet_tool_tip, &ev);
+        ending = false;
+    }
+
+  private:
+    hold_t hold;
+    bool listening = false;
+    bool ending    = false;         // end_for_app's own event is going round
+    wlr_tablet *tablet    = nullptr; // of the tip that is ours, while it is
+    wlr_tablet_tool *tool = nullptr;
+
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_tablet_tool_tip_event>> on_tip =
+        [this] (wf::post_input_event_signal<wlr_tablet_tool_tip_event> *ev)
+    {
+        if (ending || !ev->event || !is_pen(ev->event->tool))
+        {
+            return;
+        }
+
         const uint32_t ms = ev->event->time_msec;
         if (ev->event->state == WLR_TABLET_TOOL_TIP_UP)
         {
-            if (hold.lifts(tool) == hold_t::end_t::LIFT)
+            if (hold.lifts(ev->event->tool) == hold_t::end_t::LIFT)
             {
                 lift(ms, false);
             }
@@ -158,6 +188,8 @@ class pen_t
         const auto at = wf::get_core().get_cursor_position();
         if (land(node_under(), ms))
         {
+            tablet = ev->event->tablet;
+            tool   = ev->event->tool;
             hold.take(tool, at.x, at.y);
         }
     };
