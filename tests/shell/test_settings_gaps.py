@@ -243,7 +243,7 @@ def test_arrangement_choice():
 def test_one_screen_only_and_back():
     first, second = outputs()
     changes, kept = randr.arrange_with_off(first, second, "second-only", {"eDP-1": "1366x768@60000"}, {})
-    assert changes["eDP-1"] == {"mode": "off"} and changes["HDMI-A-1"] == {"position": "0,0"}
+    assert changes["eDP-1"] == {"mode": "off", "position": None} and changes["HDMI-A-1"] == {"position": None}
     assert kept == {"eDP-1": "1366x768@60000"}
     # back to both: the built-in screen gets its own mode again
     off_first = dict(first, enabled=False, modes=[])
@@ -251,7 +251,7 @@ def test_one_screen_only_and_back():
     assert changes["eDP-1"]["mode"] == "1366x768@60000" and kept == {}
     # a screen without its own mode goes back to KiteOS's (unset)
     changes, kept = randr.arrange_with_off(first, second, "first-only", {}, {})
-    assert changes["HDMI-A-1"] == {"mode": "off"} and kept == {"HDMI-A-1": None}
+    assert changes["HDMI-A-1"] == {"mode": "off", "position": None} and kept == {"HDMI-A-1": None}
     changes, kept = randr.arrange_with_off(first, dict(second, enabled=False), "left", {"HDMI-A-1": "off"}, kept)
     assert changes["HDMI-A-1"]["mode"] is None and "position" in changes["HDMI-A-1"]
     # mirroring a screen that was off forgets its old mode

@@ -5061,3 +5061,58 @@ All 28 wallpapers and 11 login backgrounds are drawn anew in the look of the ico
 - **Checked:** every picture as rendered; in the rig the default desktop with Start (light at 100 %, dark at 125 %), the login screen at 125 %, first-start setup;
   all of tests/shell (3,600 passed, 160 skipped, none failed; with the icon tests) and tests/test-system.sh (468, none failed). The animation between page and desktop was not touched (branch wip/login-glitch).
 - **Not proven:** a real screen (look for steps in the soft gradients on the Chromebook's panel), the N4020, the installer on screen, the ISO.
+
+## A second screen: Super+P, and never a computer without a picture (2026-12-23, for KiteOS 2026.12.13: kite-shell)
+
+The owner asked for "extend display to secondary monitor ... like windows options". The four ways were in Settings > Display already;
+missing were Win+P's card and care for the moment the second screen goes.
+
+- **Fault, reproduced in the rig with two simulated screens:** "Only the second screen", then its cable pulled: the laptop's own screen
+  stayed off (Wayfire goes on with its invisible NOOP-1), and stayed so after signing in again without that screen. The same with a
+  laptop that showed the other's picture: Settings took the screens as wlr-randr lists them, **the newest first**, so Duplicate could
+  make the laptop's screen the copy. It is always the other one now (`randr.in_order`).
+- **`kiteshell/lid.py` has the rules, in one place without GTK (`Look.decide`)**, on computers without a lid too. They go by which
+  screens SHOULD have a picture (`mode`), never by which are lit: the idle timer and a cast darken screens without a setting.
+  - No screen left with a picture of its own: the built-in one (else the first) comes on, with the mode it had.
+  - The choice that led there is noted while it is in force (`only-screen.json`, with the screens it was made with: maker, model,
+    serial), so it outlives the session; it is back when one of them returns and lights up, on any connector. Another screen extends.
+    Choosing how the screens are used ends the note; a scale or a resolution does not.
+  - Nothing lit though nobody is idle (`org.kiteos.Power1` State), twice in a row: the monitor in use does not light up (a bad cable,
+    a dock without the bandwidth), and the screen that is off by choice comes on.
+  - Lid closed in Duplicate: the copy gets its own picture before the built-in screen goes off, and copies again when it opens.
+    Without that both went dark and lit about five times a second (found by the audit, seen in the rig).
+  - Two screens left at one place are placed anew; the "only" choices leave no fixed place behind.
+  - A command that fails is tried again from the same notes (three times, up to 5 s); more than 8 changes in 10 s: a pause instead
+    of flicker.
+  - A monitor that drops off the cable while everything is dark for idling: the laptop's screen comes on and is darkened again
+    (`org.kiteos.Power1` State, `kite-power-key/screen-off`).
+- **`kitesettings/arrange.py`** is the one way to change how two screens are used, for Settings and Super+P: first the screens that get
+  their own picture, then the copies, then those that go off, so one is on at every moment, going back too. Duplicate, then "Only the
+  second screen", used to leave both dark. "Go back" also restores `display-off.json` and the side (`kite-shell screen_side`).
+- **Super+P** (`kiteshell/project.py`, action `project`; also KEY_SWITCHVIDEOMODE): PC screen only, Duplicate, Extend, Second screen
+  only, as tiles like the power menu's. Super+P again goes round. "Second screen only" asks "Keep these display settings?" on that
+  screen (15 s, as Settings; Enter alone goes back): a monitor that is plugged in but switched off shows nothing. With the lid closed
+  "PC screen only" is not on offer, and the card shows the choice that counts when the lid opens. With one screen it says so and
+  offers Cast. While casting without a cable it is written to open the Cast page instead.
+- **`kite-shell-config` takes a lock** (`~/.config/kite/.shell-config.lock`, at most 5 s): two at once lost settings (16 of 120 in the
+  test) or left the compositor an older file. Every caller gains.
+- **From the same audit, for face sign-in:** an upgrade gives places ticked earlier the infrared light's line (postinst), and
+  kite-ir-light's time limit no longer depends on how its parent treats SIGALRM.
+- **Battery:** nothing runs for it. A screen or lid change costs one wlr-randr (as before on laptops; new on computers without a lid)
+  and, with a second screen or a note, one kite-shell-config.
+- **Checked** in the rig, before and after: unplugging while in use, locked, with the shell stopped as in sleep, with the lid closed and
+  opened, signing in without the screen, Duplicate with the lid; the login screen's compositor does not read these settings. Every choice
+  with real key presses, the display key, Escape, no answer, the cable pulled during the question, Super+P on the lock screen (nothing).
+  `tests/shell/test_two_screens.py` runs the real code against a model of Wayfire's output-layout.cpp (`screens_model.py`): each
+  finding of the two audits, every choice from every other one and back, with the lid, the cable or a look in the middle of it, and
+  random plugging, choosing, lid, sign-ins and failing commands (240 runs; 9,600 more were run once).
+- **Only a real computer can tell:** how long the dark moment is, a dock, which monitors drop off when they sleep, what logind does
+  with the lid closed meanwhile, the keyboard's own key. **Not tried:** the Cast page from Super+P, a pen or finger on the card.
+- **When testing in the rig:** Duplicate redraws all the time and the rig draws on the processor: use a tiny monitor (320 x 180), or
+  the compositor answers too late. `wayfire/create-headless-output` crashes Wayfire when settings for the new name say `mirror`
+  (it asks for the id of an output that a copy does not have): the simulator's own fault, a real monitor does not go that way.
+- **Known and left:** a computer that went dark for idling, whose lid is then closed and that is woken from another keyboard keeps the
+  closed screen in the desktop (old); "Only the second screen" chosen in Settings with the lid closed ends when it opens (Super+P's
+  does not); a cast with the lid closed keeps the built-in screen in the desktop, where closing the lid does not sleep.
+- **Still missing beside Windows:** the taskbar on every screen, dragging screens into place or one above the other, more than two
+  screens, Super+Shift+arrow to send a window across.

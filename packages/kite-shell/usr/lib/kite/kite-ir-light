@@ -129,6 +129,10 @@ def main(args):
     here = listed()
     if args or not here:
         return 0 if here else 1
+    # Both are inherited, and a parent may have changed them. (One request to a
+    # camera that does not answer can hold on for the kernel's own 5 seconds.)
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
     signal.alarm(GIVE_UP)
     failed = 0
     for dev, unit, selector, value in here:

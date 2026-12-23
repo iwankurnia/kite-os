@@ -205,41 +205,51 @@ def test_internal_names():
     assert lid.is_internal("HEADLESS-1", "HEADLESS-1")
 
 
-OUTS = [{"name": "eDP-1", "enabled": True}, {"name": "HDMI-A-1", "enabled": True}]
+def look(closed, enabled, modes=None, note=None):
+    """What lid.py would change: ENABLED {screen: on or off}, MODES the person's settings."""
+    outs = [{"name": n, "enabled": on, "screen": n, "box": None} for n, on in enabled.items()]
+    return lid.Look(outs, modes or {}, {}, closed, lid=note, internal="").decide()
+
+
+BOTH = {"eDP-1": True, "HDMI-A-1": True}
+NOTE = {"name": "eDP-1", "had": "1920x1080@60000", "copies": []}
 
 
 def test_docked_lid_closed_switches_builtin_off():
-    assert lid.decide(True, OUTS, internal="") == ("off", "eDP-1")
+    found = look(True, BOTH)
+    assert found.changes == [("eDP-1", "mode", "off")] and found.lid["had"] is None
 
 
 def test_lid_closed_alone_is_logind_s():
-    assert lid.decide(True, OUTS[:1], internal="") is None
+    assert look(True, {"eDP-1": True}).changes == []
 
 
 def test_external_present_but_off_is_not_docked():
-    outs = [OUTS[0], {"name": "HDMI-A-1", "enabled": False}]
-    assert lid.decide(True, outs, internal="") is None
+    assert look(True, {"eDP-1": True, "HDMI-A-1": False}, {"HDMI-A-1": "off"}).changes == []
 
 
 def test_lid_open_restores_what_we_switched_off():
-    outs = [{"name": "eDP-1", "enabled": False}, OUTS[1]]
-    assert lid.decide(False, outs, "eDP-1", internal="") == ("on", "eDP-1")
-    assert lid.decide(False, outs, None, internal="") is None      # the user's own choice: left alone
+    outs, off = {"eDP-1": False, "HDMI-A-1": True}, {"eDP-1": "off"}
+    assert look(False, outs, off, NOTE).changes == [("eDP-1", "mode", "1920x1080@60000")]
+    assert look(False, outs, off).changes == []                  # the user's own choice: left alone
 
 
 def test_monitor_unplugged_with_lid_closed_restores():
-    assert lid.decide(True, [{"name": "eDP-1", "enabled": False}], "eDP-1", internal="") == ("on", "eDP-1")
+    assert look(True, {"eDP-1": False}, {"eDP-1": "off"}, NOTE).changes == [("eDP-1", "mode", "1920x1080@60000")]
 
 
 def test_already_off_nothing_to_do():
-    outs = [{"name": "eDP-1", "enabled": False}, OUTS[1]]
-    assert lid.decide(True, outs, "eDP-1", internal="") is None
+    assert look(True, {"eDP-1": False, "HDMI-A-1": True}, {"eDP-1": "off"}, NOTE).changes == []
 
 
 def test_parse_outputs():
-    text = '[{"name": "eDP-1", "enabled": true, "modes": []}, {"name": "DP-1", "enabled": false}]'
-    assert lid.parse_outputs(text) == [{"name": "eDP-1", "enabled": True}, {"name": "DP-1", "enabled": False}]
-    assert lid.parse_outputs("not json") == []
+    text = '[{"name": "eDP-1", "enabled": true, "modes": [{"width": 1920, "height": 1200, "current": true}], ' \
+           '"make": "Unknown", "model": null, "scale": 1.25}, ' \
+           '{"name": "DP-1", "enabled": false, "make": "Dell", "model": "U2419H", "serial": "7"}]'
+    # which screen it is: maker, model and serial, else where it is plugged in
+    assert lid.parse_outputs(text) == [{"name": "eDP-1", "enabled": True, "screen": "eDP-1", "box": (0, 0, 1536, 960)},
+                                       {"name": "DP-1", "enabled": False, "screen": "Dell|U2419H|7", "box": None}]
+    assert lid.parse_outputs("not json") == [] and lid.parse_outputs("{}") == []
 
 
 def test_state_file_round_trip(tmp_path):
@@ -251,11 +261,11 @@ def test_state_file_round_trip(tmp_path):
     assert lid.read_state(p) is None
 
 
-def test_own_choice():
-    listing = "[output:eDP-1]\nmode = 1920x1080@60000\nscale = 1.25\n\n[input]\nxkb_layout = us\n"
-    assert lid.own_choice(listing, "eDP-1") == "1920x1080@60000"
-    assert lid.own_choice(listing, "HDMI-A-1") is None
-    assert lid.own_choice("", "eDP-1") is None
+def test_own_choices():
+    listing = "[output:eDP-1]\nmode = 1920x1080@60000\nscale = 1.25\n\n[input]\nxkb_layout = us\nmode = no\n"
+    assert lid.own_choices(listing, "mode") == {"eDP-1": "1920x1080@60000"}
+    assert lid.own_choices(listing, "position") == {}
+    assert lid.own_choices("", "mode") == {}
 
 
 # ---------------------------------------------------------------- secrets

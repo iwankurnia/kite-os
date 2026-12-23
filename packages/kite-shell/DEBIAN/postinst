@@ -58,6 +58,18 @@ if [ "$1" = configure ]; then
         /usr/lib/kite/kite-signin --refresh || \
             echo "kite-shell: the password prompt's fingerprint/face lines were not updated; switch them off and on in Settings > Sign-in options" >&2
     fi
+    # Face sign-in switched on before KiteOS knew that this computer's camera
+    # must be told to light up: every place ticked gets the line for it.
+    # Nothing on, another camera, or the line there already: nothing changes.
+    if [ -x /usr/lib/kite/kite-ir-light ] && [ -x /usr/lib/kite/kite-signin ] && /usr/lib/kite/kite-ir-light --needed 2>/dev/null; then
+        for f in greetd kite-lock-signin sudo sudo-i polkit-1; do
+            if grep -qs 'pam_howdy\.so' "/etc/pam.d/$f" && ! grep -qs 'kite-ir-light' "/etc/pam.d/$f"; then
+                /usr/lib/kite/kite-signin --refresh || \
+                    echo "kite-shell: face sign-in was not told to switch the camera's light on; switch it off and on in Settings > Sign-in options" >&2
+                break
+            fi
+        done
+    fi
     # The pictures between the login page and the desktop: the login screen's
     # user keeps them in /var/cache/kite-cover (tmpfiles.d) and, while no
     # compositor has the screen, draws them into the console's framebuffer

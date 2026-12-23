@@ -1,6 +1,6 @@
 """Settings > Display: resolution, refresh rate, scale, rotation, and how two
 screens are used: side by side (left or right), the same picture on both, or
-only one of them, as Windows' Win+P offers ("PC screen only", "Second
+only one of them, as Super+P (kiteshell/project.py) and Windows' Win+P offer ("PC screen only", "Second
 screen only"): the other is switched off (`mode off`) and gets its own mode
 back when it is used again (randr.arrange_with_off).
 
@@ -25,7 +25,6 @@ settings' projection modes change how it is used.
 """
 import os
 import subprocess
-import time
 
 import gi
 
@@ -35,10 +34,9 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import nightpanel, randr, refreshrate, util, widgets  # noqa: E402
+from .. import arrange, nightpanel, randr, refreshrate, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
-SETTLE = 0.7                    # seconds the compositor gets to apply a change
 VIRTUAL_SIZES = ((1920, 1080), (1600, 900), (1366, 768), (1280, 720))
 MAIN_SETTING = ("kite-shell", "main_output")      # the shell's (kiteshell.screens)
 MAIN_KEY = "kite-shell:main_output"              # where read_state puts it in the settings
@@ -107,8 +105,9 @@ def name_cast_screens(outputs, names):
 
 
 def arranged(outputs):
-    """The screens "Several screens" arranges: not the ones a cast made."""
-    return [o for o in outputs if not o.get("cast")]
+    """The screens "Several screens" arranges, the built-in one first: not
+    the ones a cast made."""
+    return randr.in_order([o for o in outputs if not o.get("cast")])
 
 
 def compositor_order():
@@ -141,42 +140,6 @@ def scale_items(scales, suggested=None):
     says so, as Windows marks its recommended scale."""
     return [("%.2f" % s, randr.scale_label(s) + (" (suggested)" if suggested and abs(s - suggested) < 0.01 else ""))
             for s in scales]
-
-
-def apply_changes(changes, follow=None):
-    """Write {section: {key: value or None}}; returns what was there before
-    in the same shape, for going back. FOLLOW, when given, is asked once
-    the compositor has applied them for more changes made the same way (a
-    screen switched back on: only now is its size known, so where the
-    other one sits can be worked out)."""
-    before = {}
-
-    def write(found):
-        for section, keys in found.items():
-            for key, value in keys.items():
-                if key not in before.get(section, {}):
-                    before.setdefault(section, {})[key] = util.wf_get(section, key)
-                if value is None:
-                    util.wf_unset(section, key)
-                else:
-                    util.wf_set(section, key, value)
-        time.sleep(SETTLE)
-
-    write(changes)
-    more = follow() if follow is not None else None
-    if more:
-        write(more)
-    return before
-
-
-def placed_again(first_name, second_name, where):
-    """After a screen came back on: the positions for WHERE, from the sizes
-    the compositor reports now ({} if a screen is missing)."""
-    outputs = {out["name"]: out for out in randr.read_outputs()}
-    first, second = outputs.get(first_name), outputs.get(second_name)
-    if first is None or second is None or not (first["enabled"] and second["enabled"]):
-        return {}
-    return {"output:%s" % name: dict(keys) for name, keys in randr.arrange(first, second, where).items()}
 
 
 class Page(BasePage):
@@ -429,10 +392,10 @@ class Page(BasePage):
         card.add_row(self.row("arrangement",
                               "How %s is used beside %s" % (randr.title(second), randr.title(first)),
                               drop, icon="video-display-symbolic"))
+        note = "Super+P changes this from anywhere."
         if len(arranged(self.outputs)) > 2:
-            return widgets.section("More than one screen", card,
-                                   widgets.note("Only the first two screens are arranged here."))
-        return widgets.section("More than one screen", card)
+            note = "Only the first two screens are arranged here. " + note
+        return widgets.section("More than one screen", card, widgets.note(note))
 
     def main_control(self, name):
         if name == main_output(self.outputs, self.settings.get(MAIN_KEY), self.settings.get(ORDER_KEY)):
@@ -499,23 +462,14 @@ class Page(BasePage):
 
     def on_arrangement(self, where):
         first, second = arranged(self.outputs)[:2]
-        found, kept = randr.arrange_with_off(first, second, where, self.settings, util.read_display_off())
-        changes = {"output:%s" % name: dict(keys) for name, keys in found.items()}
-        try:
-            util.write_display_off(kept)
-        except OSError:
-            pass
-        follow = None
-        if where in ("left", "right") and not (first["enabled"] and second["enabled"]):
-            names = (first["name"], second["name"])
-            follow = lambda: placed_again(names[0], names[1], where)       # noqa: E731
-        self.apply(changes, follow)
+        kiteui.run_async(lambda: arrange.plan(first, second, where, self.settings),
+                         lambda found: self.apply(*found))
 
     def apply(self, changes, follow=None):
         if self.applying:
             return
         self.applying = True
-        kiteui.run_async(lambda: apply_changes(changes, follow), self.applied,
+        kiteui.run_async(lambda: arrange.apply(changes, follow), self.applied,
                          lambda e: self.applied(None))
 
     def applied(self, before):
@@ -529,7 +483,7 @@ class Page(BasePage):
             if self.on_screen:
                 self.reload()
             return
-        kiteui.run_async(lambda: apply_changes(before), self.reverted, lambda e: self.reverted(None))
+        kiteui.run_async(lambda: arrange.apply(before), self.reverted, lambda e: self.reverted(None))
 
     def reverted(self, _before):
         self.applying = False

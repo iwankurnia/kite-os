@@ -113,6 +113,8 @@ changes it.
 | Search + L | Lock |
 | Ctrl + Alt + T | Terminal |
 | Ctrl + Shift + Esc | Task Manager |
+| Super (Search) + P, or the key with two screens | How a second screen is used |
+| Super (Search) + K | Cast to a wireless display |
 | Print key (models that have one) | Screenshot |
 
 The map is generated at every boot from the firmware's description of your top
@@ -396,6 +398,27 @@ plain screen nothing is changed. `kite-scale` shows the screen and the scale
 in use; `kite-scale 1.5` (1, 1.25, 1.5, 1.75 or 2) sets your own, and
 `kite-scale auto` goes back to the one that suits the screen. Log out and in
 for every app to follow.
+
+## A second screen
+
+Plug a monitor in and the desktop goes on to it. **Super+P** (or the key with
+two screens on it) chooses how it is used, as on Windows:
+
+- **PC screen only**: the computer's own screen; the other one is off.
+- **Duplicate**: the same picture on both.
+- **Extend**: the desktop goes on to the second screen, on the side it was on
+  last. Windows can be dragged across.
+- **Second screen only**: the other screen; the computer's own is off.
+
+Press Super+P again, or the arrows, to go to the next one, Enter to take it,
+Esc to leave it as it is. **Second screen only** then asks whether to keep it;
+without an answer in 15 seconds (the monitor may be switched off) everything
+goes back. When you unplug the only screen that was on, the
+computer's own comes back by itself; plug the same screen in again and your
+choice is back too. With the lid closed only the other screen is used; what
+you chose counts again when you open it. **Settings → Display** has the rest: which side the second
+screen is on, the main screen (with the taskbar), and each screen's
+resolution, scale and rotation.
 
 ## A wireless display (Cast)
 

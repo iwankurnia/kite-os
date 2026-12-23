@@ -70,11 +70,14 @@ Some of them also change the compositor's settings: `kite-shell
 reduce_motion true` puts [kite-animate] reduce_motion on and shortens the
 compositor's other moves (Task view, desktop switch, snap), see motion_layer.
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
 import sys
 import tempfile
+import time
 
 DATA = os.environ.get("KITE_SHELL_DATA", "/usr/share/kite/shell")
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kite")
@@ -88,6 +91,41 @@ KEYBOARD = os.environ.get("KITE_KEYBOARD_FILE", "/etc/default/keyboard")
 CMDLINE = os.environ.get("KITE_CMDLINE", "/proc/cmdline")      # as kite-powerd reads it
 KEY_STYLES = ("chromebook", "standard")
 SHELL_SECTIONS = ("kite-shell",)                   # the shell's, not the compositor's
+LOCK = os.path.join(CONFIG, ".shell-config.lock")
+LOCK_S = 2                                         # then without it: a setting must never wait for ever
+                                                   # (and kiteshell/lid.py gives up on us after 5)
+_depth = 0
+
+
+@contextlib.contextmanager
+def alone():
+    """One kite-shell-config at a time from reading the choices to writing
+    what comes of them: two at once lost a setting or left the compositor an
+    older file (the shell, Settings and Super+P all call it). May be nested."""
+    global _depth
+    fd = None
+    if not _depth:
+        try:
+            os.makedirs(CONFIG, exist_ok=True)
+            fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+            end = time.monotonic() + LOCK_S
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > end:
+                        break
+                    time.sleep(0.01)
+        except OSError:                            # a file system without locks, or one that is full
+            pass
+    _depth += 1
+    try:
+        yield
+    finally:
+        _depth -= 1
+        if fd is not None:
+            os.close(fd)                           # and with it the lock
 
 
 def parse(text):
@@ -589,6 +627,11 @@ def theme_layer(choices):
 
 
 def build():
+    with alone():
+        return build_now()
+
+
+def build_now():
     choices = read(CHOICES)
     config = own_plugins(merge(read(os.path.join(DATA, "wayfire.ini")),
                                read(os.path.join(DATA, "wayfire-%s.ini" % key_style())),
@@ -732,8 +775,9 @@ def reset_desktop():
             os.remove(os.path.join(CONFIG, name))
         except OSError:
             pass
-    write(CHOICES, render(reset_choices(read(CHOICES))))
-    build()
+    with alone():
+        write(CHOICES, render(reset_choices(read(CHOICES))))
+        build()
     for key, value in DEFAULT_THEME.items():
         gsettings_set(key, value)
     # The accent from KiteOS's wallpaper again (in the background: it waits
@@ -780,19 +824,20 @@ def mode(rest):
     mode's keys to shell.ini (the shell's watch and the compositor follow at
     once), build, then kite-accent. Returns the exit status."""
     tm = thememode()
-    choices = read(CHOICES)
-    shell = choices.setdefault("kite-shell", {})
-    if rest:
-        if len(rest) != 1 or rest[0] not in tm.MODES:
-            print("kite-shell-config: the mode is light, dark or mixed", file=sys.stderr)
-            return 2
-        keys = tm.choices_for(rest[0], shell)
-    else:
-        keys = tm.choices_for(shell.get(tm.KEY), shell)
-    if any(shell.get(k) != v for k, v in keys.items()):
-        shell.update(keys)
-        write(CHOICES, render(choices))
-    build()
+    with alone():
+        choices = read(CHOICES)
+        shell = choices.setdefault("kite-shell", {})
+        if rest:
+            if len(rest) != 1 or rest[0] not in tm.MODES:
+                print("kite-shell-config: the mode is light, dark or mixed", file=sys.stderr)
+                return 2
+            keys = tm.choices_for(rest[0], shell)
+        else:
+            keys = tm.choices_for(shell.get(tm.KEY), shell)
+        if any(shell.get(k) != v for k, v in keys.items()):
+            shell.update(keys)
+            write(CHOICES, render(choices))
+        build()
     run_accent()
     return 0
 
@@ -814,18 +859,20 @@ def main(args):
     elif cmd == "mode" and len(rest) <= 1:
         return mode(rest)
     elif cmd == "set" and len(rest) == 3:
-        choices = read(CHOICES)
-        choices.setdefault(rest[0], {})[rest[1]] = rest[2]
-        write(CHOICES, render(choices))
-        build()
-    elif cmd == "unset" and len(rest) == 2:
-        choices = read(CHOICES)
-        if rest[1] in choices.get(rest[0], {}):
-            del choices[rest[0]][rest[1]]
-            if not choices[rest[0]]:
-                del choices[rest[0]]
+        with alone():
+            choices = read(CHOICES)
+            choices.setdefault(rest[0], {})[rest[1]] = rest[2]
             write(CHOICES, render(choices))
-        build()
+            build()
+    elif cmd == "unset" and len(rest) == 2:
+        with alone():
+            choices = read(CHOICES)
+            if rest[1] in choices.get(rest[0], {}):
+                del choices[rest[0]][rest[1]]
+                if not choices[rest[0]]:
+                    del choices[rest[0]]
+                write(CHOICES, render(choices))
+            build()
     elif cmd == "keys" and len(rest) <= 1:
         if rest:
             if rest[0] == "auto":
@@ -863,11 +910,13 @@ def main(args):
     elif cmd == "list" and not rest:
         sys.stdout.write(render(read(CHOICES)))
     elif cmd == "shortcut" and rest:
-        return shortcut(rest)
+        with alone():
+            return shortcut(rest)
     elif cmd == "reset-desktop" and not rest:
         return reset_desktop()
     elif cmd == "plugin" and rest:
-        return plugin(rest)
+        with alone():
+            return plugin(rest)
     else:
         print(__doc__.strip(), file=sys.stderr)
         return 2

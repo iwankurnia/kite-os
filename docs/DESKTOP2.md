@@ -76,6 +76,13 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   `screens.watch(callback)` (one Gio file monitor on shell.ini for the whole
   shell; GTK's monitors are matched to the compositor's outputs by position,
   since GTK 3 on Wayland does not tell the connector).
+- **How two screens are used** has one implementation,
+  `kitesettings/arrange.py`: Settings > Display and Super+P
+  (`kiteshell/project.py`) both go through it. The built-in screen always
+  counts as the first. `kiteshell/lid.py` has the rules for the closed lid
+  and sees to it that a screen is on when the only one in use goes (notes:
+  `~/.local/state/kite/lid-output.json`, `only-screen.json`); shell.ini
+  `screen_side` is the side Extend goes back to.
 - **Pop-ups close** on Escape, on a click outside and when another pop-up
   opens. The shell's are opened by the panel; from outside:
   `gdbus call --session --dest org.kiteos.Shell --object-path /org/kiteos/Shell --method org.gtk.Actions.Activate NAME [] {}`

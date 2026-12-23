@@ -11,6 +11,7 @@
 parsed. Changes are not made here: the page calls kite-shell-config.
 """
 import json
+import os
 import re
 
 from . import util
@@ -235,8 +236,17 @@ INTERNAL = ("eDP", "LVDS", "DSI")
 
 
 def is_internal(name):
-    """A laptop's own panel, by its connector name (as kiteshell/lid.py)."""
-    return name.split("-")[0] in INTERNAL
+    """A laptop's own panel, by its connector name (as kiteshell/lid.py;
+    KITE_LID_INTERNAL names one for tests)."""
+    override = os.environ.get("KITE_LID_INTERNAL")
+    return name in override.split(",") if override else name.split("-")[0] in INTERNAL
+
+
+def in_order(outputs):
+    """The built-in screen first, the others as they come (the compositor
+    may list the newest first): "the second screen" is the one plugged in,
+    and in Duplicate that one shows the built-in screen's picture."""
+    return sorted(outputs, key=lambda out: not is_internal(out["name"]))
 
 
 def is_off(out, mode_value=None):
@@ -248,7 +258,7 @@ def arrangement_choice(first, second, settings):
     "mirror", "first-only" or "second-only". SETTINGS: {name: the mode
     setting in force (kite-shell-config get output:NAME mode) or None}."""
     first_mode, second_mode = settings.get(first["name"]), settings.get(second["name"])
-    if (second_mode or "").strip().startswith("mirror"):
+    if any((mode or "").strip().startswith("mirror") for mode in (first_mode, second_mode)):
         return "mirror"
     if is_off(second, second_mode) and not is_off(first, first_mode):
         return "first-only"
@@ -281,26 +291,33 @@ def arrange_with_off(first, second, where, settings, kept):
         changes.setdefault(out["name"], {})["mode"] = "off"
 
     def switch_on(out):
-        if is_off(out, settings.get(out["name"])):
+        had = (settings.get(out["name"]) or "").strip()
+        if had.startswith("mirror"):              # its own picture again, not the other's
+            changes.setdefault(out["name"], {})["mode"] = None
+        elif is_off(out, had):
             changes.setdefault(out["name"], {})["mode"] = kept.pop(out["name"], None)
+
+    def nowhere():
+        """No fixed places: the compositor puts whatever is on side by side
+        (another screen may come beside the only one)."""
+        for out in (first, second):
+            changes.setdefault(out["name"], {})["position"] = None
 
     if where == "first-only":
         switch_on(first)
         switch_off(second)
-        changes.setdefault(first["name"], {})["position"] = "0,0"
+        nowhere()
         return changes, kept
     if where == "second-only":
         switch_on(second)
         switch_off(first)
-        changes.setdefault(second["name"], {})["position"] = "0,0"
+        nowhere()
         return changes, kept
     switch_on(first)
     if where == "mirror":
         kept.pop(second["name"], None)            # it mirrors now; its old mode is not wanted back
     else:
         switch_on(second)
-        if (settings.get(second["name"]) or "").strip().startswith("mirror"):
-            changes.setdefault(second["name"], {})["mode"] = None
     for name, keys in arrange(first, second, where).items():
         changes.setdefault(name, {}).update(keys)
     return changes, kept

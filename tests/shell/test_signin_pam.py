@@ -180,6 +180,17 @@ def test_postinst_refreshes_only_an_old_polkit_block():
     assert post.index('if [ "$1" = configure ]') < at
 
 
+def test_postinst_gives_face_sign_in_the_light_line_only_where_needed():
+    with open(os.path.join(PKG, "DEBIAN", "postinst"), encoding="utf-8") as f:
+        post = f.read()
+    part = post[post.index("# Face sign-in switched on before KiteOS knew"):]
+    part = part[:part.index("\n    fi\n")]
+    assert "kite-ir-light --needed" in part[:part.index("for f in")]      # this computer's camera first
+    for name in ("greetd", "kite-lock-signin", "sudo", "sudo-i", "polkit-1"):
+        assert name in part
+    assert part.index("pam_howdy") < part.index("! grep -qs 'kite-ir-light'") < part.index("kite-signin --refresh")
+
+
 def test_kind_of_messages():
     assert signin.kind_of("Place your right index finger on the fingerprint reader") == "fingerprint"
     assert signin.kind_of("Swipe your right index finger across the fingerprint reader") == "fingerprint"
