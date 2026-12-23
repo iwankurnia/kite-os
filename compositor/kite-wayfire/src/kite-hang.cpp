@@ -1147,38 +1147,6 @@ class kite_hang_t : public wf::plugin_interface_t
         try_ping(view, client_of(view), trigger_t::click);
     };
 
-    // Where a finger came down, in the output layout (Wayfire has not
-    // registered the finger yet when the raw signal comes).
-    static std::optional<wf::pointf_t> touch_point(wlr_touch_down_event *e)
-    {
-        if (!e->touch)
-        {
-            return {};
-        }
-
-        auto *layout = wf::get_core().output_layout.get();
-        wlr_output *mapped = nullptr;
-        if (e->touch->output_name)
-        {
-            for (auto *o : layout->get_outputs())
-            {
-                if (o->handle && (std::string(o->handle->name) == e->touch->output_name))
-                {
-                    mapped = o->handle;
-                }
-            }
-        }
-
-        wlr_box box{};
-        wlr_output_layout_get_box(layout->get_handle(), mapped, &box);
-        if (wlr_box_empty(&box))
-        {
-            return {};
-        }
-
-        return wf::pointf_t{box.x + e->x * box.width, box.y + e->y * box.height};
-    }
-
     wf::signal::connection_t<wf::input_event_signal<wlr_touch_down_event>> on_touch_down =
         [this] (wf::input_event_signal<wlr_touch_down_event> *ev)
     {
@@ -1187,15 +1155,16 @@ class kite_hang_t : public wf::plugin_interface_t
             return;
         }
 
-        auto at = touch_point(ev->event);
-        if (!at)
+        if (!ev->event->touch)
         {
             return;
         }
 
+        const auto at = touch::point(ev->event->touch, ev->event->x, ev->event->y);
+
         // With kite-touch's shield standing aside, as Wayfire's touch code
         // will find it, whatever the plug-in order.
-        auto hit = touch::find_node_under(*at);
+        auto hit = touch::find_node_under(at);
         if (!hit || !hit->node)
         {
             return;

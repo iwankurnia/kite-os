@@ -16,6 +16,8 @@
 //   (kite-overview's touch in Task view: a tap, a sideways swipe or a
 //   hold that grabs a window). kite-touchpad's long press then stays out:
 //   in Task view a hold grabs the window, it is no right click.
+// - point(): where a finger is in the output layout, for a plug-in that needs
+//   it before Wayfire has registered the finger.
 //
 // Without kite-touch nothing is ever stored, so shield_up() is false and
 // find_node_under() is a plain scene lookup. The flags are looked up by name
@@ -25,10 +27,12 @@
 #pragma once
 
 #include <wayfire/core.hpp>
+#include <wayfire/nonstd/wlroots-full.hpp>
 #include <wayfire/object.hpp>
 #include <wayfire/scene-input.hpp>
 #include <wayfire/scene.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -77,6 +81,19 @@ inline void set_taken(bool on)
     {
         core.erase_data(TAKEN);
     }
+}
+
+/** Where a finger at X, Y (0..1 of the touch screen DEVICE) is in the layout,
+ *  as Wayfire works it out itself: on the screen kite-touch mapped the device
+ *  to, else over the whole layout. Never past the screen's last pixel: on a
+ *  turned screen wlroots makes a 1 of the edge's 0, which is the first pixel
+ *  of the screen beside it. */
+inline wf::pointf_t point(wlr_touch *device, double x, double y)
+{
+    double lx = 0, ly = 0;
+    wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(), device ? &device->base : nullptr,
+        std::min(x, 0.99999), std::min(y, 0.99999), &lx, &ly);
+    return {lx, ly};
 }
 
 inline bool standing_aside()

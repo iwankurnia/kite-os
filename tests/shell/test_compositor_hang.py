@@ -159,9 +159,9 @@ def test_taps_and_clicks_on_a_hung_window_look_past_the_touch_shield():
     code = code_without_comments(CPP)
     assert '#include "kite-touch-mark.hpp"' in read(CPP)
     touch = code[code.index("on_touch_down =\n"):code.index("on_touch_motion =\n")]
-    assert "touch::find_node_under(*at)" in touch
+    assert "touch::find_node_under(at)" in touch
     assert "scene()->find_node_at(" not in touch
-    button = code[code.index("on_button =\n"):code.index("static std::optional<wf::pointf_t> touch_point(")]
+    button = code[code.index("on_button =\n"):code.index("on_touch_down =\n")]
     assert "touch::shield_up()" in button
     assert "touch::find_node_under(wf::get_core().get_cursor_position())" in button
     assert "should_swallow_press(view, target)" in button

@@ -17,7 +17,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
     wayfire-dev g++ meson ninja-build pkg-config dpkg-dev nlohmann-json3-dev libgdk-pixbuf-2.0-dev \
-    wayland-protocols libwayland-bin
+    wayland-protocols libwayland-bin libinput-dev
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

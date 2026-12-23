@@ -45,11 +45,10 @@ Auto-rotate
       transform is noted in ~/.local/state/kite/rotate.json and put back when
       rotation stops, and at the next start if a session ended turned.
     * Touch and pen follow the turn: wlroots turns touch and tablet input by
-      the transform of the output a device is MAPPED to, and Wayfire maps a
-      device only when its `[input-device:NAME] output` says so (or libinput
-      names an output). So while rotation is on, every touch screen and pen
-      (an input with the "direct" property) is mapped to the built-in screen,
-      and the mapping is taken away again when rotation stops.
+      the transform of the output a device is MAPPED to. The compositor
+      plug-in kite-touch maps the built-in ones to the built-in screen, turned
+      or not (kite-touch-map.hpp; until 2026.12.13 it was done here, with
+      `[input-device:NAME] output` settings: forget_mapping() takes those away).
     * The Rotation lock tile (quick settings) exists only where the sysfs says
       there is an accelerometer.
     * A claim can be slow (2026-12-13, Fujitsu FARQ27011): iio-sensor-proxy
@@ -204,16 +203,6 @@ def has_keyboard(devices):
     """A keyboard is a device the kernel gives the keyboard handler with LEDs
     and key repeat (a power button, a lid or a button array has neither)."""
     return any("kbd" in d["handlers"].split() and d["ev"] & EV_LED and d["ev"] & EV_REP for d in devices)
-
-
-def direct_inputs(devices):
-    """Names of touch screens and pens on a screen: inputs that have the
-    INPUT_PROP_DIRECT property (bit 1) and an event node."""
-    names = []
-    for d in devices:
-        if d["prop"] & 2 and re.search(r"\bevent\d+\b", d["handlers"]) and d["name"] not in names:
-            names.append(d["name"])
-    return names
 
 
 ABS_MT_POSITION_X = 0x35
@@ -397,6 +386,18 @@ def write_state(data, path=None):
     os.replace(tmp, path)
 
 
+def forget_mapping(path=None):
+    """Up to KiteOS 2026.12.12 every touch screen and pen was tied to the
+    built-in screen by a setting while the screen was turned, a touch
+    monitor too. kite-touch obeys such a setting: take away what is left."""
+    state = read_state(path)
+    if not state or "mapped" not in state:
+        return
+    for dev in state.pop("mapped") or []:
+        run(["kite-shell-config", "unset", "input-device:" + dev, "output"])
+    write_state(state, path)
+
+
 # The turn animation (compositor plug-in kite-rotate, owner 2026-12-10): asked to
 # copy the screen's picture just before the screen turns; it copies the next
 # frame, so the turn itself waits this long.
@@ -404,7 +405,7 @@ TURN_WAIT_MS = 60
 
 
 class Screen:
-    """The compositor side: turn the built-in screen, map touch to it."""
+    """The compositor side: turn the built-in screen."""
 
     def __init__(self):
         self.name = None
@@ -425,9 +426,7 @@ class Screen:
         state = read_state()
         if not state:
             _c, listing = run(["kite-shell-config", "list"])
-            state = {"name": name, "had": own_value(listing, "output:" + name, "transform"), "mapped": []}
-            state["mapped"] = self.map_inputs(name)
-            write_state(state)
+            write_state({"name": name, "had": own_value(listing, "output:" + name, "transform")})
         if self.prepare_turn(name):
             from gi.repository import GLib
             GLib.timeout_add(TURN_WAIT_MS, lambda: (self.set_transform(name, transform), False)[1])
@@ -452,23 +451,11 @@ class Screen:
             return False
         return isinstance(reply, dict) and reply.get("result") == "ok"
 
-    def map_inputs(self, name):
-        """Touch screens and pens go to the built-in screen so that wlroots
-        turns them with it. Returns the names mapped now."""
-        mapped = []
-        for dev in direct_inputs(parse_input_devices(read_text(os.path.join(proc_root(), "bus", "input", "devices")))):
-            code, _ = run(["kite-shell-config", "set", "input-device:" + dev, "output", name])
-            if code == 0:
-                mapped.append(dev)
-        return mapped
-
     def restore(self):
         state = read_state()
         if not state:
             return
         name = state["name"]
-        for dev in state.get("mapped", []):
-            run(["kite-shell-config", "unset", "input-device:" + dev, "output"])
         if state.get("had"):
             code, _ = run(["kite-shell-config", "set", "output:" + name, "transform", state["had"]])
         else:
@@ -858,6 +845,7 @@ class Part:
 
     def start(self):
         from . import shellconf
+        forget_mapping()
         accel = has_accelerometer()
         switches = switch_devices()
         fallback = (not switches) and chassis_is_tabletlike()

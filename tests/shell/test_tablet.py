@@ -118,10 +118,9 @@ def test_events_decode_and_the_last_switch_wins():
     assert tablet.tablet_state([], True) is True
 
 
-def test_keyboard_and_touch_from_the_input_list():
+def test_keyboard_from_the_input_list():
     devices = tablet.parse_input_devices(PROC_TABLET)
     assert tablet.has_keyboard(devices) is True
-    assert tablet.direct_inputs(devices) == ["Wacom HID 5231 Pen"]
     detached = tablet.parse_input_devices(PROC_TABLET.replace("sysrq kbd leds event6", "event6"))
     assert tablet.has_keyboard(detached) is False          # the power button has no LEDs or key repeat
 
@@ -389,3 +388,17 @@ def test_tile_override_lasts_until_the_next_attach_or_detach():
         shellconf.values = saved
         osk._conditions.clear()
         osk._watching, osk._override = False, None
+
+
+def test_the_mapping_an_older_version_wrote_is_taken_away(tmp_path, monkeypatch):
+    """Rotation unlocked: the session ends turned, and restore() never ran."""
+    path, ran = str(tmp_path / "rotate.json"), []
+    monkeypatch.setattr(tablet, "run", lambda cmd, timeout=5: ran.append(cmd) or (0, ""))
+    tablet.write_state({"name": "eDP-1", "had": "90", "mapped": ["Wacom HID 5231 Pen", "Touch monitor"]}, path)
+    tablet.forget_mapping(path)
+    assert ran == [["kite-shell-config", "unset", "input-device:" + n, "output"]
+                   for n in ("Wacom HID 5231 Pen", "Touch monitor")]
+    assert tablet.read_state(path) == {"name": "eDP-1", "had": "90"}
+    tablet.forget_mapping(path)
+    tablet.forget_mapping(str(tmp_path / "none.json"))
+    assert len(ran) == 2

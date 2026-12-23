@@ -286,28 +286,11 @@ class edge_plugin_t : public wf::plugin_interface_t
         return false;
     }
 
-    /** The output the touch screen is mapped to (or the one under P), its
-     *  box in the layout and its pixels per millimetre. Returns that output. */
-    wf::output_t *set_area(wlr_touch *touch, wf::pointf_t p)
+    /** The output the finger at P is on, its box in the layout and its pixels
+     *  per millimetre. Returns that output. */
+    wf::output_t *set_area(wf::pointf_t p)
     {
-        auto& layout = wf::get_core().output_layout;
-        wf::output_t *out = nullptr;
-        if (touch && touch->output_name)
-        {
-            for (auto *o : layout->get_outputs())
-            {
-                if (o->handle && (std::string(o->handle->name) == touch->output_name))
-                {
-                    out = o;
-                }
-            }
-        }
-
-        if (!out)
-        {
-            out = layout->get_output_at(p.x, p.y);
-        }
-
+        auto *out = wf::get_core().output_layout->get_output_at(p.x, p.y);
         if (!out)
         {
             swipe.set_area(0, 0, 0, 0, 4.0);
@@ -315,7 +298,9 @@ class edge_plugin_t : public wf::plugin_interface_t
         }
 
         const auto g = out->get_layout_geometry();
-        const double phys = out->handle ? out->handle->phys_width : 0;
+        // Turned by a quarter, what is its width now is its height as built.
+        const bool turned = out->handle && (out->handle->transform & WL_OUTPUT_TRANSFORM_90);
+        const double phys = !out->handle ? 0 : turned ? out->handle->phys_height : out->handle->phys_width;
         swipe.set_area(g.x, g.y, g.width, g.height, kite::px_per_mm(g.width, phys));
         return out;
     }
@@ -394,13 +379,6 @@ class edge_plugin_t : public wf::plugin_interface_t
         return out && (out->is_plugin_active("kite-overview") || out->is_plugin_active("scale"));
     }
 
-    static wf::pointf_t layout_point(wlr_touch *touch, double x, double y)
-    {
-        double lx = 0, ly = 0;
-        wlr_cursor_absolute_to_layout_coords(wf::get_core().get_wlr_cursor(), &touch->base, x, y, &lx, &ly);
-        return {lx, ly};
-    }
-
     wf::signal::connection_t<wf::input_event_signal<wlr_touch_down_event>> on_down =
         [this] (wf::input_event_signal<wlr_touch_down_event> *ev)
     {
@@ -423,8 +401,8 @@ class edge_plugin_t : public wf::plugin_interface_t
             return;
         }
 
-        const auto p   = layout_point(ev->event->touch, ev->event->x, ev->event->y);
-        wf::output_t *out = set_area(ev->event->touch, p);
+        const auto p   = kite::touch::point(ev->event->touch, ev->event->x, ev->event->y);
+        wf::output_t *out = set_area(p);
         const bool recognised_before = (swipe.edge() != edge_t::NONE) && !swipe.cancelled();
         if (held_id >= 0)
         {
@@ -555,7 +533,7 @@ class edge_plugin_t : public wf::plugin_interface_t
             return;
         }
 
-        const auto p = layout_point(ev->event->touch, ev->event->x, ev->event->y);
+        const auto p = kite::touch::point(ev->event->touch, ev->event->x, ev->event->y);
         const auto result = swipe.motion(id, ev->event->time_msec, p.x, p.y);
         if (id == held_id)
         {

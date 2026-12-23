@@ -63,10 +63,12 @@ install_data('metadata/kite-animate.xml', 'metadata/kite-decor.xml', 'metadata/k
 # (a finger leaves no hover behind), nor kite-damage (only the part of a window
 # that changed is copied to the graphics chip), nor kite-pen-dot (a dot for
 # the pointer while a pen is in use).
+# kite-touch asks libinput how large a touch screen is.
+libinput = dependency('libinput')
 foreach name : ['kite-magnifier', 'kite-follow-focus', 'kite-drag-raise', 'kite-touchpad', 'kite-touch',
                 'kite-phone-keys', 'kite-damage', 'kite-pen-dot']
     shared_module(name, 'src/' + name + '.cpp',
-        dependencies: [wayfire, wlroots, wfconfig],
+        dependencies: [wayfire, wlroots, wfconfig] + (name == 'kite-touch' ? [libinput] : []),
         install: true,
         install_dir: plugin_dir)
     install_data('metadata/' + name + '.xml', install_dir: metadata_dir)
@@ -111,6 +113,11 @@ test('taskview-touch', taskview_touch)
 touch_shield = executable('touch-shield', 'tests/touch-shield.cpp',
     include_directories: include_directories('src'))
 test('touch-shield', touch_shield)
+
+# Which screen a touch screen or a pen belongs to (kite-touch, meson test).
+touch_map = executable('touch-map', 'tests/touch-map.cpp',
+    include_directories: include_directories('src'))
+test('touch-map', touch_map)
 
 # kite-overview's places (the card, the windows on it, the thumbnails) and its
 # rules (motion, swipes, dynamic desktops, search): meson test.

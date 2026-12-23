@@ -55,6 +55,7 @@
 #include "kite-hang-mark.hpp"
 #include "kite-pen.hpp"
 #include "kite-preview.hpp"
+#include "kite-touch-mark.hpp"
 
 #include <wayfire/core.hpp>
 #include <wayfire/matcher.hpp>
@@ -2128,33 +2129,13 @@ class kite_decor_t : public wf::plugin_interface_t
             return;
         }
 
-        auto *layout = wf::get_core().output_layout.get();
-        wlr_output *mapped = nullptr;
-        if (ev->event->touch->output_name)
-        {
-            for (auto *o : layout->get_outputs())
-            {
-                if (o->handle && (std::string(o->handle->name) == ev->event->touch->output_name))
-                {
-                    mapped = o->handle;
-                }
-            }
-        }
-
-        wlr_box box{};
-        wlr_output_layout_get_box(layout->get_handle(), mapped, &box);
-        if (wlr_box_empty(&box))
-        {
-            return;
-        }
-
         const wf::pointf_t was = wf::get_core().get_cursor_position();
         if (!warped_from && !std::isnan(was.x) && !std::isnan(was.y))
         {
             warped_from = was;
         }
 
-        wf::get_core().warp_cursor({box.x + ev->event->x * box.width, box.y + ev->event->y * box.height});
+        wf::get_core().warp_cursor(kite::touch::point(ev->event->touch, ev->event->x, ev->event->y));
         if (warped_from && !restore_connected)
         {
             restore_connected = true;

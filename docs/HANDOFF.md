@@ -5234,6 +5234,26 @@ The owner: "I want to be able to decide where the second screen is (top, bottom,
     menus are right, but something dragged from one X11 window to another across the upper and lower screen loses its way.
   - Snapping: the screens' shared edge still snaps (maximise at the lower screen's top, as left and right halves do already).
   - A screen moved or turned while casting: the cast's screen is not placed again.
-  - Touch and pen with a second screen: unless rotation is on, a finger's place is spread over both screens (old; `tablet.py`
-    `map_inputs`). Mapping them always needs kite-decor's `on_touch_down` to ask the cursor for the place, as kite-edge does.
   - Two monitors of one make and model that tell no serial number share one side.
+
+## Touch and pen with a second screen (2026-12-24, for KiteOS 2026.12.13: kite-wayfire-plugins, kite-shell)
+
+- **Fault (old):** with the desktop extended, the touch screen of the laptop was spread over both screens: wlroots does that with a
+  device mapped to no output, and KiteOS mapped it only while auto-rotate was on. In the rig, with a monitor above, none of four
+  corner buttons could be tapped and a title bar did not move.
+- **kite-touch alone maps now** (`kite-touch-map.hpp`, tests/touch-map.cpp), at every change of the screens and devices:
+  the computer's own touch screen and pen to the built-in screen; while that is a copy, to the screen it copies; while it is off,
+  to nothing (the whole desktop). `[input-device:NAME] output` still counts first. `tablet.py` no longer writes that setting (it
+  takes away what an older version wrote), so kite-shell now depends on kite-wayfire-plugins >= 0.5.42.
+- **Which are the computer's own:** those not on USB or Bluetooth, and all while no monitor is connected. On USB a port the kernel
+  calls `fixed` (with nothing `removable` above it: a monitor's own hub), then the nearest size, which a touch screen shares with its
+  panel (10 %). A touch monitor that fits none goes to the only monitor. Drawing tablets keep the whole desktop, as in Windows, also
+  those that claim a screen: a pen needs a size that fits.
+- **Where a finger is:** `kite::touch::point()` (wlr_cursor_absolute_to_layout_coords, as Wayfire's own touch code) for kite-decor,
+  kite-hang, kite-touch, kite-edge and kite-touchpad; three of them had worked it out themselves. The long press measures on the
+  finger's screen, not the pointer's, and a millimetre is right on a screen turned by a quarter (kite-edge too).
+- **A screen that goes** is let go of at once: wlroots reads a mapped output's transform without noticing that it was freed.
+- **Checked** in the rig with a simulated touch screen (stipc), 125 % beside 100 %, on all four sides: buttons in the four corners, a
+  title bar, long press, swipes from the left, right and bottom edge, Task view; then with the laptop's screen turned, off, a copy or
+  the original, and the monitor pulled. A fresh reviewer found ten faults, most in which device is whose: mended.
+- **Only a real computer can tell:** what its devices say about port and size; a pen; a touch monitor.

@@ -95,6 +95,7 @@ class touchpad_plugin_t : public wf::plugin_interface_t
     int active = 0;        // fingers down
     int lp_id = -1;
     double lp_x = 0, lp_y = 0; // where the watched finger is, in the layout
+    double lp_sx = 1366, lp_sy = 768; // scale() of the screen the long press is on
     std::optional<wf::pointf_t> lp_back; // where the cursor was before a long press
 
   public:
@@ -152,19 +153,19 @@ class touchpad_plugin_t : public wf::plugin_interface_t
         c.tap_to_click   = option<bool>("input/tap_to_click", true);
     }
 
-    /** Pixels per unit of the 0..1 touch position. */
-    static void scale(double& sx, double& sy)
+    /** The output at AT, or any. */
+    static wf::output_t *output_at(wf::pointf_t at)
+    {
+        auto &layout = wf::get_core().output_layout;
+        auto output  = layout ? layout->get_output_at(at.x, at.y) : nullptr;
+        return output || !layout ? output : layout->get_next_output(nullptr);
+    }
+
+    /** Pixels per unit of the 0..1 touch position, on OUTPUT. */
+    static void scale(wf::output_t *output, double& sx, double& sy)
     {
         sx = 1366;
         sy = 768;
-        auto &layout = wf::get_core().output_layout;
-        auto at     = wf::get_core().get_cursor_position();
-        auto output = layout ? layout->get_output_at(at.x, at.y) : nullptr;
-        if (!output && layout)
-        {
-            output = layout->get_next_output(nullptr);
-        }
-
         if (output)
         {
             auto size = output->get_screen_size();
@@ -177,7 +178,7 @@ class touchpad_plugin_t : public wf::plugin_interface_t
     void feed(E *e, bool is_down, bool is_motion)
     {
         double sx, sy;
-        scale(sx, sy);
+        scale(output_at(wf::get_core().get_cursor_position()), sx, sy);
         if (is_down)
         {
             load_options();
@@ -188,21 +189,16 @@ class touchpad_plugin_t : public wf::plugin_interface_t
         }
     }
 
-    /** Layout pixels per millimetre of the output the pointer is on (the
-     *  one scale() measures), or kitetouch's fallback. */
-    static double ppmm()
+    /** Layout pixels per millimetre of OUTPUT, or kitetouch's fallback. */
+    static double ppmm(wf::output_t *output)
     {
-        auto &layout = wf::get_core().output_layout;
-        auto at     = wf::get_core().get_cursor_position();
-        auto output = layout ? layout->get_output_at(at.x, at.y) : nullptr;
-        if (!output && layout)
+        // Turned by a quarter, what is its width now is its height as built.
+        const bool turned = output && output->handle && (output->handle->transform & WL_OUTPUT_TRANSFORM_90);
+        const int phys    = !output || !output->handle ? 0 :
+            turned ? output->handle->phys_height : output->handle->phys_width;
+        if (phys >= 40)
         {
-            output = layout->get_next_output(nullptr);
-        }
-
-        if (output && output->handle && (output->handle->phys_width >= 40))
-        {
-            const double v = output->get_screen_size().width / (double)output->handle->phys_width;
+            const double v = output->get_screen_size().width / (double)phys;
             if ((v >= 1.0) && (v <= 40.0))
             {
                 return v;
@@ -215,10 +211,11 @@ class touchpad_plugin_t : public wf::plugin_interface_t
     /** Touchscreen mode: the long press (see the top). */
     void watch_down(wlr_touch_down_event *e, bool taken)
     {
-        double sx, sy;
-        scale(sx, sy);
-        lp.px_per_mm = ppmm();
-        lp.down(e->touch_id, e->time_msec, e->x * sx, e->y * sy);
+        // measured on the screen under the finger, not the pointer's
+        auto *output = output_at(kite::touch::point(e->touch, e->x, e->y));
+        scale(output, lp_sx, lp_sy);
+        lp.px_per_mm = ppmm(output);
+        lp.down(e->touch_id, e->time_msec, e->x * lp_sx, e->y * lp_sy);
         lp_timer.disconnect();
         if (lp.deadline() && !taken)
         {
@@ -313,9 +310,7 @@ class touchpad_plugin_t : public wf::plugin_interface_t
             const int id = ev->event->touch_id;
             if (lp.deadline() || lp.held(id))
             {
-                double sx, sy;
-                scale(sx, sy);
-                lp.motion(id, ev->event->x * sx, ev->event->y * sy);
+                lp.motion(id, ev->event->x * lp_sx, ev->event->y * lp_sy);
                 if (!lp.deadline())
                 {
                     lp_timer.disconnect();

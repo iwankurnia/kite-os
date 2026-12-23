@@ -133,11 +133,10 @@ Entering tablet mode also turns on auto-rotate (Rotation lock tile, quick settin
 only with an accelerometer); leaving it turns it off and puts the screen back as the
 owner had it. Rotation: `iio-sensor-proxy` (`net.hadess.SensorProxy`,
 `AccelerometerOrientation`) is claimed only while rotation is on; the built-in screen
-(eDP, LVDS, DSI) is turned with `[output:NAME] transform`, as Settings > Display does; touch
-screens and pens (inputs with the "direct" property) are mapped to that screen with
-`[input-device:NAME] output`, because wlroots turns touch and tablet input only for a device
-mapped to an output. The owner's own transform and the mapped names are noted in
-`~/.local/state/kite/rotate.json` and put back when rotation stops (or at the next start, if
+(eDP, LVDS, DSI) is turned with `[output:NAME] transform`, as Settings > Display does; the
+compositor plug-in kite-touch keeps the built-in touch screen and pen mapped to that screen, so
+that wlroots turns their input with it (and a second screen does not stretch it). The owner's
+own transform is noted in `~/.local/state/kite/rotate.json` and put back when rotation stops (or at the next start, if
 a session ended turned). Unlocking rotation in laptop mode is `[kite-shell] rotation_unlocked`.
 
 ## Size, pop-up and order (2026-12-04)

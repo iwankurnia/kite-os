@@ -284,7 +284,8 @@ def test_kite_touch_shields_only_the_cursor_and_wakes_nothing():
         assert cpp.count("connect(&%s);" % name) == 1, name
     assert "void watch(" not in cpp
     # nothing drawn
-    assert "render_instance" in cpp and "push_back" not in cpp
+    shield = cpp[cpp.index("class shield_node_t"):cpp.index("class touch_plugin_t")]
+    assert "render_instance" in shield and "push_back" not in shield
 
 
 def test_the_hidden_cursor_goes_back_after_a_finger_used_it():

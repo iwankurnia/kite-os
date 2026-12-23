@@ -70,6 +70,9 @@
 // more look), every other pointer event costs one comparison. A drag adds
 // one listener while it lasts, and at most one cancel at the next touch.
 // Nothing else on a computer without a touch screen.
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -90,9 +93,13 @@
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/util.hpp>
 
+#include <libinput.h>
+#include <linux/input.h>
+#include <wlr/backend/libinput.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_touch.h>
 
+#include "kite-touch-map.hpp"
 #include "kite-touch-mark.hpp"
 #include "kite-touch-shield.hpp"
 
@@ -150,18 +157,114 @@ class touch_plugin_t : public wf::plugin_interface_t
     wlr_drag *drag = nullptr;
     wlr_seat_client *stale_owner = nullptr;
 
-    // Touch and pen follow a turned screen (owner, 2026-12-09: rotated, the
-    // touch screen did not turn with it). wlroots turns a touch or pen device's
-    // positions by the transform of the output it is MAPPED to; kiteshell's
-    // tablet.py maps every touch screen and pen to the built-in screen
-    // (`[input-device:NAME] output`) while rotation is on. Wayfire 0.9 applies
-    // that only when a device or an output is added (input-manager.cpp,
-    // refresh_device_mappings), and not before it is running, so the mapping
-    // written at rotation was never in force. Here it is applied whenever the
-    // config is reloaded (kite-shell-config writes it), the output layout
-    // changes (a turn, a screen plugged in) or a device comes, and once after
-    // start. Nothing runs between those events.
+    // Which screen a touch screen or a pen is on: this plug-in alone says so
+    // (the rules: kite-touch-map.hpp). Without it wlroots spreads the device
+    // over the whole layout, so with a second screen every finger landed
+    // somewhere else (2026-12-24), and a turned screen did not turn its touch
+    // (owner, 2026-12-09): wlroots turns positions by the transform of the
+    // output a device is MAPPED to. Wayfire 0.9 itself maps only by the
+    // `[input-device:NAME] output` setting, and only when a device or an
+    // output is added (input-manager.cpp, refresh_device_mappings). Here it
+    // is worked out anew when the output layout changes (a screen plugged in,
+    // off, a copy, turned), a device comes or the config is reloaded, and
+    // once after start. Nothing runs between those events.
     wf::wl_idle_call map_later;
+
+    static std::vector<touch::map_screen_t> screens()
+    {
+        std::vector<touch::map_screen_t> found;
+        for (auto& [output, state] : wf::get_core().output_layout->get_current_configuration())
+        {
+            touch::map_screen_t screen;
+            screen.name = output->name;
+            screen.lit  = (state.source == wf::OUTPUT_IMAGE_SOURCE_SELF) ||
+                (state.source == wf::OUTPUT_IMAGE_SOURCE_DPMS);
+            if (state.source == wf::OUTPUT_IMAGE_SOURCE_MIRROR)
+            {
+                screen.copy_of = state.mirror_from;
+            }
+
+            screen.w_mm = output->phys_width;
+            screen.h_mm = output->phys_height;
+            found.push_back(screen);
+        }
+
+        return found;
+    }
+
+    /** The first line of a file in /sys; "" when it is not there. */
+    static std::string first_line(const std::filesystem::path& path)
+    {
+        std::ifstream file(path);
+        std::string line;
+        std::getline(file, line);
+        return line;
+    }
+
+    /** What the kernel says about the device: is it touched on a screen, how
+     *  is it connected, how large is it. */
+    static touch::map_device_t describe(wlr_input_device *handle)
+    {
+        touch::map_device_t device;
+        device.pen    = (handle->type == WLR_INPUT_DEVICE_TABLET);
+        device.direct = !device.pen;
+        if (!wlr_input_device_is_libinput(handle))
+        {
+            // the test session's (stipc): the built-in screen's when one is named
+            device.direct = device.direct && !override_name().empty();
+            return device;
+        }
+
+        auto *lib = wlr_libinput_get_device_handle(handle);
+        double w = 0, h = 0;
+        if (libinput_device_get_size(lib, &w, &h) == 0)
+        {
+            device.w_mm = w;
+            device.h_mm = h;
+        }
+
+        std::error_code none;
+        const auto dir = std::filesystem::canonical(
+            std::filesystem::path("/sys/class/input") / libinput_device_get_sysname(lib) / "device", none);
+        if (none)
+        {
+            return device;
+        }
+
+        // INPUT_PROP_DIRECT is bit 1 of the last word.
+        const auto props = first_line(dir / "properties");
+        const auto word  = props.substr(props.find_last_of(' ') + 1);
+        device.direct = device.direct || (std::strtoul(word.c_str(), nullptr, 16) & 2);
+        const auto bus = std::strtoul(first_line(dir / "id" / "bustype").c_str(), nullptr, 16);
+        device.bus = (bus == BUS_USB) || (bus == BUS_BLUETOOTH) ? touch::map_device_t::PLUGGED :
+            (bus == 0) || (bus == BUS_VIRTUAL) ? touch::map_device_t::MADE_UP : touch::map_device_t::INSIDE;
+
+        // All the way up: a touch monitor's own hub calls the port of its
+        // touch screen "fixed", and is itself on a "removable" one.
+        for (auto up = dir; (bus == BUS_USB) && up.has_relative_path(); up = up.parent_path())
+        {
+            const auto port = first_line(up / "removable");
+            if (port == "removable")
+            {
+                device.port = touch::map_device_t::REMOVABLE;
+                break;
+            }
+
+            if (port == "fixed")
+            {
+                device.port = touch::map_device_t::FIXED;
+            }
+        }
+
+        return device;
+    }
+
+    /** A test session names its "built-in" screens (as kiteshell/lid.py). */
+    static std::string override_name()
+    {
+        const char *name = std::getenv("KITE_LID_INTERNAL");
+        return name ? name : "";
+    }
 
     void map_direct_inputs()
     {
@@ -172,6 +275,7 @@ class touch_plugin_t : public wf::plugin_interface_t
             return;
         }
 
+        const auto all = screens();
         for (auto& dev : core.get_input_devices())
         {
             wlr_input_device *handle = dev->get_wlr_handle();
@@ -181,22 +285,43 @@ class touch_plugin_t : public wf::plugin_interface_t
                 continue;
             }
 
-            std::string name;
+            auto device  = describe(handle);
             auto section = core.config_backend->get_input_device_section(handle);
-            auto option  = section ? section->get_option("output") : nullptr;
-            if (option)
-            {
-                name = option->get_value_str();
-            }
-
-            if (name.empty() && (handle->type == WLR_INPUT_DEVICE_TOUCH))
+            auto option  = section ? section->get_option_or("output") : nullptr;
+            device.wanted = option ? option->get_value_str() : "";
+            if (device.wanted.empty() && (handle->type == WLR_INPUT_DEVICE_TOUCH))
             {
                 auto *touch = wlr_touch_from_input_device(handle);
-                name = (touch && touch->output_name) ? touch->output_name : "";
+                device.wanted = (touch && touch->output_name) ? touch->output_name : "";
             }
 
-            wf::output_t *output = name.empty() ? nullptr : core.output_layout->find_output(name);
+            const auto name = touch::screen_for(device, all, override_name());
+            auto *output    = name.empty() ? nullptr : core.output_layout->find_output(name);
             wlr_cursor_map_input_to_output(cursor, handle, output ? output->handle : nullptr);
+        }
+    }
+
+    /** A screen goes: let go of it at once. wlroots keeps the pointer to a
+     *  device's screen and reads its transform at the next touch, without
+     *  noticing that it is gone (wlr_cursor.c, get_mapped_output). */
+    wf::signal::connection_t<wf::output_pre_remove_signal> on_screen_goes =
+        [this] (wf::output_pre_remove_signal*)
+    {
+        let_go();
+        map_soon();
+    };
+
+    void let_go()
+    {
+        auto& core = wf::get_core();
+        for (auto& dev : core.get_input_devices())
+        {
+            auto *handle = dev->get_wlr_handle();
+            if (handle && core.get_wlr_cursor() && ((handle->type == WLR_INPUT_DEVICE_TOUCH) ||
+                                                    (handle->type == WLR_INPUT_DEVICE_TABLET)))
+            {
+                wlr_cursor_map_input_to_output(core.get_wlr_cursor(), handle, nullptr);
+            }
         }
     }
 
@@ -220,6 +345,7 @@ class touch_plugin_t : public wf::plugin_interface_t
         core.connect(&on_reload);
         core.connect(&on_device_added);
         core.output_layout->connect(&on_layout_changed);
+        core.output_layout->connect(&on_screen_goes);
         map_soon();
         core.connect(&on_down);
         core.connect(&on_down_done);
@@ -245,7 +371,9 @@ class touch_plugin_t : public wf::plugin_interface_t
         on_reload.disconnect();
         on_device_added.disconnect();
         on_layout_changed.disconnect();
+        on_screen_goes.disconnect();
         map_later.disconnect();
+        let_go();
         on_down.disconnect();
         on_down_done.disconnect();
         on_up.disconnect();
@@ -313,8 +441,8 @@ class touch_plugin_t : public wf::plugin_interface_t
         }
     }
 
-    /** Where a finger came down, in the output layout, as kite-decor and
-     *  kite-hang work it out (Wayfire has not registered the finger yet). */
+    /** Where a finger came down, in the output layout (Wayfire has not
+     *  registered the finger yet). */
     static std::optional<touch_shield_t::point_t> touch_point(wlr_touch_down_event *e)
     {
         if (!e->touch)
@@ -322,27 +450,8 @@ class touch_plugin_t : public wf::plugin_interface_t
             return {};
         }
 
-        auto *layout = wf::get_core().output_layout.get();
-        wlr_output *mapped = nullptr;
-        if (e->touch->output_name)
-        {
-            for (auto *o : layout->get_outputs())
-            {
-                if (o->handle && (std::string(o->handle->name) == e->touch->output_name))
-                {
-                    mapped = o->handle;
-                }
-            }
-        }
-
-        wlr_box box{};
-        wlr_output_layout_get_box(layout->get_handle(), mapped, &box);
-        if (wlr_box_empty(&box))
-        {
-            return {};
-        }
-
-        return touch_shield_t::point_t{box.x + e->x * box.width, box.y + e->y * box.height};
+        const auto at = touch::point(e->touch, e->x, e->y);
+        return touch_shield_t::point_t{at.x, at.y};
     }
 
     void drag_started(wlr_drag *d)
