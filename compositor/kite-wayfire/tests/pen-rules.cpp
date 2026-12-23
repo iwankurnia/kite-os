@@ -87,6 +87,27 @@ int main()
         expect(h.lifts(pen) == end_t::NONE, "and its lift is nothing");
     }
 
+    // The tools near: two pens and a puck come and go in any order.
+    {
+        const int three = 3;
+        kite::pen::near_t n;
+        expect(!n.any(), "nothing near at the start");
+        n.goes(pen);
+        expect(!n.any(), "one that was never near leaves nothing");
+        n.comes(pen);
+        n.comes(other);
+        n.goes(pen);
+        expect(n.any(), "one of two left: the other is still near");
+        n.comes(other);
+        n.goes(other);
+        expect(!n.any(), "told twice that it is near, it still leaves once");
+        n.comes(&three);
+        n.goes(pen);
+        expect(n.any(), "a puck near stays near when a pen leaves");
+        n.goes(&three);
+        expect(!n.any(), "all gone");
+    }
+
     // The serials an app may name.
     {
         const kite::pen::serials_t tip{100, 103};

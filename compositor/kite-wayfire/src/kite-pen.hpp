@@ -66,6 +66,14 @@ inline wf::scene::node_ptr node_under()
     return (hit && hit->node) ? hit->node->shared_from_this() : nullptr;
 }
 
+/** A node of core's own that does nothing with input (one of the scene's
+ *  layers), to hand to core (transfer_grab) in place of a plug-in's that must
+ *  not stay the pointer's focus while a pen has the pointer switched off. */
+inline wf::scene::node_ptr idle_node()
+{
+    return wf::get_core().scene()->layers[(int)wf::scene::layer::DWIDGET];
+}
+
 /** AT (the layout's coordinates) in NODE's own. */
 inline wf::pointf_t local_to(wf::scene::node_t *node, wf::pointf_t at)
 {
@@ -96,8 +104,6 @@ class pen_t
     /** Every pen event with the tip up or down while listening, and the pen
      *  going out of reach (AWAY); may be left empty. */
     std::function<void(uint32_t ms, bool away)> hover;
-    /** A pen came near, or left; may be left empty. */
-    std::function<void(bool near)> reach;
 
     void listen()
     {
@@ -220,18 +226,7 @@ class pen_t
     wf::signal::connection_t<wf::input_event_signal<wlr_tablet_tool_proximity_event>> on_proximity =
         [this] (wf::input_event_signal<wlr_tablet_tool_proximity_event> *ev)
     {
-        if (!ev->event || !is_pen(ev->event->tool))
-        {
-            return;
-        }
-
-        const bool out = ev->event->state == WLR_TABLET_TOOL_PROXIMITY_OUT;
-        if (reach)
-        {
-            reach(!out);
-        }
-
-        if (!out)
+        if (!ev->event || !is_pen(ev->event->tool) || (ev->event->state != WLR_TABLET_TOOL_PROXIMITY_OUT))
         {
             return;
         }
@@ -270,9 +265,9 @@ class drag_t
     {
         auto& core = wf::get_core();
         end(wf::get_current_time());
-        core.transfer_grab(idle());
+        core.transfer_grab(idle_node());
         start();
-        adopt(idle());
+        adopt(idle_node());
         if (!running())
         {
             // The keyboard goes back to the window it was with.
@@ -314,23 +309,16 @@ class drag_t
     }
 
   private:
-    /** A node of core's own that does nothing with input (one of the scene's
-     *  layers), so that nothing of a plug-in's is left behind in core. */
-    static wf::scene::node_ptr idle()
-    {
-        return wf::get_core().scene()->layers[(int)wf::scene::layer::DWIDGET];
-    }
-
     wf::scene::node_ptr target; // the move or resize plug-in's node
 
     /** The node core got since the pointer's focus was BEFORE, if it is new. */
     void adopt(const wf::scene::node_ptr& before)
     {
         auto now = wf::get_core().get_cursor_focus();
-        if (now && (now != before) && (now != idle()))
+        if (now && (now != before) && (now != idle_node()))
         {
             target = now;
-            wf::get_core().transfer_grab(idle());
+            wf::get_core().transfer_grab(idle_node());
         }
     }
 };

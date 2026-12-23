@@ -160,6 +160,8 @@ check "kite-wayfire: plug-ins keep loading (of the public classes only two metho
     "[ \"\$(sed -n '/^+++ b\/src\/api\//,/^--- /p' '$REPO'/patches/wayfire/*.patch | grep '^[+-]' | grep -v '^+++\|^---')\" = \"\$(printf '+    wf::pointf_t %s(const wf::pointf_t& point) override;\n' to_local to_global)\" ]"
 check "frames drawn by the processor are finished before they are shown, and only those" bash -c \
     "p='$REPO/patches/wayfire/03-software-frames.patch'; grep -q '^+.*llvmpipe' \"\$p\" && [ \"\$(grep -c '^+.*glFinish()' \"\$p\")\" = 1 ]"
+check "a resize that has ended ends: Wayfire's resize plug-in lets go of the window and does nothing without one" bash -c \
+    "p='$REPO/patches/wayfire/04-resize-ends.patch'; grep -q '^+ *this->view = nullptr;' \"\$p\" && grep -q '^+ *if (!view)' \"\$p\""
 check "X11 apps are drawn at the screen's own resolution (the option KiteOS switches on is the one the patch adds)" bash -c \
     "sed -n '/^\[workarounds\]/,/^\[/p' '$REPO/packages/kite-shell/usr/share/kite/shell/wayfire.ini' | grep -qx 'force_xwayland_scaling = true' && grep -q '^+.*option name=\"force_xwayland_scaling\" type=\"bool\"' '$REPO'/patches/wayfire/*.patch"
 check "ISO: logind gives the compositor the screen, no seatd beside it (libseat1 wants 'seatd | logind'; apt takes the first unless the other is named)" bash -c \

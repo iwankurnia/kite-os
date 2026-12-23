@@ -16,7 +16,9 @@
 #include <wayfire/core.hpp>
 #include <wayfire/geometry.hpp>
 #include <wayfire/opengl.hpp>
+#include <wayfire/output-layout.hpp>
 #include <wayfire/output.hpp>
+#include <wayfire/signal-definitions.hpp>
 #include <wayfire/plugins/common/cairo-util.hpp>
 #include <wayfire/plugins/common/simple-texture.hpp>
 #include <wayfire/region.hpp>
@@ -635,7 +637,9 @@ class view_preview_t
     // preview is itself being rendered).
     view_preview_t(wayfire_toplevel_view view, std::function<void()> on_damage) :
         view(view), ref(view->shared_from_this()), on_damage(std::move(on_damage))
-    {}
+    {
+        wf::get_core().output_layout->connect(&on_output_going);
+    }
 
     ~view_preview_t()
     {
@@ -694,12 +698,32 @@ class view_preview_t
     std::shared_ptr<wf::view_interface_t> ref; // keeps the view object valid
     std::function<void()> on_damage;
     std::vector<wf::scene::render_instance_uptr> children;
+    wf::output_t *shown_on = nullptr; // the screen CHILDREN were made for: they use it to their end
     wf::render_target_t fb;
     wf::dimensions_t fb_size{0, 0};
     wf::geometry_t fb_geometry{0, 0, 0, 0};
     bool dirty = true;
     bool in_refresh   = false;
     bool have_picture = false;
+
+    // The window's screen goes away while its picture is on a card of another
+    // one: the picture is made again on the screen the window has gone to.
+    wf::signal::connection_t<wf::output_pre_remove_signal> on_output_going =
+        [this] (wf::output_pre_remove_signal *ev)
+    {
+        if (ev->output != shown_on)
+        {
+            return;
+        }
+
+        children.clear();
+        shown_on = nullptr;
+        dirty    = true;
+        if (on_damage)
+        {
+            on_damage();
+        }
+    };
 
     void refresh(const wf::geometry_t& rect, float out_scale)
     {
@@ -731,6 +755,7 @@ class view_preview_t
         fb.transform    = glm::mat4(1.0);
 
         children.clear();
+        shown_on = view->get_output();
         view->get_surface_root_node()->gen_render_instances(children,
             [this] (const wf::region_t&)
         {

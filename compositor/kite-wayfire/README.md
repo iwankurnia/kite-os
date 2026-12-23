@@ -86,10 +86,16 @@ How it works:
   where the window is held comes from the pen (the move plug-in only knows the last mouse press or touch), through Wayfire's shared
   drag helper.
 - **Awkward cases:** a pen out of reach without a lift presses nothing and drops the window where it is; a finger that lands in the
-  middle does the same (the move plug-in would follow the finger); with a finger on the screen first, a bar leaves the pen alone; a
+  middle does the same (the move plug-in would follow the finger), also between the press and the pull; with a finger on the screen first, a bar leaves the pen alone; a
   second pen takes over from the first; a puck or lens is a mouse and is not handled.
-- **A fault of a finger's, mended on the way:** a finger resizing by kite-decor's frame while a pen was near left the resize plug-in
-  running, and the window then followed the pen, down to 9 px wide. A finger now starts no resize there while a pen is near.
+- **A finger's resize while a pen is near** never ended in Debian's Wayfire: the window then followed the pen, down to 9 px wide,
+  and took the session with it when it closed. Mended in Wayfire (`patches/wayfire` 04 and 06), for apps' own edges too. For a
+  Wayfire without them, kite-decor's frame starts no resize for a finger while any tool is near (`near_t`: pens, erasers and pucks,
+  as each of them keeps the pointer switched off); an app's own edge has no such guard there.
+- **A button pressed on a bar acts only when it is let go on that bar:** not when the lock screen or Task view has come over it
+  meanwhile (`covered`, for the pen and the mouse; Wayfire ends a finger's press itself).
+- **Alt+Tab's card hands the pointer's focus on** before it lets go of the input (`idle_node`): with a pen near core kept the card's node,
+  and used it after its screen was unplugged or the plug-in unloaded.
 - **Not covered:** Alt+Tab's card and the previews do not answer a finger. The pen shows no hover fill on a caption button before it is pressed.
 
 **An app's own title bar** (GTK's, so most KiteOS apps). There the tip is the app's, and the app asks to be moved or resized
@@ -832,7 +838,9 @@ keeps the card's shadow (two blurs) in a texture of its own, made only when
 the card's size changes, never on a hover change. The cards fade in on the
 windows' decelerate curve and out on the accelerate one. Nothing is
 connected while the cards are hidden; a pre-render hook runs only while
-something fades. Building them needs `nlohmann-json3-dev` (IPC) and, for
+something fades. When the screen a window is on is unplugged while its picture
+is on another screen's card, the picture is made again on the screen the window
+moves to. Building them needs `nlohmann-json3-dev` (IPC) and, for
 the icons, `libgdk-pixbuf-2.0-dev`; without the first they are skipped with
 a meson warning.
 

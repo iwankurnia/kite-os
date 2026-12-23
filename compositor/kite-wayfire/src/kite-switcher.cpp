@@ -538,6 +538,9 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
 
         if (grab->is_grabbed())
         {
+            // With a pen near core would keep the grab's node as the pointer's
+            // focus, and use it after this screen or this plug-in has gone.
+            wf::get_core().transfer_grab(kite::pen::idle_node());
             grab->ungrab_input();
         }
 

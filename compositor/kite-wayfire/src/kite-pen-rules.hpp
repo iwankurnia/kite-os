@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 
 namespace kite
 {
@@ -22,6 +23,31 @@ struct serials_t
         // (Unsigned, so right too when the counter starts again at 0.)
         return (uint32_t)(serial - before - 1) < (uint32_t)(after - before);
     }
+};
+
+/** The tools within reach of the tablets. While there is any, a pen, an eraser
+ *  or a puck, Wayfire keeps the pointer switched off. */
+class near_t
+{
+  public:
+    void comes(const void *tool)
+    {
+        tools.insert(tool);
+    }
+
+    /** It left, or it is no more (a tablet was unplugged). */
+    void goes(const void *tool)
+    {
+        tools.erase(tool);
+    }
+
+    bool any() const
+    {
+        return !tools.empty();
+    }
+
+  private:
+    std::set<const void*> tools; // compared only, never read through
 };
 
 /** Whose the pen's tip is, from landing to lifting. One tip at a time: with

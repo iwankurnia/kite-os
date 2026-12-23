@@ -232,7 +232,7 @@ const char *resize_cursor(uint32_t edges)
 // The options, shared by every frame (read when a bar is drawn).
 struct theme_t
 {
-    bool pen_near = false; // a pen is within reach of the screen
+    kite::pen::near_t tools_near; // pens and pucks within reach of the tablets
 
     wf::option_wrapper_t<std::string> font{"kite-decor/font"};
     wf::option_wrapper_t<int> title_height{"kite-decor/title_height"};
@@ -469,19 +469,26 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             return; // Wayfire has no window menu
         }
 
-        press(ev.state == WL_POINTER_BUTTON_STATE_PRESSED, ev.time_msec);
+        const bool down = ev.state == WL_POINTER_BUTTON_STATE_PRESSED;
+        if (!down && covered())
+        {
+            give_up_press();
+            return;
+        }
+
+        press(down, ev.time_msec);
     }
 
     void handle_touch_down(uint32_t time_ms, int, wf::pointf_t at) override
     {
         pointer = at - wf::pointf_t{offset()};
         update_hover();
-        if (theme->pen_near && (hit_test(*pointer).part == part_t::RESIZE))
+        if (theme->tools_near.any() && (hit_test(*pointer).part == part_t::RESIZE))
         {
-            // With a pen near the resize plug-in never let go: after the
-            // finger's lift the window went on following the pen, down to a few
-            // pixels, and one that closed took the session with it (kite-pen.hpp,
-            // drag_t; a finger cannot be helped the same way).
+            // With a pen near Debian's Wayfire never ended the resize: after
+            // the finger's lift the window went on following the pen, down to a
+            // few pixels, and one that closed took the session with it
+            // (patches/wayfire 04 and 06 mend it in kite-wayfire).
             return;
         }
 
@@ -536,15 +543,12 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     /** The tip lifted; LOST: gone without a lift, so no button is pressed. */
     void pen_up(uint32_t time_ms, bool lost)
     {
-        if (!lost)
+        if (lost || covered())
+        {
+            give_up_press();
+        } else
         {
             press(false, time_ms);
-        }
-
-        if (pressed != button_t::NONE)
-        {
-            mark_dirty();
-            damage_bar();
         }
 
         handle_pointer_leave();
@@ -606,6 +610,23 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     wf::simple_texture_t texture;
     bool dirty = true;
     float drawn_scale = 0;
+
+    // Whether something else lies under the cursor now: the lock screen or Task
+    // view came over a pressed button, which must not act any more.
+    bool covered() const
+    {
+        return kite::pen::node_under().get() != this;
+    }
+
+    void give_up_press()
+    {
+        dragging_from.reset();
+        if (std::exchange(pressed, button_t::NONE) != button_t::NONE)
+        {
+            mark_dirty();
+            damage_bar();
+        }
+    }
 
     // Pressed on the bar and far enough from there: a drag.
     bool pulled() const
@@ -1591,9 +1612,9 @@ class kite_decor_t : public wf::plugin_interface_t
         pen.land = [this] (const wf::scene::node_ptr& node, uint32_t ms) { return pen_lands(node, ms); };
         pen.move = [this] (uint32_t ms) { pen_moves(ms); };
         pen.lift = [this] (uint32_t ms, bool lost) { pen_lifts(ms, lost); };
-        pen.reach = [this] (bool near) { theme->pen_near = near; };
         pen.listen();
         wf::get_core().connect(&on_tip_before);
+        wf::get_core().connect(&on_reach);
         on_app_move.set_callback([this] (void *data)
         {
             auto ev = static_cast<wlr_xdg_toplevel_move_event*>(data);
@@ -1759,6 +1780,37 @@ class kite_decor_t : public wf::plugin_interface_t
         wf::get_core().default_wm->resize_request(view, edges);
     }
 
+    // Any tool near, a puck too, keeps the pointer switched off. One whose
+    // tablet is unplugged may go without a word, so its end is listened for.
+    std::unordered_map<wlr_tablet_tool*, std::unique_ptr<wf::wl_listener_wrapper>> tool_ends;
+    wf::signal::connection_t<wf::input_event_signal<wlr_tablet_tool_proximity_event>> on_reach =
+        [this] (wf::input_event_signal<wlr_tablet_tool_proximity_event> *ev)
+    {
+        auto tool = ev->event ? ev->event->tool : nullptr;
+        if (!tool)
+        {
+            return;
+        }
+
+        if (ev->event->state == WLR_TABLET_TOOL_PROXIMITY_OUT)
+        {
+            theme->tools_near.goes(tool);
+            tool_ends.erase(tool);
+            return;
+        }
+
+        theme->tools_near.comes(tool);
+        auto& end = tool_ends[tool];
+        end = std::make_unique<wf::wl_listener_wrapper>();
+        end->set_callback([this, tool] (void*)
+        {
+            const auto gone = tool;
+            theme->tools_near.goes(gone);
+            tool_ends.erase(gone); // this very listener: nothing after it
+        });
+        end->connect(&tool->events.destroy);
+    };
+
     // (get_touch_state() cannot be read here: wayfire-dev lacks its header.)
     static bool finger_down()
     {
@@ -1799,6 +1851,14 @@ class kite_decor_t : public wf::plugin_interface_t
 
         if (frame->pen_motion(kite::pen::local_to(frame.get(), wf::get_core().get_cursor_position())))
         {
+            if (finger_down())
+            {
+                // One landed since: the move plug-in would go by the finger.
+                pen.forget();
+                pen_lifts(ms, true);
+                return;
+            }
+
             pen_begins([=] () { move_by_pen(view); });
         }
     }
