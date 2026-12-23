@@ -4928,16 +4928,26 @@ byte (3,699 drawings and names compared before and after).
   0 wake-ups in 20 s and 16 MB, measured without a touchpad. **Not tried:** a real touchpad, `kite-update` itself.
 - A hand-written `core plugins` list without `vswipe` loses the sideways swipe; nothing in KiteOS writes such a list.
 
-## The pen on title bars, Alt+Tab's card and the previews (2026-12-23, for KiteOS 2026.12.13: kite-wayfire-plugins 0.5.42)
+## The pen on every title bar, Alt+Tab's card and the previews (2026-12-23, for KiteOS 2026.12.13: kite-wayfire-plugins 0.5.42, kite-wayfire 0.9.0-5+kite2)
 
 - Wayfire gives a pen's tip to apps only. `kite-pen.hpp` takes it for kite-decor, kite-switcher and kite-peek, each only on its own
   node, after Wayfire has handled the event; moves and resizes go through Wayfire's own plug-ins (compositor/kite-wayfire/README.md, "The
   pen on title bars, Alt+Tab's card and the previews").
-- **Mended with it:** a finger's resize with a pen near never ended; the window followed the pen, and one that closed ended the session.
+- **Windows that draw their own title bar** (GTK: most KiteOS apps) ask Wayfire to be moved or resized, and it takes only the serial of a
+  mouse press or a touch. kite-decor answers for the pen: only while its tip is down on that very window, only with a serial that client
+  was given for that tip, once per tip. X11 apps are not covered.
+- **Reviewed** by a second agent that had not written it, on kite-wayfire with ASan and UBSan. Five faults, four of them older than this
+  work and each able to end the session, all mended: a finger's resize with a pen or a puck near never ended; the same by a GTK
+  window's own edge; Alt+Tab's grab stayed the pointer's focus after its screen was unplugged; a preview used a screen that had gone (no pen needed).
+  Also: a button pressed before the lock screen or Task view came over it no longer acts.
+- **Wayfire patches** (`patches/wayfire`): 04 a resize is over when it ends; 05 a maximised window pulled down quickly is restored; 06 an
+  ended grab does not stay the pointer's focus; 07 a move is asked for once, not for ever, when the window does not reach the screen.
 - **Battery:** no timer, nothing without a pen, a few comparisons per pen event.
-- **Checked** with a simulated pen beside 0.5.41: finger and mouse as before, a GTK app's pen events the same, two screens, 47,239 random
-  steps and more under AddressSanitizer without a report. **Not tried:** a real pen, X11 apps.
-- **Open:** a finger does nothing on Alt+Tab's card or the previews.
+- **Checked** with a simulated pen, finger and mouse: Files, Settings, GTK 3 and 4, two screens plugged and unplugged, over 120,000 random
+  steps under AddressSanitizer. **Not tried:** a real pen, Brave, VS Code.
+- **Open:** Wayfire takes serial 0 before any click in an app and after a finger lifts, so an app can start a move or resize of its own
+  window unasked (it no longer ends the session); a finger does nothing on Alt+Tab's card or the previews; an app's next tap is lost when something
+  came over it under a pressed pen; `join_views` (off in KiteOS); a restored window sits up to 48 px low under the pointer (move-drag-interface.hpp).
 
 ## Ready for a developer's daily work: the infrared light, Testcontainers (2026-12-23, for KiteOS 2026.12.13: kite-shell 2.1.82, kite-machines 1.0.3)
 
@@ -4976,7 +4986,7 @@ model yet.**
   `network-manager-sstp` and `network-manager-sstp-gnome` (the plug-in loads, `nmcli` makes the connection, and its password dialog
   has the mode the shell's prompt uses; no real server tried).
 
-## The coloured icons: Petal (2026-12-23, for KiteOS 2026.12.13: kite-shell)
+## The coloured icons: Petal (2026-12-23, for KiteOS 2026.12.13: kite-shell 2.1.82)
 
 Owner: "we need to redefine app icon (color icon), the symbol already ok. I want professional looks like windows you can use Tela icon
 packs as reference"; then "make it looks good with overall kiteos design", and, after choosing, "I dont want the icon the same
@@ -5027,7 +5037,7 @@ for every app) and shown beside Depth on the desktop; the owner chose **A Petal*
 - **Versions:** not bumped. Only **kite-shell** changes; Notes, Machines, Phone and kite-qt-style carry symbols only.
 - **Wallpapers and login screens** are the next step (owner, the same day): three directions are drawn, none is chosen or in the repository.
 
-## Wallpapers and login screens: Silk (2026-12-23, for KiteOS 2026.12.13: kite-shell)
+## Wallpapers and login screens: Silk (2026-12-23, for KiteOS 2026.12.13: kite-shell 2.1.82)
 
 Owner: "also redefine all wallpaper and login screen using canva", "do research for wallpaper in the internet", "include the wallpapers and login screens
 in this release too". Of three directions (Flower, Silk, Horizon) first "1 Flower", then, later and last, "**use Silk for the wallpapers and login screens**".
@@ -5062,7 +5072,7 @@ All 28 wallpapers and 11 login backgrounds are drawn anew in the look of the ico
   all of tests/shell (3,600 passed, 160 skipped, none failed; with the icon tests) and tests/test-system.sh (468, none failed). The animation between page and desktop was not touched (branch wip/login-glitch).
 - **Not proven:** a real screen (look for steps in the soft gradients on the Chromebook's panel), the N4020, the installer on screen, the ISO.
 
-## A second screen: Super+P, and never a computer without a picture (2026-12-23, for KiteOS 2026.12.13: kite-shell)
+## A second screen: Super+P, and never a computer without a picture (2026-12-23, for KiteOS 2026.12.13: kite-shell 2.1.82)
 
 The owner asked for "extend display to secondary monitor ... like windows options". The four ways were in Settings > Display already;
 missing were Win+P's card and care for the moment the second screen goes.
