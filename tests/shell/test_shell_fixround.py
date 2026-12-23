@@ -213,12 +213,19 @@ def pixels(rgb, width=8, height=4):
     return bytes([b, g, r, 0] * width * height), width * 4
 
 
-def test_is_light():
-    data, stride = pixels((244, 247, 255))                        # the default wallpaper's near-white
-    assert desktopdata.is_light(data, stride, 8, 4)
-    data, stride = pixels((30, 40, 60))
-    assert not desktopdata.is_light(data, stride, 8, 4)
-    assert not desktopdata.is_light(b"", 32, 8, 4)
+def test_a_names_plate_is_as_dark_as_it_takes():
+    def light(rgb):
+        r, g, b = (v / 3294.6 if v <= 10 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    for rgb in ((244, 247, 255), (255, 255, 255), (150, 150, 150), (255, 190, 90), (120, 200, 255)):
+        data, stride = pixels(rgb)
+        plate = desktopdata.plate(data, stride, 8, 4)
+        assert 0 < plate < 0.6
+        assert 1.05 / (light([v * (1 - plate) for v in rgb]) + 0.05) >= 4.4     # white on it, without its shadow
+    for rgb in ((30, 40, 60), (110, 110, 110)):                   # white reads there by itself
+        data, stride = pixels(rgb)
+        assert desktopdata.plate(data, stride, 8, 4) == 0
+    assert desktopdata.plate(b"", 32, 8, 4) == 0
 
 
 # ------------------------------------------------ the notification list (A2-7) --

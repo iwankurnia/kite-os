@@ -507,21 +507,28 @@ def is_picture(content_type, name=""):
     return name.lower().endswith(PICTURES + (".gif", ".bmp", ".svg", ".tif", ".tiff"))
 
 
-LIGHT = 0.62            # mean luminance above which white names need a plate
+PLATE_LIGHT = 0.18     # relative luminance white names can stand on by themselves (4.5 : 1)
 
 
-def is_light(pixels, stride, width, height, limit=LIGHT):
-    """Whether a small RGB24 picture (cairo's: blue, green, red, unused per
-    pixel, little-endian) is light on average: its mean relative luminance
-    (0 black .. 1 white) is above LIMIT."""
-    total, count = 0.0, 0
+def plate(pixels, stride, width, height, limit=PLATE_LIGHT):
+    """How strong a black plate (0 none .. 1) a white name needs on a small
+    RGB24 picture of what is behind it (cairo's: blue, green, red, unused per
+    pixel, little-endian): so much that its light parts (nine in ten are
+    darker) come down to LIMIT."""
+    def linear(v):
+        return v / 3294.6 if v <= 10 else ((v / 255.0 + 0.055) / 1.055) ** 2.4
+
+    def grey(light):
+        return 12.92 * light if light <= 0.0031308 else 1.055 * light ** (1 / 2.4) - 0.055
+    found = []
     for row in range(height):
-        base = row * stride
-        for col in range(width):
-            i = base + col * 4
-            if i + 2 >= len(pixels):
-                continue
-            b, g, r = pixels[i], pixels[i + 1], pixels[i + 2]
-            total += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
-            count += 1
-    return count > 0 and total / count > limit
+        for i in range(row * stride, row * stride + width * 4, 4):
+            if i + 2 < len(pixels):
+                found.append(0.0722 * linear(pixels[i]) + 0.7152 * linear(pixels[i + 1]) +
+                             0.2126 * linear(pixels[i + 2]))
+    if not found:
+        return 0.0
+    light = sorted(found)[len(found) * 9 // 10]
+    if light <= limit:
+        return 0.0
+    return 1.0 - grey(limit) / grey(light)

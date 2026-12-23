@@ -3,15 +3,19 @@
 Two pictures per screen size:
 
   sharp     the wallpaper scaled to cover the screen; the lock screen's large
-            clock is shown over it, as on Windows 11
+            clock is shown over it, as on Windows 11. Where the picture is
+            too busy or too much of a middle tone for the date under the
+            clock, it has a soft shade behind them (shade_clock)
   acrylic   the same picture frosted, as Windows 11's acrylic: a real
-            Gaussian blur, a luminosity layer that darkens a light picture
-            just enough for white text (and lifts a black one a little), a
-            touch more colour, and a very light monochrome noise so that the
-            smooth gradients do not band. The sign-in sits on it.
+            Gaussian blur, a tint that lifts a black one a little, more
+            colour, and a very light monochrome noise so that the
+            smooth gradients do not band. The sign-in sits on it, so no place
+            in it is lighter than LIGHTEST (calm): small text reads anywhere
 
 The acrylic picture is made once per picture and screen size and kept in
-~/.cache/kite/lock-bg-<hash>-<W>x<H>.png; a lock screen only reads it. The
+~/.cache/kite/lock-bg-<hash>-<W>x<H>.png, as small as it was worked out: a
+lock screen only reads it, enlarges it and adds the noise, which takes less
+time than reading a large one. The
 shell makes it in the background after the wallpaper changes (kite-lock
 --prepare, at the lowest priority); when it is not there yet, the screen
 shows the sharp picture under a dark tint and makes it in a thread, once.
@@ -35,17 +39,29 @@ import os
 import threading
 
 DEFAULT = "/usr/share/backgrounds/kite/bloom.jpg"
-VERSION = 2                 # part of the cache key: a new recipe makes new files
+VERSION = 3                 # part of the cache key: a new recipe makes new files
 WORK_HEIGHT = 180           # rows the blur is worked out at
 SIGMA = 0.028               # the blur's sigma, of the screen height (30 px at 1080, 22 px at 768)
-TINT_TARGET = 0.46          # the lightness the luminosity layer aims for, on average
 TINT_DARK = 0.12            # how light the tint colour is
-TINT_MIN, TINT_MAX = 0.12, 0.55
+TINT = 0.12                 # how much of it
 SATURATION = 1.3            # a touch more colour, as acrylic has (the tint greys it)
+PALE_SATURATION = 2.4       # and for light places: held back (calm), the little colour they have would be grey
+LIGHTEST = 0.090            # the light (relative luminance) that places in the frosted picture get close to, no more,
+                            # in the middle, where the sign-in is: its error line (#ffb4ab, lock.css) has 4.5 : 1 on
+                            # 0.087, and white comes out at 0.08 (test_lock_logic.py measures it)
+LIGHTEST_SIDES = 0.145      # and at the sides (white words, also on lock.css's see-through white)
+MIDDLE, TO_SIDES = 0.46, 0.40   # half as wide as the middle is, and the way from there to the sides: parts of the
+                            # screen's height, as the sign-in is as wide on every screen
+DIM = 0.25                  # how much of the way a light picture is darkened as a whole; its light places do the rest
+CALM_STEP = 3               # calm() is worked out for every third pixel of the small picture, both ways
 NOISE = 5                   # the noise's strongest alpha, of 255 (2 %)
 NOISE_MIN_HEIGHT = 200      # no noise on thumbnails
 PREFIX = "lock-bg-"
-SCRIM = (0.05, 0.07, 0.10, 0.45)    # the tint over the sharp picture until the acrylic one is there
+CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)     # where the large clock is, and the lightness its ink turns dark at
+INK_LIMIT = 0.62                        # (both as in kitelock/ui.py, which chooses the ink)
+CLOCK_TEXT = (0.34, 0.17, 0.32, 0.33)   # where the date and the hint under it can be
+CLOCK_DARKEST, CLOCK_LIGHTEST = 0.25, 0.165     # relative luminance: under dark ink, under white ink
+SCRIM = (0.05, 0.07, 0.10, 0.62)    # the tint over the sharp picture until the acrylic one is there
 
 
 def desktop_json():
@@ -130,34 +146,104 @@ def blur(channels, width, height, sigma):
 
 
 def finish(red, green, blue, divisor):
-    """The luminosity layer and the extra colour, on the blurred channels:
-    BGRX bytes for cairo, and how light the result is (0 to 1)."""
+    """The tint and the extra colour, on the blurred channels: BGRX bytes for
+    cairo. How light it may be is calm()'s."""
     n = len(red)
     inv = 1.0 / (divisor * 255.0)
     mean = [sum(c) * inv / n for c in (red, green, blue)]
     light = 0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]
-    # how much of the tint: enough to bring a light picture down to TINT_TARGET
-    if light > TINT_TARGET:
-        amount = (light - TINT_TARGET) / max(0.01, light - TINT_DARK)
-    else:
-        amount = TINT_MIN
-    amount = max(TINT_MIN, min(TINT_MAX, amount))
     # the tint: the picture's own colour, made dark
     k = TINT_DARK / light if light > 0.01 else 0.0
     tint = [min(1.0, c * k) if k else TINT_DARK for c in mean]
-    keep = (1.0 - amount) * inv * 255.0                 # sums -> 0..255, times what stays
-    add = [t * amount * 255.0 + 0.5 for t in tint]
-    s = SATURATION
+    keep = (1.0 - TINT) * inv * 255.0                   # sums -> 0..255, times what stays
+    add = [t * TINT * 255.0 + 0.5 for t in tint]
     luma = [0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in zip(red, green, blue)]
+    # More colour in light places, for 0 to 255 steps of light; and those a little darker (calm() goes further
+    # anyway), or their strongest channel would be cut off and a pale blue turn green, a pale orange olive.
+    part, rest = [], []
+    for i in range(257):
+        over = max(0.0, i / 255.0 - 0.3)
+        room = keep / (1.0 + 2.2 * over)
+        colour = SATURATION + (PALE_SATURATION - SATURATION) * min(1.0, over / 0.25)
+        part.append(colour * room)                      # out = c * part + luma * rest
+        rest.append((1.0 - colour) * room)
+    pale = 255.0 * inv
+    steps = [int(y * pale) for y in luma]
+    parts = [part[i] for i in steps]
+    greys = [y * rest[i] for y, i in zip(luma, steps)]
 
     def channel(values, extra):
-        return bytes(255 if v > 255 else 0 if v < 0 else int(v)
-                     for v in ((y + (c - y) * s) * keep + extra for c, y in zip(values, luma)))
+        return bytes([255 if v > 255 else 0 if v < 0 else int(v)
+                      for v in [c * p + y + extra for c, p, y in zip(values, parts, greys)]])
     r, g, b = channel(red, add[0]), channel(green, add[1]), channel(blue, add[2])
     data = bytearray(4 * n)
     data[0::4], data[1::4], data[2::4], data[3::4] = b, g, r, b"\xff" * n
-    result = light * (1.0 - amount) + TINT_DARK * amount
-    return data, result
+    return data
+
+
+# ------------------------------------------------- light enough, no more --
+_linear = [v / 3294.6 if v <= 10 else ((v / 255.0 + 0.055) / 1.055) ** 2.4 for v in range(256)]
+_red, _green, _blue = ([v * part for v in _linear] for part in (0.2126, 0.7152, 0.0722))
+
+
+def _grey(light):
+    """How bright (0 to 1) a grey with this relative luminance is."""
+    return 12.92 * light if light <= 0.0031308 else 1.055 * light ** (1 / 2.4) - 0.055
+
+
+def calm(data, width, height, screen=None, middle=None):
+    """Darken the light places of a small blurred BGRX picture, in place, so
+    that none has more relative luminance than LIGHTEST, LIGHTEST_SIDES at the
+    sides. SCREEN: the screen's height in rows of it, MIDDLE: the column the
+    screen's middle is at. A light picture is first
+    made darker as a whole, as if less light fell on it, so that it keeps its
+    shapes; what still stands out is held back softly. It only multiplies: the
+    colours stay, and what is dark enough is left alone. The blur has no detail
+    finer than CALM_STEP pixels, so cairo fills in between."""
+    import cairo
+    step = 4 * CALM_STEP
+    light = []
+    for y in range(CALM_STEP // 2, height, CALM_STEP):
+        row = data[y * 4 * width + 4 * (CALM_STEP // 2):(y + 1) * 4 * width]
+        light.append([_blue[b] + _green[g] + _red[r]
+                      for b, g, r in zip(row[0::step], row[1::step], row[2::step])])
+    if not light or not light[0]:
+        return
+    ranked = sorted(itertools.chain.from_iterable(light))
+    whole = min(1.0, LIGHTEST / max(1e-6, ranked[len(ranked) * 9 // 10])) ** DIM
+    if ranked[-1] <= LIGHTEST / 2:
+        return
+    # how much a place is darkened (0 to 255), for 256 steps of light
+
+    def table(limit):
+        out = [0]
+        for i in range(1, 256):
+            y = i / 255.0
+            held = y * whole / (1.0 + (y * whole / limit) ** 2) ** 0.5
+            out.append(255.0 - 255.0 * _grey(held) / _grey(y))
+        return out
+    inside, outside = table(LIGHTEST), table(LIGHTEST_SIDES)
+    w, h = len(light[0]), len(light)
+    screen, middle = screen or height, width / 2.0 if middle is None else middle
+    side = []                   # 0 in the middle column, 1 at the sides
+    for x in range(w):
+        u = min(1.0, max(0.0, (abs((x + 0.5) * CALM_STEP - middle) / screen - MIDDLE) / TO_SIDES))
+        side.append(u * u * (3 - 2 * u))
+    stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_A8, w)
+    mask = bytearray(stride * h)
+    for y, row in enumerate(light):
+        steps = [min(255, int(v * 255.0 + 0.999)) for v in row]
+        mask[y * stride:y * stride + w] = bytes([int(inside[i] + (outside[i] - inside[i]) * u + 0.5)
+                                                 for i, u in zip(steps, side)])
+    surface = cairo.ImageSurface.create_for_data(data, cairo.FORMAT_RGB24, width, height, 4 * width)
+    cr = cairo.Context(surface)
+    pattern = cairo.SurfacePattern(cairo.ImageSurface.create_for_data(mask, cairo.FORMAT_A8, w, h, stride))
+    pattern.set_filter(cairo.FILTER_BILINEAR)
+    pattern.set_extend(cairo.EXTEND_PAD)
+    pattern.set_matrix(cairo.Matrix(xx=1.0 / CALM_STEP, yy=1.0 / CALM_STEP))
+    cr.set_source_rgb(0, 0, 0)
+    cr.mask(pattern)
+    surface.flush()
 
 
 def _channels(pixbuf):
@@ -175,14 +261,16 @@ _noise = None
 
 def noise_pattern():
     """A 128 px tile of monochrome noise (white or black dots, alpha 1 to
-    NOISE of 255), repeated: drawn over a picture it dithers its gradients."""
+    NOISE of 255), repeated: drawn over a picture it dithers its gradients.
+    Always the same dots, so that a page and a picture kept of it are alike."""
     global _noise
     if _noise is None:
         import cairo
+        import random
         side = 128
-        raw = os.urandom(side * side)
-        alpha = bytes(1 + (v >> 1) % NOISE for v in raw)
-        white = bytes(a if v & 1 else 0 for v, a in zip(raw, alpha))
+        raw = random.Random(1).randbytes(side * side)
+        alpha = raw.translate(bytes(1 + (v >> 1) % NOISE for v in range(256)))
+        white = raw.translate(bytes(1 + (v >> 1) % NOISE if v & 1 else 0 for v in range(256)))
         data = bytearray(4 * side * side)
         data[0::4], data[1::4], data[2::4], data[3::4] = white, white, white, alpha
         surface = cairo.ImageSurface.create_for_data(data, cairo.FORMAT_ARGB32, side, side, side * 4)
@@ -192,31 +280,54 @@ def noise_pattern():
     return _noise[0]
 
 
-def acrylic(path, width, height):
-    """The frosted picture, width x height device pixels, as a cairo
-    ImageSurface (RGB24), or None when the file is no picture."""
-    import cairo
+def _placed(path, width, height):
+    """How the picture covers a screen (cover()) and how many rows and
+    columns the blur is worked out at: (w, h, x, y, small w, small h), or
+    None when the file is no picture."""
     import gi
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
+    info = GdkPixbuf.Pixbuf.get_file_info(path)
+    if info is None or info[0] is None:
+        return None
+    w, h, x, y = cover(info[1], info[2], width, height)
+    factor = max(1.0, height / WORK_HEIGHT)
+    return w, h, x, y, max(2, round(w / factor)), max(2, round(h / factor))
+
+
+def frost(path, width, height):
+    """The frosted picture for a screen of WIDTH x HEIGHT device pixels, still
+    small and without its noise: what the cache keeps. None when the file is
+    no picture."""
+    import cairo
     try:
-        info = GdkPixbuf.Pixbuf.get_file_info(path)
-        if info is None or info[0] is None:
-            return None
-        _fmt, image_w, image_h = info
-        w, h, x, y = cover(image_w, image_h, width, height)
-        factor = max(1.0, height / WORK_HEIGHT)
-        small_w, small_h = max(2, round(w / factor)), max(2, round(h / factor))
+        w, h, x, _y, small_w, small_h = _placed(path, width, height)
+        from gi.repository import GdkPixbuf
         small = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, small_w, small_h, False)
     except Exception:           # GLib.Error, or a file that is no picture
         return None
     small_w, small_h = small.get_width(), small.get_height()
-    channels, divisor = blur(_channels(small), small_w, small_h, SIGMA * height / factor)
-    data, _light = finish(*channels, divisor)
-    source = cairo.ImageSurface.create_for_data(data, cairo.FORMAT_RGB24, small_w, small_h, small_w * 4)
+    channels, divisor = blur(_channels(small), small_w, small_h, SIGMA * height * small_h / h)
+    data = finish(*channels, divisor)
+    calm(data, small_w, small_h, height * small_h / h, (x + width / 2.0) * small_w / w)
+    return cairo.ImageSurface.create_for_data(data, cairo.FORMAT_RGB24, small_w, small_h, small_w * 4)
+
+
+def enlarge(small, path, width, height):
+    """frost()'s picture as large as the screen, with its noise: a cairo
+    ImageSurface (RGB24); None when SMALL is None or not of this size."""
+    import cairo
+    if small is None:
+        return None
+    try:
+        w, h, x, y, small_w, small_h = _placed(path, width, height)
+    except Exception:           # GLib.Error, or a file that is no picture
+        return None
+    if (small.get_width(), small.get_height()) != (small_w, small_h):
+        return None
     out = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
     cr = cairo.Context(out)
-    pattern = cairo.SurfacePattern(source)
+    pattern = cairo.SurfacePattern(small)
     pattern.set_filter(cairo.FILTER_GOOD)
     pattern.set_extend(cairo.EXTEND_PAD)
     sx, sy = w / small_w, h / small_h
@@ -228,6 +339,12 @@ def acrylic(path, width, height):
         cr.paint()
     out.flush()
     return out
+
+
+def acrylic(path, width, height):
+    """The frosted picture, width x height device pixels, as a cairo
+    ImageSurface (RGB24), or None when the file is no picture."""
+    return enlarge(frost(path, width, height), path, width, height)
 
 
 # ------------------------------------------------------------ the cache --
@@ -261,13 +378,11 @@ def load_cached(path, width, height):
         surface = cairo.ImageSurface.create_from_png(cache_path(path, width, height))
     except Exception:           # missing, half written, not a PNG
         return None
-    if surface.get_width() != width or surface.get_height() != height:
-        return None
-    return surface
+    return enlarge(surface, path, width, height)
 
 
 def save(surface, path, width, height):
-    """Keep the acrylic picture; forget the ones of other pictures. False
+    """Keep the frosted picture (frost()); forget the ones of other pictures. False
     when the cache cannot be written (the login screen's user may have no
     home): then it is made again next time."""
     target = cache_path(path, width, height)
@@ -296,7 +411,7 @@ def prepare(path, sizes):
         if width < 2 or height < 2 or is_cached(path, width, height):
             continue
         start = time.monotonic()
-        surface = acrylic(path, width, height)
+        surface = frost(path, width, height)
         if surface is not None:
             save(surface, path, width, height)
         taken[(width, height)] = time.monotonic() - start
@@ -320,9 +435,10 @@ def make_async(path, width, height, done):
         _jobs[key] = [done]
 
     def work():
-        surface = acrylic(path, width, height)
+        surface = frost(path, width, height)
         if surface is not None:
             save(surface, path, width, height)
+            surface = enlarge(surface, path, width, height)
 
         def tell():
             with _jobs_lock:
@@ -342,10 +458,81 @@ def sharp(path, width, height):
         _fmt, image_w, image_h = GdkPixbuf.Pixbuf.get_file_info(path)
         w, h, x, y = cover(image_w, image_h, width, height)
         image = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, w, h, False)
-        return image.new_subpixbuf(min(x, image.get_width() - width), min(y, image.get_height() - height),
-                                   width, height)
+        picture = image.new_subpixbuf(min(x, image.get_width() - width), min(y, image.get_height() - height),
+                                      width, height)
     except Exception:           # GLib.Error, or a file that is no picture
         return None
+    try:
+        return shade_clock(picture)
+    except Exception as e:      # the picture as it is
+        print("kitelock.wallpaper: %s" % e)
+        return picture
+
+
+def _part(pixbuf, area):
+    """The part of a pixbuf (AREA: x, y, w, h as parts of 1); shares its pixels."""
+    w, h = pixbuf.get_width(), pixbuf.get_height()
+    x, y = int(area[0] * w), int(area[1] * h)
+    return pixbuf.new_subpixbuf(x, y, max(1, min(w - x, int(area[2] * w))), max(1, min(h - y, int(area[3] * h))))
+
+
+def clock_shade(pixbuf, data=None):
+    """What the date and the hint under the large clock need behind them:
+    (0 for a dark shade or 255 for a light one, its strength 0 to 1). Looks at
+    points of the picture, not at averages: fine detail counts. DATA: its
+    pixels, when they have been read already."""
+    data = data or pixbuf.read_pixel_bytes().get_data()
+    stride, n, w, h = pixbuf.get_rowstride(), pixbuf.get_n_channels(), pixbuf.get_width(), pixbuf.get_height()
+
+    def some(area, columns, rows):          # the reds, greens and blues of so many points
+        step, left = max(1, int(area[2] * w / columns)) * n, int(area[0] * w) * n
+        for i in range(rows):
+            start = stride * int((area[1] + area[3] * (i + 0.5) / rows) * h) + left
+            line = data[start:start + int(area[2] * w) * n]
+            yield line[0::step], line[1::step], line[2::step]
+    points = []
+    for line in some(CLOCK_TEXT, 64, 32):
+        points += [_red[r] + _green[g] + _blue[b] for r, g, b in zip(*line)]
+    points.sort()
+    # the ink the page will choose; near the limit, worked out as the page does
+    reds, greens, blues = (b"".join(part) for part in zip(*some(CLOCK_AREA, 64, 32)))
+    light = (0.2126 * sum(reds) + 0.7152 * sum(greens) + 0.0722 * sum(blues)) / (255.0 * len(reds))
+    if abs(light - INK_LIMIT) < 0.04:
+        light = lightness(pixbuf, CLOCK_AREA)
+    if light > INK_LIMIT:
+        found, wanted = _grey(points[len(points) // 50]), _grey(CLOCK_DARKEST)
+        return 255, max(0.0, (wanted - found) / (1.0 - found))
+    found, wanted = _grey(points[-1 - len(points) // 50]), _grey(CLOCK_LIGHTEST)
+    return 0, max(0.0, 1.0 - wanted / max(found, 0.001))
+
+
+def shade_clock(pixbuf):
+    """The picture with that shade in it: from the top edge to under the
+    text, then fading out downwards, as wide as the screen, so that it looks
+    like the picture's own light and not like a patch. Nothing at all on a
+    picture that is calm there."""
+    from gi.repository import GdkPixbuf, GLib
+    data = pixbuf.read_pixel_bytes().get_data()
+    tone, strength = clock_shade(pixbuf, data)
+    if strength < 0.02:
+        return pixbuf
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    stride, n = pixbuf.get_rowstride(), pixbuf.get_n_channels()
+    full = CLOCK_TEXT[1] + CLOCK_TEXT[3]
+
+    def at(y):                  # the shade's strength in row Y, of 255
+        u = min(1.0, max(0.0, 1.0 - ((y + 0.5) / height - full) / (0.98 - full)))
+        return int(255 * strength * u * u * (3 - 2 * u) + 0.5)
+    # rows of one strength go through one table of what each value becomes
+    out = []
+    for amount, rows in itertools.groupby(range(height), at):
+        rows = list(rows)
+        part = data[rows[0] * stride:rows[-1] * stride + width * n]
+        if amount:
+            part = part.translate(bytes([(v * (255 - amount) + tone * amount + 127) // 255 for v in range(256)]))
+        out.append(part + bytes(stride - width * n))
+    return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(b"".join(out)), pixbuf.get_colorspace(),
+                                           pixbuf.get_has_alpha(), 8, width, height, stride)
 
 
 def lightness(pixbuf, region=None):
@@ -353,10 +540,7 @@ def lightness(pixbuf, region=None):
     parts of 1), 0 (black) to 1 (white)."""
     from gi.repository import GdkPixbuf
     if region:
-        pw, ph = pixbuf.get_width(), pixbuf.get_height()
-        x, y = int(region[0] * pw), int(region[1] * ph)
-        pixbuf = pixbuf.new_subpixbuf(x, y, max(1, min(pw - x, int(region[2] * pw))),
-                                      max(1, min(ph - y, int(region[3] * ph))))
+        pixbuf = _part(pixbuf, region)
     tiny = pixbuf.scale_simple(8, 8, GdkPixbuf.InterpType.BILINEAR)
     data, stride, n = tiny.get_pixels(), tiny.get_rowstride(), tiny.get_n_channels()
     total = 0.0

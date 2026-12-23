@@ -198,15 +198,102 @@ def test_blur_keeps_the_light_and_smooths_a_step():
     assert all(v == 77 * divisor for v in flat[0])
 
 
-def test_finish_darkens_a_light_picture_for_white_text():
-    n = 16
-    light = [250 * 9] * n                  # sums of a 3 x 3 blur (divisor 9)
-    data, lightness = wallpaper.finish(light, light, light, 9)
-    assert len(data) == 4 * n and data[3] == 255
-    assert 0.35 < lightness < 0.55
-    dark = [20 * 9] * n
-    _data, lightness = wallpaper.finish(dark, dark, dark, 9)
-    assert lightness < 0.2
+ROOT = os.path.abspath(os.path.join(SHELL, "..", "..", "..", ".."))
+
+
+def luminance(r, g, b):
+    return wallpaper._red[int(r)] + wallpaper._green[int(g)] + wallpaper._blue[int(b)]
+
+
+def contrast(ink, behind):
+    a, b = sorted((ink, behind))
+    return (b + 0.05) / (a + 0.05)
+
+
+ERROR = (255, 180, 171)                    # kl_error, lock.css
+
+
+def test_calm_holds_back_light_places_and_leaves_dark_ones():
+    pytest.importorskip("cairo")
+    n = 24 * 24
+    for rgb in ((250, 250, 250), (255, 220, 120), (120, 190, 255), (240, 90, 90)):
+        data = wallpaper.finish(*([v * 9] * n for v in rgb), 9)          # sums of a 3 x 3 blur (divisor 9)
+        assert len(data) == 4 * n and data[3] == 255
+        wallpaper.calm(data, 24, 24)
+        behind = luminance(data[2], data[1], data[0])
+        assert contrast(luminance(*ERROR), behind) >= 4.5 and contrast(1.0, behind) >= 7
+        assert behind > 0.05                                             # dark, not black
+    data = wallpaper.finish([20 * 9] * n, [20 * 9] * n, [30 * 9] * n, 9)
+    before = bytes(data)
+    wallpaper.calm(data, 24, 24)
+    assert bytes(data) == before                                         # dark enough: left alone
+    # a bright spot in a dark picture is held back too (an average would not see it), the rest hardly changes
+    data = bytearray(b"\x30\x20\x20\xff" * n)
+    for y in range(9, 15):
+        data[4 * (24 * y + 9):4 * (24 * y + 15)] = b"\xff\xff\xff\xff" * 6
+    wallpaper.calm(data, 24, 24)
+    middle = 4 * (24 * 12 + 12)
+    assert luminance(data[middle + 2], data[middle + 1], data[middle]) <= wallpaper.LIGHTEST + 0.003
+    assert data[0] >= 0x2c
+
+
+def test_lock_text_reads_on_every_kind_of_picture(tmp_path):
+    """The error line, the smallest text, white on the see-through buttons; the date under the clock: 4.5 : 1 with
+    what is behind them in all but the worst fiftieth, without the text's shadow."""
+    gi = pytest.importorskip("gi")
+    pytest.importorskip("cairo")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+    folder = os.path.join(ROOT, "usr", "share", "backgrounds", "kite")
+    pictures = [os.path.join(folder, n + ".jpg") for n in
+                ("bloom", "bloom-dark", "cabin", "kites", "kites-dark", "mirror", "pebbles-dark", "login-frosted")]
+    white = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 36)
+    white.fill(0xffffffff)
+    busy = white.copy()
+    for i, colour in enumerate((0x000000ff, 0xffd200ff, 0xe62828ff, 0x28a0ffff) * 36):
+        if i % 3:
+            busy.new_subpixbuf(i % 16 * 4, i // 16 * 4, 4, 4).fill(colour)
+    for name, picture in (("white", white), ("busy", busy)):
+        pictures.append(str(tmp_path / (name + ".png")))
+        picture.savev(pictures[-1], "png", [], [])
+    width, height = 640, 360
+    for path in pictures:
+        surface = wallpaper.acrylic(path, width, height)
+        data, stride = bytes(surface.get_data()), surface.get_stride()
+
+        def worst(left, right, ink, glass):         # GLASS: how much white is over the picture
+            found = sorted(luminance(*(v + glass * (255 - v) for v in (data[i + 2], data[i + 1], data[i])))
+                           for y in range(2, height, 9)
+                           for i in range(y * stride + 4 * left, y * stride + 4 * right, 28))
+            return contrast(ink, found[-len(found) // 50])
+        half = int(wallpaper.MIDDLE * height)
+        assert worst(width // 2 - half, width // 2 + half, luminance(*ERROR), 0) >= 4.5, path
+        assert worst(0, width, 1.0, 0.14) >= 4.5, path      # the battery's tag, the chosen person
+        sharp = wallpaper.sharp(path, width, height)
+        ink = luminance(27, 27, 27) if wallpaper.lightness(sharp, wallpaper.CLOCK_AREA) > wallpaper.INK_LIMIT else 1.0
+        text = wallpaper._part(sharp, wallpaper.CLOCK_TEXT)
+        data, stride = text.read_pixel_bytes().get_data(), text.get_rowstride()
+        found = sorted(contrast(ink, luminance(*data[i:i + 3])) for y in range(0, text.get_height(), 3)
+                       for i in range(y * stride, y * stride + 3 * text.get_width(), 9))
+        assert found[len(found) // 50] >= 4.5, path
+
+
+def test_a_calm_picture_is_shown_as_it_is():
+    gi = pytest.importorskip("gi")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+    for colour in (0xf4f7ffff, 0x101830ff):
+        picture = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 160, 90)
+        picture.fill(colour)
+        assert wallpaper.shade_clock(picture) is picture
+
+
+def test_the_clocks_place_and_ink_are_the_pages_own():
+    page = open(os.path.join(ROOT, "usr", "lib", "kite", "shell", "kitelock", "ui.py"), encoding="utf-8").read()
+    assert "CLOCK_AREA = %r" % (wallpaper.CLOCK_AREA,) in page
+    assert "wallpaper.lightness(pixbuf, CLOCK_AREA) > %s" % wallpaper.INK_LIMIT in page
+    css = open(os.path.join(ROOT, "usr", "share", "kite", "shell", "lock.css"), encoding="utf-8").read()
+    assert "@define-color kl_error #%02x%02x%02x;" % ERROR in css
 
 
 def test_frosted_cache(tmp_path, monkeypatch):
@@ -261,6 +348,10 @@ def test_frosted_picture_is_smooth_and_kept(tmp_path, monkeypatch):
     assert wallpaper.is_cached(picture, 640, 180)
     assert wallpaper.load_cached(picture, 640, 180).get_width() == 640
     assert wallpaper.prepare(picture, [(640, 180)]) == {}                 # kept: no work
+    # a kept picture is the one that was made, its noise too, dot by dot
+    wallpaper.prepare(picture, [(640, 360)])
+    assert bytes(wallpaper.load_cached(picture, 640, 360).get_data()) == \
+        bytes(wallpaper.acrylic(picture, 640, 360).get_data())
     other = str(tmp_path / "other.png")
     board.savev(other, "png", [], [])
     wallpaper.prepare(other, [(320, 180)])

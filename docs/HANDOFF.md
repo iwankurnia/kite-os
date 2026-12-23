@@ -5060,8 +5060,7 @@ All 28 wallpapers and 11 login backgrounds are drawn anew in the look of the ico
 - **Text on the login pages** (main session: "also the small red-orange line under the password field and the clock at the top"): measured with
   `kitelock.wallpaper.acrylic()` at 1366 x 768 and 1920 x 1080 (what a 125 % screen shows), the worst tenth of what is behind. The salmon line
   (#ffb4ab) has 4.8 : 1 or more on all eleven (2.5 on the old default), the clock 4.6, the names and buttons in the corners 4.6. For that the
-  pictures have a deep, calm middle. **On the lock screen** the frosted picture is the wallpaper: on light ones the salmon line has about 2.5 : 1, as
-  before this change. That comes from TINT_TARGET in kitelock/wallpaper.py, which lets a light picture stay at 0.46; not changed here.
+  pictures have a deep, calm middle. The lock screen: next section.
 - **The lock screen's clock**, in the ink the shell picks, and white text on every frosted wallpaper: 3 : 1 or more (large text).
 - **Banding:** 45 % of the rows sampled lie on flat steps wider than 40 px, 67 % in the old pictures; a step is one level of 255. **Shapes:** 1366 x 768, 16:10, 5:4, 21:9 and upright
   through the shell's `cover()`: the subject stays, upright screens cut it on the right.
@@ -5279,3 +5278,27 @@ The owner: "I want to be able to decide where the second screen is (top, bottom,
   is put beside the others again; kite-ir-light no longer waits longer than 2 s for a camera that does not answer (a process of its
   own asks, and is left behind).
 - **Only a real computer can tell:** real monitors' identities, what they do on the cable while asleep, a dock.
+
+## Small text over pictures: the lock screen, the login page, the desktop's names (2026-12-23, for KiteOS 2026.12.13: kite-shell)
+
+Owner: "if you still find another bug, please fix it". Found while the wallpapers were redrawn: the red line under the password field ("That password is
+not right") had 1.3 to 2.6 : 1 on most wallpapers, dark ones too; the date and the hint under the large clock could vanish on a busy picture; the
+music card had 2.5, the battery's tag 2.0. The frosted picture was darkened by its AVERAGE, so its light places stayed light.
+- **Now every small text on the lock screen has 4.5 : 1 or more** without counting its shadow, in all but the worst fiftieth of what can be behind it: all 42
+  pictures of ours and a white, a busy and a photo-like one, at 1366 x 768 and 1920 x 1080 (worst: date and hint 4.75, red line 5.0, music 5.0, battery 5.6).
+- **The frosted picture** (`kitelock/wallpaper.py`): `finish()` no longer mixes a light picture with grey; it gives light places more colour. `calm()` then holds
+  back light places (LIGHTEST in the middle, where the sign-in is; LIGHTEST_SIDES beside it) by multiplying, so that the colours stay; dark places are left
+  alone. The login page, first-start setup and the picture in Settings > Users use the same one, so their silk is a little deeper too.
+- **The large clock's page** shows the wallpaper itself. Only where the date would not read, `shade_clock()` darkens it (or lightens it, under dark ink) evenly from the
+  top edge to under the text and fades out below. 28 of our 42 pictures are shown exactly as they are, Bloom among them.
+- **Also:** the music card's glass 46 -> 72 %; the word "Password" darker; the hint no longer see-through; white words on a pale accent button in dark mode are
+  dark (@theme_selected_fg_color); the chosen person's and setup's pressed button lighter by 14 %, not 20 and 28. The desktop's names: their dark plate is as
+  strong as it takes (`desktopdata.plate()`), 54 % on white (was 34 % there and nothing on middle tones). The desktop's name when switching is a solid pill: fine.
+- **Speed:** the cache keeps the frosted picture as small as it was worked out (28 KB, was 0.6 to 1.1 MB) and enlarges it when read, so a lock screen's first
+  frame needs less work than before: 17 to 36 ms, was 34 to 47 (processor time on a PC, four pictures, two sizes). Making it takes what it took. Nothing runs while locked.
+- **After the update** the old frosted copies are not used (VERSION 3); the shell makes the new one in the background after the next sign-in, and a lock screen
+  before that makes its own while a dark tint stands in.
+- **For the login page's saved pictures** (kitelock/cover.py, kite-greeter): their stamp does not know the recipe. With a picture of one's own on the login page
+  they would keep the old shade: `cover.stamp(...)` in `write_covers()` needs `wallpaper.picture_key(background)` beside `background`.
+- **Tests:** `test_lock_logic.py` measures ten pictures and the ink; `test_shell_fixround.py` the plate. In the rig: the real lock screen with a wrong password (100 %, and
+  125 % in 1920 x 1080), the login page and setup in dark mode, the desktop. Not proven: a real screen, the N4020's times.

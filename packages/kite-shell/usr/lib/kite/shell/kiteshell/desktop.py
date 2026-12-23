@@ -883,15 +883,15 @@ class Desktop:
             tx = x + 3
             # White text with one crisp shadow, as Windows draws it (the old
             # ring of five shadows smeared the letters). On a light part of
-            # the wallpaper a soft dark plate goes behind the name so it
-            # still reads (A2-10); a selected or hovered icon has its own fill.
+            # the wallpaper a soft dark plate goes behind the name, as dark
+            # as it takes to read it (A2-10); a selected or hovered icon has its own fill.
             if not fill and not grab and bottom <= y + h - 1:
                 pw = logical.width + 8
                 px_ = x + (w - pw) / 2.0
-                light_under = self.light_under(int(px_), int(text_y - 1), int(pw), int(logical.height + 2))
-                if light_under:
+                plate = self.light_under(int(px_), int(text_y - 1), int(pw), int(logical.height + 2))
+                if plate:
                     rounded(cr, px_, text_y - 1, pw, logical.height + 2, 4)
-                    cr.set_source_rgba(0, 0, 0, 0.34 * alpha)
+                    cr.set_source_rgba(0, 0, 0, plate * alpha)
                     cr.fill()
             cr.move_to(tx, text_y + 1)
             cr.set_source_rgba(0, 0, 0, 0.62 * alpha)
@@ -932,11 +932,11 @@ class Desktop:
         return True
 
     def light_under(self, x, y, w, h):
-        """Whether the wallpaper under this rectangle of the icon layer is
-        light (white text alone would not read on it). Worked out from the
+        """How strong a dark plate white text needs on the wallpaper under this
+        rectangle of the icon layer, 0 where it reads as it is. Worked out from the
         wallpaper's picture once per place and picture, at drawing time."""
         if w <= 0 or h <= 0:
-            return False
+            return 0.0
         wall = self.wallpaper
         key = (x, y, w, h, getattr(wall, "stamp", None))
         cache = getattr(self, "light_cache", None)
@@ -964,11 +964,11 @@ class Desktop:
                     ctx.set_source_surface(surface, -spot[0], -spot[1])
                     ctx.paint()
                     image.flush()
-                    value = data.is_light(bytes(image.get_data()), image.get_stride(), 8, 4)
+                    value = data.plate(bytes(image.get_data()), image.get_stride(), 8, 4)
         except Exception as e:                     # never let a picture stop the drawing
             log("label backdrop: %s" % e)
         if value is None:
-            return False
+            return 0.0
         cache[key] = value
         return value
 
