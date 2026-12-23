@@ -5143,7 +5143,7 @@ when resize scale again as bigger as possible ... the cap is our manual setting"
 - **Not proven:** a real phone, the graphics chip's decoder at these sizes, what it costs on battery. A window opened again is not maximised again;
   scrcpy's own window is limited at opening only. To try: a maximised window at 100 % on a cable; the agent says "smaller now" when it steps down.
 
-## Task view: the desktops are the user's again (2026-12-23, for KiteOS 2026.12.13: kite-wayfire-plugins, kite-shell)
+## Task view: the desktops are the user's again (2026-12-23, for KiteOS 2026.12.13: kite-wayfire-plugins 0.5.42, kite-shell 2.1.82)
 
 Owner: "for task viewer I want the workspace thumnail behave like before, it always show, dont automatically remove empty, can add new
 workspace even the previous is empty. can give workspace name". This takes back the dynamic desktops of 2026.12.11 (one empty at the end, always); the

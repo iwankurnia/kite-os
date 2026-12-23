@@ -224,7 +224,7 @@ class Desktops:
         self.entries = load(self.path)
         self.on_file = self.entries        # what the file said when it was last read or written
         self.plugin = False                # the compositor has the row (kite-overview): asked at start
-        self.old_plugin = False            # ... in the session of an update: 0.5.40 to 0.5.42 kept one
+        self.old_plugin = False            # ... in the session of an update: 0.5.40 and 0.5.41 kept one
                                            # empty desktop by themselves; how many is not written down
         self.shrink_source = 0
         self.busy = False                  # in the middle of a close
