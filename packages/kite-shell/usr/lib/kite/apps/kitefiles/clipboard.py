@@ -6,6 +6,7 @@ clipboard the way GtkClipboard itself does: an invisible widget with
 selection targets."""
 import gi
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
