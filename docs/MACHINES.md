@@ -22,7 +22,7 @@ marked in "What was tried".
 | Part | Engine | Why |
 |---|---|---|
 | Containers | **Podman 5.4 rootless**, reached through its Docker-compatible REST API on the user socket `$XDG_RUNTIME_DIR/podman/podman.sock` | No daemon: `podman.socket` is a passive systemd user socket, and the API service it starts exits 5 s after the last request. dockerd + containerd would run all day (~100-150 MB). Rootless: the socket gives only the person's own rights, where Docker's `docker` group is root. |
-| `docker` command, compose | Debian's real **docker CLI** (`docker-cli` 26.1) and **Compose v2** (`docker-compose` 2.26), pointed at Podman by a docker **context** `kite-podman` | People coming from Docker Desktop type `docker` and `docker compose`; VS Code Dev Containers and Testcontainers use the CLI's context too. A context (not `podman-docker`'s shim) leaves room to install Docker Engine later. |
+| `docker` command, compose | Debian's real **docker CLI** (`docker-cli` 26.1) and **Compose v2** (`docker-compose` 2.26), pointed at Podman by a docker **context** `kite-podman` | People coming from Docker Desktop type `docker` and `docker compose`; VS Code Dev Containers use the CLI's context too (Testcontainers does not: see "Files outside the app"). A context (not `podman-docker`'s shim) leaves room to install Docker Engine later. |
 | Docker Engine | Supported when the person installed it (`/run/docker.sock`): Settings > Engine switches the app and the `docker` context | The app speaks the Docker API to either. |
 | Virtual machines | **libvirt 11.3 in session mode** (`qemu:///session`) + **QEMU 10.0 / KVM** | No root, no groups, no system daemon. GNOME Boxes uses the same. libvirt runs swtpm, passt and virtiofsd for us. |
 | libvirt's daemon | Our user units `kite-machines-libvirtd.socket` / `.service` run Debian's `libvirtd` (trixie has no modular daemons) with `--timeout 120` | Socket-activated: nothing runs until a VM is used, and it leaves 2 min after the last VM and client. Being a unit of its own (not a child of the app) lets its `ExecStop` suspend running VMs to disk before the session ends. |
@@ -102,6 +102,10 @@ Files outside the app:
 - `/usr/lib/systemd/system/user@.service.d/50-kite-machines.conf`: the cpu,
   cpuset, io, memory and pids controllers delegated, so limits and stats work
   rootless.
+- `/usr/lib/systemd/user/podman.socket.d/50-kite-machines.conf`: Podman's API also as `$XDG_RUNTIME_DIR/docker.sock`,
+  a rootless Docker Engine's name for it, as a link the socket unit makes (no process). Testcontainers looks for
+  `/var/run/docker.sock` and then for this name; it reads neither the docker command's context nor `podman.sock`
+  (its .NET sources, 3.10.0 and 4.16.0). A Docker Engine of the person's own keeps the name.
 - `/usr/lib/systemd/user/kite-machines-libvirtd.{socket,service}` (`libvirtd --timeout 120 --config
   /usr/share/kite/machines/libvirtd.conf`: no keepalive pings, which would wake it every 5 s per client;
   `LimitCORE=0:infinity`, because libvirt raises QEMU's core limit and a hard limit of 0 makes a
@@ -182,6 +186,11 @@ into its RAM overlay):
   and deleted; clone; delete; a split .vmdk imported; live CD eject; port
   forwards; a shared folder (virtiofsd without root); suspend and start
   (0.4 s each).
+
+**Testcontainers' steps on rootless Podman** (2026-12-23, a Debian 13 container with systemd, through the
+`docker.sock` link): its clean-up container (ryuk 0.6.0, not privileged) started with the link mounted as Testcontainers
+mounts it, answered, and removed the container with the session's label about 10 s after the connection closed;
+another container stayed. Not tried: a .NET test project itself, MySQL's image, ryuk 0.14.
 
 **Not tried yet:**
 - Anything with KVM: speed, idle wake-ups, halt-polling, hibernate with a

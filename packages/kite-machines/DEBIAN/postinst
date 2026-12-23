@@ -48,6 +48,12 @@ configure)
                     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
                     sh -c 'systemctl --user daemon-reload; systemctl --user start podman.socket kite-machines-libvirtd.socket' \
                     >/dev/null 2>&1 || true
+                # An upgrade: the socket is up already and makes its second
+                # name (podman.socket.d) only when it starts. Never over a
+                # Docker of the person's own.
+                # shellcheck disable=SC2016  # $1 is the inner shell's
+                runuser -u "$user" -- sh -c 'cd "$1" && [ -S podman/podman.sock ] && ! [ -e docker.sock ] && ! [ -L docker.sock ] \
+                    && ln -s podman/podman.sock docker.sock' sh "/run/user/$uid" >/dev/null 2>&1 || true
             fi
         done
     fi

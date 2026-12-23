@@ -4936,3 +4936,40 @@ byte (3,699 drawings and names compared before and after).
 - **Checked** with a simulated pen beside 0.5.41: finger and mouse as before, a GTK app's pen events the same, two screens, 47,239 random
   steps and more under AddressSanitizer without a report. **Not tried:** a real pen, X11 apps.
 - **Open:** a finger does nothing on Alt+Tab's card or the previews.
+
+## Ready for a developer's daily work: the infrared light, Testcontainers (2026-12-23, for KiteOS 2026.12.13: kite-shell 2.1.82, kite-machines 1.0.3)
+
+Gaps in a developer's daily work, looked for with the Lenovo Yoga Slim 7 14IMH9 (83CV) in mind. **KiteOS has never started on that
+model yet.**
+
+- **Face sign-in on the 83CV would have failed: the infrared light.** Its Chicony camera (04f2:b7f5) only flashes the light a few
+  times when it starts, so Howdy sees a dark picture. One setting of the camera's own (extension unit 14, selector 6, value
+  01 03 02 00 00 00 00 00 00, on interface 2) keeps it on: found and used on that model under Ubuntu 26.10 on 2026-11-15 with
+  linux-enable-ir-emitter 7.0.0.
+  - `/usr/lib/kite/kite-ir-light` (kite-shell, Python, no new dependency) sends it. Table: `/usr/share/kite/hardware/ir-lights`.
+    It writes only to a camera in the table, on the interface named there, when the camera says the setting has the table's length.
+    It never searches: that is the part linux-enable-ir-emitter's makers warn about, and KiteOS still does not run that tool.
+  - The camera forgets it when it powers down, so it is sent before every try: a PAM line `[default=ignore]` just before Howdy's
+    (kite-signin writes it only where `kite-ir-light --needed` says yes; "Use your password instead" jumps five lines there, four
+    elsewhere) and in `kite-face add`.
+  - Blocks written before this version get the line when the place is unticked and ticked again. No such laptop runs KiteOS yet, so
+    the postinst was left alone.
+  - Battery: one short program per try, only on such a laptop; nothing anywhere else.
+- **Testcontainers did not find Podman.** It looks for `/var/run/docker.sock`, then `$XDG_RUNTIME_DIR/docker.sock` (read in its
+  .NET sources, 3.10.0 and 4.16.0), never the docker command's context, as MACHINES.md had said. kite-machines now has a drop-in for
+  `podman.socket` with `Symlinks=%t/docker.sock`; the postinst makes the link for people who are signed in during an upgrade. A Docker
+  of the person's own keeps the name. No process, nothing while idle.
+- **Two open questions answered.** Debian 13's polkit (126-2) still has the set-user-ID helper and no sandboxed
+  `polkit-agent-helper@.service`, so a password prompt can reach the camera (to do 11). The woofers' option is in Debian's kernel:
+  `snd-sof-intel-hda-generic` of 6.12.122 has `hda_model`, and the codec's driver knows `alc287-yoga9-bass-spk-pin`.
+- **Checked** in a Debian 13 container with systemd: `kite-ir-light`'s request number and structure against the kernel's headers, its
+  answers with a stand-in camera; the password prompt's whole block in real Linux-PAM (a match, no match, the light failing, the
+  method skipped); the link from the socket unit, on an upgrade and beside a file of the person's own; Testcontainers' clean-up
+  container (ryuk 0.6.0) working through it on rootless Podman.
+- **Only the laptop can tell:** whether the light comes on under Debian's 6.12 kernel and whether Howdy then knows a face; everything
+  else about KiteOS on that model. **Not tried:** a real .NET test project.
+- **Known limits for work use, not changed:** a call can share a whole screen or a browser tab, never one window
+  (xdg-desktop-portal-wlr 0.7.1); with Secure Boot on the lid only sleeps; encrypted installs use LUKS1, which management tools that
+  store a disk's key may not take (they tend to want LUKS2); no anti-malware. SSTP VPNs work with Debian's
+  `network-manager-sstp` and `network-manager-sstp-gnome` (the plug-in loads, `nmcli` makes the connection, and its password dialog
+  has the mode the shell's prompt uses; no real server tried).

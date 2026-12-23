@@ -61,6 +61,9 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 for path in sorted(glob.glob(sys.argv[1] + "/*.css")):
     Gtk.CssProvider().load_from_path(path)' "$PKG/usr/share/kite/machines"
+check "Podman's API is also where a rootless Docker's would be (Testcontainers looks only there), as a link made with the socket" bash -c \
+    "f='$PKG/usr/lib/systemd/user/podman.socket.d/50-kite-machines.conf'; grep -v '^#' \"\$f\" | grep -v '^\$' | tr '\n' ' ' | grep -qx '\[Socket\] Symlinks=%t/docker.sock ' && \
+     grep -q 'ln -s podman/podman.sock' '$PKG/DEBIAN/postinst'"
 check "Depends names every engine part (KiteOS installs without Recommends)" bash -c "
     deps=\$(sed -n '/^Depends:/,/^[A-Z]/p' '$PKG/DEBIAN/control')
     for p in podman crun conmon fuse-overlayfs netavark nftables aardvark-dns passt uidmap catatonit docker-cli docker-compose \

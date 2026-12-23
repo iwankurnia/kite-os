@@ -406,11 +406,21 @@ def howdy(*args):
     return subprocess.run(["howdy", "-U", who, "-y"] + list(args)).returncode
 
 
+def light():
+    """Switch the camera's infrared light on where it needs telling (kite-ir-light)."""
+    try:
+        subprocess.run([os.environ.get("KITE_IR_LIGHT", "/usr/lib/kite/kite-ir-light")], timeout=10,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def add():
     # the live session, or a package installed by hand: nobody has told Howdy
     # which camera yet
     if get_config("video", "device_path") in ("", "none") and configure(tell=False) != 0:
         return 1
+    light()
     return howdy("add")
 
 

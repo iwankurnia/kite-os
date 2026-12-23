@@ -69,9 +69,14 @@ your password instead" (or the other method) while PAM waits for a finger:
     auth [success=4 default=ignore]      pam_exec.so quiet NOTICE skip-face
 
 kite-auth-notice says yes only when the prompt that started this sign-in
-asked for it; then the method's four lines are jumped over and the password
-is asked for. Anything else (no, an error, the script gone) tries the method.
+asked for it; then the method's lines are jumped over and the password is
+asked for. Anything else (no, an error, the script gone) tries the method.
 It can only leave a finger or a face out, never the password.
+
+Where the infrared camera has to be told to light up (kite-ir-light and its
+table), one line does that just before Howdy looks. PAM ignores how it ends:
+
+    auth [default=ignore]                pam_exec.so quiet LIGHT
 """
 import os
 import re
@@ -83,6 +88,7 @@ PAM = os.environ.get("KITE_PAM_DIR", "/etc/pam.d")
 VENDOR = os.environ.get("KITE_PAM_VENDOR", "/usr/lib/pam.d")
 PROFILES = os.environ.get("KITE_PAM_CONFIGS", "/usr/share/pam-configs")
 NOTICE = "/usr/lib/kite/kite-auth-notice"
+LIGHT = "/usr/lib/kite/kite-ir-light"
 BEGIN = "# KiteOS sign-in (kite-signin): begin. Do not edit between these lines; use Settings."
 END = "# KiteOS sign-in (kite-signin): end"
 COPY = "# KiteOS copy of %s, so kite-signin can add to it; removed again when nothing is switched on."
@@ -117,6 +123,19 @@ def module(method):
     return found.group(1) if found else None
 
 
+def light_line(method):
+    """[the line that switches the infrared light on], where this computer's
+    camera needs it; [] everywhere else."""
+    if method != "face":
+        return []
+    try:
+        needed = subprocess.run([os.environ.get("KITE_IR_LIGHT", LIGHT), "--needed"], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        needed = False
+    return ["auth\t[default=ignore]\tpam_exec.so quiet %s" % LIGHT] if needed else []
+
+
 def service_file(service):
     """(the file to edit, the vendor's file it is a copy of or None)."""
     etc, vendor = os.path.join(PAM, service), os.path.join(VENDOR, service)
@@ -149,15 +168,17 @@ def with_block(text, service, on):
     lines = []
     for m in METHODS:
         if m in on and module(m):
-            if service in SKIPPABLE:      # the four lines below, left out on the prompt's word
-                lines.append("auth\t[success=4 default=ignore]\tpam_exec.so quiet %s skip-%s" % (NOTICE, m))
+            light = light_line(m)
+            if service in SKIPPABLE:      # the method's lines below, left out on the prompt's word
+                lines.append("auth\t[success=%d default=ignore]\tpam_exec.so quiet %s skip-%s"
+                             % (4 + len(light), NOTICE, m))
             if service in NOTICED:
-                lines += ["auth\toptional\tpam_exec.so quiet %s %s" % (NOTICE, m),
-                          "auth\t[success=ok default=1]\t%s" % module(m),
-                          "auth\t[success=done default=ignore]\tpam_exec.so quiet %s %s-ok" % (NOTICE, m),
-                          "auth\toptional\tpam_exec.so quiet %s %s-failed" % (NOTICE, m)]
+                lines += ["auth\toptional\tpam_exec.so quiet %s %s" % (NOTICE, m)] + light + [
+                    "auth\t[success=ok default=1]\t%s" % module(m),
+                    "auth\t[success=done default=ignore]\tpam_exec.so quiet %s %s-ok" % (NOTICE, m),
+                    "auth\toptional\tpam_exec.so quiet %s %s-failed" % (NOTICE, m)]
             else:
-                lines.append("auth\tsufficient\t%s" % module(m))
+                lines += light + ["auth\tsufficient\t%s" % module(m)]
     if not lines:
         return text
     rows = text.split("\n")

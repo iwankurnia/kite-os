@@ -372,10 +372,13 @@ about 1 GB of disk.
 - **If it gives up too soon** (the infrared light goes out before it knows
   you), raise *Keep looking for* in the window; in a dim room raise *Skip
   frames darker than*. *Strictness* says how alike a face must be.
+- Some cameras keep their infrared light off until they are told to use it.
+  For the ones KiteOS knows (so far the Lenovo Yoga Slim 7 14IMH9's) it does
+  that by itself, just before looking for your face.
 - If adding your face says the camera saw only darkness, the infrared light
-  did not come on at all. Some cameras need a separate tool
-  (linux-enable-ir-emitter); KiteOS does not run it for you because its
-  makers warn it can upset a camera's firmware.
+  did not come on at all. A camera KiteOS does not know may need a separate
+  tool (linux-enable-ir-emitter); KiteOS does not run it for you because its
+  makers warn that its search can upset a camera's firmware.
 - **Remove face sign-in** in the same window takes it off again, out of every
   place first.
 
