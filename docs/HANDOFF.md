@@ -5026,3 +5026,38 @@ for every app) and shown beside Depth on the desktop; the owner chose **A Petal*
   At the update an open session shows the new icons after signing out and in.
 - **Versions:** not bumped. Only **kite-shell** changes; Notes, Machines, Phone and kite-qt-style carry symbols only.
 - **Wallpapers and login screens** are the next step (owner, the same day): three directions are drawn, none is chosen or in the repository.
+
+## Wallpapers and login screens: Silk (2026-12-23, for KiteOS 2026.12.13: kite-shell)
+
+Owner: "also redefine all wallpaper and login screen using canva", "do research for wallpaper in the internet", "include the wallpapers and login screens
+in this release too". Of three directions (Flower, Silk, Horizon) first "1 Flower", then, later and last, "**use Silk for the wallpapers and login screens**".
+All 28 wallpapers and 11 login backgrounds are drawn anew in the look of the icons; with Bloom dark, Flower and Flower dark there are 42 pictures.
+- **Bloom is the default and is silk:** three ribbons opening, light and dark (the picture shown as direction 2). Its file name is as it was, so everybody who
+  never chose a wallpaper gets it, and new accounts too. The finished flower of the first choice is in the list as **Flower** and Flower dark.
+- **One source, `artwork/backdrops.py`**, replaces the 39 SVG files (they are in the history). `render-wallpapers.py` renders it as before to
+  1920 x 1200 JPEGs, now without scaling. Each picture is drawn 240 units further out on every side, as a blur fades at the edge of what is drawn.
+- **Silk** is `ribbon()`: 170 strips between two curves, closer together at the edges, lit along their folds; where the curves cross, the sheet turns over.
+  Bloom, Ripple, Lagoon, Waves, Nightfall, the sand of Dunes and the water of Coast are made of it, and the login pictures (`login_silk()`).
+- **Names and subjects are kept** (a cabin is still a cabin), so what somebody chose stays chosen, and shows the new picture.
+- **What was read** (principles only, no picture was opened, copied or traced): Microsoft on its December 2026 collection and on Bloom, KDE's
+  wallpaper guidelines, GNOME's guidelines on backgrounds, Fedora's background basics. Taken from them: one form for the set; NAME and
+  NAME-dark are one picture at two times of day (a test compares their shapes); the top left calm for icons; the strongest colour low, where
+  the frosted taskbar and Start pick it up; one or two main colours; matte; light not white, dark not black; good when blurred.
+- **Canva:** six concept pictures in all (three for the icons, three here), to look at; its credits then ran out. None is in the repository.
+- **Text on the login pages** (main session: "also the small red-orange line under the password field and the clock at the top"): measured with
+  `kitelock.wallpaper.acrylic()` at 1366 x 768 and 1920 x 1080 (what a 125 % screen shows), the worst tenth of what is behind. The salmon line
+  (#ffb4ab) has 4.8 : 1 or more on all eleven (2.5 on the old default), the clock 4.6, the names and buttons in the corners 4.6. For that the
+  pictures have a deep, calm middle. **On the lock screen** the frosted picture is the wallpaper: on light ones the salmon line has about 2.5 : 1, as
+  before this change. That comes from TINT_TARGET in kitelock/wallpaper.py, which lets a light picture stay at 0.46; not changed here.
+- **The lock screen's clock**, in the ink the shell picks, and white text on every frosted wallpaper: 3 : 1 or more (large text).
+- **Banding:** 45 % of the rows sampled lie on flat steps wider than 40 px, 67 % in the old pictures; a step is one level of 255. **Shapes:** 1366 x 768, 16:10, 5:4, 21:9 and upright
+  through the shell's `cover()`: the subject stays, upright screens cut it on the right.
+- **Speed, memory, size:** the pictures have the size they had, so the first frame costs what it did: 40 to 110 ms to show, about 0.3 s to frost, on a PC.
+  A 4K screen enlarges them twice, as before. 4.2 MB in all (was 3.1), every file under 200 KB; kite-shell is 5.49 MB to download (was 4.18 MB).
+- **Accent:** worked out at each sign-in, the login screen's in postinst: Bloom #2971EA (was #2760F2), the login default #313FA4.
+- **Where else they show:** first-start setup and the installer take the login screen's picture through `loginconf.background()`, Mica and the cover between
+  login page and desktop take the wallpaper; none names a file that is gone. A picture that is missing falls back to Bloom, never to black (tried in the rig).
+  Frosted copies are kept by the file's time and size, so they are made anew.
+- **Checked:** every picture as rendered; in the rig the default desktop with Start (light at 100 %, dark at 125 %), the login screen at 125 %, first-start setup;
+  all of tests/shell (3,600 passed, 160 skipped, none failed; with the icon tests) and tests/test-system.sh (468, none failed). The animation between page and desktop was not touched (branch wip/login-glitch).
+- **Not proven:** a real screen (look for steps in the soft gradients on the Chromebook's panel), the N4020, the installer on screen, the ISO.
