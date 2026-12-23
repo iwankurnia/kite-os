@@ -19,6 +19,7 @@
 //   Enter, Space      go to the chosen window now
 //   Delete            closes the chosen window (as Windows 11)
 //   a click           goes to the window clicked; a click off the card closes it
+//   a tap of the pen  the same (Wayfire gives a pen to apps only: kite-pen.hpp)
 //
 // A quick Alt+Tab, let go before `show_delay` (150 ms), switches to the
 // previous window without showing the card.
@@ -37,6 +38,7 @@
 // bindings). While open, a window's picture is drawn again only after that
 // window reported damage, and only its rectangle is repainted; moving the
 // selection repaints the two frames.
+#include "kite-pen.hpp"
 #include "kite-preview.hpp"
 
 #include <wayfire/core.hpp>
@@ -109,6 +111,25 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             foot_dirty = true;
             damage_all();
         };
+        pen.land = [this] (const wf::scene::node_ptr& node, uint32_t)
+        {
+            // Under the tip is the grab, which covers this screen while the
+            // card is up (the on-screen keyboard is over it), so not an app.
+            auto over = node ? dynamic_cast<wf::scene::grab_node_t*>(node.get()) : nullptr;
+            pen_on    = target_at_cursor();
+            return (state == OPEN) && over &&
+                   (&over->pointer_interaction() == static_cast<wf::pointer_interaction_t*>(this));
+        };
+        pen.move = [] (uint32_t) {};
+        pen.lift = [this] (uint32_t, bool lost)
+        {
+            // On the lift, so that the window that comes up is not there under
+            // a pressed pen; and only on what it was pressed on.
+            if (!lost && (state == OPEN) && (pen_on == target_at_cursor()))
+            {
+                go_to(pen_on);
+            }
+        };
         card_color.set_callback(restyle);
         text_color.set_callback(restyle);
         font.set_callback(restyle);
@@ -164,6 +185,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         }
 
         wf::get_core().connect(&on_unmapped);
+        pen.listen();
         state = PENDING;
         // Shown only if still open after the delay: a quick tap just switches.
         show_timer.set_timeout(std::max(0, (int)show_delay), [this] ()
@@ -502,6 +524,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
     void finish(bool activate)
     {
         show_timer.disconnect();
+        pen.stop();
         wayfire_toplevel_view target = nullptr;
         if (activate && (selected >= 0) && (selected < (int)items.size()))
         {
@@ -883,24 +906,55 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             return;
         }
 
+        go_to(target_at_cursor());
+    }
+
+    // What a click or a tap at the cursor is for: a window's id, OFF_CARD, or
+    // ON_CARD (the card between the windows: nothing).
+    enum : int64_t { ON_CARD = -1, OFF_CARD = -2 };
+
+    int64_t target_at_cursor() const
+    {
         auto og = output->get_layout_geometry();
         auto at = wf::get_core().get_cursor_position();
         wf::point_t p{(int)at.x - og.x, (int)at.y - og.y};
+        for (auto& it : items)
+        {
+            if (it->slot & p)
+            {
+                return it->preview->view->get_id();
+            }
+        }
+
+        return (card & p) ? ON_CARD : OFF_CARD;
+    }
+
+    void go_to(int64_t target)
+    {
+        if (state != OPEN)
+        {
+            return;
+        }
+
+        if (target == OFF_CARD)
+        {
+            cancel();
+            return;
+        }
+
         for (size_t i = 0; i < items.size(); i++)
         {
-            if ((state == OPEN) && (items[i]->slot & p))
+            if ((int64_t)items[i]->preview->view->get_id() == target)
             {
                 selected = i;
                 commit();
                 return;
             }
         }
-
-        if ((state == OPEN) && !(card & p))
-        {
-            cancel();
-        }
     }
+
+    kite::pen::pen_t pen; // listens while the card is up or about to be
+    int64_t pen_on = ON_CARD;
 };
 
 class kite_switcher_t : public wf::plugin_interface_t, public wf::per_output_tracker_mixin_t<>

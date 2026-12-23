@@ -207,6 +207,11 @@ pen_dot = executable('pen-dot', 'tests/pen-dot.cpp',
     include_directories: include_directories('src'))
 test('pen-dot', pen_dot)
 
+# Whose a pen's tip is on what the compositor draws (kite-pen.hpp, meson test).
+pen_rules = executable('pen-rules', 'tests/pen-rules.cpp',
+    include_directories: include_directories('src'))
+test('pen-rules', pen_rules)
+
 # When kite-cover's picture is how opaque, and which file it is (meson test).
 cover_state = executable('cover-state', 'tests/cover-state.cpp',
     include_directories: include_directories('src'))

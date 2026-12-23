@@ -17,6 +17,10 @@
 // columns as the room above the button needs. It never leaves the screen: a
 // list that would not fit even in narrow columns shows the first windows only.
 //
+// A pen points and taps here as a mouse does (kite-pen.hpp; 2026-12-23): near
+// the card it keeps it open and shows a tile's close button, a tap goes to the
+// window or closes it, and a tap anywhere else closes the pop-up.
+//
 // Only the card itself takes the pointer, never its shadow (which reaches over
 // the taskbar), so the buttons next to the one it belongs to stay clickable.
 //
@@ -49,6 +53,7 @@
 // Cost: nothing while hidden (no hook, no signal). While shown, a preview is
 // drawn again only after its window reported damage; a fade runs a
 // pre-render hook only while it lasts.
+#include "kite-pen.hpp"
 #include "kite-preview.hpp"
 
 #include <wayfire/core.hpp>
@@ -132,6 +137,10 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
                 damage_all();
             }
         };
+        pen.land  = [this] (const wf::scene::node_ptr& under, uint32_t ms) { return pen_lands(under, ms); };
+        pen.move  = [] (uint32_t) {}; // pen_near() saw it
+        pen.lift  = [this] (uint32_t ms, bool lost) { pen_lifts(ms, lost); };
+        pen.hover = [this] (uint32_t ms, bool away) { pen_near(!away && on_card(kite::pen::node_under), ms); };
         card_color.set_callback(restyle);
         text_color.set_callback(restyle);
         font.set_callback(restyle);
@@ -418,6 +427,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             start_hook();
             wf::get_core().connect(&on_unmapped);
             wf::get_core().connect(&on_any_button);
+            pen.listen();
         }
 
         damage_all();
@@ -466,6 +476,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         const bool was_open = !closing;
         end_peek(!now);
         on_any_button.disconnect();
+        pen.stop();
         hovered = -1;
         pressed = -1;
         inside  = false;
@@ -512,6 +523,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
         on_unmapped.disconnect();
         on_any_button.disconnect();
+        pen.stop();
         closing = false;
         tiles.clear();
         requested.clear();
@@ -985,19 +997,77 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         }
     }
 
-    // A press anywhere but on the card closes it.
-    wf::signal::connection_t<wf::post_input_event_signal<wlr_pointer_button_event>> on_any_button =
-        [this] (wf::post_input_event_signal<wlr_pointer_button_event> *ev)
+    // ---------------------------------------------------------------- pen --
+    //
+    // Wayfire keeps the pointer off while a pen is near, so what it would tell
+    // the card about the pointer is told here for the pen.
+
+    kite::pen::pen_t pen; // listens while the card is shown
+
+    /** Whether the cursor is on the card, and nothing over it there. */
+    bool on_card(const std::function<wf::scene::node_ptr()>& under) const
     {
-        if (!node || closing || (ev->event->state != WL_POINTER_BUTTON_STATE_PRESSED))
+        return node && !closing && (card & cursor()) && (under() == node);
+    }
+
+    void pen_near(bool on, uint32_t ms)
+    {
+        if (on && !inside)
         {
-            return;
+            handle_pointer_enter({0, 0});
+        } else if (on)
+        {
+            handle_pointer_motion({0, 0}, ms);
+        } else if (inside)
+        {
+            handle_pointer_leave();
+        }
+    }
+
+    bool pen_lands(const wf::scene::node_ptr& under, uint32_t ms)
+    {
+        const bool on = on_card([&] () { return under; });
+        pen_near(on, ms);
+        if (on)
+        {
+            handle_pointer_button(kite::pen::left_button(true, ms));
+        } else
+        {
+            pressed_elsewhere();
         }
 
-        if (!(card & cursor()))
+        return on;
+    }
+
+    void pen_lifts(uint32_t ms, bool lost)
+    {
+        if (lost)
+        {
+            pressed    = -1;
+            base_dirty = true;
+            damage_all();
+        } else
+        {
+            handle_pointer_button(kite::pen::left_button(false, ms));
+        }
+    }
+
+    // A press anywhere but on the card closes it.
+    void pressed_elsewhere()
+    {
+        if (node && !closing && !(card & cursor()))
         {
             // Not inside this signal handler: the press is still going round.
             idle.run_once([this] () { hide(false, true); });
+        }
+    }
+
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_pointer_button_event>> on_any_button =
+        [this] (wf::post_input_event_signal<wlr_pointer_button_event> *ev)
+    {
+        if (ev->event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+        {
+            pressed_elsewhere();
         }
     };
 

@@ -38,6 +38,10 @@
 // for a mode keeps it, and GTK apps, which do not use that protocol, go on
 // drawing their own.
 //
+// A pen (2026-12-23): Wayfire gives a pen's tip to apps only, so the bar takes
+// it itself (kite-pen.hpp): the same presses as a finger's, and a move or a
+// resize that follows the pen.
+//
 // Battery: the bar is drawn into a texture with cairo only when the title,
 // the focus, the size, the tiling or the hovered/pressed button change; then
 // only the bar is damaged. The shadow is two small textures (focused and
@@ -47,6 +51,7 @@
 // window's own shadow does).
 #include "kite-phone-back.hpp"
 #include "kite-hang-mark.hpp"
+#include "kite-pen.hpp"
 #include "kite-preview.hpp"
 
 #include <wayfire/core.hpp>
@@ -58,11 +63,14 @@
 #include <wayfire/output-layout.hpp>
 #include <wayfire/plugin.hpp>
 #include <wayfire/plugins/common/cairo-util.hpp>
+#include <wayfire/plugins/common/move-drag-interface.hpp>
+#include <wayfire/plugins/common/shared-core-data.hpp>
 #include <wayfire/plugins/common/simple-texture.hpp>
 #include <wayfire/scene-input.hpp>
 #include <wayfire/scene-operations.hpp>
 #include <wayfire/scene-render.hpp>
 #include <wayfire/scene.hpp>
+#include <wayfire/seat.hpp>
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/toplevel.hpp>
@@ -83,6 +91,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace kite
 {
@@ -221,6 +230,8 @@ const char *resize_cursor(uint32_t edges)
 // The options, shared by every frame (read when a bar is drawn).
 struct theme_t
 {
+    bool pen_near = false; // a pen is within reach of the screen
+
     wf::option_wrapper_t<std::string> font{"kite-decor/font"};
     wf::option_wrapper_t<int> title_height{"kite-decor/title_height"};
     wf::option_wrapper_t<wf::color_t> active_color{"kite-decor/active_color"};
@@ -435,20 +446,15 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     void handle_pointer_motion(wf::pointf_t at, uint32_t) override
     {
         pointer = at - wf::pointf_t{offset()};
-        if (dragging_from)
+        if (pulled())
         {
-            const double dx = pointer->x - dragging_from->x;
-            const double dy = pointer->y - dragging_from->y;
-            if (std::abs(dx) + std::abs(dy) >= DRAG_THRESHOLD)
+            dragging_from.reset();
+            if (auto v = view.lock())
             {
-                dragging_from.reset();
-                if (auto v = view.lock())
-                {
-                    wf::get_core().default_wm->move_request(v);
-                }
-
-                return;
+                wf::get_core().default_wm->move_request(v);
             }
+
+            return;
         }
 
         update_hover();
@@ -468,6 +474,15 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     {
         pointer = at - wf::pointf_t{offset()};
         update_hover();
+        if (theme->pen_near && (hit_test(*pointer).part == part_t::RESIZE))
+        {
+            // With a pen near the resize plug-in never let go: after the
+            // finger's lift the window went on following the pen, down to a few
+            // pixels, and one that closed took the session with it (kite-pen.hpp,
+            // drag_t; a finger cannot be helped the same way).
+            return;
+        }
+
         press(true, time_ms);
     }
 
@@ -480,6 +495,63 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     {
         press(false, time_ms);
         handle_pointer_leave();
+    }
+
+    // The pen (kite_decor_t's `pen`), at AT in the surfaces' coordinates. What
+    // starts a move or a resize is told instead of asked of Wayfire here: with a
+    // pen those need a hand (kite::pen::drag_t).
+
+    /** The tip landed: the edges to resize by, 0 for anything else. */
+    uint32_t pen_down(uint32_t time_ms, wf::pointf_t at)
+    {
+        pointer = at - wf::pointf_t{offset()};
+        const hit_t hit = hit_test(*pointer);
+        if (hit.part == part_t::RESIZE)
+        {
+            handle_pointer_leave();
+            return hit.edges;
+        }
+
+        update_hover();
+        press(true, time_ms);
+        return 0;
+    }
+
+    /** Whether the bar is pulled now: the window is to move. */
+    bool pen_motion(wf::pointf_t at)
+    {
+        pointer = at - wf::pointf_t{offset()};
+        if (pulled())
+        {
+            handle_pointer_leave();
+            return true;
+        }
+
+        update_hover();
+        return false;
+    }
+
+    /** The tip lifted; LOST: gone without a lift, so no button is pressed. */
+    void pen_up(uint32_t time_ms, bool lost)
+    {
+        if (!lost)
+        {
+            press(false, time_ms);
+        }
+
+        if (pressed != button_t::NONE)
+        {
+            mark_dirty();
+            damage_bar();
+        }
+
+        handle_pointer_leave();
+    }
+
+    wayfire_toplevel_view get_view() const
+    {
+        auto v = view.lock();
+        return v ? wayfire_toplevel_view{v.get()} : nullptr;
     }
 
     void mark_dirty()
@@ -532,6 +604,13 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     wf::simple_texture_t texture;
     bool dirty = true;
     float drawn_scale = 0;
+
+    // Pressed on the bar and far enough from there: a drag.
+    bool pulled() const
+    {
+        return pointer && dragging_from && (std::abs(pointer->x - dragging_from->x) +
+            std::abs(pointer->y - dragging_from->y) >= DRAG_THRESHOLD);
+    }
 
     bool is_active() const
     {
@@ -1507,6 +1586,11 @@ class kite_decor_t : public wf::plugin_interface_t
         wf::get_core().tx_manager->connect(&on_new_tx);
         wf::get_core().connect(&on_view_tiled);
         wf::get_core().connect(&on_raw_touch_down);
+        pen.land = [this] (const wf::scene::node_ptr& node, uint32_t ms) { return pen_lands(node, ms); };
+        pen.move = [this] (uint32_t ms) { pen_moves(ms); };
+        pen.lift = [this] (uint32_t ms, bool lost) { pen_lifts(ms, lost); };
+        pen.reach = [this] (bool near) { theme->pen_near = near; };
+        pen.listen();
         for (auto& view : wf::get_core().get_all_views())
         {
             update_view(view);
@@ -1515,6 +1599,12 @@ class kite_decor_t : public wf::plugin_interface_t
 
     void fini() override
     {
+        if (pen.holding())
+        {
+            pen_lifts(wf::get_current_time(), true);
+        }
+
+        pen.stop();
         for (auto& view : wf::get_core().get_all_views())
         {
             if (auto toplevel = wf::toplevel_cast(view))
@@ -1527,6 +1617,172 @@ class kite_decor_t : public wf::plugin_interface_t
 
   private:
     undecided_t undecided;
+
+    // ---------------------------------------------------------------- pen --
+
+    kite::pen::pen_t pen;
+    kite::pen::drag_t pen_drag;               // a window moved or resized by it
+    std::weak_ptr<frame_node_t> pen_frame;    // what its tip is on
+    wf::pointf_t pen_landed{0, 0};            // where, in the layout
+    bool pen_moving = false;                  // pen_drag is a move
+    wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> drag_helper;
+
+    bool pen_lands(const wf::scene::node_ptr& node, uint32_t ms)
+    {
+        auto frame = std::dynamic_pointer_cast<frame_node_t>(node);
+        auto view  = frame ? frame->get_view() : nullptr;
+        // With a finger on the screen a move would follow the finger (move.cpp,
+        // get_global_input_coords): the first one there has it.
+        if (!view || finger_down())
+        {
+            return false;
+        }
+
+        // To the front, as a click does and as Wayfire does for a pen on an app.
+        wf::get_core().default_wm->focus_raise_view(view);
+        pen_landed = wf::get_core().get_cursor_position();
+        pen_frame  = frame;
+        pen_moving = false;
+        const uint32_t edges = frame->pen_down(ms, kite::pen::local_to(frame.get(), pen_landed));
+        if (edges)
+        {
+            pen_begins([=] ()
+            {
+                // (Else the pointer's input is not handed to the resize plug-in.)
+                wf::get_core().seat->focus_output(view->get_output());
+                wf::get_core().default_wm->resize_request(view, edges);
+            });
+        }
+
+        return true;
+    }
+
+    // (get_touch_state() cannot be read here: wayfire-dev lacks its header.)
+    static bool finger_down()
+    {
+        for (int id = 0; id < 10; id++)
+        {
+            if (!std::isnan(wf::get_core().get_touch_position(id).x))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void pen_begins(const std::function<void()>& start)
+    {
+        pen_frame.reset();
+        if (pen_drag.begin(start))
+        {
+            wf::get_core().connect(&on_finger);
+        }
+    }
+
+    void pen_moves(uint32_t ms)
+    {
+        if (pen_drag.running())
+        {
+            pen_drag.motion(ms);
+            return;
+        }
+
+        auto frame = pen_frame.lock();
+        auto view  = frame ? frame->get_view() : nullptr;
+        if (!view || !frame->parent())
+        {
+            return; // closed, or without a bar now
+        }
+
+        if (frame->pen_motion(kite::pen::local_to(frame.get(), wf::get_core().get_cursor_position())))
+        {
+            pen_begins([=] () { move_by_pen(view); });
+        }
+    }
+
+    // As move.cpp's initiate(), which takes the place of the last mouse press
+    // or touch for where the window is held (on_raw_pointer_button): the window
+    // would jump there. Wayfire's drag helper is shared, and the move plug-in
+    // joins any drag that comes to its screen (as for Task view's), with its
+    // snapping to the edges and its drop.
+    void move_by_pen(wayfire_toplevel_view view)
+    {
+        if (drag_helper->view || !view->is_mapped() || !view->get_output() ||
+            !(view->get_allowed_actions() & wf::VIEW_ALLOW_MOVE))
+        {
+            return;
+        }
+
+        auto& config = wf::get_core().config;
+        auto snap_off  = config.get_option<bool>("move/enable_snap_off");
+        auto threshold = config.get_option<int>("move/snap_off_threshold");
+        auto join      = config.get_option<bool>("move/join_views");
+        wf::move_drag::drag_options_t opts;
+        opts.enable_snap_off = snap_off && snap_off->get_value() &&
+            (view->pending_fullscreen() || view->pending_tiled_edges());
+        opts.snap_off_threshold = threshold ? threshold->get_value() : 0;
+        opts.join_views = join && join->get_value();
+
+        const auto now = wf::get_core().get_cursor_position();
+        const auto was = wf::get_core().get_cursor_focus();
+        drag_helper->set_pending_drag(pen_landed);
+        drag_helper->start_drag(view, opts);
+        // First where it landed: a maximised window pulled down quickly passes
+        // the snap-off distance in its first movement, and the helper tells
+        // nobody of that before it has a screen, so the window stayed maximised.
+        drag_helper->handle_motion({(int)pen_landed.x, (int)pen_landed.y});
+        drag_helper->handle_motion({(int)now.x, (int)now.y});
+        pen_moving = true;
+        if ((wf::get_core().get_cursor_focus() == was) && drag_helper->current_output)
+        {
+            // The helper still had this screen from an earlier drag (a finger's
+            // with a pen near) and told nobody that there is a new one.
+            wf::move_drag::drag_focus_output_signal ev;
+            ev.previous_focus_output = nullptr;
+            ev.focus_output = drag_helper->current_output;
+            drag_helper->emit(&ev);
+        }
+
+        if (wf::get_core().get_cursor_focus() == was)
+        {
+            stop_moving(); // no move plug-in, or it may not now (another plug-in has the screen)
+        }
+    }
+
+    void stop_moving()
+    {
+        if (std::exchange(pen_moving, false) && drag_helper->view)
+        {
+            drag_helper->handle_input_released();
+        }
+    }
+
+    void pen_lifts(uint32_t ms, bool lost)
+    {
+        on_finger.disconnect();
+        const bool dragging = pen_drag.running();
+        pen_drag.end(ms);
+        if (dragging)
+        {
+            stop_moving(); // when something else came over the move plug-in's node
+        }
+
+        pen_moving = false;
+        if (auto frame = std::exchange(pen_frame, {}).lock())
+        {
+            frame->pen_up(ms, lost);
+        }
+    }
+
+    // A finger lands while the pen drags a window: the move plug-in would go by
+    // the finger from now on, so the window is let go where it is.
+    wf::signal::connection_t<wf::input_event_signal<wlr_touch_down_event>> on_finger =
+        [this] (wf::input_event_signal<wlr_touch_down_event>*)
+    {
+        pen.forget();
+        pen_lifts(wf::get_current_time(), true);
+    };
 
     bool wants_frame(wayfire_toplevel_view view)
     {

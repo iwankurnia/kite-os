@@ -50,9 +50,8 @@ the pen, a mouse or touchpad event one comparison, and the picture is copied to 
 **The pen in Task view (0.5.41, 2026-12-23).** Wayfire 0.9 hands a pen's tip to apps only (`tablet.cpp`, `handle_tip`: nothing
 happens without a surface under it that takes tablets), so in Task view, which the compositor draws, the dot showed but a tap
 did nothing. `kite-overview` now takes the tip itself, through the same three functions as a finger (`taken_down`,
-`taken_motion`, `taken_up`): a tap opens a window, a sideways pull changes the desktop, touch and hold picks a window up. **The same
-limit still holds for the other things the compositor draws:** kite-decor's title bars (apps that draw none of their own),
-Alt+Tab's card and the taskbar's previews do not answer a pen.
+`taken_motion`, `taken_up`): a tap opens a window, a sideways pull changes the desktop, touch and hold picks a window up.
+The other things the compositor draws take the pen too: see the next section.
 
 Checked in a headless Wayfire 0.9 at 125 % with Wayfire's `stipc` test pen (a real `WLR_TABLET_TOOL_TYPE_PEN` through the
 same `wlr_cursor` signals) and a GTK 3 text entry, photographed with grim after each step: I-beam with the mouse, the dot
@@ -60,6 +59,44 @@ near, moving and writing (GTK's own tablet cursor refused), nothing after proxim
 mouse motion, the dot on the bare desktop, hidden by a finger and back with the pen, unloaded and loaded again with the
 dot showing (no crash, the arrow back), switched off and on in the config. **Not tried with a real pen, the eraser end
 (stipc has only a pen), Brave, XWayland apps, or a second screen at another scale.**
+
+## The pen on title bars, Alt+Tab's card and the previews (2026-12-23)
+
+`tablet.cpp`'s limit (the tip is for apps only) also held for what else the compositor draws: only the dot showed there and a tap
+did nothing. Now `src/kite-pen.hpp`, one mechanism, serves the three plug-ins:
+
+- **kite-decor:** tap minimise, maximise, close and a phone window's buttons; tap a bar to bring its window up; double tap to
+  maximise; pull the bar to move (with the snapping at the screen's edges, off a maximised window, and to another screen); resize by
+  the frame. A window follows from the place where the pen took it.
+- **kite-switcher:** tap a window to go to it, tap off the card to close it. On the lift, and only when it lifts on what it was
+  pressed on.
+- **kite-peek:** pointing at the card lights a tile, shows its close button, peeks and keeps the card open, as with the mouse; tap
+  to go there or to close; a tap elsewhere closes the card. The taskbar opens the previews for a pen resting on a button already
+  (`from_touch` in taskbar.py leaves out fingers only), but the card then went before the pen could reach it.
+
+How it works:
+
+- **Who takes the tip:** each plug-in owns a `pen_t`, which listens after Wayfire has handled an event (the cursor is then at the
+  pen) and asks what lies under a tip that lands. A plug-in takes only its own node. The topmost node is one plug-in's or an app's, so
+  nothing answers twice: Task view's node and the lock screen are over these. Events are never changed or held back, so apps hear
+  what they heard before.
+- **Move and resize** are Wayfire's plug-ins'. They put a node of their own over the screen for the pointer's input, but with a pen
+  near the pointer is switched off; `drag_t` hands the pen's movements and lift to that node, and takes it off core at once: left
+  there, the resize plug-in went on resizing after the lift, and read a window that had closed (a crash). For a move, the place
+  where the window is held comes from the pen (the move plug-in only knows the last mouse press or touch), through Wayfire's shared
+  drag helper.
+- **Awkward cases:** a pen out of reach without a lift presses nothing and drops the window where it is; a finger that lands in the
+  middle does the same (the move plug-in would follow the finger); with a finger on the screen first, a bar leaves the pen alone; a
+  second pen takes over from the first; a puck or lens is a mouse and is not handled.
+- **A fault of a finger's, mended on the way:** a finger resizing by kite-decor's frame while a pen was near left the resize plug-in
+  running, and the window then followed the pen, down to 9 px wide. A finger now starts no resize there while a pen is near.
+- **Not covered:** apps that draw their own title bar (all GTK apps). They ask Wayfire to move the window, and Wayfire 0.9 accepts only
+  a mouse press's or a touch's serial (`xdg-toplevel-view.cpp`, `last_press_release_serial`), so the pen does not move them.
+  Alt+Tab's card and the previews do not answer a finger. The pen shows no hover fill on a caption button before it is pressed.
+
+Rules in `src/kite-pen-rules.hpp`, checked by `tests/pen-rules.cpp`. Battery: no timer, nothing without a pen; with one, a
+comparison or two per event (kite-switcher and kite-peek listen only while their card is up), one look at what lies under the tip when it lands,
+and one per movement over the previews' card.
 
 ## Only what changed is copied (0.5.36, 2026-12-17)
 
@@ -708,7 +745,7 @@ curve (solid, then gone; no lingering ghost), 100 ms each.
 Alt+Tab opens it on the previous window (last-used order), Tab / Shift+Tab /
 arrow keys move, letting go of Alt goes there (restoring a minimised
 window), Escape stays, Enter or Space go now, Delete closes the chosen
-window, a click goes to the window clicked. A quick Alt+Tab, let go within
+window, a click or a tap of the pen goes to the window under it. A quick Alt+Tab, let go within
 `show_delay` (150 ms), switches without showing the card.
 
 IPC, for the shell's three-finger swipe (each answers the state):
