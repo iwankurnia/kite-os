@@ -133,6 +133,103 @@ if "$KS" remove kite-system >/dev/null 2>&1; then bad "remove must refuse KiteOS
 if "$KS" remove no-such-package-kitetest >/dev/null 2>&1; then bad "remove must refuse packages that are not installed"; else ok "remove refuses packages that are not installed"; fi
 if "$KS" remove --purge >/dev/null 2>&1; then bad "remove must refuse unknown options"; else ok "remove refuses unknown options"; fi
 
+echo "== update and remove clear away only what they left over"
+# A stand-in for apt: $A/unneeded is what an autoremove would take; an upgrade
+# adds $A/dropped to it, removing an app $A/came-with. Like apt, it leaves out
+# what APT::NeverAutoRemove names. dpkg-query knows $A/installed and $A/rc.
+A=$T/apt; mkdir -p "$A/bin"
+cat > "$A/bin/apt-get" <<'EOF'
+#!/bin/bash
+echo "apt-get $*" >> "$A/calls"
+sim=0 keep=() cmd="" pkgs=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) shift; case "$1" in APT::NeverAutoRemove::=*) keep+=(-e "${1#*::=}") ;; esac ;;
+        -s) sim=1 ;;
+        -*) ;;
+        *) if [ -z "$cmd" ]; then cmd=$1; else pkgs+=("$1"); fi ;;
+    esac
+    shift
+done
+drop() { grep -vxF "$1" "$A/$2" > "$A/tmp"; cat "$A/tmp" > "$A/$2"; }
+case "$cmd" in
+    full-upgrade) [ "$FAILS" != upgrade ] || exit 100; cat "$A/dropped" >> "$A/unneeded" ;;
+    clean) [ "$FAILS" != clean ] || exit 100 ;;
+    remove)
+        if [ $sim = 1 ]; then printf 'Remv %s [1]\n' "${pkgs[@]}"; exit 0; fi
+        for p in "${pkgs[@]}"; do drop "$p" installed; done
+        cat "$A/came-with" >> "$A/unneeded" ;;
+    autoremove)
+        [ "$FAILS" != simulation ] || exit 100
+        while read -r p; do
+            if [ ${#keep[@]} -gt 0 ] && grep -qE "${keep[@]}" <<< "${p%%:*}"; then continue; fi
+            if [ $sim = 1 ]; then echo "Remv $p [1]"; continue; fi
+            [ "$FAILS" != autoremove ] || exit 100
+            drop "$p" installed; drop "$p" unneeded
+            echo "$p" >> "$A/rc"
+        done < <(cat "$A/unneeded") ;;
+esac
+exit 0
+EOF
+cat > "$A/bin/dpkg-query" <<'EOF'
+#!/bin/bash
+for p in "$@"; do
+    case "$p" in -*) continue ;; esac
+    if grep -qxF "$p" "$A/installed"; then echo "ii  $p"; elif grep -qxF "$p" "$A/rc"; then echo "rc  $p"; fi
+done
+EOF
+cat > "$A/bin/apt-mark" <<'EOF'
+#!/bin/bash
+echo "apt-mark $*" >> "$A/calls"
+EOF
+chmod 755 "$A/bin"/*
+export A
+# apt_run FAILS COMMAND...: an app, two packages unneeded before (one i386)
+# and a kernel the automatic updates left behind, then kite-storage COMMAND.
+apt_run() {
+    export FAILS=$1; shift
+    : > "$A/calls"; : > "$A/rc"
+    printf '%s\n' orphan-c++1.0 orphan32:i386 linux-image-6.12.41+deb13-amd64 > "$A/unneeded"
+    printf '%s\n' app-lib linux-image-6.12.48+deb13-amd64 linux-kbuild-6.12.48+deb13 > "$A/dropped"
+    echo app-lib > "$A/came-with"
+    { echo app; cat "$A/unneeded" "$A/dropped"; } > "$A/installed"
+    rc=0; out=$(PATH=$A/bin:$PATH KITE_FLATPAK=$A/none "$KS" "$@" 2>&1) || rc=$?
+}
+there() { local p; for p in "$@"; do grep -qxF "$p" "$A/installed" || return 1; done; }
+gone()  { local p; for p in "$@"; do ! grep -qxF "$p" "$A/installed" || return 1; done; }
+called() { grep -qF -- "$1" "$A/calls"; }
+says()  { grep -qF -- "$1" <<< "$out"; }
+not()   { ! "$@"; }
+old1=linux-image-6.12.41+deb13-amd64 old2=linux-image-6.12.48+deb13-amd64 old3=linux-kbuild-6.12.48+deb13
+
+apt_run nothing update
+check "update: succeeds" test "$rc" = 0
+check "update: what was unneeded before stays" there orphan-c++1.0 orphan32:i386
+check "update: what it left over goes" gone app-lib
+check "update: old kernels go, also one that was unneeded before" gone $old1 $old2 $old3
+check "update: ... they alone are purged; the leftovers' settings stay" test "$(grep -E -- 'purge' "$A/calls" | sed 's/.* purge //')" = "$old1 $old2 $old3"
+check "update: apt is told what stays" called "-o APT::NeverAutoRemove::=^orphan-c[+][+]1[.]0\$ -o APT::NeverAutoRemove::=^orphan32\$ "
+check "update: says what it kept" says "before this update either: orphan-c++1.0 orphan32:i386 ("
+apt_run autoremove update
+check "update: a failed clean-up does not fail it" test "$rc" = 0
+check "update: ... it is a warning" says "warning: the update is installed, but what it left over could not be removed"
+check "update: ... and what stayed is marked automatic again" called "apt-mark auto $old1 app-lib $old2 $old3"
+apt_run simulation update
+check "update: apt cannot say what was unneeded: a success, nothing removed" test "$rc" = 0 -a "$(wc -l < "$A/installed")" = 7
+check "update: ... it says so" says "nothing was removed after it"
+apt_run clean update
+check "update: failing to empty the download folder does not fail it" test "$rc" = 0
+apt_run upgrade update
+check "update: a failed upgrade does fail" test "$rc" != 0
+check "update: ... and nothing is cleared away" not called "-y autoremove"
+apt_run nothing remove app
+check "remove: the app and what only it needed go" gone app app-lib
+check "remove: what was unneeded before stays, old kernels too" there orphan-c++1.0 orphan32:i386 $old1
+check "remove: nothing is purged" not called purge
+apt_run autoremove remove app
+check "remove: a failed clean-up does not fail it" test "$rc" = 0
+check "remove: ... it is a warning" says "warning: could not remove the packages only app needed"
+
 echo "== launcher overrides"
 # awk reads everything (head would SIGPIPE dpkg-query under pipefail), and
 # dpkg-query exits 1 when any launcher has no owner, as on CI runners.

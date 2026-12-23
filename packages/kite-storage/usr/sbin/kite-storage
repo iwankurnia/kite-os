@@ -15,8 +15,10 @@
 #   kite-storage move-dir DIR [--user USER] kite-storage restore-dir DIR
 #   kite-storage candidates PKG...          (what move-app would move)
 #   kite-storage verify [--repair] [--quiet]
-#   kite-storage update                     (apt full-upgrade with checks)
-#   kite-storage remove PKG...              (apt remove; settings are kept)
+#   kite-storage update                     (apt full-upgrade, then removes what
+#                                            it left over and old kernels)
+#   kite-storage remove PKG...              (apt remove, with what only they
+#                                            needed; settings are kept)
 #   kite-storage qt-parts                   (what the Qt apps here still lack)
 #   kite-storage apt-pre-install            (APT hook, reads stdin)
 #
@@ -799,17 +801,75 @@ cmd_apt_pre_install() {
     fi
 }
 
+# What an update or a removal leaves without a use is cleared away, and only
+# that: a package apt already called unneeded before it is not this run's to
+# take. (An autoremove took cryptsetup away on
+# 2026-12-13.) Old kernels are the exception, see cmd_update.
+KERNEL_RE='^linux-(image|headers|kbuild|modules|binary)-[0-9]'
+
+# The packages apt would clear away now, one a line ("name", "name:i386");
+# fails when apt cannot say.   unneeded [apt option...]
+unneeded() {
+    local sim
+    sim=$(LC_ALL=C apt-get -s "$@" autoremove 2>/dev/null) || return 1
+    awk '$1 == "Remv" { print $2 }' <<< "$sim"
+}
+
+# Clear away what is unneeded now, except the packages in KEEP and whatever
+# they need: apt is told to treat those as wanted, for this run only (no
+# package's mark changes). Settings stay (no purge), except an old kernel's:
+# those are only its generated module lists.   clear_unneeded KEEP
+clear_unneeded() {
+    local p opts=() gone left=() kernels=()
+    while read -r p; do
+        [ -n "$p" ] || continue
+        p=${p%%:*}; p=${p//./[.]}
+        opts+=(-o "APT::NeverAutoRemove::=^${p//+/[+]}\$")
+    done <<< "$1"
+    gone=$(unneeded "${opts[@]}") || return 1
+    [ -n "$gone" ] || return 0
+    DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" "${DPKG_KEEP[@]}" -y autoremove || {
+        # apt forgets that they were installed automatically before dpkg runs:
+        # without this, an old kernel it could not remove would stay for good.
+        for p in $gone; do
+            if pkg_installed "$p"; then left+=("$p"); fi
+        done
+        (( ${#left[@]} == 0 )) || apt-mark auto "${left[@]}" >/dev/null || true
+        return 1
+    }
+    mapfile -t kernels < <(grep -E "$KERNEL_RE" <<< "$gone")
+    (( ${#kernels[@]} > 0 )) || return 0
+    mapfile -t kernels < <(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' "${kernels[@]}" 2>/dev/null |
+        awk '$1 == "rc" { print $2 }')
+    (( ${#kernels[@]} == 0 )) || DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" -y purge "${kernels[@]}"
+}
+
 cmd_update() {
     need_root
-    local aptopts=()
+    local aptopts=() before told=1 p kept=""
     if ext_ready; then
         mkdir -p "$(ext_root)/apt-archives/partial"
         aptopts+=(-o "Dir::Cache::archives=$(ext_root)/apt-archives/")
     fi
     apt-get update
+    before=$(unneeded) || told=0
+    # Old kernels go even when they were unneeded before: the automatic
+    # security updates install new ones and never remove any, so nothing else
+    # would, and each takes well over 100 MB. apt itself keeps the running
+    # kernel and the newest one out of its list.
+    before=$(grep -Ev "$KERNEL_RE" <<< "$before" || true)
     DEBIAN_FRONTEND=noninteractive apt-get "${aptopts[@]}" "${DPKG_KEEP[@]}" -y full-upgrade
-    DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y autoremove --purge
-    apt-get "${aptopts[@]}" clean
+    # The update itself is done: tidying up after it never fails it.
+    if (( told )); then
+        clear_unneeded "$before" || warn "the update is installed, but what it left over could not be removed"
+        for p in $before; do
+            if pkg_installed "$p"; then kept="$kept $p"; fi
+        done
+        [ -z "$kept" ] || log "kept, though nothing seemed to need them before this update either:$kept (\"sudo apt autoremove\" lists them and asks before removing them)"
+    else
+        warn "the update is installed; apt could not say what was unneeded before it, so nothing was removed after it"
+    fi
+    apt-get "${aptopts[@]}" clean || warn "could not empty the folder of downloaded updates"
     # Flatpak apps too ("Update all" means all), only when there are some:
     # no Flathub round trip for a computer without one.
     if have_flatpak && [ -n "$("$FLATPAK" list --system --columns=ref 2>/dev/null)" ]; then
@@ -832,7 +892,7 @@ cmd_update() {
 # kept; anything stored on the external disk for the app is cleaned up.
 cmd_remove() {
     need_root
-    local p pkgs=() removed kite_pkgs
+    local p pkgs=() removed kite_pkgs before told=1
     for p in "$@"; do
         case "$p" in
             -*) die "unknown option: $p" ;;
@@ -846,8 +906,12 @@ cmd_remove() {
     removed=$(LC_ALL=C apt-get -s remove "${pkgs[@]}" 2>/dev/null | awk '$1 == "Remv" { print $2 }' || true)
     kite_pkgs=$(grep '^kite-' <<< "$removed" | tr '\n' ' ' || true)
     [ -z "$kite_pkgs" ] || die "removing ${pkgs[*]} would also remove part of KiteOS (${kite_pkgs% }) — nothing was changed"
+    before=$(unneeded) || told=0
     DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y remove "${pkgs[@]}"
-    DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y autoremove || warn "could not remove packages that are no longer needed"
+    # What came with them and nothing else needs; what was unneeded before stays.
+    if (( ! told )) || ! clear_unneeded "$before"; then
+        warn "could not remove the packages only ${pkgs[*]} needed"
+    fi
     ( cmd_verify --repair --quiet ) || true
     log "removed: ${pkgs[*]}"
 }

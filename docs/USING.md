@@ -516,6 +516,13 @@ What Files allows:
 App Centre → Updates → **Update all**, or `sudo kite-storage update`
 (it uses the external disk for download space when available).
 
+Afterwards it removes what the update itself left without a use (their
+settings under `/etc` stay) and old kernels; the kernel that is running and
+the newest one always stay. A package that nothing needed already before the
+update is left alone and named in **Details**: `sudo apt autoremove` lists
+all of those and asks before removing them. Removing an app works the same
+way: only what came with that app goes with it.
+
 ## Updating KiteOS
 
 ```bash
