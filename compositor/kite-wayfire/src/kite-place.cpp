@@ -92,6 +92,8 @@
 #include <wayfire/output.hpp>
 #include <wayfire/per-output-plugin.hpp>
 #include <wayfire/plugin.hpp>
+#include <wayfire/plugins/common/move-drag-interface.hpp>
+#include <wayfire/plugins/common/shared-core-data.hpp>
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/toplevel.hpp>
@@ -102,8 +104,6 @@
 #include <wayfire/workspace-set.hpp>
 
 #ifdef KITE_HAVE_IPC
-#include <wayfire/plugins/common/move-drag-interface.hpp>
-#include <wayfire/plugins/common/shared-core-data.hpp>
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
 #include <set>
 #endif
@@ -210,6 +210,8 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         init_output_tracking();
         wf::get_core().connect(&on_plugin_activation);
         wf::get_core().connect(&on_new_xdg_surface);
+        drag_helper->connect(&on_drag_hang);
+        drag_helper->connect(&on_drag_let_go);
 #ifdef KITE_HAVE_IPC
         ipc->register_method("kite-place/drag-watch", on_drag_watch);
         ipc->connect(&on_client_gone);
@@ -221,6 +223,8 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     void fini() override
     {
         fini_output_tracking();
+        on_drag_hang.disconnect();
+        on_drag_let_go.disconnect();
         on_plugin_activation.disconnect();
         on_new_xdg_surface.disconnect();
         after_popup.disconnect();
@@ -262,10 +266,71 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     }
 
   private:
+    wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> drag_helper;
+
+    // ---- how a window hangs under the pointer when it is pulled off ----
+    //
+    // Wayfire holds a dragged window by a share of its box, shadow and all. A
+    // maximised window has no shadow; restored in the middle of the pull it is
+    // smaller and has one, so the same share was a place above its title bar:
+    // the window hung up to 48 px too low (2026-12-24). Here the pointer keeps
+    // its distance from the window's top, and its share of the width.
+    // Everybody who draws or drops the window reads the share from this one
+    // place, the drag's transformer.
+    struct hang_t
+    {
+        const void *view = nullptr; // the drag this is about (compared only)
+        bool pulled_off  = false;   // it began on a maximised or snapped window
+        double from_top = 0, across = 0;
+        wf::dimensions_t window{0, 0}, box{0, 0};
+    } hang;
+
+    void keep_hanging()
+    {
+        auto view = drag_helper->view;
+        auto tr   = view ? view->get_transformed_node()->get_transformer<wf::move_drag::scale_around_grab_t>() : nullptr;
+        if (!tr)
+        {
+            hang = {};
+            return;
+        }
+
+        const wf::geometry_t window = view->get_geometry();
+        const wf::geometry_t box    = tr->get_children_bounding_box();
+        if ((window.width <= 0) || (window.height <= 0) || (box.width <= 0) || (box.height <= 0))
+        {
+            return;
+        }
+
+        const auto& now = view->toplevel()->current();
+        if (hang.view != view.get())
+        {
+            hang.view = view.get();
+            hang.pulled_off = now.tiled_edges || now.fullscreen;
+            hang.from_top   = box.y + tr->relative_grab.y * box.height - window.y;
+            hang.across     = (box.x + tr->relative_grab.x * box.width - window.x) / window.width;
+        } else if (hang.pulled_off && !now.tiled_edges && !now.fullscreen &&
+                   ((hang.window != wf::dimensions(window)) || (hang.box != wf::dimensions(box))))
+        {
+            const double from_top = std::clamp(hang.from_top, 0.0, (double)window.height);
+            view->get_transformed_node()->begin_transform_update();
+            tr->relative_grab = {(window.x + hang.across * window.width - box.x) / box.width,
+                (window.y + from_top - box.y) / box.height};
+            view->get_transformed_node()->end_transform_update();
+        }
+
+        hang.window = wf::dimensions(window);
+        hang.box    = wf::dimensions(box);
+    }
+
+    wf::signal::connection_t<wf::move_drag::drag_motion_signal> on_drag_hang =
+        [this] (wf::move_drag::drag_motion_signal*) { keep_hanging(); };
+    wf::signal::connection_t<wf::move_drag::drag_done_signal> on_drag_let_go =
+        [this] (wf::move_drag::drag_done_signal*) { hang = {}; };
+
 #ifdef KITE_HAVE_IPC
     // ---- where a dragged window is, for whoever watches ----
     wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
-    wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> drag_helper;
     std::set<wf::ipc::client_interface_t*> drag_watchers;
 
     wf::ipc::method_callback_full on_drag_watch =
@@ -365,6 +430,11 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         [this] (wf::view_geometry_changed_signal *ev)
     {
         auto view = wf::toplevel_cast(ev->view);
+        if (view && (view == drag_helper->view))
+        {
+            keep_hanging(); // it may be let go of before it moves again
+        }
+
         if (view && view->get_output() && moved_by_screens(view, ev->old_geometry))
         {
             return; // a desktop switch or "Move to": the compositor's own move

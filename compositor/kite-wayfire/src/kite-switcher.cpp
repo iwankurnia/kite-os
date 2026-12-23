@@ -20,6 +20,7 @@
 //   Delete            closes the chosen window (as Windows 11)
 //   a click           goes to the window clicked; a click off the card closes it
 //   a tap of the pen  the same (Wayfire gives a pen to apps only: kite-pen.hpp)
+//   a finger's tap    the same, on the lift
 //
 // A quick Alt+Tab, let go before `show_delay` (150 ms), switches to the
 // previous window without showing the card.
@@ -38,6 +39,7 @@
 // bindings). While open, a window's picture is drawn again only after that
 // window reported damage, and only its rectangle is repainted; moving the
 // selection repaints the two frames.
+#include "kite-finger.hpp"
 #include "kite-pen.hpp"
 #include "kite-preview.hpp"
 
@@ -88,12 +90,13 @@ constexpr int FOOT_H = 28;        // the line with the chosen window's whole tit
 constexpr int FOOT_MIN_W = 480;   // the card is at least this wide when it has one
 }
 
-class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_interaction_t
+class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_interaction_t,
+    public wf::touch_interaction_t
 {
   public:
     explicit switcher_output_t(wf::output_t *output) : output(output)
     {
-        grab = std::make_unique<wf::input_grab_t>("kite-switcher", output, this, this, nullptr);
+        grab = std::make_unique<wf::input_grab_t>("kite-switcher", output, this, this, this);
         grab_interface.cancel = [this] () { finish(false); };
         output->add_key(next_key, &on_next);
         output->add_key(prev_key, &on_prev);
@@ -525,6 +528,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
     {
         show_timer.disconnect();
         pen.stop();
+        finger = -1;
         wayfire_toplevel_view target = nullptr;
         if (activate && (selected >= 0) && (selected < (int)items.size()))
         {
@@ -918,8 +922,12 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
 
     int64_t target_at_cursor() const
     {
+        return target_at(wf::get_core().get_cursor_position());
+    }
+
+    int64_t target_at(wf::pointf_t at) const
+    {
         auto og = output->get_layout_geometry();
-        auto at = wf::get_core().get_cursor_position();
         wf::point_t p{(int)at.x - og.x, (int)at.y - og.y};
         for (auto& it : items)
         {
@@ -953,6 +961,44 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
                 commit();
                 return;
             }
+        }
+    }
+
+    // A finger (its places are the layout's: the grab's node lies in the scene
+    // itself). Not one that was down before the card came, nor a second one.
+    int finger = -1;
+    int64_t finger_on = ON_CARD;
+    wf::pointf_t finger_at{0, 0};
+
+    void handle_touch_down(uint32_t, int id, wf::pointf_t at) override
+    {
+        if (!kite::finger::on_screen(finger) && (state == OPEN))
+        {
+            finger    = id;
+            finger_at = at;
+            finger_on = target_at(at);
+        }
+    }
+
+    void handle_touch_motion(uint32_t, int id, wf::pointf_t at) override
+    {
+        if (id == finger)
+        {
+            finger_at = at;
+        }
+    }
+
+    void handle_touch_up(uint32_t, int id, wf::pointf_t) override
+    {
+        if (id != finger)
+        {
+            return;
+        }
+
+        finger = -1;
+        if (!kite::finger::on_screen(id) && (finger_on == target_at(finger_at)))
+        {
+            go_to(finger_on);
         }
     }
 

@@ -21,6 +21,10 @@
 // the card it keeps it open and shows a tile's close button, a tap goes to the
 // window or closes it, and a tap anywhere else closes the pop-up.
 //
+// A finger's taps do the same (2026-12-24). It lights a tile only while it is
+// on it, and does not peek. After closing a window with it the card stays a
+// moment longer (FINGER_STAY_MS), as nothing points at it to keep it.
+//
 // Only the card itself takes the pointer, never its shadow (which reaches over
 // the taskbar), so the buttons next to the one it belongs to stay clickable.
 //
@@ -53,6 +57,7 @@
 // Cost: nothing while hidden (no hook, no signal). While shown, a preview is
 // drawn again only after its window reported damage; a fade runs a
 // pre-render hook only while it lasts.
+#include "kite-finger.hpp"
 #include "kite-pen.hpp"
 #include "kite-preview.hpp"
 
@@ -104,6 +109,7 @@ constexpr int CLOSE_RADIUS = 4;
 constexpr int PIC_RADIUS   = 4;
 constexpr int FADE_MS = 100;
 constexpr int PEEK_FADE_MS = 150;
+constexpr int FINGER_STAY_MS = 3000;
 constexpr float MINIMISED_VEIL = 0.55f; // a minimised window's picture, faded towards the card
 // The previews shrink to this share of their size, no further: below it the
 // titles are a few letters each and the pictures too small to tell apart.
@@ -115,7 +121,21 @@ constexpr int LIST_W     = 320;
 constexpr int LIST_MIN_W = 200;
 }
 
-class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interaction_t
+// The card, which takes a finger too (a class of its own: the plug-ins share
+// card_node_t's code when they are loaded together, so it keeps its shape).
+class peek_card_t : public preview::card_node_t
+{
+  public:
+    wf::touch_interaction_t *touch = nullptr;
+
+    wf::touch_interaction_t& touch_interaction() override
+    {
+        return touch ? *touch : node_t::touch_interaction();
+    }
+};
+
+class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interaction_t,
+    public wf::touch_interaction_t
 {
   public:
     void init() override
@@ -411,7 +431,9 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         {
             if (!node)
             {
-                node = std::make_shared<preview::card_node_t>();
+                auto made   = std::make_shared<peek_card_t>();
+                made->touch = this;
+                node = made;
                 node->bbox    = [this] () { return box; };
                 node->paint   = [this] (const wf::render_target_t& t, const wf::region_t& d) { paint(t, d); };
                 node->pointer = this;
@@ -427,6 +449,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             start_hook();
             wf::get_core().connect(&on_unmapped);
             wf::get_core().connect(&on_any_button);
+            wf::get_core().connect(&on_any_finger);
             pen.listen();
         }
 
@@ -476,6 +499,8 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         const bool was_open = !closing;
         end_peek(!now);
         on_any_button.disconnect();
+        on_any_finger.disconnect();
+        finger = -1;
         pen.stop();
         hovered = -1;
         pressed = -1;
@@ -496,14 +521,14 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         }
     }
 
-    void schedule_hide()
+    void schedule_hide(int at_least = 0)
     {
         if (!node || closing)
         {
             return;
         }
 
-        hide_timer.set_timeout(std::max(0, (int)hide_delay), [this] ()
+        hide_timer.set_timeout(std::max(at_least, (int)hide_delay), [this] ()
         {
             if (!inside)
             {
@@ -523,6 +548,8 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
         on_unmapped.disconnect();
         on_any_button.disconnect();
+        on_any_finger.disconnect();
+        finger = -1;
         pen.stop();
         closing = false;
         tiles.clear();
@@ -859,7 +886,11 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
     wf::point_t cursor() const
     {
-        auto at = wf::get_core().get_cursor_position();
+        return on_output(wf::get_core().get_cursor_position());
+    }
+
+    wf::point_t on_output(wf::pointf_t at) const
+    {
         auto og = output ? output->get_layout_geometry() : wf::geometry_t{0, 0, 0, 0};
         return {(int)std::floor(at.x) - og.x, (int)std::floor(at.y) - og.y};
     }
@@ -870,7 +901,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
     // otherwise light up whatever lies under that spot).
     void update_hover()
     {
-        const auto p = cursor();
+        const auto p = (finger >= 0) ? finger_at : cursor();
         int h = -1;
         for (int i = 0; inside && (i < (int)tiles.size()); i++)
         {
@@ -900,6 +931,9 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         if (h < 0)
         {
             end_peek(true);
+        } else if (finger >= 0)
+        {
+            // it taps; it does not rest on a tile to look
         } else if (peek_target)
         {
             start_peek(tiles[h]->preview->view);
@@ -916,7 +950,41 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         }
     }
 
+    // The mouse's (and the pen's). They count for nothing while a finger is on
+    // the card: kite-touch takes the pointer away as soon as it has landed.
     void handle_pointer_enter(wf::pointf_t) override
+    {
+        if (!fingered())
+        {
+            enter();
+        }
+    }
+
+    void handle_pointer_motion(wf::pointf_t, uint32_t) override
+    {
+        if (node && !closing && !fingered())
+        {
+            update_hover();
+        }
+    }
+
+    void handle_pointer_leave() override
+    {
+        if (!fingered())
+        {
+            leave();
+        }
+    }
+
+    void handle_pointer_button(const wlr_pointer_button_event& ev) override
+    {
+        if (!fingered())
+        {
+            button(ev);
+        }
+    }
+
+    void enter()
     {
         if (!node || closing)
         {
@@ -929,15 +997,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         update_hover();
     }
 
-    void handle_pointer_motion(wf::pointf_t, uint32_t) override
-    {
-        if (node && !closing)
-        {
-            update_hover();
-        }
-    }
-
-    void handle_pointer_leave() override
+    void leave()
     {
         inside = false;
         if (!node || closing)
@@ -957,7 +1017,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         schedule_hide();
     }
 
-    void handle_pointer_button(const wlr_pointer_button_event& ev) override
+    void button(const wlr_pointer_button_event& ev)
     {
         if (!node || closing)
         {
@@ -997,6 +1057,78 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         }
     }
 
+    // ------------------------------------------------------------- finger --
+
+    int finger = -1; // the one on the card
+    wf::point_t finger_at{0, 0};
+
+    /** Whether a finger is on the card (should its lift ever stay out, one that
+     *  has left the screen does not count). */
+    bool fingered()
+    {
+        if ((finger >= 0) && !kite::finger::on_screen(finger))
+        {
+            finger  = -1;
+            pressed = -1;
+        }
+
+        return finger >= 0;
+    }
+
+    void handle_touch_down(uint32_t ms, int id, wf::pointf_t at) override
+    {
+        if (!node || closing || fingered())
+        {
+            return;
+        }
+
+        finger    = id;
+        finger_at = {(int)std::floor(at.x), (int)std::floor(at.y)};
+        enter();
+        peek_timer.disconnect(); // the mouse may have rested on this tile just before
+        button(kite::pen::left_button(true, ms));
+    }
+
+    void handle_touch_motion(uint32_t, int id, wf::pointf_t at) override
+    {
+        if (node && !closing && (id == finger))
+        {
+            finger_at = {(int)std::floor(at.x), (int)std::floor(at.y)};
+            update_hover();
+        }
+    }
+
+    void handle_touch_up(uint32_t ms, int id, wf::pointf_t) override
+    {
+        if (id != finger)
+        {
+            return;
+        }
+
+        if (kite::finger::on_screen(id))
+        {
+            pressed = -1; // taken over by something, not lifted
+        } else
+        {
+            button(kite::pen::left_button(false, ms));
+        }
+
+        finger = -1;
+        leave();
+        schedule_hide(FINGER_STAY_MS);
+    }
+
+    // A finger put down anywhere but on the card closes it. (None in Touchpad
+    // mode: there it is the pointer that presses.)
+    wf::signal::connection_t<wf::post_input_event_signal<wlr_touch_down_event>> on_any_finger =
+        [this] (wf::post_input_event_signal<wlr_touch_down_event> *ev)
+    {
+        if (ev->event && kite::finger::on_screen(ev->event->touch_id))
+        {
+            pressed_elsewhere(on_output(wf::get_core().get_touch_position(ev->event->touch_id)));
+        }
+    };
+
     // ---------------------------------------------------------------- pen --
     //
     // Wayfire keeps the pointer off while a pen is near, so what it would tell
@@ -1033,7 +1165,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             handle_pointer_button(kite::pen::left_button(true, ms));
         } else
         {
-            pressed_elsewhere();
+            pressed_elsewhere(cursor());
         }
 
         return on;
@@ -1053,9 +1185,9 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
     }
 
     // A press anywhere but on the card closes it.
-    void pressed_elsewhere()
+    void pressed_elsewhere(wf::point_t at)
     {
-        if (node && !closing && !(card & cursor()))
+        if (node && !closing && !(card & at))
         {
             // Not inside this signal handler: the press is still going round.
             idle.run_once([this] () { hide(false, true); });
@@ -1067,7 +1199,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
     {
         if (ev->event->state == WL_POINTER_BUTTON_STATE_PRESSED)
         {
-            pressed_elsewhere();
+            pressed_elsewhere(cursor());
         }
     };
 
