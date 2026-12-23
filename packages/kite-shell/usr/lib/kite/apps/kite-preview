@@ -521,6 +521,7 @@ def make_app():
             self.drag.connect("drag-begin", self._begin)
             self.drag.connect("drag-update", self._update)
             self.drag.connect("drag-end", self._end)
+            self.drag.connect("cancel", self._cancelled)
             self.pinch = Gtk.GestureZoom(widget=self)
             self.pinch.connect("begin", lambda *_: setattr(self, "_pinch_start", self.zoom))
             self.pinch.connect("scale-changed", self._pinch)
@@ -715,6 +716,7 @@ def make_app():
                     self.drag_mode = ("handle", handle, self.win.selection)
                 else:
                     self.drag_mode = "new-selection"
+                    self.before = self.win.selection
                     self.win.selection = None
             elif tool == "text":
                 self.drag_mode = "text"
@@ -768,6 +770,16 @@ def make_app():
                 self.win.selection = sel if pv.rect_usable(sel) else None
                 self.win.update_ui()
             self.queue_draw()
+
+        def _cancelled(self, *_):
+            """The compositor took the finger's touch back (its edge swipe, a
+            hold that becomes the right click). GTK ends the drag next as if
+            the finger had lifted: nothing it drew or selected is kept."""
+            mode, self.drag_mode, self.draft = self.drag_mode, None, None
+            if mode == "new-selection":
+                self.win.selection = self.before
+            elif isinstance(mode, tuple) and mode[0] == "handle":
+                self.win.selection = mode[2]
 
         def paint_obscure_mark(self, cr, shapes, i, view=True):
             """Paint the blur or pixelate mark SHAPES[I] with CR (in picture
@@ -956,8 +968,9 @@ def make_app():
             self.press = None
             self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
                                  Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK |
-                                 Gdk.EventMask.SMOOTH_SCROLL_MASK)
+                                 Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.TOUCH_MASK)
             self.area.connect("draw", self._draw)
+            self.area.connect("touch-event", self._touch)
             self.area.connect("button-press-event", self._press)
             self.area.connect("motion-notify-event", self._motion)
             self.area.connect("button-release-event", self._release)
@@ -1229,8 +1242,19 @@ def make_app():
                 self.win.select_word(pos, point)
                 return True
             self.press = (pos, point)
+            self.before = self.win.text_selection
             self.win.set_text_selection(None)
             return True
+
+        def _touch(self, _w, event):
+            """The compositor took the finger's touch back (its edge swipe, a
+            hold that becomes the right click): no lift comes, so the text it
+            selected is let go here, and what was selected before is back.
+            (GDK hands the cancel over only with TOUCH_MASK.)"""
+            if event.type == Gdk.EventType.TOUCH_CANCEL and self.press is not None:
+                self.press = None
+                self.win.set_text_selection(self.before)
+            return False
 
         def _motion(self, _w, event):
             if self.press is None:

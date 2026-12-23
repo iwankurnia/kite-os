@@ -71,6 +71,7 @@ class KeyEditor:
         #                                  ("recording", key) ("change", index)
         self.drag_start = self.drag_now = None
         self.moving = None               # (index, part, last point)
+        self.before = None               # (binding, at, to, steps): the moving key as it was
         self.last_placed = None
         self.recorded, self.record_start, self.record_path = [], None, []
         self.held = set()                # hardware keycodes down (no repeats)
@@ -90,8 +91,9 @@ class KeyEditor:
         overlay = Gtk.Overlay()
         self.canvas = Gtk.DrawingArea()
         self.canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
-                               Gdk.EventMask.POINTER_MOTION_MASK)
+                               Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.TOUCH_MASK)
         self.canvas.connect("draw", self.on_draw)
+        self.canvas.connect("touch-event", self.on_touch)
         self.canvas.connect("button-press-event", self.on_press)
         self.canvas.connect("motion-notify-event", self.on_motion)
         self.canvas.connect("button-release-event", self.on_release)
@@ -400,11 +402,29 @@ class KeyEditor:
             return True
         hit = self.hit(*p)
         if hit:
-            self.moving = (hit[0], hit[1], p)
+            b = self.keymap.bindings[hit[0]]
+            self.moving, self.before = (hit[0], hit[1], p), (b, b.at, b.to, b.steps)
             return True
         if kind == "pick" and self.mode == "joystick":
             self.drag_start = self.drag_now = p
         return True
+
+    def on_touch(self, widget, ev):
+        """The compositor took a finger's touch back (its edge swipe, a hold
+        that becomes the right click): no lift comes, so what it began ends
+        here. A key goes back to its place, a half recorded touch goes.
+        (GDK hands the cancel over only with TOUCH_MASK.)"""
+        if ev.type == Gdk.EventType.TOUCH_CANCEL:
+            if self.moving:
+                b, b.at, b.to, b.steps = self.before
+            while self.recorded and self.recorded[-1].phase != "up":
+                self.recorded.pop()
+                self.record_path.pop()
+            if not self.recorded:
+                self.record_start = None
+            self.moving = self.drag_start = self.drag_now = None
+            self.canvas.queue_draw()
+        return False
 
     def on_motion(self, widget, ev):
         p = (ev.x, ev.y)
