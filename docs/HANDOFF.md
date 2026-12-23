@@ -3965,7 +3965,7 @@ then an independent review (three findings, all fixed in a66b839). Release notes
   "Updates") through the shell's server; it opens `kite-app-centre --page updates`. Announced only when something new
   that does not install by itself waits (~/.local/state/kite/updates-announced.json); 20 s after sign-in. Our cards'
   ids are trusted for the shell's lifetime only (review fix).
-- Open: App Centre's "Update all" (`kite-storage update`) still runs `apt-get autoremove --purge` after the
+- Closed in 2026.12.13 (see its section): App Centre's "Update all" (`kite-storage update`) ran `apt-get autoremove --purge` after the
   upgrade (user-started; cryptsetup on encrypted systems is now protected by a manual mark). The per-row Update marks
   a package manual; the page does not run apt update itself.
 
@@ -4781,7 +4781,7 @@ and what KiteOS took, changed and left: `docs/notes/gnome-task-view.md` (behavio
   tests/shell: 3,583 passed, 138 skipped (they want a display or a library).
 - **Not tried:** any real computer: a real touchpad and touch screen, the pen, a real second screen, speed on the N4020 (the
   pictures of up to 96 MB of windows are the first thing to look at there), kite-update from a release.
-- **To follow up, not done:** `kite-gestures.service` (root, reads the touchpad a second time) has nothing left to do in this
+- **Done in 2026.12.13:** `kite-gestures.service` (root, reads the touchpad a second time) has nothing left to do in this
   session now that the plug-ins read up, down and sideways themselves: a small saving on battery if it is taken out; wlroots 0.18 stops with an assertion when a *virtual* screen is switched off and on again
   (`wlr-randr --off`, then `--on`; it does so without this plug-in too, real screens were not seen to do it).
 
@@ -4829,7 +4829,7 @@ cage back too, without the internet), or Ctrl+Alt+Delete.
   that Task view has taken) and mouse: the same before and after, two fingers at once included. Also the pen down while
   Task view opens or closes, and a pen lost in the middle of a tap.
 - **Battery:** shut, one comparison per pen event; nothing without a pen.
-- **Still open:** the pen on kite-decor's title bars, Alt+Tab's card and the taskbar's previews (the same limit of Wayfire).
+- **Done in 2026.12.13:** the pen on kite-decor's title bars, Alt+Tab's card and the taskbar's previews (the same limit of Wayfire).
 - **Not tried:** a real pen. When testing with `stipc`, send proximity in and out in pairs: two "in" leave the mouse without
   hover for the rest of the session (Wayfire counts them), which looks like a fault and is not one.
 
@@ -4900,3 +4900,39 @@ byte (3,699 drawings and names compared before and after).
   Enter would have been blank, on the lock screen too, now that they come from the theme. They are in hicolor as well
   (symbols.py, `hicolor/`), where every pack ends, with a test.
 - **To look at on the Fujitsu first:** the tray at 125 %, Quick settings, Files' toolbar, and the size of the tray's icons.
+
+## "Update all" takes away only its own leftovers (2026-12-23, for KiteOS 2026.12.13: kite-storage 1.3.17)
+
+- **Was:** `kite-storage update` ended with a bare `apt-get autoremove --purge`, so it also took packages nothing had needed long
+  before, with their settings (an autoremove took cryptsetup away on 2026-12-13); `kite-storage remove` ran a bare autoremove too.
+- **Now:** it lists what apt calls unneeded before the change and gives those names to the autoremove after it as
+  `APT::NeverAutoRemove`, so apt keeps them and what they need. No `--purge`. A clean-up that fails is a warning, and what it could not
+  remove is marked automatic again (apt drops that mark first). If apt cannot say what was unneeded, nothing is removed.
+- **Old kernels** are the exception: "Update all" still purges them, because nothing else does (60kite-updates turns it off for the
+  automatic updates). apt keeps the running and the newest ones out of its list.
+- **Stays for good unless someone runs `sudo apt autoremove`:** leftovers of an interrupted update or of kite-update. Details names them.
+- **Checked** with real apt and dpkg, small packages, and Debian's own kernels 6.12.118, 121 and 122: the old one went, the two
+  newest stayed; the old script also purged perl and cowsay there. **Not tried:** App Centre's window, an external disk, a real computer.
+
+## kite-gestures.service is gone (2026-12-23, for KiteOS 2026.12.13: kite-shell 2.1.82)
+
+- **Why:** `kite-overview` and `vswipe` read the touchpad's swipes since 2026.12.11, and the shell dropped all the service sent.
+  `kiteshell/gestures.py` has only the touch screen's edge swipes now.
+- **At the update** its link goes, but a running one is never stopped: a compositor from 2026.12.10 or older needs it until the next
+  sign-in, also when 2026.12.11 was installed in between. It ends at the next restart. postinst's `daemon-reload` must stay: without it systemd
+  tries the missing program every 3 s for good. Going back starts the older version's service again (postrm).
+- **`libinput-tools`** stays in Depends and on the ISO only so that `kite-update --previous` works offline; drop it in a later release.
+- **Checked** with real packages and systemd as PID 1: 2.1.79 to 2.1.81 to this in one session, and back to both. Its idle cost was
+  0 wake-ups in 20 s and 16 MB, measured without a touchpad. **Not tried:** a real touchpad, `kite-update` itself.
+- A hand-written `core plugins` list without `vswipe` loses the sideways swipe; nothing in KiteOS writes such a list.
+
+## The pen on title bars, Alt+Tab's card and the previews (2026-12-23, for KiteOS 2026.12.13: kite-wayfire-plugins 0.5.42)
+
+- Wayfire gives a pen's tip to apps only. `kite-pen.hpp` takes it for kite-decor, kite-switcher and kite-peek, each only on its own
+  node, after Wayfire has handled the event; moves and resizes go through Wayfire's own plug-ins (compositor/kite-wayfire/README.md, "The
+  pen on title bars, Alt+Tab's card and the previews").
+- **Mended with it:** a finger's resize with a pen near never ended; the window followed the pen, and one that closed ended the session.
+- **Battery:** no timer, nothing without a pen, a few comparisons per pen event.
+- **Checked** with a simulated pen beside 0.5.41: finger and mouse as before, a GTK app's pen events the same, two screens, 47,239 random
+  steps and more under AddressSanitizer without a report. **Not tried:** a real pen, X11 apps.
+- **Open:** a finger does nothing on Alt+Tab's card or the previews.
