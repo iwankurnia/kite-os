@@ -6,6 +6,7 @@ patches/wayfire/02-first-frame.patch and patches/cage), and the one between the 
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -250,8 +251,9 @@ def test_it_is_twice_as_large_where_plymouth_does_it():
     assert pictures.splash_scale(2560, 1600, [edid(1920, 1200, 13, 8), b""]) == 1   # another screen's
 
 
-def handover(tmp_path, *args, **more):
-    """Runs kite-boot-handover with stand-ins; returns what they were told, in order."""
+def handover(tmp_path, **more):
+    """Runs kite-boot-handover with stand-ins for everything it calls. Returns (what they were told, in order; the
+    terminal in front at the end; whether kite-greeter-cage is told to go on with the splash's look)."""
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     log = tmp_path / "log"
@@ -266,7 +268,8 @@ def handover(tmp_path, *args, **more):
         (drm / name / "status").write_text(status)
         (drm / name / "modes").write_text(modes)
     (fb / "state").write_text("0\n")
-    (tmp_path / "active").write_text("tty1\n")
+    active = tmp_path / "active"
+    active.write_text("tty1\n")
     (tmp_path / "covers").mkdir()
     (tmp_path / "run").mkdir()
     theme = tmp_path / "theme"
@@ -275,48 +278,66 @@ def handover(tmp_path, *args, **more):
     if more.get("made"):
         (tmp_path / "covers" / "boot-1920x1080.cover").write_text("x")
         os.utime(str(theme / "kite.plymouth"), (1, 1))
-    (tmp_path / "greetd.toml").write_text("[terminal]\nvt = 7\n")
+    (tmp_path / "greetd.toml").write_text("[terminal]\nvt = %s\n" % more.get("vt", 7))
+    there = tmp_path / "login-screen"               # the login screen has a session on its terminal
+    if more.get("greetd", "comes") == "comes":
+        there.write_text("")
+    state = {"comes": "active", "stuck": "active", "never": "failed"}[more.get("greetd", "comes")]
 
-    def stand_in(name, body):
-        (bin_ / name).write_text('#!/bin/sh\n[ "$1" = --ping ] || echo "%s $*" >>"%s"\n%s\n' % (name, log, body))
+    def stand_in(name, body, quiet=""):
+        (bin_ / name).write_text('#!/bin/sh\n%s echo "%s $*" >>"%s"\n%s\n' % (quiet, name, log, body))
         (bin_ / name).chmod(0o755)
-    stand_in("plymouth", 'case $1 in --ping) exit %d ;; esac' % (0 if more.get("splash", True) else 1))
-    stand_in("systemctl", "echo %s" % more.get("job", "123"))
+    stand_in("plymouth", more.get("plymouth", "case $1 in --ping) exit %d ;; esac" % (0 if more.get("splash", True)
+                                                                                     else 1)),
+             '[ "$1" = --ping ] ||')
+    stand_in("systemctl", 'case "$*" in *Job*) echo %s ;; *ActiveState*) echo %s ;; restart*) %s ;; esac'
+             % ('0; [ -e "%s/asked" ] || echo 123; : >"%s/asked"' % (tmp_path, tmp_path) if state == "failed"
+                else more.get("job", "123"), state, more.get("restart", ":").replace("THERE", str(there))),
+             '[ "$1" = show ] ||')
+    stand_in("loginctl", 'case $1 in show-seat) echo "c1 3" ;; *) echo 2; echo; [ ! -e "%s" ] || echo 7 ;; esac' % there,
+             "false &&")
     stand_in("setpriv", "exit %d" % more.get("make", 0))
-    stand_in("logger", "")
-    stand_in("chown", "")
-    stand_in("kite-splash", '%s%s' % (more.get("quiet", 'echo 1 >"%s"' % (fb / "state")),
-                                      '\necho tty7 >"%s"' % (tmp_path / "active") if more.get("greetd", True) else ""))
+    stand_in("logger", "", "false &&")
+    stand_in("chown", "", "false &&")
+    stand_in("chvt", more.get("chvt", 'echo "tty$1" >"%s"' % active).replace("ACTIVE", str(active))
+             .replace("THERE", str(there)))
+    stand_in("kite-splash", more.get("quiet", 'echo 1 >"%s"' % (fb / "state")))
     env = {"PATH": "%s:%s" % (bin_, os.environ["PATH"]), "KITE_COVER_DIR": str(tmp_path / "covers"),
            "KITE_BOOT_THEME": str(theme), "KITE_FB": str(fb), "KITE_BOOT_RUN": str(tmp_path / "run"),
-           "KITE_ACTIVE_FILE": str(tmp_path / "active"), "KITE_SPLASH": str(bin_ / "kite-splash"),
-           "KITE_DRM": str(drm), "KITE_GREETD_CONF": str(tmp_path / "greetd.toml"), "KITE_BOOT_LONGEST": "1"}
-    if "flag" in more:
-        (tmp_path / "run" / "boot-cover").write_text(more["flag"])
-    subprocess.run(["sh", os.path.join(SHELL, "kite-boot-handover")] + list(args), env=env, check=True, timeout=20)
-    end = time.monotonic() + 8
-    while "plymouth" not in log.read_text() and time.monotonic() < end and more.get("splash", True) and not args:
-        time.sleep(0.05)
-    lines = [line for line in log.read_text().splitlines() if not line.startswith(("logger", "chown", "systemctl"))]
-    return lines, os.path.exists(str(tmp_path / "run" / "boot-cover"))
+           "KITE_ACTIVE_FILE": str(active), "KITE_SPLASH": str(bin_ / "kite-splash"),
+           "KITE_PLYMOUTH_PID": str(tmp_path / "pid"), "KITE_BOOT_STEP": "0.6",
+           "KITE_DRM": str(drm), "KITE_GREETD_CONF": str(tmp_path / "greetd.toml"),
+           "KITE_BOOT_LONGEST": "1", "KITE_BOOT_AGAIN": "1", "KITE_BOOT_RESTARTED": "2"}
+    began = time.monotonic()
+    done = subprocess.run(["sh", os.path.join(SHELL, "kite-boot-handover")], env=env, check=True, timeout=30,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert time.monotonic() - began < 12                # the start waits for it, and for nothing after it
+    assert done.stdout == b""
+    before = log.read_text().splitlines()
+    held = more.get("wait", 0.0)
+    if held:                                            # what is done in the background, afterwards
+        time.sleep(held)
+    flag = os.path.exists(str(tmp_path / "run" / "boot-cover"))
+    return before, log.read_text().splitlines()[len(before):], active.read_text().strip(), flag
 
 
-def test_the_boot_splash_ends_only_when_the_login_page_s_terminal_is_in_front(tmp_path):
-    said, flag = handover(tmp_path)
-    assert flag
-    assert said[0].startswith("setpriv --reuid=_greetd --regid=_greetd --init-groups python3 ")
-    assert said[0].endswith(" --boot %s/theme 1920x1080" % tmp_path)
-    assert said[1:] == ["kite-splash --vt 7 %s/covers/boot-%%ux%%u.cover" % tmp_path, "plymouth quit --retain-splash"]
+def test_the_boot_splash_ends_unseen_and_before_anything_else_starts(tmp_path):
+    before, after, front, flag = handover(tmp_path, wait=1.5)
+    assert before[0].startswith("setpriv --reuid=_greetd --regid=_greetd --init-groups python3 ")
+    assert before[0].endswith(" --boot %s/theme 1920x1080" % tmp_path)
+    assert before[1:] == ["kite-splash --vt 7 %s/covers/boot-%%ux%%u.cover" % tmp_path, "chvt 7",
+                          "plymouth quit --retain-splash"]
+    assert (after, front, flag) == ([], "tty7", True)       # the login screen came: nothing more is done
 
 
 def test_its_picture_is_made_once(tmp_path):
-    said, _flag = handover(tmp_path, made=True)
-    assert [line.split()[0] for line in said] == ["kite-splash", "plymouth"]
+    before, _after, _front, _flag = handover(tmp_path, made=True)
+    assert [line.split()[0] for line in before] == ["kite-splash", "chvt", "plymouth"]
 
 
 def test_a_second_screen_has_its_own(tmp_path):
-    said, _flag = handover(tmp_path, made=True, second="connected\n")
-    assert said[0].endswith(" --boot %s/theme 2560x1440" % tmp_path)
+    before, _after, _front, _flag = handover(tmp_path, made=True, second="connected\n")
+    assert before[0].endswith(" --boot %s/theme 2560x1440" % tmp_path)
 
 
 def test_the_command_that_makes_them(theme, tmp_path, monkeypatch, capsys):
@@ -328,34 +349,97 @@ def test_the_command_that_makes_them(theme, tmp_path, monkeypatch, capsys):
     assert pictures.main([]) == 2
 
 
-@pytest.mark.parametrize("more", [{"job": "0"}, {"job": ""}, {"make": 1}, {"quiet": ":"}])
-def test_the_boot_splash_ends_as_ever_when_something_is_missing(tmp_path, more):
-    said, flag = handover(tmp_path, **more)
-    assert said[-1] == "plymouth quit" and not flag
-
-
-def test_the_boot_splash_does_not_wait_for_ever(tmp_path):
-    said, flag = handover(tmp_path, made=True, greetd=False)
-    assert said[-1] == "plymouth quit" and not flag
+@pytest.mark.parametrize("more", [{"job": "0"}, {"job": "\"\""}, {"make": 1}, {"quiet": ":"}, {"quiet": "sleep 5"},
+                                  {"vt": 2}, {"vt": "\"next\""}, {"chvt": "sleep 5"}])
+def test_the_boot_splash_ends_as_ever_when_something_does_not_work(tmp_path, more):
+    before, _after, front, _flag = handover(tmp_path, **more)
+    assert before[-1] == "plymouth quit" and front == "tty1"
 
 
 def test_without_a_splash_nothing_is_done(tmp_path):
-    assert handover(tmp_path, splash=False, flag="") == ([], False)
+    assert handover(tmp_path, splash=False, wait=1.0) == ([], [], "tty1", False)
 
 
-def test_who_waits_for_the_splash_to_end_need_not(tmp_path):
-    assert handover(tmp_path, "--wait", flag="") == ([], True)
-    other = tmp_path / "other"
-    other.mkdir()
-    assert handover(other, "--wait")[0] == ["plymouth --wait"]
+def plymouthd(tmp_path):
+    """A program of that name that does not answer: stopped, as a slow computer or a fault leaves it."""
+    program = tmp_path / "plymouthd"
+    shutil.copy(shutil.which("sleep"), str(program))
+    daemon = subprocess.Popen([str(program), "60"])
+    os.kill(daemon.pid, signal.SIGSTOP)
+    (tmp_path / "pid").write_text("%d\n" % daemon.pid)
+    return daemon
 
 
-def test_the_splash_s_own_services_fall_back_to_debian_s_way():
+@pytest.mark.parametrize("answers", ["sleep 9", "[ $1 = --ping ] || sleep 9"])
+def test_a_boot_splash_that_does_not_answer_is_ended_and_the_start_goes_on(tmp_path, answers):
+    daemon = plymouthd(tmp_path)
+    try:
+        before, _after, front, _flag = handover(tmp_path, made=True, plymouth=answers, wait=0.2)
+        assert daemon.wait(timeout=5) == -signal.SIGKILL
+        assert front == "tty7" and "chvt 7" in before       # the login page's picture is shown all the same
+    finally:
+        if daemon.poll() is None:
+            daemon.kill()
+
+
+def test_only_the_boot_splash_is_ended_by_force(tmp_path):
+    other = subprocess.Popen(["sleep", "60"])
+    try:
+        (tmp_path / "pid").write_text("%d\n" % other.pid)
+        handover(tmp_path, made=True, plymouth="[ $1 = --ping ] || exit 1", wait=0.2)
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a_login_screen_that_waits_for_its_terminal_gets_it(tmp_path):
+    before, after, front, _flag = handover(
+        tmp_path, made=True, greetd="stuck", wait=6,
+        chvt='if [ -e ACTIVE.1 ]; then echo "tty$1" >ACTIVE; : >THERE; else : >ACTIVE.1; fi')
+    assert before[-1] == "plymouth quit"                    # the first change of the terminal came to nothing
+    assert [line for line in after if not line.startswith("plymouth")] == ["chvt 7"] and front == "tty7"
+
+
+def test_greetd_is_started_again_once(tmp_path):
+    _before, after, _front, _flag = handover(tmp_path, made=True, greetd="stuck", restart=": >THERE", wait=7)
+    assert [line for line in after if not line.startswith("plymouth")] == \
+        ["chvt 7", "systemctl restart --no-block greetd.service"]
+
+
+def test_at_last_the_text_login_is_shown_and_greetd_never_started_in_a_loop(tmp_path):
+    _before, after, front, _flag = handover(tmp_path, made=True, greetd="stuck", wait=12)
+    assert [line for line in after if not line.startswith("plymouth")] == \
+        ["chvt 7", "systemctl restart --no-block greetd.service", "chvt 1"]
+    assert front == "tty1"
+
+
+def test_a_greetd_that_has_given_up_is_not_waited_for(tmp_path):
+    _before, after, front, _flag = handover(tmp_path, made=True, greetd="never", wait=4)
+    assert (after, front) == (["chvt 1"], "tty1")
+
+
+def test_nobody_is_taken_away_from_another_terminal(tmp_path):
+    _before, after, front, _flag = handover(tmp_path, made=True, greetd="stuck", wait=6, chvt="echo tty2 >ACTIVE")
+    assert (after, front) == ([], "tty2")
+
+
+def test_nothing_starts_while_the_boot_splash_still_has_its_terminal():
+    """getty@tty1 hangs that terminal up; plymouthd could then not let go of it, and greetd waited for ever
+    (review, 2026-12-24). They start after plymouth-quit-wait.service, which has to stay Debian's."""
     units = os.path.join(PKG, "usr", "lib", "systemd", "system")
     ending = read(units, "plymouth-quit.service.d", "kite.conf")
     assert "ExecStart=\nExecStart=-/bin/sh -c 'sh /usr/lib/kite/shell/kite-boot-handover || plymouth quit'" in ending
-    waiting = read(units, "plymouth-quit-wait.service.d", "kite.conf")
-    assert "After=plymouth-quit.service" in waiting and "|| plymouth --wait'" in waiting
+    assert not os.path.exists(os.path.join(units, "plymouth-quit-wait.service.d"))
+    text = read(SHELL, "kite-boot-handover")
+    limits = sum(int(n) + 1 for n in (3, 2, 5, 2, 2, 5))    # each step's limit, and a second to be ended
+    assert int(re.search(r"TimeoutStartSec=(\d+)", ending).group(1)) > limits
+    code = re.sub(r"(?m)^\s*#.*$", "", text)
+    calls = [line for line in code.splitlines()
+             if re.search(r'plymouth (quit|--ping)|systemctl |loginctl |chvt |setpriv |"\$SPLASH" --', line)]
+    assert len(calls) >= 11
+    for call in calls:
+        assert "within " in call, call                      # nothing is waited for without a limit
 
 
 def test_the_console_may_be_kept_from_drawing_by_the_group_video_only():
@@ -365,6 +449,18 @@ def test_the_console_may_be_kept_from_drawing_by_the_group_video_only():
     assert int(re.search(r"#define QUIET (\d+)u", splash).group(1)) <= 10000
     keeper = splash[splash.index("This one only waits"):splash.index("note = to_journal;")]
     assert "waitpid(child" in keeper and "console_quiet(state_open(device), 0)" in keeper
+    assert "alarm(KEEPER);" in keeper and "kill(child, SIGKILL);" in keeper         # one that stands still, too
+    assert int(re.search(r"#define KEEPER (\d+)u", splash).group(1)) * 1000 > \
+        int(re.search(r"#define QUIET (\d+)u", splash).group(1))
+
+
+def test_the_journal_holds_nobody_up():
+    for text in (read(SRC, "src", "kite-splash.c"), read(SRC, "src", "kite-cover.cpp"),
+                 read(REPO, "patches", "cage", "02-kite-fade.patch"),
+                 read(REPO, "patches", "wayfire", "08-login-journal.patch")):
+        assert "SOCK_NONBLOCK" in text and "syslog(LOG" not in text
+    greeter = read(SHELL, "kite-greeter")
+    assert "journal.setblocking(False)" in greeter[greeter.index("def say("):greeter.index("def load_state(")]
 
 
 def test_the_login_page_asks_only_the_compositor_that_knows_the_signal():

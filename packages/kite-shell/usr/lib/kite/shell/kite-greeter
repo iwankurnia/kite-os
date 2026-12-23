@@ -61,9 +61,10 @@ def state_file():
 def say(text):
     """A line for the journal beside those of the other programs that have the screen in turn (-t kite-login)."""
     try:
-        import syslog
-        syslog.openlog("kite-login", 0, syslog.LOG_USER)
-        syslog.syslog(syslog.LOG_INFO, "login page: " + text)
+        import socket
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as journal:
+            journal.setblocking(False)          # a journal that does not take it must not hold up the page
+            journal.sendto(("<14>kite-login: login page: " + text).encode(), "/dev/log")
     except Exception:                           # noqa: BLE001 - only a note
         pass
 

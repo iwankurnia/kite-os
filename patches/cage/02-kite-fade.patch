@@ -118,7 +118,7 @@ Last-Update: 2026-12-24
   *
   * The picture is in pixels, the scene in logical coordinates, and the login
   * screen changes the scale while the picture is up. A scene node covers the
-@@ -30,9 +37,12 @@
+@@ -30,9 +37,13 @@
  
  #include <drm_fourcc.h>
  #include <math.h>
@@ -127,11 +127,12 @@ Last-Update: 2026-12-24
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-+#include <syslog.h>
++#include <sys/socket.h>
++#include <sys/un.h>
  #include <time.h>
  #include <wayland-server-core.h>
  #include <wlr/interfaces/wlr_buffer.h>
-@@ -50,7 +60,18 @@
+@@ -50,7 +61,18 @@
  #include "seat.h"
  #include "server.h"
  
@@ -150,7 +151,7 @@ Last-Update: 2026-12-24
  	struct kite_cover file;
  	float scale;
  	struct wlr_scene_tree *tree;
-@@ -149,6 +170,34 @@ cover_part(const struct kite_cover *file, const struct wlr_box *box, uint64_t ms
+@@ -149,6 +171,42 @@ cover_part(const struct kite_cover *file, const struct wlr_box *box, uint64_t ms
  	return &buffer->base;
  }
  
@@ -158,13 +159,21 @@ Last-Update: 2026-12-24
 +static void
 +cover_note(const char *format, ...)
 +{
-+	char text[256];
++	/* What syslog() does, but never waiting: a journal that does not take it must not hold up the login page. */
++	char line[256] = "<14>kite-login: ";
++	const size_t start = strlen(line);
++	struct sockaddr_un to = {.sun_family = AF_UNIX, .sun_path = "/dev/log"};
 +	va_list list;
 +	va_start(list, format);
-+	vsnprintf(text, sizeof(text), format, list);
++	vsnprintf(line + start, sizeof(line) - start, format, list);
 +	va_end(list);
-+	openlog("kite-login", 0, LOG_USER);
-+	syslog(LOG_INFO, "%s", text);
++	const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++	if (fd >= 0) {
++		if (sendto(fd, line, strlen(line), MSG_NOSIGNAL, (const struct sockaddr *) &to, sizeof(to)) < 0) {
++			wlr_log(WLR_DEBUG, "%s", line + start);
++		}
++		close(fd);
++	}
 +}
 +
 +/* kite-splash keeps the text console from drawing until a compositor has the screen, and ends that itself; should it
@@ -185,7 +194,7 @@ Last-Update: 2026-12-24
  static void
  cover_set_part(struct wlr_scene_buffer *node, const struct kite_cover *file, const struct wlr_box *box, uint64_t ms)
  {
-@@ -193,6 +242,13 @@ logical_box(struct wlr_box *box, float scale)
+@@ -193,6 +251,13 @@ logical_box(struct wlr_box *box, float scale)
  	return (struct wlr_box) {.x = x1, .y = y1, .width = x2 - x1, .height = y2 - y1};
  }
  
@@ -199,7 +208,7 @@ Last-Update: 2026-12-24
  static struct wlr_scene_buffer *
  cover_add_part(struct cg_cover *cover, struct wlr_box *box, uint64_t ms)
  {
-@@ -202,6 +258,7 @@ cover_add_part(struct cg_cover *cover, struct wlr_box *box, uint64_t ms)
+@@ -202,6 +267,7 @@ cover_add_part(struct cg_cover *cover, struct wlr_box *box, uint64_t ms)
  		return NULL;
  	}
  
@@ -207,7 +216,7 @@ Last-Update: 2026-12-24
  	wlr_scene_buffer_set_filter_mode(node, WLR_SCALE_FILTER_NEAREST);
  	wlr_scene_buffer_set_dest_size(node, logical.width, logical.height);
  	wlr_scene_node_set_position(&node->node, logical.x, logical.y);
-@@ -236,6 +293,26 @@ cover_stop_spinner(struct cg_cover *cover)
+@@ -236,6 +302,26 @@ cover_stop_spinner(struct cg_cover *cover)
  	}
  }
  
@@ -234,7 +243,7 @@ Last-Update: 2026-12-24
  void
  cover_destroy(struct cg_output *output)
  {
-@@ -279,7 +356,7 @@ cover_position(struct cg_output *output)
+@@ -279,7 +365,7 @@ cover_position(struct cg_output *output)
  }
  
  static void
@@ -243,7 +252,7 @@ Last-Update: 2026-12-24
  {
  	struct cg_server *server = output->server;
  	char path[4096 + 32];
-@@ -288,7 +365,7 @@ cover_create(struct cg_output *output, int width, int height, float scale)
+@@ -288,7 +374,7 @@ cover_create(struct cg_output *output, int width, int height, float scale)
  		return;
  	}
  
@@ -252,7 +261,7 @@ Last-Update: 2026-12-24
  	    !kite_cover_open(&cover->file, path)) {
  		wlr_log(WLR_DEBUG, "No cover of %dx%d for output %s", width, height, output->wlr_output->name);
  		free(cover);
-@@ -312,15 +389,8 @@ cover_create(struct cg_output *output, int width, int height, float scale)
+@@ -312,15 +398,8 @@ cover_create(struct cg_output *output, int width, int height, float scale)
  		return;
  	}
  
@@ -270,7 +279,7 @@ Last-Update: 2026-12-24
  	}
  	return;
  
-@@ -360,6 +430,10 @@ cover_update(struct cg_output *output, const struct wlr_output_state *state)
+@@ -360,6 +439,10 @@ cover_update(struct cg_output *output, const struct wlr_output_state *state)
  	if (!output->cover && !fresh && server->client_drawn) {
  		return false;
  	}
@@ -281,7 +290,7 @@ Last-Update: 2026-12-24
  
  	int width = wlr_output->width, height = wlr_output->height;
  	int32_t refresh = wlr_output->refresh;
-@@ -388,7 +462,7 @@ cover_update(struct cg_output *output, const struct wlr_output_state *state)
+@@ -388,7 +471,7 @@ cover_update(struct cg_output *output, const struct wlr_output_state *state)
  		cover_destroy(output);
  	}
  	if (!output->cover && width > 0 && height > 0 && scale > 0) {
@@ -290,7 +299,7 @@ Last-Update: 2026-12-24
  	}
  	cover_position(output);
  	return output->cover && lit;
-@@ -398,6 +472,8 @@ cover_update(struct cg_output *output, const struct wlr_output_state *state)
+@@ -398,6 +481,8 @@ cover_update(struct cg_output *output, const struct wlr_output_state *state)
  bool
  cover_commit(struct cg_output *output, const struct wlr_output_state *state)
  {
@@ -299,7 +308,7 @@ Last-Update: 2026-12-24
  	if (cover_update(output, state)) {
  		struct wlr_output_state with_picture;
  		wlr_output_state_init(&with_picture);
-@@ -407,6 +483,10 @@ cover_commit(struct cg_output *output, const struct wlr_output_state *state)
+@@ -407,6 +492,10 @@ cover_commit(struct cg_output *output, const struct wlr_output_state *state)
  		const bool ok = built && wlr_output_commit_state(output->wlr_output, &with_picture);
  		wlr_output_state_finish(&with_picture);
  		if (ok) {
@@ -310,7 +319,7 @@ Last-Update: 2026-12-24
  			return true;
  		}
  		/* A picture is not worth a dark screen: once more without it. */
-@@ -414,6 +494,10 @@ cover_commit(struct cg_output *output, const struct wlr_output_state *state)
+@@ -414,6 +503,10 @@ cover_commit(struct cg_output *output, const struct wlr_output_state *state)
  	}
  
  	if (wlr_output_commit_state(output->wlr_output, state)) {
@@ -321,7 +330,7 @@ Last-Update: 2026-12-24
  		return true;
  	}
  
-@@ -436,6 +520,25 @@ cover_position_all(struct cg_server *server)
+@@ -436,6 +529,25 @@ cover_position_all(struct cg_server *server)
  	}
  }
  
@@ -347,21 +356,20 @@ Last-Update: 2026-12-24
  /* A client has mapped a window. */
  void
  cover_client_drawn(struct cg_server *server)
-@@ -445,21 +548,116 @@ cover_client_drawn(struct cg_server *server)
+@@ -445,21 +557,116 @@ cover_client_drawn(struct cg_server *server)
  	}
  
  	server->client_drawn = true;
 +	cover_note("cage: the first window is drawn");
- 	struct cg_output *output;
- 	wl_list_for_each (output, &server->outputs, link) {
- 		if (output->cover) {
--			cover_stop_spinner(output->cover);
++	struct cg_output *output;
++	wl_list_for_each (output, &server->outputs, link) {
++		if (output->cover) {
 +			cover_raise(output, FADE_OUT, 0.996f, now_ms());
- 		}
- 	}
- 	seat_update_cursor(server->seat);
- }
- 
++		}
++	}
++	seat_update_cursor(server->seat);
++}
++
 +static void
 +cover_tell_client(struct cg_server *server)
 +{
@@ -384,8 +392,8 @@ Last-Update: 2026-12-24
 +
 +	server->leaving = true;
 +	bool any = false;
-+	struct cg_output *output;
-+	wl_list_for_each (output, &server->outputs, link) {
+ 	struct cg_output *output;
+ 	wl_list_for_each (output, &server->outputs, link) {
 +		if (!output->wlr_output->enabled || !output->scene_output) {
 +			continue;
 +		}
@@ -393,12 +401,13 @@ Last-Update: 2026-12-24
 +		wlr_output_transform_coords(output->wlr_output->transform, &width, &height);
 +		cover_destroy(output);
 +		cover_create(output, server->cover_leave_pattern, width, height, output->wlr_output->scale);
-+		if (output->cover) {
+ 		if (output->cover) {
+-			cover_stop_spinner(output->cover);
 +			cover_raise(output, FADE_IN, 0.004f, now_ms() + FADE_LEAVE);
 +			any = true;
-+		}
-+	}
-+	seat_update_cursor(server->seat);
+ 		}
+ 	}
+ 	seat_update_cursor(server->seat);
 +	if (!any) {
 +		cover_note("cage: no picture to leave with");
 +		cover_tell_client(server);
@@ -454,8 +463,8 @@ Last-Update: 2026-12-24
 +	t = cover->fade == FADE_IN ? t : 1 - t;
 +	wlr_scene_buffer_set_opacity(cover->still, t < 0.004f ? 0.004f : t > 0.996f ? 0.996f : t);
 +	wlr_output_schedule_frame(output->wlr_output);
-+}
-+
+ }
+ 
  /* After a frame: the picture is freed when the client's windows hide all of it. */
  void
  cover_free_if_hidden(struct cg_output *output)
@@ -467,7 +476,7 @@ Last-Update: 2026-12-24
  		cover_destroy(output);
  	}
  }
-@@ -468,7 +666,7 @@ cover_free_if_hidden(struct cg_output *output)
+@@ -468,7 +675,7 @@ cover_free_if_hidden(struct cg_output *output)
  bool
  cover_is_alone(struct cg_server *server)
  {
@@ -476,7 +485,7 @@ Last-Update: 2026-12-24
  }
  
  /* The client has gone, or is just going: the next program draws the next picture. */
-@@ -481,6 +679,7 @@ cover_keeps_last_picture(struct cg_server *server)
+@@ -481,6 +688,7 @@ cover_keeps_last_picture(struct cg_server *server)
  void
  cover_init(struct cg_server *server)
  {
@@ -484,7 +493,7 @@ Last-Update: 2026-12-24
  	const char *pattern = getenv("KITE_COVER");
  	if (!pattern || !pattern[0]) {
  		return;
-@@ -494,5 +693,9 @@ cover_init(struct cg_server *server)
+@@ -494,5 +702,9 @@ cover_init(struct cg_server *server)
  	server->cover_tree = wlr_scene_tree_create(&server->scene->tree);
  	if (server->cover_tree) {
  		server->cover_pattern = pattern;

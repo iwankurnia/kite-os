@@ -19,7 +19,8 @@
  *     - as soon as a compositor has the screen (its terminal is in graphics mode by then and shows no text),
  *     - when another terminal comes to the front, within TICK ms (Ctrl+Alt+F2 stays readable),
  *     - after QUIET ms, whatever happens; then the picture goes, too, and the terminal's text is there,
- *     - when the program that draws has died: a second one of ours only waits for that; and the other way round.
+ *     - when the program that draws has died, or stands still: a second one of ours only waits for that (KEEPER
+ *       seconds); and the other way round.
  *   Where that is not allowed, and between the console's last word and the first look: a few pixels are looked at
  *   every TICK ms; when they are not the picture's any more the whole picture is drawn again.
  * - Who starts it goes on when the picture is there (READY ms at most), so that nothing leaves the screen before.
@@ -51,8 +52,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
-#include <syslog.h>
 #include <time.h>
 
 #define TICK 5u              /* ms between two looks at the screen while the console may clear it */
@@ -65,6 +67,7 @@
 #ifndef QUIET
 #define QUIET 10000u         /* ms: the longest the console is kept from drawing */
 #endif
+#define KEEPER 13u           /* s after which one that still keeps the console quiet is ended: more than QUIET */
 #define READY 1500           /* ms: the longest its starter waits for the picture */
 #define PROBES 8
 #define PATTERN_MAX 3000u
@@ -86,12 +89,26 @@ static const char *active_file = "/sys/class/tty/tty0/active";
 static const char *state_file  = NULL;        /* the framebuffer's "state"; NULL: made from the device's name */
 static void (*note)(const char *format, ...);
 
+/* What syslog() does, but never waiting: a journal that does not take it must not hold up the screen. */
 static void __attribute__((format(printf, 1, 2), unused)) to_journal(const char *format, ...)
 {
+	char line[256] = "<14>kite-login: ";
+	const size_t start = strlen(line);
+	struct sockaddr_un to = {.sun_family = AF_UNIX, .sun_path = "/dev/log"};
 	va_list list;
 	va_start(list, format);
-	vsyslog(LOG_INFO, format, list);
+	vsnprintf(line + start, sizeof(line) - start, format, list);
 	va_end(list);
+	const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (fd >= 0)
+	{
+		if (sendto(fd, line, strlen(line), MSG_NOSIGNAL, (const struct sockaddr*)&to, sizeof(to)) < 0)
+		{
+			/* nobody keeps it */
+		}
+
+		close(fd);
+	}
 }
 
 static uint64_t now_ms(void)
@@ -715,6 +732,11 @@ static void splash(const char *pattern, const char *device, uint32_t limit, unsi
 }
 
 #ifndef KITE_SPLASH_TEST
+static void awake(int number)
+{
+	(void)number;                                      /* only so that waitpid() returns */
+}
+
 static void quit(int number)
 {
 	(void)number;
@@ -848,21 +870,26 @@ int main(int argc, char **argv)
 		signal(SIGTERM, SIG_IGN);
 		signal(SIGHUP, SIG_IGN);
 		signal(SIGINT, SIG_IGN);
+		const struct sigaction once = {.sa_handler = awake};
+		sigaction(SIGALRM, &once, NULL);           /* without SA_RESTART */
+		alarm(KEEPER);
 		while ((waitpid(child, &status, 0) < 0) && (errno == EINTR))
 		{
+			if (*quiet)                        /* it should have ended that long ago: it stands still */
+			{
+				kill(child, SIGKILL);
+			}
 		}
 
 		if (*quiet)
 		{
-			openlog("kite-login", 0, LOG_USER);
-			syslog(LOG_WARNING, "splash %d: died (status %d); the console draws again", (int)child, status);
 			console_quiet(state_open(device), 0);
+			to_journal("splash %d: died (status %d); the console draws again", (int)child, status);
 		}
 
 		return 0;
 	}
 
-	openlog("kite-login", 0, LOG_USER);
 	note = to_journal;
 	signal(SIGBUS, quit);                              /* the file was cut short while it is in use */
 	splash(pattern, device, (uint32_t)limit, (unsigned)next, gone, keeper);
