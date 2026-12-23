@@ -18,9 +18,11 @@ shell adds what needs a real text field:
   and out with the picture (it follows the fingers).
 * the **keyboard**: the arrow keys and Tab / Shift+Tab choose a window (an
   accent ring), Enter or Space opens it, Delete or Ctrl+W closes it; Page
-  Up/Down and Home/End, or Ctrl+Super+Left/Right, change the desktop.
-* a **name for a desktop**: a right click on its thumbnail opens a small field
-  there. A desktop with a name is never taken away for being empty.
+  Up/Down and Home/End, or Ctrl+Super+Left/Right, change the desktop;
+  Ctrl+Super+D adds one, Ctrl+Super+F4 closes the one on screen, F2 names it.
+* a **name for a desktop**: a click or a tap on the name under its thumbnail, a
+  right click on the thumbnail, a finger or the pen held on it, or F2 opens a
+  small field there.
 
 The plug-in's news come on `kite-overview/watch`: "opening" (whoever opened
 it: a key, the taskbar's button, three fingers) shows the field, brings a
@@ -37,8 +39,8 @@ Switching desktops with the keys while Task view is closed shows the
 desktop's name for a moment in the middle of the screen.
 
 Actions of org.kiteos.Shell (`kite-shell-action NAME`): `task-view`
-(open/close), `desktop-new` (go to the empty desktop at the end),
-`desktop-close` (close the one on screen), `desktop-left`, `desktop-right`.
+(open/close), `desktop-new` (add one and go there), `desktop-close` (close the one
+on screen), `desktop-left`, `desktop-right`.
 
 Without the plug-in (a compositor without kite-wayfire-plugins) `task-view`
 opens Wayfire's own `scale` and nothing more.
@@ -69,7 +71,7 @@ OSD_WAIT_MS = 40         # a desktop that came or went renumbers the others: tha
 SEARCH_WIDTH = 400       # the search field's width (it never grows with the text)
 SEARCH_TOP = 12          # px over it (kite-overview-layout.hpp, SEARCH_TOP)
 QUERY_CHARS = 28
-RENAME_WIDTH = 200
+RENAME_WIDTH = 140         # no wider than leaves the names beside it in sight
 EVENTS = ["wset-workspace-changed"]
 PLUGIN = "kite-overview/"
 POWER_STATE = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
@@ -504,6 +506,7 @@ class TaskView:
         self.text = ""
         self.search = self.osd = self.rename = None
         self.renaming = -1
+        self.renamed_from = ""          # the name in the field when it opened
         self.osd_timer = self.osd_wait = 0
         self.closed_by_press = False      # a press on the taskbar closed it (see pressed_on_bar)
         self.overview = None              # the plug-in's news
@@ -521,7 +524,7 @@ class TaskView:
 
     # ---- the compositor ----
     def first_sync(self):
-        if self.model.start_dynamic():
+        if self.model.start_plugin():
             self.listen()
         else:
             self.model.sync_grid()
@@ -563,8 +566,9 @@ class TaskView:
         kind = event.get("event")
         if kind == "kite-overview/desktops":
             self.forget_osd()             # the same desktop under another number: no name to show
-            self.end_rename(save=True)
+            named = self.end_rename(save=False)
             self.model.on_plan(event)
+            self.name_after(named, event.get("map"))
         elif kind == "kite-overview/rename":
             self.start_rename(event)
         elif kind == "kite-overview":
@@ -728,6 +732,8 @@ class TaskView:
                 self.key_step(1 if move == "next" else -1)
             else:
                 self.ask("go", {"desktop": 0 if move == "first" else self.model.count - 1})
+        elif key == Gdk.KEY_F2:
+            self.rename_current()
         elif key == Gdk.KEY_Escape:
             if self.text:
                 self.search_for("")
@@ -772,15 +778,24 @@ class TaskView:
             GLib.timeout_add(HAND_OVER_MS, lambda: start.search_for(words) and False)
 
     # ---- a desktop's name ----
+    def rename_current(self):
+        """F2: the desktop on screen."""
+        answer = self.ask("state") or {}
+        index, thumbs = answer.get("current"), answer.get("thumbnails") or []
+        if isinstance(index, int) and 0 <= index < len(thumbs):
+            self.start_rename(dict(thumbs[index], desktop=index))
+
     def start_rename(self, event):
-        """A right click on a thumbnail: a field over it."""
+        """Asked for on a thumbnail or its name: a field in the name's place."""
         index = event.get("desktop")
         if not self.open or not isinstance(index, int) or not 0 <= index < self.model.count:
             return
+        self.end_rename(save=True)        # another one's field was still open
         self.build_rename()
         self.renaming = index
+        self.renamed_from = self.model.names()[index]
         entry = self.rename_entry
-        entry.set_text(self.model.names()[index])
+        entry.set_text(self.renamed_from)
         entry.set_placeholder_text(desktops.default_name(index))
         self.place_rename(event)
         set_keyboard(self.search, "NONE")
@@ -809,17 +824,31 @@ class TaskView:
         return False
 
     def end_rename(self, save):
+        """The field goes. SAVE: the desktop gets what was typed; otherwise
+        that is the answer, as (desktop, name), None when nothing changed."""
         if self.renaming < 0:
-            return False
+            return None
         index, self.renaming = self.renaming, -1
         text = self.rename_entry.get_text()
         self.rename.hide()
         if self.open:
             set_keyboard(self.search, "EXCLUSIVE")
             self.search.queue_draw()
+        if text == self.renamed_from:
+            return None
         if save:
             self.model.rename(index, text)
-        return False
+            return None
+        return index, text
+
+    def name_after(self, named, plan):
+        """Desktops came or went while a name was being typed (NAMED, from
+        end_rename): it is still for the desktop it was typed for, wherever
+        that is now (PLAN: the old number of each); nothing when that is
+        gone."""
+        if named is None or not isinstance(plan, list) or named[0] not in plan:
+            return
+        self.model.rename(plan.index(named[0]), named[1])
 
     # ---- building ----
     def build(self):
@@ -859,7 +888,7 @@ class TaskView:
         self.rename_entry = Gtk.Entry(max_length=40, width_chars=8)
         self.rename_entry.get_style_context().add_class("tv-rename")
         self.rename_entry.set_hexpand(True)
-        self.rename_entry.connect("activate", lambda _e: self.end_rename(save=True))
+        self.rename_entry.connect("activate", lambda _e: self.end_rename(save=True) and None)
         self.rename_entry.connect("key-press-event", self.on_rename_key)
         card.add(self.rename_entry)
         card.set_size_request(RENAME_WIDTH, -1)

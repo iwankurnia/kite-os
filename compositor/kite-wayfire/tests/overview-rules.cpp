@@ -1,5 +1,5 @@
 // Checks kite-overview's rules (src/kite-overview-rules.hpp): motion, how a
-// swipe ends, dynamic desktops, the search. No compositor: `meson test`, or
+// swipe ends, how desktops come and go, the search. No compositor: `meson test`, or
 //   c++ -std=c++17 -I src tests/overview-rules.cpp && ./a.out
 #include "kite-overview-rules.hpp"
 
@@ -120,88 +120,48 @@ static void swipes()
     CHECK(lock.move(-17, 4) == swipe_lock_t::HORIZONTAL);
 }
 
-static std::vector<desktop_t> desks(const char *what)
-{
-    // "u" in use, "n" named, "." empty
-    std::vector<desktop_t> out;
-    for (; *what; what++)
-    {
-        out.push_back({*what == 'u', *what == 'n'});
-    }
-
-    return out;
-}
-
 static void desktops()
 {
-    // Nothing open: two, whichever is on screen.
-    CHECK((tidy(desks("."), 0) == plan_t{0, -1}));
-    CHECK((tidy(desks(".."), 0) == plan_t{0, 1}));
-    CHECK((tidy(desks(".."), 1) == plan_t{0, 1}));
-    CHECK((tidy(desks("...."), 0) == plan_t{0, 1}));
-    CHECK((tidy({}, 0) == plan_t{-1, -1}));
-    // A window: that desktop and an empty one.
-    CHECK((tidy(desks("u"), 0) == plan_t{0, -1}));
-    CHECK((tidy(desks("u."), 0) == plan_t{0, 1}));
-    CHECK((tidy(desks("u."), 1) == plan_t{0, 1}));
-    CHECK((tidy(desks("uu"), 1) == plan_t{0, 1, -1}));
-    CHECK((tidy(desks("u.."), 0) == plan_t{0, 1}));
-    CHECK((tidy(desks("u.."), 2) == plan_t{0, 2})); // the empty one on screen is the one kept
-    // An empty one in between goes when it is not on screen.
-    CHECK((tidy(desks("u.u."), 0) == plan_t{0, 2, 3}));
-    CHECK((tidy(desks("u.u."), 1) == plan_t{0, 1, 2, 3}));
-    CHECK((tidy(desks("..u."), 3) == plan_t{2, 3}));
-    // A name keeps it; a drag keeps everything.
-    CHECK((tidy(desks("un.u."), 0) == plan_t{0, 1, 3, 4}));
-    CHECK((tidy(desks("un"), 0) == plan_t{0, 1, -1}));
-    CHECK((tidy(desks("u.u.."), 0, true) == plan_t{0, 1, 2, 3, 4}));
-    // As many as there may be, and no more.
-    CHECK((int)tidy(desks("uuuuuuuu"), 0).size() == MOST_DESKTOPS);
-    CHECK((int)tidy(desks("uuuuuuuuu"), 0).size() == MOST_DESKTOPS);
-    // Any arrangement settles at once, keeps every window and the order.
+    // Only what was asked for goes, wherever it is, and the order stays.
+    CHECK((without(3, {}) == plan_t{0, 1, 2}));
+    CHECK((without(3, {0}) == plan_t{1, 2}));
+    CHECK((without(3, {1}) == plan_t{0, 2}));
+    CHECK((without(3, {2}) == plan_t{0, 1}));
+    CHECK((without(5, {3, 0}) == plan_t{1, 2, 4}));
+    CHECK((without(2, {7, -1}) == plan_t{0, 1}));
+    // There is always one.
+    CHECK((without(1, {0}) == plan_t{0}));
+    CHECK((without(3, {0, 1, 2}) == plan_t{0}));
+    // The windows of one that goes: to the desktop before it, the first one's
+    // to the next (which is the first now).
+    CHECK(place_in(without(4, {2}), 2) == 1);
+    CHECK(place_in(without(4, {0}), 0) == 0);
+    CHECK(place_in(without(4, {1, 2}), 2) == 0);
+    CHECK(place_in(without(4, {2}), 3) == 2); // the ones after it move up
+    // Any row of changes keeps a row that makes sense.
     std::srand(7);
+    int count = 1;
     for (int i = 0; i < 3000; i++)
     {
-        const int n = 1 + std::rand() % MOST_DESKTOPS;
-        std::vector<desktop_t> now(n);
-        for (auto& d : now)
-        {
-            d.used = std::rand() % 3 == 0;
-            d.kept = std::rand() % 6 == 0;
-        }
-
-        const int current = std::rand() % n;
-        const auto plan   = tidy(now, current);
-        std::vector<desktop_t> then;
-        int last = -1, used = 0, empty_at_end = 0;
+        const bool add  = std::rand() % 2;
+        const auto plan = (add && (count < MOST_DESKTOPS)) ? insert(count, std::rand() % (count + 1)) :
+            without(count, {std::rand() % count});
+        int last = -1;
         for (int p : plan)
         {
-            CHECK((p == -1) || (p > last));
+            CHECK((p == -1) || ((p > last) && (p < count)));
             last = (p >= 0) ? p : last;
-            then.push_back((p >= 0) ? now[p] : desktop_t{});
         }
 
-        for (auto& d : now)
+        for (int old = 0; old < count; old++)
         {
-            used += d.used || d.kept;
+            const int place = place_in(plan, old);
+            CHECK((place >= 0) && (place < (int)plan.size()));
         }
 
-        for (auto& d : then)
-        {
-            used -= d.used || d.kept;
-        }
-
-        for (int k = (int)then.size() - 1; (k >= 0) && !then[k].used && !then[k].kept; k--)
-        {
-            empty_at_end++;
-        }
-
-        CHECK(used == 0);
-        CHECK(then.size() >= 2);
-        CHECK((empty_at_end >= 1) || ((int)then.size() == MOST_DESKTOPS));
-        const int place = place_in(plan, current);
-        CHECK((plan[place] == current)); // the one on screen is never taken away
-        CHECK(same(tidy(then, place), then.size()));
+        CHECK((plan.size() >= 1) && ((int)plan.size() <= MOST_DESKTOPS));
+        CHECK(std::abs((int)plan.size() - count) <= 1);
+        count = plan.size();
     }
 
     CHECK((insert(3, 1) == plan_t{0, -1, 1, 2}));
@@ -210,6 +170,19 @@ static void desktops()
     CHECK(place_in({0, -1, 1, 2}, 2) == 3);
     CHECK(place_in({0, 2, 3}, 1) == 0); // gone: the one before it
     CHECK(same({0, 1, 2}, 3) && !same({0, 1}, 3) && !same({0, 2, 1}, 3));
+}
+
+static void quick_clicks()
+{
+    same_click_t c;
+    CHECK(!c.astray(4, 100, 100, 5000, 4)); // nothing before it
+    c.done(5, 100, 100, 5000);
+    CHECK(!c.astray(5, 100, 100, 5010, 4)); // the next X
+    CHECK(c.astray(4, 102, 100, 5200, 4));  // a thumbnail that slid under the pointer
+    CHECK(c.astray(0, 100, 100, 5200, 4));  // or nothing at all, which would shut Task view
+    CHECK(!c.astray(4, 110, 100, 5200, 4)); // the pointer has moved: meant
+    CHECK(c.astray(4, 110, 100, 5200, 24)); // (a finger is less exact)
+    CHECK(!c.astray(4, 100, 100, 5000 + SAME_MS, 4));
 }
 
 static void search()
@@ -232,6 +205,7 @@ int main()
     motion();
     swipes();
     desktops();
+    quick_clicks();
     search();
     std::printf("overview-rules: %s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;

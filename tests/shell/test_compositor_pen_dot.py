@@ -109,7 +109,8 @@ def test_built_described_and_required():
 
 def test_the_pen_works_in_task_view_as_a_finger_does():
     """kite-overview 0.5.41: Wayfire gives a pen to apps only, so Task view takes the tip itself. Finger and pen go
-    through the same three functions; the pen's events are seen while a tip is down on Task view, and no other time."""
+    through the same three functions while a tip is down on Task view. A pen near the screen points as the mouse does, or
+    the X on a window and on a desktop's thumbnail would never show for it. Shut, a pen's event costs a comparison."""
     code = re.sub(r"//.*", "", read(SRC, "src", "kite-overview.cpp"))
     for step in ("taken_down(", "taken_motion(", "taken_up("):
         assert code.count(step) >= 3, step          # its definition, a finger's call, the pen's
@@ -117,4 +118,7 @@ def test_the_pen_works_in_task_view_as_a_finger_does():
         assert "core.connect(&%s)" % signal in code
         assert "(wf::signal::connection_base_t*)&%s" % signal in code      # let go again in fini
     assert "(phase != SHUT) && !touch_ids.count(PEN)" in code
-    assert "!touch_ids.count(PEN) ||" in code
+    axis = code[code.index("on_pen_axis ="):code.index("on_pen_proximity =")]
+    assert axis.index("(phase == SHUT)") < axis.index("in_layout(")
+    assert axis.index("if (touch_ids.count(PEN))") < axis.index("taken_motion(PEN") < axis.index("pen_over(at);")
+    assert "pointer_moved_to(*s" in axis[axis.index("void pen_over("):]

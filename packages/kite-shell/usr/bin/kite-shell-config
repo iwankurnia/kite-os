@@ -750,6 +750,19 @@ def one_desktop():
             pass
 
 
+def forget_desktops():
+    """Task view's plug-in has the row of desktops (kiteshell/desktops.py):
+    one, without a name. Last, when desktop.json is as it will be: the shell
+    hears of it and writes."""
+    if SHELL_LIB not in sys.path:
+        sys.path.insert(0, SHELL_LIB)
+    try:
+        from kiteshell import wf
+        wf.call("kite-overview/desktops", {"names": [None]})
+    except Exception:                          # no session, or a compositor without the plug-in
+        pass
+
+
 def gsettings_set(key, value):
     import subprocess
     try:
@@ -793,6 +806,7 @@ def reset_desktop():
                              stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             pass
+    forget_desktops()
     # The shell reads everything again from the files (quietly nothing when
     # it does not run).
     try:

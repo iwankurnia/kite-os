@@ -3,12 +3,12 @@
 Resting the pointer on the taskbar's Task view button for SHOW_MS shows a
 small card above the button with every desktop (kiteshell/taskview.py's
 Card: a picture of the desktop as Task view shows it, its name, the current
-one marked with the accent, a close button on the card under the pointer). The
-empty desktop at the end is the new one.
+one marked with the accent, a close button on the card under the pointer) and
+"New desktop" at the end, as in Task view.
 
 * A click on a desktop goes there and the flyout goes (vswitch slides).
-* Without kite-overview, which keeps that empty desktop, a "New desktop" card
-  at the end adds one (no switch), and the flyout shows it at once.
+* "New desktop" adds one, as Task view's does (no switch), and the flyout
+  shows it at once.
 * It goes when the pointer has been off both the button and the card for
   GRACE_MS (time to move from one to the other), at once on any press on
   the taskbar (a click on the button still opens Task view), and when Task
@@ -258,7 +258,7 @@ class Flyout:
         self.out_w, self.out_h = geo.get("width") or self.out_w, geo.get("height") or self.out_h
         self.current = (info.get("workspace") or {}).get("x", 0)
         count = self.model.count
-        has_new = not self.model.dynamic and count < desktops.MAX_DESKTOPS
+        has_new = count < desktops.MAX_DESKTOPS
         self.thumb = taskview.thumb_size(self.out_w, self.out_h, count, has_new, largest=LARGEST)
         self.pictures_of = taskview.desktop_pictures(self.model, self.thumb, self.button.get_scale_factor(),
                                                      self.plugin)

@@ -65,7 +65,6 @@ class Key:
 
 class FakeModel:
     count = 3
-    dynamic = True
 
     def __init__(self):
         self.did = []
@@ -104,7 +103,7 @@ def tv(monkeypatch):
     view.model = FakeModel()
     view.open, view.text = True, ""
     view.search = None
-    view.renaming = -1
+    view.renaming, view.renamed_from = -1, ""
     view.for_start = ""
     monkeypatch.setattr(taskview.GLib, "timeout_add", lambda _ms, fn, *a: fn(*a) and 0)
     return view
@@ -141,6 +140,51 @@ def test_pages_and_ends_change_the_desktop(tv):
     press(tv, Gdk.KEY_Page_Down, Gdk.KEY_Page_Up, Gdk.KEY_Home, Gdk.KEY_End)
     assert tv.calls == [("kite-overview/step", {"delta": 1}), ("kite-overview/step", {"delta": -1}),
                         ("kite-overview/go", {"desktop": 0}), ("kite-overview/go", {"desktop": 2})]
+
+
+def test_f2_names_the_desktop_on_screen(tv, monkeypatch):
+    asked = []
+    monkeypatch.setattr(tv, "start_rename", asked.append)
+    place = {"x": 5, "y": 6, "width": 100, "height": 50}
+    tv.answers["kite-overview/state"] = {"current": 1, "thumbnails": [{}, place]}
+    press(tv, Gdk.KEY_F2)
+    assert asked == [dict(place, desktop=1)] and tv.text == ""
+    tv.answers["kite-overview/state"] = {"current": 1}
+    press(tv, Gdk.KEY_F2)
+    assert len(asked) == 1
+
+
+class Field:
+    """The name's field, and its window."""
+    def __init__(self, text=""):
+        self.text = text
+
+    def get_text(self):
+        return self.text
+
+    def hide(self):
+        pass
+
+
+@pytest.mark.parametrize("typed, plan, named", [
+    ("Music", [1, 2, 3], (1, "Music")),            # the first went: the third is the second now
+    ("Music", [0, 1, 3], None),                    # it went itself
+    ("Music", [0, 1, None, 2, 3], (3, "Music")),   # one came before it
+    ("Desktop 3", [1, 2, 3], None),                # nothing was typed
+    ("Music", [0, 1, 2, 3], (2, "Music")),
+])
+def test_a_name_being_typed_stays_with_its_desktop(tv, monkeypatch, typed, plan, named):
+    done = []
+    tv.search = type("S", (), {"queue_draw": lambda s: None})()
+    monkeypatch.setattr(taskview, "set_keyboard", lambda *_a: None)
+    tv.model.on_plan = lambda event: done.append("plan")
+    tv.model.rename = lambda index, name: done.append((index, name))
+    tv.osd_wait = 0
+    tv.renaming, tv.renamed_from = 2, "Desktop 3"
+    tv.rename, tv.rename_entry = Field(), Field(typed)
+    tv.on_overview({"event": "kite-overview/desktops", "map": plan, "names": []})
+    assert done == ["plan"] + ([named] if named else [])
+    assert tv.renaming == -1
 
 
 def test_enter_opens_what_the_compositor_would(tv):
@@ -240,7 +284,7 @@ def test_overview_answers_every_call_the_shell_makes():
     for name in ("taskview.py", "desktops.py"):
         code = read(shell, name)
         asked |= set(re.findall(r'\bask\("([a-z-]+)"', code)) | set(re.findall(r'PLUGIN \+ "([a-z-]+)"', code))
-    assert {"open", "close", "filter", "select", "go", "desktops", "watch", "desktop-picture"} <= asked
+    assert {"open", "close", "filter", "select", "go", "add", "desktops", "watch", "desktop-picture"} <= asked
     assert asked <= names, sorted(asked - names)
     # and gives every one of them back when it is unloaded
     fini = OVERVIEW[OVERVIEW.index("void fini() override"):OVERVIEW.index("void handle_new_output")]

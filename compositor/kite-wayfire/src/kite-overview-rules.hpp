@@ -1,5 +1,5 @@
 // The rules behind Task view (kite-overview) that are not about places: how
-// things move in time, how a swipe ends, and how many desktops there are.
+// things move in time, how a swipe ends, and how desktops come and go.
 // Kept apart from Wayfire so that tests/overview-rules.cpp can check them
 // without a compositor. Written from docs/notes/gnome-task-view.md.
 #pragma once
@@ -52,12 +52,14 @@ constexpr int SWITCH_MS = 250; // another desktop
 constexpr int SETTLE_MS = 200; // the windows take their new places
 constexpr int HOVER_MS  = 200;
 constexpr int APPEAR_MS = 250;
-constexpr int STRIP_MS  = 250; // the thumbnails come and go
 constexpr int DRAG_MS   = 250; // a dragged picture shrinks, or goes back
 constexpr int FADE_MS   = 100; // Reduce motion: everything there is of motion
 
 constexpr int LINGER_MS = 750; // title and close button after the pointer has gone, and
                                // how long it has to be still before the windows settle
+constexpr int ROW_MS    = 1500; // a finger's last tap on "New desktop" or a thumbnail's X: then the
+                                // row goes back to the middle (a pointer: when it leaves the row)
+constexpr int SAME_MS   = 700;  // a click in the row at the same place this soon after the last one means the same
 constexpr int WHEEL_MS  = 150; // one notch of the wheel, one desktop, at most this often
 
 /** A number on its way from one value to another. Times are ms. */
@@ -283,74 +285,28 @@ struct swipe_lock_t
 
 // -------------------------------------------------------------- desktops --
 
-constexpr int MOST_DESKTOPS = 9;  // eight in use and the empty one
-constexpr int LEAST_DESKTOPS = 2;
+// They are the user's: one comes when they ask for it and goes when they take
+// it away, never by itself (owner, 2026-12-23). A PLAN says how the desktops
+// should be: for each, which one of now it is, -1 for a new one.
 
-struct desktop_t
+constexpr int MOST_DESKTOPS = 9;
+
+/** The desktops without those in GONE (sorted or not). There is always one:
+ *  when all of them were to go, the first stays. */
+inline std::vector<int> without(int count, const std::vector<int>& gone)
 {
-    bool used = false; // a window is on it, on any screen
-    bool kept = false; // it has a name of its own: never taken away for being empty
-};
-
-/** How the desktops should be: for each, which one of now it is, -1 for a new
- *  one. One empty desktop at the end, always; the other empty ones go, but
- *  for the one on screen (CURRENT; it goes once it is left) and those with a
- *  name. HOLD: nothing is taken away now (a window is being dragged). */
-inline std::vector<int> tidy(const std::vector<desktop_t>& now, int current, bool hold = false)
-{
-    int last = -1; // the last desktop in use
-    for (int i = 0; i < (int)now.size(); i++)
-    {
-        if (now[i].used || now[i].kept)
-        {
-            last = i;
-        }
-    }
-
     std::vector<int> out;
-    bool spare = false; // the empty one at the end
-    for (int i = 0; i < (int)now.size(); i++)
+    for (int i = 0; i < count; i++)
     {
-        if (i <= last)
-        {
-            if (hold || now[i].used || now[i].kept || (i == current))
-            {
-                out.push_back(i);
-            }
-        } else if (hold)
+        if (std::find(gone.begin(), gone.end(), i) == gone.end())
         {
             out.push_back(i);
-            spare = true;
-        } else if (!spare && ((i == current) || (current <= last) || (current >= (int)now.size())))
-        {
-            out.push_back(i); // the one on screen, when it is one of them
-            spare = true;
         }
     }
 
-    if (!spare && ((int)out.size() < MOST_DESKTOPS))
+    if (out.empty())
     {
-        out.push_back(-1);
-    }
-
-    while ((int)out.size() < LEAST_DESKTOPS)
-    {
-        // Nothing open at all: a second one, an old one if there is any.
-        int other = -1;
-        for (int i = 0; i < (int)now.size(); i++)
-        {
-            if (std::find(out.begin(), out.end(), i) == out.end())
-            {
-                other = i;
-                break;
-            }
-        }
-
-        out.push_back(other);
-        if (other >= 0)
-        {
-            std::sort(out.begin(), out.end()); // both keep their places
-        }
+        out.push_back(0);
     }
 
     return out;
@@ -378,7 +334,32 @@ inline std::vector<int> insert(int count, int before)
     return out;
 }
 
-/** Where desktop OLD is in PLAN; the nearest one before it when it is gone. */
+/** Quick clicks at one place of the row of thumbnails, where things slide away
+ *  under them. The next one within SAME_MS, not NEAR px away, was meant for
+ *  what the last one was on ("New desktop" again, or the next X): on anything
+ *  else it does nothing. WHAT is any number but 0 for a kind of place. */
+struct same_click_t
+{
+    int what = 0;
+    double x = 0, y = 0;
+    int64_t t = 0;
+
+    void done(int kind, double px, double py, int64_t now)
+    {
+        what = kind;
+        x = px;
+        y = py;
+        t = now;
+    }
+
+    bool astray(int kind, double px, double py, int64_t now, double near) const
+    {
+        return (what != 0) && (kind != what) && (now - t < SAME_MS) && (std::hypot(px - x, py - y) <= near);
+    }
+};
+
+/** Where desktop OLD is in PLAN; the nearest one before it when it is gone
+ *  (the first one there is, when it was the first): where its windows go. */
 inline int place_in(const std::vector<int>& plan, int old)
 {
     int best = 0;

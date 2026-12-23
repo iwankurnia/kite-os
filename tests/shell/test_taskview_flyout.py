@@ -15,10 +15,9 @@ deskflyout = pytest.importorskip("kiteshell.deskflyout")
 
 
 class Model:
-    def __init__(self, count=3, current=0, dynamic=True):
+    def __init__(self, count=3, current=0):
         self.count = count
         self.here = current
-        self.dynamic = dynamic
         self.switched = []
 
     def current(self):
@@ -29,7 +28,7 @@ class Model:
         return True
 
     def can_close(self, index):
-        return 0 <= index < self.count - 1
+        return 0 <= index < self.count and self.count > 1
 
 
 def test_go_to_switches_to_another_desktop_only():

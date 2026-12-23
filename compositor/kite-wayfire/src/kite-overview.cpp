@@ -21,7 +21,8 @@
 //   {"event": "kite-overview/desktops", "map": [old index|null...],
 //    "names": [...], "current": n}       desktops came, went or moved
 //   {"event": "kite-overview/rename", "desktop": n, "x", "y", "width",
-//    "height"}                            a right click on a thumbnail
+//    "height"}                            a click on a thumbnail's name, or a
+//                                         right click on the thumbnail
 // and asks (each answers the state: "open", "count", "current", "selected",
 // "matches", "windows"):
 //   kite-overview/open {"output-id", "lift": px kept free at the foot,
@@ -32,17 +33,22 @@
 //   kite-overview/select {"direction": left|right|up|down|next|prev}
 //   kite-overview/activate, /close-selected
 //   kite-overview/go {"desktop": n}, /step {"delta": n}
-//   kite-overview/desktops {"names": [...]} | {"close": n} | {}
+//   kite-overview/desktops {"names": [...]}  so many desktops, with these names
+//     (null: none of its own); with "start": true only a compositor that has
+//     not been told yet takes them (a shell that starts again reads the answer)
+//   kite-overview/desktops {"desktop": n, "name": "..."} | {"close": n} | {}
+//   kite-overview/add {"go": bool}        a new desktop at the end ("desktop")
 //   kite-overview/desktop-picture {"x", "width", "height", "output-id"}
 //     one desktop's windows as a PNG file, for the taskbar's flyout
 //
-// Desktops are dynamic, as GNOME's: there is always one empty desktop at the
-// end, and an empty one in between goes when it is left (tidy() in
-// kite-overview-rules.hpp), whether Task view is open or not. One with a name
-// stays.
+// The desktops are the user's (owner, 2026-12-23: "it always show, dont
+// automatically remove empty, can add new workspace even the previous is
+// empty"): the row of thumbnails is always there, "New desktop" at its end adds
+// one, the X on a thumbnail takes one away (its windows go to its neighbour),
+// and nothing else changes how many there are. The shell writes them down.
 //
-// Battery: shut, it costs a comparison per touchpad swipe and touch, and a
-// look at the list of windows when one opens, closes or changes desktop.
+// Battery: shut, it costs a comparison per touchpad swipe and touch, and
+// nothing when a window opens or closes.
 // Open and still, nothing is drawn: a frame is drawn only for something that
 // moves or a window whose contents changed, and then only that place.
 #include "kite-overview-draw.hpp"
@@ -83,6 +89,7 @@ namespace overview
 namespace
 {
 constexpr double RING_W   = 3, RING_GAP = 3; // the keyboard's choice: a ring, and its distance
+constexpr double NAME_PAD = 8;               // beside a desktop's name, in what lights up behind it
 constexpr double GROW     = 5;               // px a picture grows on every side under the pointer
 constexpr double DRAG_AT  = 8;               // px before a pressed picture comes along
 constexpr double DRAG_ALPHA   = 0.85;
@@ -182,11 +189,20 @@ struct hit_t
         CLOSE,
         CARD,
         THUMB,
+        THUMB_CLOSE, // the X on a thumbnail
+        THUMB_NAME,  // the name under it
+        ADD,         // "New desktop"
     };
 
     what_t what = NOTHING;
     item_ptr item;
     int desk = -1; // its place in the row of desktops
+
+    /** Something in the row of thumbnails. */
+    bool in_row() const
+    {
+        return what >= THUMB;
+    }
 
     bool same(const hit_t& o) const
     {
@@ -234,7 +250,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     {
         finish();
         for (auto m : {"open", "room", "close", "state", "filter", "select", "activate", "close-selected", "go", "step",
-                       "desktops", "desktop-picture", "watch"})
+                       "add", "desktops", "desktop-picture", "watch"})
         {
             ipc->unregister_method(std::string("kite-overview/") + m);
         }
@@ -259,6 +275,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         idle_scan.disconnect();
         idle_look.disconnect();
         idle_finish.disconnect();
+        idle_grid.disconnect();
+        on_grid.disconnect();
         watchers.clear();
         fini_output_tracking();
         for (auto& view : wf::get_core().get_all_views())
@@ -296,6 +314,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         output->connect(&on_switched);
         output->connect(&on_other_set);
         screens[output] = std::move(s);
+        watch_grids();
         if (phase != SHUT)
         {
             finish_soon(); // a screen came while Task view is up: begin again from the desktop
@@ -363,6 +382,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             if (phase == CLOSING)
             {
                 phase = OPENING;
+                idle_tidy.run_once([this] () { tidy_now(); }); // what was closed meanwhile
                 for (auto& [o, s] : screens)
                 {
                     if (s->wallpaper && s->icons_kept)
@@ -400,7 +420,9 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         fade.jump(look.still ? 0 : 1);
         sync_desks();
         scroll.jump(current_place());
-        strip.jump(wants_strip() ? 1 : 0);
+        add_share.jump(count() < MOST_DESKTOPS ? 1 : 0);
+        add_hover.jump(0);
+        row_shift.jump(0);
         wf::get_core().connect(&on_title);
         for (auto& [o, s] : screens)
         {
@@ -443,6 +465,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         phase = CLOSING;
         open_to(0, now, CLOSE_MS, OUT_QUAD);
         set_hover(nullptr);
+        set_hot({});
         selected.reset();
         by_keys = false;
         tell_state("closing");
@@ -478,7 +501,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     struct sheet_t
     {
         std::map<std::string, stamp_t> icons; // of the apps, while Task view is up
-        stamp_t closes[3];
+        stamp_t closes[3], small_closes[3];   // on the windows, on the thumbnails
     };
     std::map<int, sheet_t> sheets;
 
@@ -489,7 +512,14 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     glide_t progress; // 0 the desktop, 1 Task view
     glide_t scroll;   // the desktop in the middle, by place
-    glide_t strip;    // the row of thumbnails
+    glide_t add_share, add_hover; // "New desktop": how much of its place it has (none with nine), its hover
+    glide_t row_shift;            // the row is held where it was for the next click
+    stamp_t add_label;
+    std::string add_drawn;
+    hit_t hot;                    // what the pointer is on in the row (its place may be old)
+    std::weak_ptr<desk_t> hot_desk;
+    std::vector<desk_ptr> doomed; // taken away by the user, still there while something slides
+    bool told = false;            // the shell has said what desktops there are
     glide_t fade;     // Reduce motion: the whole picture
     double lift = 0;
     bool saving = false;
@@ -504,7 +534,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     uint32_t pressed_button = 0;
     close_look_t close_look = CLOSE_REST;
     int64_t wheel_at = 0;
-    wf::wl_timer<false> linger, later;
+    wf::wl_timer<false> linger, later, row_rest;
     wf::wl_idle_call idle_tidy, idle_scan, idle_look, idle_finish; // (one each: a second call replaces the first)
 
     swipe_t updown, sideways;
@@ -524,7 +554,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         // what it is over: a desktop on a screen, or between two thumbnails
         screen_t *over = nullptr;
         int desk = -1, before = -1;
-        bool on_strip = false;
+        bool on_strip = false, on_add = false;
     } drag;
 
     wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
@@ -642,9 +672,10 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         return place_of_number(current_number());
     }
 
-    bool wants_strip() const
+    /** The row of thumbnails is on the screen with the search field. */
+    bool has_strip(const screen_t& s) const
     {
-        return count() > 2;
+        return s.output == home;
     }
 
     void kick(bool all)
@@ -771,32 +802,6 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         return view->is_mapped() && !view->parent && (view->role == wf::VIEW_ROLE_TOPLEVEL);
     }
 
-    std::vector<desktop_t> use_of_desks() const
-    {
-        std::vector<desktop_t> use(count());
-        for (int i = 0; i < (int)use.size(); i++)
-        {
-            use[i].kept = !desks[place_of_number(i)]->name.empty();
-        }
-
-        for (auto set : sets())
-        {
-            for (auto& v : set->get_views(wf::WSET_MAPPED_ONLY))
-            {
-                if (counts(v) && !v->sticky)
-                {
-                    const int n = number_for(set, v);
-                    if (n < (int)use.size())
-                    {
-                        use[n].used = true;
-                    }
-                }
-            }
-        }
-
-        return use;
-    }
-
     /** Desktops can come and go now: nothing slides between them. */
     bool may_change() const
     {
@@ -816,10 +821,10 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         return true;
     }
 
-    /** One empty desktop at the end, none in between. */
+    /** Takes away the desktops the user closed, as soon as nothing slides. */
     void tidy_now()
     {
-        if (screens.empty() || !may_change())
+        if (screens.empty() || (doomed.empty() && !desks.empty()) || !may_change())
         {
             return; // asked again when that is over
         }
@@ -829,11 +834,92 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             sync_desks();
         }
 
-        const auto plan = tidy(use_of_desks(), std::min(current_number(), count() - 1));
+        std::vector<int> gone;
+        for (auto& d : doomed)
+        {
+            if ((place_of(d) >= 0) && !d->leaving)
+            {
+                gone.push_back(number_of(place_of(d)));
+            }
+        }
+
+        doomed.clear();
+        const auto plan = without(count(), gone);
         if (!same(plan, count()))
         {
             apply(plan);
         }
+    }
+
+    bool is_doomed(int number) const
+    {
+        return std::find(doomed.begin(), doomed.end(), desks[place_of_number(number)]) != doomed.end();
+    }
+
+    /** Takes desktop NUMBER away; its windows go to the one before it (the
+     *  first one's to the next). False for the last one there is. */
+    bool close_desktop(int number)
+    {
+        if ((number < 0) || (number >= count()) || is_doomed(number))
+        {
+            return false;
+        }
+
+        std::vector<int> gone{number};
+        for (int i = 0; i < count(); i++)
+        {
+            if (is_doomed(i))
+            {
+                gone.push_back(i);
+            }
+        }
+
+        if ((int)gone.size() >= count())
+        {
+            return false;
+        }
+
+        doomed.push_back(desks[place_of_number(number)]);
+        if ((phase == SHUT) && (current_number() == number))
+        {
+            // The one on screen, from the desktop: its windows go along with
+            // the slide to the neighbour, and it goes when that is over.
+            const auto plan = without(count(), gone);
+            const int to    = plan[place_in(plan, number)];
+            for (auto set : sets())
+            {
+                for (auto& v : set->get_views())
+                {
+                    if (!v->parent && !v->sticky && (number_for(set, v) == number))
+                    {
+                        shift(v, (to - number) * width_of(set));
+                    }
+                }
+            }
+
+            go_to(place_of_number(to));
+        }
+
+        tidy_now();
+        return true;
+    }
+
+    /** A new desktop at the end: its number, or -1 when there are as many as
+     *  there may be. */
+    int add_desktop()
+    {
+        if (phase == SHUT)
+        {
+            sync_desks();
+        }
+
+        if (count() >= MOST_DESKTOPS)
+        {
+            return -1;
+        }
+
+        apply(insert(count(), count()));
+        return count() - 1;
     }
 
     /** Makes the desktops PLAN: their windows go with them, nothing on the
@@ -875,7 +961,9 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
             // Room for the windows first, then the windows, then the desktop
             // on screen, and the desktops that are not wanted any more last.
+            ours = true;
             wset->set_workspace_grid_size({std::max(was, (int)plan.size()), height});
+            ours = false;
             for (auto& [v, dx] : moves)
             {
                 shift(v, dx);
@@ -891,6 +979,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         // The row: the old ones that go stay in their places while those close.
+        const int glide   = look.still ? 0 : SETTLE_MS;
         const auto middle = (phase == SHUT) ? nullptr : desks[std::min((int)desks.size() - 1,
             std::max(0, (int)std::round(scroll.to)))];
         std::vector<desk_ptr> row;
@@ -905,7 +994,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 {
                     if (!d->leaving)
                     {
-                        d->share.go(0, now, SETTLE_MS, OUT_QUAD);
+                        d->share.go(0, now, glide, OUT_QUAD);
                         gone_soon.insert(d);
                     }
 
@@ -952,12 +1041,30 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         if (phase != SHUT)
         {
             const int p = place_of(middle);
-            scroll.jump((p >= 0) && !middle->leaving ? p : current_place());
-            strip.go(wants_strip() ? 1 : 0, now, look.still ? 0 : STRIP_MS);
+            if ((p >= 0) && !middle->leaving)
+            {
+                // (it may be on its way: then it goes on from where it is)
+                const double moved = p - std::round(scroll.to);
+                scroll.from += moved;
+                scroll.to   += moved;
+            } else
+            {
+                // The one in the middle goes: its neighbour takes its place.
+                scroll.jump((p >= 0) ? p : current_place());
+                scroll.go(current_place(), now, glide, OUT_QUAD);
+            }
+
+            add_share.go((count() < MOST_DESKTOPS) ? 1 : 0, now, glide, OUT_QUAD);
             scan(true);
+            idle_look.run_once([this] () { look_under(); });
             kick(true);
         }
 
+        tell_desktops(plan);
+    }
+
+    void tell_desktops(const std::vector<int>& plan)
+    {
         nlohmann::json event;
         event["event"]   = "kite-overview/desktops";
         event["map"]     = nlohmann::json::array();
@@ -1033,6 +1140,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         set_hover(nullptr);
+        set_hot({});
         selected.reset();
         idle_scan.run_once([this] () { scan(true); });
         kick(true);
@@ -1093,6 +1201,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         phase = SHUT;
+        scroll.jump(scroll.to); // (nothing slides any more: desktops may come and go)
+        last_click = {};
         drag  = {};
         touch_forget();
         updown   = {};
@@ -1100,6 +1210,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         three    = edge = false;
         linger.disconnect();
         later.disconnect();
+        row_rest.disconnect();
         again.disconnect();
         idle_scan.disconnect();
         idle_look.disconnect();
@@ -1107,6 +1218,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         on_parent.disconnect();
         hovered.reset();
         selected.reset();
+        set_hot({});
         pressed = {};
         pointer_on = nullptr;
         for (auto& [o, s] : screens)
@@ -1355,7 +1467,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     void arrange(screen_t& s, int ms)
     {
         const auto now = clock_now();
-        const auto f   = frame_of(s, wants_strip());
+        const auto f   = frame_of(s);
         s.laid_on = f.card;
         for (auto& d : desks)
         {
@@ -1475,14 +1587,14 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             return;
         }
 
-        const auto f = frame_now(s, now);
+        const auto f = frame_of(s);
         const int place = place_of(item.desk);
         if (std::fabs(offset(place, now)) < 1.5)
         {
             s.node->damage(to_box(around(pose(s, item, now, 1, f), item)));
         }
 
-        if ((s.output == home) && (strip.to > 0) && (place >= 0))
+        if (has_strip(s) && (place >= 0))
         {
             const auto t = thumbs_now(s, now, f);
             s.node->damage(to_box(t[place].grown(2)));
@@ -1491,39 +1603,20 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     // ---------------------------------------------------------- the places --
 
-    frame_t frame_of(const screen_t& s, bool with_strip) const
+    frame_t frame_of(const screen_t& s) const
     {
         frame_in_t in;
         in.output = s.area();
         in.work   = s.work();
         in.lift   = lift;
         in.search = s.output == home;
-        in.thumbs = (with_strip && in.search) ? std::max(3, count()) : 0;
-        in.names  = std::any_of(desks.begin(), desks.end(), [] (auto& d) { return !d->name.empty(); });
+        in.thumbs = has_strip(s) ? std::min(count() + 1, MOST_DESKTOPS) : 0;
         return frame(in);
     }
 
-    frame_t frame_now(const screen_t& s, int64_t now) const
-    {
-        const double t = (s.output == home) ? strip.at(now) : 0;
-        if (t <= 0)
-        {
-            return frame_of(s, false);
-        }
-
-        auto with = frame_of(s, true);
-        if (t < 1)
-        {
-            const auto without = frame_of(s, false);
-            with.card  = lerp(without.card, with.card, t);
-            with.pitch = lerp(without.pitch, with.pitch, t);
-        }
-
-        return with;
-    }
-
-    /** Closed up: where a dragged window would go is asked of the row without
-     *  its opening, which would move away from under the pointer. */
+    /** The thumbnails by place, "New desktop" after them. Closed up: where a
+     *  dragged window would go is asked of the row without its opening, which
+     *  would move away from under the pointer. */
     std::vector<rect_t> thumbs_now(const screen_t& s, int64_t now, const frame_t& f, bool closed_up = false) const
     {
         std::vector<double> share;
@@ -1532,7 +1625,10 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             share.push_back(d->share.at(now));
         }
 
-        return closed_up ? thumbs(f, share) : thumbs(f, share, s.cut_at, s.cut.at(now) * PLACEHOLDER);
+        share.push_back(add_share.at(now));
+        const double shift = row_shift.at(now);
+        return closed_up ? thumbs(f, share, -1, 0, shift) :
+               thumbs(f, share, s.cut_at, s.cut.at(now) * PLACEHOLDER, shift);
     }
 
     /** Where ITEM's picture is on the card in the middle (as if its desktop
@@ -1585,12 +1681,22 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     bool moving(int64_t now) const
     {
-        if (progress.running(now) || scroll.running(now) || strip.running(now) || fade.running(now))
+        if (progress.running(now) || scroll.running(now) || add_share.running(now) || row_shift.running(now) ||
+            fade.running(now))
         {
             return true;
         }
 
         return std::any_of(desks.begin(), desks.end(), [now] (auto& d) { return d->share.running(now); });
+    }
+
+    /** Something in the row lights up or goes out (or just did: one frame
+     *  more, at rest). */
+    bool row_glows(int64_t now) const
+    {
+        auto on = [now] (const glide_t& g) { return (g.ms > 0) && (now - g.start < g.ms + 100); };
+        return on(add_hover) || std::any_of(desks.begin(), desks.end(),
+            [on] (auto& d) { return on(d->hover) || on(d->name_hover); });
     }
 
     bool moving(const screen_t& s, int64_t now) const
@@ -1615,7 +1721,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             s.node->damage(s.node->get_bounding_box());
         } else
         {
-            const auto f = frame_now(s, now);
+            const auto f = frame_of(s);
             for (auto& i : s.items)
             {
                 if (i->hover.running(now) || ((i->hover.ms > 0) && (now - i->hover.start < i->hover.ms + 100)))
@@ -1623,6 +1729,12 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                     s.node->damage(to_box(around(pose(s, *i, now, 1, f), *i)));
                     s.output->render->schedule_redraw();
                 }
+            }
+
+            if (has_strip(s) && row_glows(now))
+            {
+                s.node->damage(to_box({0, f.strip.y - 16, s.area().w, f.strip.h + 24}));
+                s.output->render->schedule_redraw();
             }
         }
 
@@ -1644,6 +1756,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         {
             phase = OPEN;
             tell_state("open");
+            idle_tidy.run_once([this] () { tidy_now(); });
             idle_look.run_once([this] () { look_under(); });
         } else if ((phase == CLOSING) && !on_way && (progress.to == 0))
         {
@@ -1667,6 +1780,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 [now] (auto& d) { return d->leaving && !d->share.running(now); }), desks.end());
             const int p = place_of(middle);
             scroll.jump((p >= 0) ? p : current_place());
+            idle_look.run_once([this] () { look_under(); });
             kick(true);
         }
 
@@ -1731,6 +1845,25 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         return {r.right() - all / 2 - 3, r.y - all / 2 + 3, all, all};
     }
 
+    /** What stands under desktop D's thumbnail. BRIEF: the number alone. */
+    std::string shown_name(const desk_ptr& d, bool brief) const
+    {
+        const auto number = std::to_string(number_of(place_of(d)) + 1);
+        return !d->name.empty() ? d->name : brief ? number : "Desktop " + number;
+    }
+
+    /** How much of the X on a thumbnail shows: under the pointer, and always
+     *  while a finger is in use, as the windows'. Never on the only desktop. */
+    double thumb_close_shown(const desk_t& d, int64_t now) const
+    {
+        if (d.leaving || (count() < 2))
+        {
+            return 0;
+        }
+
+        return kite::touch::shield_up() ? std::clamp((open_at(now) - 0.5) / 0.5, 0.0, 1.0) : d.hover.at(now);
+    }
+
     /** Whatever cairo has to draw, before the painting begins. */
     void prepare(screen_t& s, float scale, int64_t now)
     {
@@ -1738,7 +1871,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         {
             const double res = resolution_for(*i, scale);
             const double off = offset(place_of(i->desk), now);
-            const bool shown = (std::fabs(off) < 2) || ((s.output == home) && (strip.at(now) > 0));
+            const bool shown = (std::fabs(off) < 2) || has_strip(s);
             if (i->gone || i->hidden || !shown)
             {
                 continue;
@@ -1769,26 +1902,51 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             }
         }
 
-        auto& closes = sheet(scale).closes;
+        auto& drawn = sheet(scale);
         for (int c : {(int)CLOSE_REST, (int)close_look})
         {
-            if (closes[c].w == 0)
+            if (drawn.closes[c].w == 0)
             {
-                draw_close(closes[c], look, (close_look_t)c, scale);
+                draw_close(drawn.closes[c], look, (close_look_t)c, scale);
             }
         }
 
-        if ((s.output == home) && (strip.at(now) > 0))
+        if (!has_strip(s))
         {
-            for (auto& d : desks)
+            return;
+        }
+
+        for (int c : {(int)CLOSE_REST, (int)thumb_close_look()})
+        {
+            if (drawn.small_closes[c].w == 0)
             {
-                if (!d->name.empty() && (d->drawn != d->name))
-                {
-                    draw_label(d->label.tex, d->label.w, d->label.h, look, d->name,
-                        (int)frame_of(s, true).thumb_w + 2 * PILL_X, scale, true);
-                    d->drawn = d->name;
-                }
+                draw_close(drawn.small_closes[c], look, (close_look_t)c, scale, THUMB_CLOSE);
             }
+        }
+
+        // The names, each in the width of its thumbnail and a little of the gaps.
+        const int room  = (int)(frame_of(s).thumb_w + THUMB_GAP - 4);
+        const auto size = "\n" + std::to_string(room);
+        auto label = [&] (stamp_t& stamp, std::string& was, const std::string& key, const std::string& name)
+        {
+            draw_label(stamp.tex, stamp.w, stamp.h, look, name, room + 2 * PILL_X, scale, true);
+            was = key;
+        };
+        // On narrow thumbnails (a screen held upright) all of them are brief.
+        auto brief = [&] (const char *words) { return text_width(look.font, words) + 3 > room; };
+        for (auto& d : desks)
+        {
+            // (one that is leaving keeps what stood there)
+            const auto key = std::to_string(d->name.empty() ? number_of(place_of(d)) : -1) + d->name + size;
+            if ((d->drawn != key) && (!d->leaving || d->drawn.empty()))
+            {
+                label(d->label, d->drawn, key, shown_name(d, brief("Desktop 8")));
+            }
+        }
+
+        if (add_drawn != size)
+        {
+            label(add_label, add_drawn, size, brief("New desktop") ? "New" : "New desktop");
         }
     }
 
@@ -1801,6 +1959,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             d->drawn.clear();
         }
 
+        add_drawn.clear();
         for (auto& [o, s] : screens)
         {
             for (auto& i : s->items)
@@ -1836,8 +1995,24 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     void draw_stamp(const stamp_t& t, const rect_t& at, float alpha, double scale, bool rest)
     {
-        painter.picture(t.tex.tex, t.tex.width, t.tex.height, false, rest ? snapped(at, scale) : at, {0, 0, 1, 1},
-            alpha);
+        painter.picture(t.tex.tex, t.tex.width, t.tex.height, false, rest ? sharp(at, t.tex, scale) : at,
+            {0, 0, 1, 1}, alpha);
+    }
+
+    /** AT on whole pixels; a drawing shown at its own size has exactly as many
+     *  of them as were drawn (rounding the place alone would leave it one too
+     *  many or too few, and the words soft). */
+    static rect_t sharp(const rect_t& at, const wf::simple_texture_t& tex, double scale)
+    {
+        auto out = snapped(at, scale);
+        const double w = tex.width / scale, h = tex.height / scale;
+        if ((std::fabs(w - at.w) * scale < 1.5) && (std::fabs(h - at.h) * scale < 1.5))
+        {
+            out.w = w;
+            out.h = h;
+        }
+
+        return out;
     }
 
     /** R as GL sees the wallpaper's picture: 0 to 1 from its top left. */
@@ -1910,7 +2085,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     void paint_all(screen_t& s, const wf::render_target_t& target, const wf::region_t& region, int64_t now, double p)
     {
         const auto area = s.area(), work = s.work();
-        const auto f    = frame_now(s, now);
+        const auto f    = frame_of(s);
         const double px = target.scale;
         const bool rest = settled(now) && (p >= 1);
         if (!painter.begin(target, region))
@@ -1920,10 +2095,9 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         painter.fill(area.grown(1), look.backdrop, 0);
-        const double strip_alpha = (s.output == home) ? strip.at(now) : 0;
-        if (strip_alpha > 0)
+        if (has_strip(s))
         {
-            paint_strip(s, f, now, strip_alpha, px);
+            paint_strip(s, f, now, px);
         }
 
         // The cards, the furthest first, each with its windows.
@@ -2041,7 +2215,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             const double y  = std::min(r.bottom() + (1 - ICON_ABOVE) * i.icon + 6 - PILL_ROOM,
                 s.work().bottom() - lift - 4 + PILL_ROOM - i.title_h);
             const rect_t at{x, y, i.title_w, i.title_h};
-            painter.picture(i.title.tex, i.title.width, i.title.height, false, snapped(at, px), {0, 0, 1, 1}, show);
+            painter.picture(i.title.tex, i.title.width, i.title.height, false, sharp(at, i.title, px), {0, 0, 1, 1},
+                show);
         }
 
         const bool hot  = !hovered.expired() && (hovered.lock().get() == &i);
@@ -2050,14 +2225,16 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     }
 
     /** The row of thumbnails. */
-    void paint_strip(const screen_t& s, const frame_t& f, int64_t now, float alpha, double px)
+    void paint_strip(const screen_t& s, const frame_t& f, int64_t now, double px)
     {
         const auto t    = thumbs_now(s, now, f);
         const auto work = s.work();
         const bool rest = settled(now);
-        for (size_t i = 0; i < t.size(); i++)
+        const auto ink  = look.dark() ? wf::color_t{1, 1, 1, 1} : wf::color_t{0, 0, 0, 1};
+        for (size_t i = 0; i < desks.size(); i++)
         {
-            const float a = alpha * desks[i]->share.at(now);
+            auto& d = *desks[i];
+            const float a = d.share.at(now);
             if ((a <= 0) || (t[i].w < 1))
             {
                 continue;
@@ -2077,27 +2254,42 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 draw_window(*item, r, a * item->alpha.at(now) * (item->minimised ? MINIMISED : 1.0), px, false);
             }
 
-            const bool into = drag.item && drag.on_strip && (drag.over == &s) && (drag.desk == (int)i);
-            if (into)
+            if (drag.item && drag.on_strip && (drag.over == &s) && (drag.desk == (int)i))
             {
-                painter.fill(place, look.accent, 8, 0.28f * a);
-                painter.outline(place.grown(3), 3, look.accent, 11, a);
+                paint_landing(place, a);
             } else
             {
-                painter.outline(place, 1, look.dark() ? wf::color_t{1, 1, 1, 0.14} : wf::color_t{0, 0, 0, 0.10}, 8, a);
+                painter.outline(place, 1, ink, 8, a * (look.dark() ? 0.14f : 0.10f));
+                painter.outline(place.grown(1), 2, ink, 9, a * d.hover.at(now) * (look.dark() ? 0.40f : 0.30f));
             }
 
-            if (!desks[i]->name.empty() && (desks[i]->drawn == desks[i]->name))
+            paint_name(d.label, place, a, d.name_hover.at(now), px, rest);
+        }
+
+        // "New desktop": a place like the others, with a plus.
+        const float add = add_share.at(now);
+        if ((add > 0) && (t.back().w >= 1))
+        {
+            const auto place = snapped(t.back(), px);
+            const double lit = add_hover.at(now);
+            painter.fill(place, ink, 8, add * lerp(look.dark() ? 0.08 : 0.05, look.dark() ? 0.14 : 0.10, lit));
+            painter.outline(place, 1, ink, 8, add * lerp(look.dark() ? 0.14 : 0.10, look.dark() ? 0.30 : 0.24, lit));
+            const rect_t across = snapped({place.cx() - 7, place.cy() - 0.75, 14, 1.5}, px);
+            const rect_t down   = snapped({place.cx() - across.h / 2, across.cy() - 7, across.h, 14}, px);
+            painter.fill(across, look.text, 0, add * 0.8f);
+            painter.fill({down.x, down.y, down.w, across.y - down.y}, look.text, 0, add * 0.8f);
+            painter.fill({down.x, across.bottom(), down.w, down.bottom() - across.bottom()}, look.text, 0, add * 0.8f);
+            if (drag.item && drag.on_add && (drag.over == &s))
             {
-                const auto& n = desks[i]->label;
-                draw_stamp(n, {place.cx() - n.w / 2, place.bottom() + NAME_H / 2 + 4 - n.h / 2, n.w, n.h}, a, px,
-                    rest);
+                paint_landing(place, add);
             }
+
+            paint_name(add_label, place, add, 0, px, rest);
         }
 
         // The frame round the desktop on screen follows the slide.
-        const double at = std::clamp(scroll_at(now), 0.0, std::max(0.0, t.size() - 1.0));
-        const int left  = (int)std::floor(at), right = std::min((int)t.size() - 1, left + 1);
+        const double at = std::clamp(scroll_at(now), 0.0, std::max(0.0, desks.size() - 1.0));
+        const int left  = (int)std::floor(at), right = std::min((int)desks.size() - 1, left + 1);
         const auto mark = lerp(t[left], t[right], at - left);
         if (!mark.empty())
         {
@@ -2105,15 +2297,58 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             // first of them to show over the card's edge, a line by itself)
             const auto m  = rest ? snapped(mark, px) : mark;
             const float in = std::clamp((open_at(now) - 0.3) / 0.4, 0.0, 1.0);
-            painter.outline(m.grown(5), 3, look.accent, 13, alpha * in);
+            painter.outline(m.grown(5), 3, look.accent, 13, in);
         }
 
-        if ((s.cut_at >= 0) && (s.cut.at(now) > 0) && !t.empty())
+        // The X on each, over the frame.
+        const auto look_now = thumb_close_look();
+        for (size_t i = 0; i < desks.size(); i++)
         {
-            const double x = (s.cut_at < (int)t.size()) ? t[s.cut_at].x - (THUMB_GAP + PLACEHOLDER * s.cut.at(now)) / 2 :
-                t.back().right() + (THUMB_GAP + PLACEHOLDER * s.cut.at(now)) / 2;
-            painter.fill({x - 3, f.strip.y + 4, 6, f.thumb_h - 8}, look.accent, 3, alpha * s.cut.at(now));
+            const double show = thumb_close_shown(*desks[i], now) * desks[i]->share.at(now);
+            if ((show > 0) && (t[i].w >= 1))
+            {
+                const bool hot_one = !hot_desk.expired() && (hot_desk.lock() == desks[i]);
+                const auto& c = sheet(px).small_closes[hot_one ? look_now : CLOSE_REST];
+                const auto place = thumb_close(snapped(t[i], px)).grown(CLOSE_ROOM);
+                draw_stamp(c, place, show, px, rest);
+            }
         }
+
+        if ((s.cut_at >= 0) && (s.cut.at(now) > 0))
+        {
+            const auto& next = t[std::min(s.cut_at, (int)t.size() - 1)];
+            const double x   = next.x - (THUMB_GAP + PLACEHOLDER * s.cut.at(now)) / 2;
+            painter.fill({x - 3, f.strip.y + 4, 6, f.thumb_h - 8}, look.accent, 3, s.cut.at(now));
+        }
+    }
+
+    /** A dragged window would land in PLACE of the row. */
+    void paint_landing(const rect_t& place, float alpha)
+    {
+        painter.fill(place, look.accent, 8, 0.28f * alpha);
+        painter.outline(place.grown(3), 3, look.accent, 11, alpha);
+    }
+
+    /** The name under the thumbnail at PLACE; LIT: the pointer is on it. */
+    void paint_name(const stamp_t& n, const rect_t& place, float alpha, double lit, double px, bool rest)
+    {
+        if (n.w <= 0)
+        {
+            return;
+        }
+
+        const double cy = thumb_name(place).cy();
+        const rect_t at{place.cx() - n.w / 2, cy - n.h / 2, n.w, n.h};
+        if (lit > 0)
+        {
+            const auto back = at.grown(-PILL_ROOM);
+            const auto ink  = look.dark() ? wf::color_t{1, 1, 1, 1} : wf::color_t{0, 0, 0, 1};
+            const double beside = PILL_X - NAME_PAD;
+            painter.fill(snapped({back.x + beside, cy - 10, back.w - 2 * beside, 20}, px), ink, 6,
+                alpha * lit * (look.dark() ? 0.14f : 0.08f));
+        }
+
+        draw_stamp(n, at, alpha, px, rest);
     }
 
     void paint_dragged(const screen_t& s, int64_t now, double px)
@@ -2180,7 +2415,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     hit_t hit(const screen_t& s, wf::pointf_t at, int64_t now) const
     {
         hit_t h;
-        const auto f = frame_now(s, now);
+        const auto f = frame_of(s);
         // Close buttons first: they stand out over the corners.
         for (auto it = s.items.rbegin(); it != s.items.rend(); ++it)
         {
@@ -2223,13 +2458,38 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             }
         }
 
-        if ((s.output == home) && (strip.to > 0))
+        if (has_strip(s))
         {
-            const auto over = strip_hit(thumbs_now(s, now, f), at.x, at.y, false);
-            if (over.desk >= 0)
+            const auto t = thumbs_now(s, now, f);
+            const bool finger = kite::touch::shield_up();
+            for (int i = 0; i < (int)desks.size(); i++)
             {
-                h.what = hit_t::THUMB;
-                h.desk = over.desk;
+                const auto x = thumb_close(t[i]);
+                if ((thumb_close_shown(*desks[i], now) > 0.3) &&
+                    (std::hypot(at.x - x.cx(), at.y - x.cy()) <= THUMB_CLOSE / 2 + (finger ? 7 : 1)))
+                {
+                    h.what = hit_t::THUMB_CLOSE;
+                    h.desk = i;
+                    return h;
+                }
+            }
+
+            for (int i = 0; i < (int)desks.size(); i++)
+            {
+                if (!desks[i]->leaving && thumb_name(t[i]).grown(finger ? 3 : 0).has(at.x, at.y))
+                {
+                    h.what = hit_t::THUMB_NAME;
+                    h.desk = i;
+                    return h;
+                }
+            }
+
+            const auto over = strip_hit(t, at.x, at.y, false);
+            const bool add  = (over.desk == (int)desks.size()) || thumb_name(t.back()).has(at.x, at.y);
+            if (add || ((over.desk >= 0) && !desks[over.desk]->leaving))
+            {
+                h.what = add ? hit_t::ADD : hit_t::THUMB;
+                h.desk = add ? -1 : over.desk;
                 return h;
             }
         }
@@ -2271,6 +2531,79 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         kick(look.still); // (at once: there is no movement to draw it)
     }
 
+    close_look_t thumb_close_look() const
+    {
+        return (hot.what != hit_t::THUMB_CLOSE) ? CLOSE_REST :
+               ((pressed.what == hit_t::THUMB_CLOSE) && (pressed.desk == hot.desk)) ? CLOSE_PRESSED : CLOSE_HOT;
+    }
+
+    /** The pointer is on H, as far as the row of thumbnails goes. */
+    void set_hot(const hit_t& h)
+    {
+        const auto now  = clock_now();
+        const int ms    = look.still ? 0 : HOVER_MS;
+        const auto desk = (h.in_row() && (h.desk >= 0) && (h.desk < (int)desks.size())) ? desks[h.desk] : nullptr;
+        const auto was  = thumb_close_look();
+        const bool same = (hot.what == h.what) && (hot_desk.lock() == desk);
+        hot = h.in_row() ? h : hit_t{};
+        hot_desk = desk;
+        if (!same)
+        {
+            for (auto& d : desks)
+            {
+                d->hover.go((d == desk) ? 1 : 0, now, ms);
+                d->name_hover.go(((d == desk) && (h.what == hit_t::THUMB_NAME)) ? 1 : 0, now, ms);
+            }
+
+            add_hover.go((h.what == hit_t::ADD) ? 1 : 0, now, ms);
+            const bool words = h.what == hit_t::THUMB_NAME;
+            if (words != text_cursor)
+            {
+                text_cursor = words; // it can be written on
+                wf::get_core().set_cursor(words ? "text" : "default");
+            }
+        }
+
+        if (!same || (was != thumb_close_look()))
+        {
+            kick(look.still);
+        }
+    }
+
+    bool text_cursor = false;
+
+    /** A desktop came or went by a click in the row, which is centred: it is
+     *  held so that what was clicked, or what takes its place, lies where the
+     *  pointer or finger is, for the next click. There were BEFORE of
+     *  them; LAST: the last one went. */
+    void hold_row(int before, bool last)
+    {
+        if (!home || !screens.count(home))
+        {
+            return;
+        }
+
+        auto places = [] (int desktops) { return std::min(desktops + 1, MOST_DESKTOPS); };
+        const double step = frame_of(*screens.at(home)).thumb_w + THUMB_GAP;
+        row_shift.go(row_shift.to + hold_shift(places(count()) - places(before), step, last), clock_now(),
+            look.still ? 0 : SETTLE_MS, OUT_QUAD);
+        row_rest.disconnect();
+        if (kite::touch::shield_up())
+        {
+            row_rest.set_timeout(ROW_MS, [this] () { free_row(); });
+        }
+    }
+
+    void free_row()
+    {
+        row_rest.disconnect();
+        if (row_shift.to != 0)
+        {
+            row_shift.go(0, clock_now(), look.still ? 0 : SETTLE_MS, OUT_QUAD);
+            kick(true);
+        }
+    }
+
     /** The hover for where the pointer is now (nothing while a finger is in
      *  use: the hidden cursor is only where the mouse was left). */
     void look_under()
@@ -2285,11 +2618,24 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         {
             linger.disconnect();
             set_hover(nullptr);
+            set_hot({});
+            if (!kite::touch::shield_up())
+            {
+                free_row();
+            }
+
             kick(true);
             return;
         }
 
         const auto h = hit(*pointer_on, pointer_at, now);
+        set_hot(h);
+        const auto row = frame_of(*pointer_on).strip;
+        if ((pointer_on->output != home) || (pointer_at.y < row.y - 16) || (pointer_at.y > row.bottom() + 8))
+        {
+            free_row(); // the pointer has left the row
+        }
+
         const bool on_item = (h.what == hit_t::WINDOW) || (h.what == hit_t::CLOSE);
         const auto look_now = (h.what != hit_t::CLOSE) ? CLOSE_REST :
             ((pressed.what == hit_t::CLOSE) && (pressed.item == h.item)) ? CLOSE_PRESSED : CLOSE_HOT;
@@ -2384,11 +2730,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
         if (button == BTN_LEFT)
         {
-            act(h);
+            act(h, pointer_at);
         } else if ((button == BTN_MIDDLE) && (h.what == hit_t::WINDOW))
         {
             close_window(h.item);
-        } else if ((button == BTN_RIGHT) && (h.what == hit_t::THUMB))
+        } else if ((button == BTN_RIGHT) && h.in_row() && (h.desk >= 0))
         {
             ask_name(s, h.desk);
         }
@@ -2396,9 +2742,16 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         look_under();
     }
 
-    /** A click or a tap on H. */
-    void act(const hit_t& h)
+    same_click_t last_click;
+
+    /** A click or a tap on H, at AT on its screen. */
+    void act(const hit_t& h, wf::pointf_t at)
     {
+        if (last_click.astray(h.what, at.x, at.y, clock_now(), kite::touch::shield_up() ? 24 : 4))
+        {
+            return;
+        }
+
         const int here = (int)std::round(scroll.to);
         switch (h.what)
         {
@@ -2411,13 +2764,48 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             break;
 
           case hit_t::CARD:
-          case hit_t::THUMB:
             if (h.desk == here)
             {
                 close();
             } else
             {
                 go_to(h.desk);
+            }
+
+            break;
+
+          case hit_t::THUMB: // there at once, as before 2026.12.11
+            if (h.desk != here)
+            {
+                go_to(h.desk, CLOSE_MS, OUT_QUAD);
+            }
+
+            close();
+            break;
+
+          case hit_t::THUMB_CLOSE:
+            last_click.done(h.what, at.x, at.y, clock_now());
+            if (const int before = count(), number = number_of(h.desk);
+                close_desktop(number) && (count() < before))
+            {
+                hold_row(before, number == before - 1);
+            }
+
+            break;
+
+          case hit_t::THUMB_NAME:
+            if (home && screens.count(home))
+            {
+                ask_name(*screens.at(home), h.desk);
+            }
+
+            break;
+
+          case hit_t::ADD:
+            last_click.done(h.what, at.x, at.y, clock_now());
+            if (const int before = count(); add_desktop() >= 0)
+            {
+                hold_row(before, false);
             }
 
             break;
@@ -2464,7 +2852,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         const auto now = clock_now();
-        const auto t   = thumbs_now(s, now, frame_now(s, now));
+        const auto t   = thumbs_now(s, now, frame_of(s));
         nlohmann::json event;
         event["event"]     = "kite-overview/rename";
         event["desktop"]   = number_of(place);
@@ -2536,9 +2924,10 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     void pick_up(screen_t& s, const item_ptr& item, wf::pointf_t at, bool finger)
     {
         const auto now = clock_now();
-        const auto r   = pose(s, *item, now, 1, frame_now(s, now));
+        const auto r   = pose(s, *item, now, 1, frame_of(s));
         const auto c   = s.corner();
         set_hover(nullptr);
+        set_hot({});
         item->hover.jump(0);
         drag      = {};
         drag.item = item;
@@ -2578,14 +2967,14 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
 
         int desk = -1, before = -1;
-        bool on_strip = false;
+        bool on_strip = false, on_add = false;
         double w = 0, h = 0;
         if (over)
         {
             const auto c = over->corner();
-            const auto f = frame_now(*over, now);
+            const auto f = frame_of(*over);
             const double x = at.x - c.x, y = at.y - c.y;
-            if ((over->output == home) && (strip.to > 0))
+            if (has_strip(*over))
             {
                 const auto t = strip_hit(thumbs_now(*over, now, f, true), x, y, count() < MOST_DESKTOPS);
                 if ((t.desk >= 0) || (t.before >= 0))
@@ -2593,6 +2982,13 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                     desk     = t.desk;
                     before   = t.before;
                     on_strip = true;
+                    if (desk == (int)desks.size())
+                    {
+                        on_add = true; // "New desktop"
+                        before = desk;
+                        desk   = -1;
+                    }
+
                     w = f.thumb_w;
                     h = f.thumb_h;
                 }
@@ -2617,12 +3013,13 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         drag.desk     = desk;
         drag.before   = before;
         drag.on_strip = on_strip;
+        drag.on_add   = on_add;
         const double rest = (drag.finger && !moved && (drag.size.to == LIFT)) ? LIFT : drag_scale(drag.w, drag.h);
         const double want = on_strip ? std::min({rest, 0.9 * w / drag.w, 0.9 * h / drag.h}) : rest;
         drag.size.go(want, now, look.still ? 0 : DRAG_MS);
         for (auto& [o, s] : screens)
         {
-            const int cut = (s.get() == over) ? before : -1;
+            const int cut = ((s.get() == over) && !on_add) ? before : -1;
             if (cut >= 0)
             {
                 s->cut_at = cut;
@@ -2659,9 +3056,10 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         int place = d.desk;
         if (d.on_strip && (d.before >= 0) && (count() < MOST_DESKTOPS))
         {
-            // Between two thumbnails: a new desktop for it.
-            apply(insert(count(), number_of(d.before)));
-            place = d.before;
+            // Between two thumbnails, or on "New desktop": a new one for it.
+            const int number = number_of(d.before);
+            apply(insert(count(), number));
+            place = place_of_number(number);
         }
 
         if ((place < 0) || (place >= (int)desks.size()) || desks[place]->leaving)
@@ -2699,7 +3097,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         item->pop.jump(1);
         // From where it was let go to its new place: into the thumbnail it was
         // dropped on (on that desktop's card it just appears), or on the card.
-        const auto f = frame_now(s, now);
+        const auto f = frame_of(s);
         if (d.on_strip)
         {
             item->slot    = {};
@@ -2744,7 +3142,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         drag = {};
         const auto place = item.slot;
         const int desk   = place_of(item.desk);
-        const auto f     = frame_now(s, now);
+        const auto f     = frame_of(s);
         const auto start = mapped(off_card(r, s.area(), f, offset(desk, now), 1), f.card, s.laid_on);
         item.put(start);
         item.settle_at(place, now, look.still ? 0 : DRAG_MS);
@@ -3323,7 +3721,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         touch_at  = p;
         touch_hit = (phase == OPEN) ? this->hit(*on, {p.x - c.x, p.y - c.y}, now) : hit_t{};
         touch.down(id, ms, p.x, p.y,
-            (touch_hit.what == hit_t::WINDOW) || (touch_hit.what == hit_t::THUMB));
+            (touch_hit.what == hit_t::WINDOW) || (touch_hit.what == hit_t::THUMB) ||
+            (touch_hit.what == hit_t::THUMB_NAME));
         if (touch.deadline())
         {
             touch_hold.set_timeout(touch.config.hold_ms, [this] () { touch_held(); });
@@ -3373,7 +3772,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         {
             if (was != state)
             {
-                begin_sideways(FINGER, frame_now(*touch_on, now).pitch, now);
+                begin_sideways(FINGER, frame_of(*touch_on).pitch, now);
             }
 
             if (sideways.active())
@@ -3416,7 +3815,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 const auto h = touch_now();
                 if ((h.what != hit_t::NOTHING) || (touch_hit.what == hit_t::NOTHING))
                 {
-                    act(h);
+                    const auto c = touch_on->corner();
+                    act(h, {touch_at.x - c.x, touch_at.y - c.y});
                 }
             }
         }
@@ -3464,7 +3864,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
     input_t<wlr_tablet_tool_axis_event> on_pen_axis = [this] (wf::input_event_signal<wlr_tablet_tool_axis_event> *ev)
     {
-        if (!ev->event || !is_pen(ev->event->tool) || !touch_ids.count(PEN) ||
+        if (!ev->event || !is_pen(ev->event->tool) || (phase == SHUT) ||
             !(ev->event->updated_axes & (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y)))
         {
             return;
@@ -3473,8 +3873,37 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         // (An axis that did not change is not in the event: the cursor's own, as Wayfire does.)
         const double x = (ev->event->updated_axes & WLR_TABLET_TOOL_AXIS_X) ? ev->event->x : NAN;
         const double y = (ev->event->updated_axes & WLR_TABLET_TOOL_AXIS_Y) ? ev->event->y : NAN;
-        taken_motion(PEN, ev->event->time_msec, in_layout(&ev->event->tablet->base, x, y));
+        const auto at  = in_layout(&ev->event->tablet->base, x, y);
+        if (touch_ids.count(PEN))
+        {
+            taken_motion(PEN, ev->event->time_msec, at);
+        } else
+        {
+            pen_over(at);
+        }
     };
+
+    /** The pen is near, over AT: it points as the mouse does, or the X on a
+     *  window and on a thumbnail would never show for it. */
+    void pen_over(wf::pointf_t at)
+    {
+        const auto under = kite::touch::find_node_under(at);
+        for (auto& [o, s] : screens)
+        {
+            if (s->node && under && (under->node.get() == s->node.get()))
+            {
+                const auto c = s->corner();
+                pointer_moved_to(*s, {at.x - c.x, at.y - c.y});
+                return;
+            }
+        }
+
+        if (pointer_on)
+        {
+            pointer_on = nullptr; // on the search field or the taskbar
+            look_under();
+        }
+    }
 
     /** The pen left without a lift first (it never should): lifted. */
     input_t<wlr_tablet_tool_proximity_event> on_pen_proximity =
@@ -3483,6 +3912,11 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         if (ev->event && is_pen(ev->event->tool) && (ev->event->state == WLR_TABLET_TOOL_PROXIMITY_OUT))
         {
             taken_up(PEN, ev->event->time_msec);
+            if ((phase != SHUT) && pointer_on)
+            {
+                pointer_on = nullptr;
+                look_under();
+            }
         }
     };
 
@@ -3491,7 +3925,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
      *  when something else lies there meanwhile. */
     hit_t touch_now() const
     {
-        if (!touch_on || ((touch_hit.what != hit_t::THUMB) && (touch_hit.what != hit_t::CARD)))
+        if (!touch_on || (!touch_hit.in_row() && (touch_hit.what != hit_t::CARD)))
         {
             return touch_hit;
         }
@@ -3510,10 +3944,10 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             return;
         }
 
-        if (touch_hit.what == hit_t::THUMB)
+        if (touch_hit.in_row())
         {
             const auto h = touch_now();
-            if (h.what == hit_t::THUMB)
+            if (h.in_row() && (h.desk >= 0))
             {
                 ask_name(*touch_on, h.desk);
             }
@@ -3544,9 +3978,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         if (phase != SHUT)
         {
             idle_scan.run_once([this] () { scan(true); look_under(); });
+            idle_tidy.run_once([this] () { tidy_now(); }); // (a drag may have ended with its window)
         }
-
-        idle_tidy.run_once([this] () { tidy_now(); });
     }
 
     wf::signal::connection_t<wf::view_mapped_signal> on_mapped = [this] (wf::view_mapped_signal *ev)
@@ -3662,20 +4095,39 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     };
 
     // A window changed its size or its desktop (each output's own signal).
-    wf::signal::connection_t<wf::view_geometry_changed_signal> on_moved = [this] (wf::view_geometry_changed_signal *ev)
+    wf::signal::connection_t<wf::view_geometry_changed_signal> on_moved = [this] (auto)
     {
         if (phase != SHUT)
         {
             idle_scan.run_once([this] () { scan(true); });
         }
+    };
 
-        if (ev->view && ev->view->get_output() &&
-            (std::abs(ev->old_geometry.x - ev->view->get_geometry().x) >=
-             ev->view->get_output()->get_relative_geometry().width / 2))
+    /** Something else set how many desktops there are (vwidth in the settings
+     *  file, put back by "Reset the desktop"): the row is this plug-in's. */
+    wf::signal::connection_t<wf::workspace_grid_changed_signal> on_grid = [this] (auto)
+    {
+        if (!ours && !desks.empty())
         {
-            idle_tidy.run_once([this] () { tidy_now(); }); // perhaps to another desktop
+            idle_grid.run_once([this] ()
+            {
+                if (phase == SHUT)
+                {
+                    sync_desks();
+                }
+            });
         }
     };
+    wf::wl_idle_call idle_grid;
+
+    void watch_grids()
+    {
+        on_grid.disconnect();
+        for (auto& [o, s] : screens)
+        {
+            o->wset()->connect(&on_grid);
+        }
+    }
 
     /** Something else changed a screen's desktop (a notification brought a
      *  window forward, three fingers sideways): the others go along, as
@@ -3714,6 +4166,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     {
         if (ev->output && screens.count(ev->output))
         {
+            watch_grids();
             if (phase != SHUT)
             {
                 finish_soon();
@@ -3813,7 +4266,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 continue;
             }
 
-            const auto f = frame_now(*s, now);
+            const auto f = frame_of(*s);
             for (auto& i : s->items)
             {
                 if (i->gone)
@@ -3838,13 +4291,14 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             {
                 j["card"] = wf::ipc::geometry_to_json(to_box(f.card));
                 j["thumbnails"] = nlohmann::json::array();
-                if (strip.to > 0)
+                const auto t = thumbs_now(*s, now, f);
+                for (int i = 0; i < count(); i++)
                 {
-                    for (auto& t : thumbs_now(*s, now, f))
-                    {
-                        j["thumbnails"].push_back(wf::ipc::geometry_to_json(to_box(t)));
-                    }
+                    j["thumbnails"].push_back(wf::ipc::geometry_to_json(to_box(t[place_of_number(i)])));
                 }
+
+                j["new"] = (count() < MOST_DESKTOPS) ? wf::ipc::geometry_to_json(to_box(t.back())) :
+                    nlohmann::json(nullptr);
             }
         }
 
@@ -3957,6 +4411,23 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
 
             return state_json();
         });
+        method("add", [this] (const nlohmann::json& data)
+        {
+            const int n = add_desktop();
+            if (n < 0)
+            {
+                return wf::ipc::json_error("no more than " + std::to_string(MOST_DESKTOPS) + " desktops");
+            }
+
+            if (flag(data, "go"))
+            {
+                go_to(place_of_number(n));
+            }
+
+            auto j = state_json();
+            j["desktop"] = n;
+            return j;
+        });
         method("desktops", [this] (const nlohmann::json& data) { return set_desktops(data); });
         method("desktop-picture", [this] (const nlohmann::json& data) { return desktop_picture(data); });
         ipc->register_method("kite-overview/watch", wf::ipc::method_callback_full(
@@ -3975,8 +4446,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
     wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_gone =
         [this] (wf::ipc::client_disconnected_signal *ev) { watchers.erase(ev->client); };
 
-    /** The names the desktops have ({"names"}: as many desktops as that at
-     *  least), or one closes ({"close"}: its windows go to its neighbour). */
+    /** What desktops there are ({"names"}), one's name, or one closes. */
     nlohmann::json set_desktops(const nlohmann::json& data)
     {
         if (phase == SHUT)
@@ -3984,25 +4454,25 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             sync_desks();
         }
 
-        if (data.is_object() && data.contains("names") && data["names"].is_array())
+        const bool news = data.is_object() && data.contains("names") && data["names"].is_array() &&
+            !(flag(data, "start") && told);
+        if (news)
         {
+            told = true;
+            doomed.clear(); // this list is newer
             std::vector<std::string> names;
             for (auto& n : data["names"])
             {
                 names.push_back(n.is_string() ? n.get<std::string>() : std::string());
             }
 
-            int needed = 0;
-            for (size_t i = 0; i < names.size(); i++)
-            {
-                needed = names[i].empty() ? needed : i + 1;
-            }
-
-            needed = std::min(needed, MOST_DESKTOPS);
-            if (needed > count())
+            // (none given: as many as the compositor was started with)
+            const int wanted = names.empty() ? count() : std::min<int>(names.size(), MOST_DESKTOPS);
+            names.resize(wanted);
+            if (wanted > count())
             {
                 auto plan = insert(count(), count());
-                while ((int)plan.size() < needed)
+                while ((int)plan.size() < wanted)
                 {
                     plan.push_back(-1);
                 }
@@ -4010,43 +4480,33 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 apply(plan);
             }
 
-            for (int i = 0; i < count(); i++)
+            for (int i = 0; i < wanted; i++)
             {
-                desks[place_of_number(i)]->name = (i < (int)names.size()) ? names[i] : "";
+                desks[place_of_number(i)]->name = names[i];
             }
 
-            tidy_now();
-            for (auto& [o, s] : screens)
+            for (int i = count() - 1; i >= wanted; i--)
             {
-                if (s->node)
-                {
-                    arrange(*s, SETTLE_MS);
-                }
+                doomed.push_back(desks[place_of_number(i)]);
             }
+
+            tell_desktops(without(count(), {})); // with their names
+            tidy_now();
+            kick(true);
+        }
+
+        const int named = number(data, "desktop", -1);
+        if ((named >= 0) && (named < count()) && data.contains("name") && data["name"].is_string())
+        {
+            desks[place_of_number(named)]->name = data["name"].get<std::string>();
+            tell_desktops(without(count(), {})); // (one told before this one may still be on its way)
+            kick(true);
         }
 
         const int gone = number(data, "close", -1);
-        if ((gone >= 0) && (gone < count()) && (count() > 1))
+        if ((gone >= 0) && !close_desktop(gone))
         {
-            const int to = (gone > 0) ? gone - 1 : 1;
-            desks[place_of_number(gone)]->name.clear();
-            for (auto set : sets())
-            {
-                for (auto& v : set->get_views(wf::WSET_MAPPED_ONLY))
-                {
-                    if (!v->parent && !v->sticky && (number_for(set, v) == gone))
-                    {
-                        shift(v, (to - gone) * width_of(set));
-                    }
-                }
-            }
-
-            if (current_number() == gone)
-            {
-                go_to(place_of_number(to));
-            }
-
-            soon(); // empty now: it goes by itself
+            return wf::ipc::json_error("that desktop cannot be closed");
         }
 
         return state_json();

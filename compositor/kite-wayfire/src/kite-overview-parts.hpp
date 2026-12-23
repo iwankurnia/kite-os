@@ -57,8 +57,9 @@ struct stamp_t
  *  has closed. SHARE: how much of its place it has (0 to 1). */
 struct desk_t
 {
-    std::string name; // "" unless it was given one
+    std::string name; // "" unless it was given one ("Desktop 2" is not kept)
     glide_t share;
+    glide_t hover, name_hover; // the pointer is on its thumbnail, on its name
     bool leaving = false;
     stamp_t label;     // the name, drawn,
     std::string drawn; // as it was then ("": to be drawn)
@@ -356,14 +357,27 @@ inline void draw_app_icon(stamp_t& out, const std::string& app_id, double size, 
     cairo_surface_destroy(mask);
 }
 
+/** How wide TEXT is in FONT, in px. */
+inline int text_width(const std::string& font, const std::string& text)
+{
+    preview::canvas_t probe(1, 1, 1.0f);
+    auto layout = preview::text_layout(probe.cr, font, text, 4000);
+    int w = 0, h = 0;
+    pango_layout_get_pixel_size(layout, &w, &h);
+    g_object_unref(layout);
+    return w;
+}
+
 /** TEXT in a pill (its shadow round it), at most ROOM px wide; W and H are
- *  the drawing's whole size. PLAIN: the words alone, no pill. */
+ *  the drawing's whole size. PLAIN: the words alone, no pill, and cut at the
+ *  end (a name's start is what tells it from another). */
 inline void draw_label(wf::simple_texture_t& tex, double& w, double& h, const look_t& look, const std::string& text,
     int room, float scale, bool plain = false)
 {
+    const auto cut = plain ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_MIDDLE;
     auto probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     auto pc    = cairo_create(probe);
-    auto layout = preview::text_layout(pc, look.font, text, std::max(24, room - 2 * PILL_X));
+    auto layout = preview::text_layout(pc, look.font, text, std::max(24, room - 2 * PILL_X), cut);
     int tw = 0, th = 0;
     pango_layout_get_pixel_size(layout, &tw, &th);
     g_object_unref(layout);
@@ -388,7 +402,7 @@ inline void draw_label(wf::simple_texture_t& tex, double& w, double& h, const lo
         cairo_stroke(cr);
     }
 
-    layout = preview::text_layout(cr, look.font, text, std::max(24, room - 2 * PILL_X));
+    layout = preview::text_layout(cr, look.font, text, std::max(24, room - 2 * PILL_X), cut);
     wf::color_t ink = look.text;
     if (plain)
     {
@@ -409,16 +423,16 @@ enum close_look_t
     CLOSE_PRESSED,
 };
 
-/** The close button: a circle in the pill's colours, red under the pointer
- *  (the title bar's close). */
-inline void draw_close(stamp_t& out, const look_t& look, close_look_t state, float scale)
+/** The close button: a circle SIZE px wide in the pill's colours, red under
+ *  the pointer (the title bar's close). */
+inline void draw_close(stamp_t& out, const look_t& look, close_look_t state, float scale, int size = CLOSE_SIZE)
 {
-    out.w = out.h = CLOSE_SIZE + 2 * CLOSE_ROOM;
+    out.w = out.h = size + 2 * CLOSE_ROOM;
     preview::canvas_t canvas((int)out.w, (int)out.h, scale);
     auto cr = canvas.cr;
-    const double r = CLOSE_SIZE / 2.0, c = CLOSE_ROOM + r;
+    const double r = size / 2.0, c = CLOSE_ROOM + r;
     const bool dark = preview::is_dark(look.pill);
-    preview::box_shadow(cr, CLOSE_ROOM, CLOSE_ROOM, CLOSE_SIZE, CLOSE_SIZE, r, 1.5, 5,
+    preview::box_shadow(cr, CLOSE_ROOM, CLOSE_ROOM, size, size, r, 1.5, 5,
         0.24 * preview::shadow_strength(dark), scale);
     if (state != CLOSE_REST)
     {
@@ -445,7 +459,7 @@ inline void draw_close(stamp_t& out, const look_t& look, close_look_t state, flo
         cairo_set_source_rgba(cr, 1, 1, 1, 1);
     }
 
-    const double a = 5; // half the cross
+    const double a = size / 6.0; // half the cross
     cairo_set_line_width(cr, 1.25);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_move_to(cr, c - a, c - a);

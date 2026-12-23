@@ -645,7 +645,7 @@ would lift the title bar off the screen.
 
 Task view. Sources: `kite-overview.cpp` (the plug-in), `-layout.hpp` (where
 everything is: `tests/overview-layout.cpp`), `-rules.hpp` (motion, swipes,
-dynamic desktops, search: `tests/overview-rules.cpp`), `-draw.hpp` (the shader),
+desktops coming and going, search: `tests/overview-rules.cpp`), `-draw.hpp` (the shader),
 `-picture.hpp` (the windows' and the wallpaper's pictures), `-parts.hpp` (icons,
 titles, the scene node), `-mark.hpp` (kite-edge's finger).
 
@@ -666,11 +666,30 @@ the touchpad, two fingers sideways, a finger on the screen and a finger from the
 bottom edge set them directly. The plug-in listens to the touchpad's swipes
 itself; sideways with Task view shut is `vswipe`'s.
 
-**Desktops are dynamic** (`tidy()`): one empty at the end, two at least, nine at
-most; an empty one in between goes when it is left; a name keeps one. Runs on
-the idle after a window opened, closed or changed desktop and after a switch,
-never while something slides. The grid is set with `set_workspace_grid_size`,
-so `[core] vwidth` counts only without the plug-in.
+**Desktops are the user's** (owner, 2026-12-23: "it always show, dont automatically remove empty, can add new workspace even the
+previous is empty"). The row of thumbnails is always there, also with one desktop, each with its name under it. "New desktop" at its
+end adds one, however empty the others are; a window dropped on it, or between two thumbnails, gets a new one. The X on a thumbnail
+(under the pointer; on all of them while a finger is in use) takes one away, its windows go to the desktop before it (the first one's to the
+next); the last one has none. A click on a thumbnail goes there and shuts Task view, as before 2026.12.11; a click on a desktop's card
+beside the one in the middle goes there and stays. Nine at most, then "New desktop" is gone. Nothing else changes how many there are:
+
+- `add_desktop()` and `close_desktop()` are the only two ways, for the pointer, the keys (over IPC) and the taskbar's flyout. A desktop
+  that is closed while something slides, or while Task view shuts, waits in `doomed` until that is over (`tidy_now()`): Wayfire's `vswitch` must
+  not lose a desktop in the middle of its slide. The one on screen, closed with Task view shut, first slides to its neighbour.
+- The number and the names are the shell's to keep (`desktop.json`, `kiteshell/desktops.py`): it tells the plug-in at the start of the
+  session (`desktops {"names": [...], "start": true}`) and writes down every change it hears of. A shell that starts again in the
+  same session gets the row as it is. A file that cannot be read, or without the list, takes no desktops away; Settings' "Reset the
+  desktop" tells the plug-in itself (`kite-shell-config`, `forget_desktops()`). `[core] vwidth` counts only for the moment before that, and without the plug-in; when something
+  else sets Wayfire's grid, `on_grid` puts it back.
+- The row is centred, so it moves when one comes or goes. After a click in it, it is held (`hold_row()`) so that "New desktop", or the next X, lies
+  under the pointer for the next click, until the pointer leaves the row (a finger: 1.5 s, a one-shot timer). After the X of the last
+  desktop it is the X of the one before (`hold_shift()`). While things slide, a quick second click at the same place that would hit something
+  else does nothing (`same_click_t`, 0.7 s): it was meant for the same button.
+- Names: a click or a tap on the name, a right click on the thumbnail, a finger or the pen held on it, F2. The plug-in sends `rename` with the
+  place, the shell shows the field there. On narrow thumbnails (a screen held upright) "4" and "New" stand for "Desktop 4" and "New desktop".
+- Rules in `kite-overview-rules.hpp` (`without()`, `insert()`, `place_in()`), places in `-layout.hpp`, checked by the two tests.
+
+**A pen near the screen points** as the mouse does (`pen_over()`): the X on a window and on a thumbnail shows for it.
 
 **Several screens** share one row of desktops, and it is the plug-in's (`desks`),
 never read back from a screen: every set of windows is made as wide as the row,
@@ -688,8 +707,8 @@ plain text when a running compositor loads the plug-in without its metadata (an
 update under way). `KITE_OVERVIEW_SLOW=20` in the compositor's environment makes
 every movement 20 times slower, to look at its frames.
 
-Battery: shut, one comparison per touchpad swipe and touch, and one look at the
-window list when a window opens, closes or changes desktop. Open and still, no
+Battery: shut, one comparison per touchpad swipe and touch, and nothing when a
+window opens, closes or changes desktop. Open and still, no
 frame is drawn; a window whose contents change repaints its own place. In
 Battery saver such a window rests (nothing of it counts as visible) and gets its
 next turn 200 ms later: a film draws about four times a second instead of sixty.

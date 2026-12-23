@@ -3,6 +3,10 @@
 Owner, 2026-12-22: "please do research how gnome task viewer look and behave,
 please implement the same to our task viewer".
 
+**Changed on 2026-12-23:** the desktops are no longer dynamic. The owner used it for a day and wants them as before: "for task viewer I want
+the workspace thumnail behave like before, it always show, dont automatically remove empty, can add new workspace even the previous is
+empty. can give workspace name". Section 3 says how it is now; the rest of GNOME's overview stays.
+
 Written before the code. The first part is what GNOME Shell does (release 50.0,
 checked against 48.0; the overview's numbers have been the same since 48). The
 second part is what KiteOS takes from it, and where it differs and why.
@@ -147,10 +151,9 @@ names.
 
 - The card, its neighbours at the sides (94 %, at least 24 px apart), the row
   layout with its size rule and its 95 % limit, icons on the pictures, title and
-  close button on hover, the 5 px growth, the 750 ms rules, dynamic desktops
-  with one empty at the end, thumbnails from the third desktop on, dropping on a
+  close button on hover, the 5 px growth, the 750 ms rules, dropping on a
   neighbour, on a thumbnail or between two, the keys, wheel, touchpad and
-  gesture numbers, and the table of timings above.
+  gesture numbers, and the table of timings above (but for the thumbnails, which do not come and go).
 - The entry points are KiteOS's: Super+W (the owner's Task view key), the
   taskbar's button, three fingers up, a finger up from the screen's edge. The
   Windows key opens Start, as before.
@@ -169,11 +172,10 @@ names.
 | Finger | long press shows the close button | every window shows it while a finger is in use; touch and hold grabs, with the flash | owner, 2026-12-13 and 2026-12-07 |
 | Beside the cards | nothing | closes Task view | owner: "Task view closes on a click on empty space" |
 | Search | apps, files, windows | windows, on every desktop; Enter with no match hands the words to Start | Start is KiteOS's search |
-| Desktop names | none | kept: a name shows under its thumbnail, a right click renames, and a desktop with a name is never removed for being empty | had them already |
+| Desktops | dynamic, one empty at the end | the user's: "New desktop" adds one, the X on a thumbnail removes one, an empty one stays; kept over a sign-out | owner, 2026-12-23 |
+| When the thumbnails show | from the third desktop on | always | owner, 2026-12-23 |
+| A click on a thumbnail | goes there, the overview stays | goes there and closes | owner, 2026-12-23: "behave like before" (as Windows 11) |
+| Desktop names | none | under every thumbnail; a click on the name, a right click, a hold or F2 renames | had them already |
 | Other screens | their own windows only | their own cards, sliding in step | KiteOS changes desktop on every screen together |
 | Search field | uncovered by the card | fades in over the second half of the opening | it is a surface of the shell's above the picture |
 | Reduce motion | instant | a 100 ms fade, nothing moves | as KiteOS's other parts |
-
-Changed on purpose, because GNOME's way replaces it: a click on a thumbnail
-stays in Task view (a click on the current one closes it); it used to close at
-once. The desktops flyout over the taskbar's button still goes straight there.

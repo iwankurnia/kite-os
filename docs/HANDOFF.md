@@ -5142,3 +5142,58 @@ when resize scale again as bigger as possible ... the cap is our manual setting"
   and all after it. (The Windows edition lost the first one.)
 - **Not proven:** a real phone, the graphics chip's decoder at these sizes, what it costs on battery. A window opened again is not maximised again;
   scrcpy's own window is limited at opening only. To try: a maximised window at 100 % on a cable; the agent says "smaller now" when it steps down.
+
+## Task view: the desktops are the user's again (2026-12-23, for KiteOS 2026.12.13: kite-wayfire-plugins, kite-shell)
+
+Owner: "for task viewer I want the workspace thumnail behave like before, it always show, dont automatically remove empty, can add new
+workspace even the previous is empty. can give workspace name". This takes back the dynamic desktops of 2026.12.11 (one empty at the end, always); the
+cards, the movement, the search and the look stay.
+
+- **The row of thumbnails is always there**, with one desktop too, with every desktop's name under it and "New desktop" at its end.
+- **A desktop comes and goes only by hand:** "New desktop" (a click, a tap, a window dropped on it or between two), Ctrl+Super+D, "Move to" > New
+  desktop; the X on a thumbnail, Ctrl+Super+F4. Its windows go to the desktop before it, the first one's to the next; the last desktop has
+  no X. Nine at most (eight before 2026.12.11).
+- **Names:** a click on the name under the picture (new), F2 (new), a right click, a finger or the pen held on the picture.
+- **A click on a thumbnail goes there and closes Task view**, as before 2026.12.11; a click on a card at the side still stays.
+- **The taskbar's flyout** has "New desktop" and an X on every desktop again.
+- **Kept over a sign-out:** `desktop.json` has one entry per desktop again, empty ones too. At the update nothing is lost: 2026.12.11 and
+  2026.12.12 wrote that list only when a name changed, so a list from before is mostly still there and its desktops come back; names were always kept.
+  A session under way when the update lands keeps the old rule until signing out, and the shell writes nothing down in it.
+- **New with it: the pen sees the X.** Task view did not take a pen near the screen for a pointer, so neither the windows' nor the thumbnails' X
+  ever showed for it. Labels are drawn pixel for pixel now (one in a few was soft at 125 %).
+- **How it works:** compositor/kite-wayfire/README.md, "kite-overview". New IPC call `kite-overview/add`; `desktops` takes the whole
+  list, one name or a close.
+- **Battery:** less than before: a window that opens, closes or moves no longer makes the plug-in look at the desktops. The one
+  new timer is one-shot, after a finger's tap in the row, while Task view is open.
+- **Checked** in the rig (Wayfire 0.9 without a real screen): mouse, keys, a finger's taps and holds, a simulated pen; signing out and in, the shell
+  started again in the session, another program changing `desktop.json`, a stray `vwidth`; 100, 125, 150, 175 and 200 %, upright screens, light
+  and dark, Reduce motion, the tablet layout; a second screen plugged in, used and unplugged while Task view was open. At rest, open or shut, with the pointer on
+  the row or not: no processor time in 4 s. Random input under AddressSanitizer and UBSan, 14 runs of 40 to 50 s, some 6,200 actions with desktops
+  added, removed and renamed, windows opened, closed and moved and screens plugged and unplugged: no report, and the row, Wayfire's grid and the
+  names agreed after each.
+- **Audited** by an agent that had not seen how it was made, with 8,519 random actions of its own under AddressSanitizer (touchpad swipes and
+  finger movements too, sent by a throwaway plug-in), 10,189 malformed calls, screens pulled and the session locked at 8 to 10 different
+  moments each, every kind of window, the shell killed and stopped, and lists as 2026.12.10 and 2026.12.12 write them. No crash and no lost
+  window. Seven faults, all mended; then its scripts again, and 14 random runs more (15,545 actions) on the finished code beside the pen's
+  and the second screen's changes, without a report:
+  - a desktop removed while another one's name was being typed: the wrong one got the name (the order of two lines, in 2026.12.11 already);
+  - "Reset the desktop" in Settings left the desktops as they were (new with this change);
+  - one failed read of `desktop.json` in a session took every desktop but the first away; and writing it then would have lost its other keys;
+  - two quick clicks on an X: the second went to a desktop and shut Task view, or added one;
+  - a desktop closed while Task view was on its way out, or just before locking, could stay until the next slide;
+  - a list that got shorter and longer again within a slide ended short;
+  - names given in the session of the update, before signing out, were not kept.
+- **Together with the second screen's work,** on kite-wayfire 0.9.0-5+kite2 in the whole desktop session: desktops added, removed and
+  renamed under each of Super+P's four choices, chosen with Task view open too, and the cable pulled while the second screen was the only
+  one, once in the middle of a slide with a desktop closed: all desktops, names and windows there on the built-in screen each time.
+  Task view shuts when a screen goes, and once more if opened within about 1.5 s after a pull (Wayfire's stand-in screen goes then).
+- **Found by that and mended: Super+P also opened Wayfire's own overview** (`scale`, whose default key it is) behind the card, every other
+  time; while it was up Task view did not open. `[scale] toggle = none`. The other plug-ins' default keys were compared with
+  KiteOS's: no other clash.
+- **The audit's scripts and 12 more random runs (12,116 actions)** on that patched Wayfire, the last four with patch 07: no report.
+- **Known and left (in 2026.12.11 too):** while a window is being dragged on one screen, that screen does not join a Task view opened on
+  another one; opened again, it does.
+- **Known and left:** Wayfire drops what it has to tell a shell that is frozen for hundreds of changes (some 130 unread events fit), so
+  `desktop.json` is then behind until the next change of a desktop.
+- **Not tried:** any real computer; a lid closed and opened; the on-screen keyboard under the name field; `kite-update` itself from a release (its steps were: new shell
+  with the old plug-ins, then both new, with a list as 2026.12.12 writes it).

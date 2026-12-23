@@ -45,13 +45,12 @@ static const computer_t computers[] = {
     {"2560x1440", 2560, 1440, 48}, {"3440x1440", 3440, 1440, 48}, {"768x1366", 768, 1366, 48},
 };
 
-static frame_in_t input(const computer_t& c, int thumbs, bool names = false)
+static frame_in_t input(const computer_t& c, int thumbs)
 {
     frame_in_t in;
     in.output = {0, 0, c.w, c.h};
     in.work   = {0, 0, c.w, c.h - c.bar};
     in.thumbs = thumbs;
-    in.names  = names;
     return in;
 }
 
@@ -59,42 +58,46 @@ static void frames()
 {
     for (auto& c : computers)
     {
-        for (int thumbs : {0, 3, 9})
+        for (int thumbs : {0, 2, 3, 9})
         {
-            for (bool names : {false, true})
+            const auto in = input(c, thumbs);
+            const auto f  = frame(in);
+            // The card has the work area's shape and is in the middle.
+            CHECK(near(f.card.w / f.card.h, in.work.w / in.work.h, 0.02));
+            CHECK(near(f.card.cx(), c.w / 2));
+            // Under the search field, over the taskbar.
+            CHECK(f.card.y >= SEARCH_TOP + SEARCH_H + 4);
+            CHECK(f.card.bottom() <= in.work.bottom() - 8);
+            CHECK(f.card.h <= CARD_MAX * in.work.h + 0.01);
+            CHECK(f.card.h >= 0.55 * in.work.h * std::min(1.0, 0.92 * c.w / (CARD_MAX * c.w)) || c.h > c.w);
+            // A neighbour shows at the side.
+            const auto next = card_at(in.output, f, 1, 1);
+            CHECK(next.x < c.w - 20);
+            CHECK(next.x >= f.card.right() + GAP_MIN - 0.01);
+            CHECK(near(next.w, f.card.w * INACTIVE));
+            CHECK(near(next.cy(), f.card.cy()));
+            if (thumbs)
             {
-                const auto in = input(c, thumbs, names);
-                const auto f  = frame(in);
-                // The card has the work area's shape and is in the middle.
-                CHECK(near(f.card.w / f.card.h, in.work.w / in.work.h, 0.02));
-                CHECK(near(f.card.cx(), c.w / 2));
-                // Under the search field, over the taskbar.
-                CHECK(f.card.y >= SEARCH_TOP + SEARCH_H + 4);
-                CHECK(f.card.bottom() <= in.work.bottom() - 8);
-                CHECK(f.card.h <= CARD_MAX * in.work.h + 0.01);
-                CHECK(f.card.h >= 0.55 * in.work.h * std::min(1.0, 0.92 * c.w / (CARD_MAX * c.w)) || c.h > c.w);
-                // A neighbour shows at the side.
-                const auto next = card_at(in.output, f, 1, 1);
-                CHECK(next.x < c.w - 20);
-                CHECK(next.x >= f.card.right() + GAP_MIN - 0.01);
-                CHECK(near(next.w, f.card.w * INACTIVE));
-                CHECK(near(next.cy(), f.card.cy()));
-                if (thumbs)
+                CHECK(inside(f.strip, {0, SEARCH_TOP + SEARCH_H, c.w, f.card.y - SEARCH_TOP - SEARCH_H}));
+                const auto t = kite::overview::thumbs(f, std::vector<double>(thumbs, 1.0));
+                CHECK(near(t.front().x - 0, c.w - t.back().right())); // centred
+                CHECK(t.back().right() - t.front().x <= THUMB_FILL * c.w + thumbs);
+                CHECK(near(t[1].x - t[0].right(), THUMB_GAP));
+                for (auto& one : t)
                 {
-                    CHECK(inside(f.strip, {0, SEARCH_TOP + SEARCH_H, c.w, f.card.y - SEARCH_TOP - SEARCH_H}));
-                    const auto t = kite::overview::thumbs(f, std::vector<double>(thumbs, 1.0));
-                    CHECK(near(t.front().x - 0, c.w - t.back().right())); // centred
-                    CHECK(t.back().right() - t.front().x <= THUMB_FILL * c.w + thumbs);
-                    CHECK(near(t[1].x - t[0].right(), THUMB_GAP));
+                    // The name is under it, in the row; the X on its corner, clear of the search field.
+                    CHECK(thumb_name(one).y >= one.bottom() && thumb_name(one).bottom() <= f.strip.bottom() + 6);
+                    CHECK(thumb_name(one).bottom() < f.card.y);
+                    CHECK(thumb_close(one).meets(one) && (thumb_close(one).y > SEARCH_TOP + SEARCH_H));
                 }
             }
         }
 
-        // The thumbnails come without the card changing size (it has room).
+        // The thumbnails and their names leave the card most of its size.
         if (c.w > c.h)
         {
             const auto a = frame(input(c, 0)), b = frame(input(c, 3));
-            CHECK(b.card.w >= 0.86 * a.card.w);
+            CHECK(b.card.w >= 0.80 * a.card.w);
         }
     }
 
@@ -250,6 +253,44 @@ static void dragging()
     CHECK(near(open[1].x - open[0].right(), THUMB_GAP + PLACEHOLDER));
     CHECK(near(open[2].x - open[1].right(), THUMB_GAP));
     CHECK(near(open[0].x + open[2].right(), 2 * f.strip.cx()));
+    // Held for the next click: "New desktop" (the last) stays where it was
+    // when one more comes, and so does what comes after one that goes.
+    f.strip.x = 600;
+    const auto held = thumbs(f, {1, 1, 1}, -1, 0, 0), more = thumbs(f, {1, 1, 1, 1}, -1, 0, -(120 + THUMB_GAP) / 2);
+    CHECK(near(more[3].x, held[2].x));
+    const auto fewer = thumbs(f, {1, 1}, -1, 0, -(120 + THUMB_GAP) / 2);
+    CHECK(near(fewer[0].x, held[0].x) && near(fewer[1].x, held[1].x));
+    // But never past the screen's edges.
+    CHECK(thumbs(f, {1, 1, 1}, -1, 0, -5000)[0].x >= ROW_EDGE - 0.01);
+    CHECK(thumbs(f, {1, 1, 1}, -1, 0, 5000)[2].right() <= 2 * f.strip.cx() - ROW_EDGE + 0.01);
+    // How far that is, for every click in the row: what the next one is meant
+    // for lies where the last one was. (The last place is "New desktop"; with
+    // nine desktops it has no width.)
+    const double step = 120 + THUMB_GAP;
+    auto row = [&] (int desktops, double shift)
+    {
+        std::vector<double> share(desktops + 1, 1.0);
+        share.back() = (desktops < 9) ? 1 : 0;
+        return thumbs(f, share, -1, 0, shift);
+    };
+    auto places = [] (int desktops) { return std::min(desktops + 1, 9); };
+    f.strip.x = 2000; // (room enough on both sides)
+    for (int n = 1; n < 8; n++)
+    {
+        CHECK(near(row(n + 1, hold_shift(places(n + 1) - places(n), step, false)).back().x, row(n, 0).back().x));
+    }
+
+    for (int n = 2; n <= 9; n++)
+    {
+        for (int gone = 0; gone < n; gone++)
+        {
+            const bool last  = gone == n - 1;
+            const auto then  = row(n - 1, hold_shift(places(n - 1) - places(n), step, last));
+            const auto under = then[last ? gone - 1 : gone];
+            CHECK(near(thumb_close(under).x, thumb_close(row(n, 0)[gone]).x));
+        }
+    }
+
     // One that is leaving gives its place back.
     const auto less = thumbs(f, {1, 0, 1});
     CHECK(near(less[2].x - less[0].right(), THUMB_GAP));

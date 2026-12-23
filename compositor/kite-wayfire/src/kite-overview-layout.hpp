@@ -119,7 +119,9 @@ constexpr double THUMB_RATIO  = 0.08;   // a thumbnail, of the work area's heigh
 constexpr double THUMB_MIN    = 48;
 constexpr double THUMB_GAP    = 10;
 constexpr double THUMB_FILL   = 0.9;    // the row is at most this much of the screen's width
-constexpr double NAME_H = 25;           // the line of names under the thumbnails, when there is any
+constexpr double NAME_H = 25;           // the line of names under the thumbnails
+constexpr double THUMB_CLOSE = 22;      // the X on a thumbnail
+constexpr double ROW_EDGE = 12;         // the row never starts nearer to the screen's edge than this
 constexpr double AWAY   = 100;          // between two desktops while Task view is shut (none is seen)
 
 struct frame_in_t
@@ -128,8 +130,7 @@ struct frame_in_t
     rect_t work;          // what the taskbar and a status bar leave
     double lift   = 0;    // px at the foot kept clear besides (a taskbar that hides, but is up now)
     bool search   = true; // the search field is on this screen
-    bool names    = false; // some desktop has a name to show
-    int thumbs    = 0;    // desktops in the row of thumbnails (0: none on this screen)
+    int thumbs    = 0;    // places in the row of thumbnails, "New desktop" too (0: no row on this screen)
 };
 
 struct frame_t
@@ -175,7 +176,7 @@ inline frame_t frame(const frame_in_t& in)
         out.thumb_h = std::round(h);
         const double row = in.thumbs * out.thumb_w + (in.thumbs - 1) * THUMB_GAP;
         top += std::round(0.4 * s);
-        out.strip = {in.output.x + (in.output.w - row) / 2.0, top, row, out.thumb_h + (in.names ? NAME_H : 0.0)};
+        out.strip = {in.output.x + (in.output.w - row) / 2.0, top, row, out.thumb_h + NAME_H};
         top = out.strip.bottom() + s;
     }
 
@@ -187,10 +188,12 @@ inline frame_t frame(const frame_in_t& in)
     return out;
 }
 
-/** The thumbnail of desktop I of N (their full number may be shrinking or
- *  growing: SHARE is how much of its place each has, 0 to 1). */
+/** The thumbnail of desktop I of N, "New desktop" being the last (their full
+ *  number may be shrinking or growing: SHARE is how much of its place each
+ *  has, 0 to 1). SHIFT: how far the row is from the middle; it stays on the
+ *  screen, though. */
 inline std::vector<rect_t> thumbs(const frame_t& f, const std::vector<double>& share, double extra_before = -1,
-    double extra_w = 0)
+    double extra_w = 0, double shift = 0)
 {
     std::vector<rect_t> out(share.size());
     double total = 0;
@@ -201,6 +204,8 @@ inline std::vector<rect_t> thumbs(const frame_t& f, const std::vector<double>& s
 
     total += extra_w - THUMB_GAP;
     double x = f.strip.cx() - total / 2.0;
+    const double left = std::min(0.0, ROW_EDGE - x), right = std::max(0.0, 2 * f.strip.cx() - ROW_EDGE - x - total);
+    x += std::max(left, std::min(shift, right));
     for (size_t i = 0; i < share.size(); i++)
     {
         if ((double)i == extra_before)
@@ -213,6 +218,28 @@ inline std::vector<rect_t> thumbs(const frame_t& f, const std::vector<double>& s
     }
 
     return out;
+}
+
+/** How far the row, which is centred, has to be from the middle after a click
+ *  in it, so that the right thing lies under the pointer for the next one:
+ *  PLACES is by how many places it got wider (-1, 0 or 1), a place being STEP
+ *  wide. After "New desktop": that again. After an X: the next desktop's, or,
+ *  when it was the LAST one's, the one's before it. */
+inline double hold_shift(int places, double step, bool last)
+{
+    return -std::abs(places) * step / 2 + (last ? step : 0);
+}
+
+/** The X that takes a desktop away, on its thumbnail's top right corner. */
+inline rect_t thumb_close(const rect_t& thumb)
+{
+    return {thumb.right() - THUMB_CLOSE / 2 - 8, thumb.y - THUMB_CLOSE / 2 + 8, THUMB_CLOSE, THUMB_CLOSE};
+}
+
+/** A thumbnail's name, under it: where a click renames the desktop. */
+inline rect_t thumb_name(const rect_t& thumb)
+{
+    return {thumb.x, thumb.bottom() + 6, thumb.w, NAME_H - 4};
 }
 
 /** The card of a desktop OFFSET places to the right of the one on screen
@@ -551,7 +578,8 @@ struct strip_hit_t
     int before = -1; // or between two: a new desktop would come before this one
 };
 
-/** What a point is over in the row of THUMBS. CUTS: between two counts (a
+/** What a point is over in the row of THUMBS ("New desktop" is the last of
+ *  them, with no width when there is none). CUTS: between two counts (a
  *  window is being dragged and there may be one more desktop). */
 inline strip_hit_t strip_hit(const std::vector<rect_t>& thumbs, double x, double y, bool cuts)
 {

@@ -368,8 +368,8 @@ further down in this file (scale, its labels, the desktop strip at the foot, the
 - **Contract:** the top of `kite-overview.cpp` lists the calls and events; `tests/shell/test_taskview_keyboard.py` checks
   that the plug-in answers every one the shell makes. The field's namespace `kite-taskview-search` and its place (12 px from the top, 36 px
   high) are known to both.
-- **Desktops** (`kiteshell/desktops.py`): dynamic. `desktop.json` keeps only names; `[core] vwidth` counts only without
-  the plug-in.
+- **Desktops** (`kiteshell/desktops.py`): as many as the user wants, up to nine. `desktop.json` has one entry for each, its name or
+  null, and is how they come back after signing out; `[core] vwidth` counts only without the plug-in.
 
 ## One look for every toolkit (2026-12-17)
 

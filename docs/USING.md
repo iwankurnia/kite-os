@@ -24,13 +24,18 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   one to go to it, type to find one, close one with the X that shows under the
   pointer (always there while you use a finger). Escape or a click beside the
   windows goes back.
-- **Several desktops:** there is always one empty desktop to the right of the
-  ones you use. In Task view it shows at the side: drag a window onto it, or
-  go there with Page Down, the mouse wheel, two fingers sideways or a finger.
-  With two or more in use a row of small pictures shows them all: drag a window onto
-  one, or between two for a new desktop; right-click one, or hold a finger on it, to give it a name (a
-  desktop with a name stays, an empty one without goes by itself). Outside Task
-  view: Ctrl+Super+Left/Right, or three fingers sideways.
+- **Several desktops:** Task view always shows them in a row of small pictures at the top, with their names. **New desktop** at
+  the end of the row adds one, up to nine. A desktop stays until you remove it, also when it is empty, and they are all there
+  again after signing out or restarting. Click a picture to go to that desktop; drag a window onto one to move it there, or onto
+  New desktop, or between two, to give it a new one.
+  - **Name:** click the name under the picture, or press F2 for the desktop you are on. A right click on the picture, or holding
+    a finger or the pen on it, does the same. Leave the field empty to go back to "Desktop 2".
+  - **Remove:** the X on the picture under the pointer (on every picture while you use a finger). The windows on it move to the
+    desktop before it. The last desktop cannot be removed.
+  - **Keys:** Ctrl+Super+D adds a desktop and goes there, Ctrl+Super+F4 removes the one you are on, Ctrl+Super+Left/Right goes to
+    the one beside it. In Task view also Page Up and Page Down, the mouse wheel, two fingers sideways or a finger; outside it
+    three fingers sideways.
+  - Resting the pointer on the taskbar's Task view button shows the same row.
 - **Pinned apps:** Brave, ONLYOFFICE, Files, Terminal, App Centre and
   Settings. Right-click an app on the taskbar to pin or unpin it, or to open
   a new window.

@@ -309,119 +309,263 @@ def test_changes_reread_the_file_first(tmp_path, monkeypatch):
     assert m.grids[-1] == 4
 
 
-# ---- dynamic desktops: the compositor's plug-in keeps the row (kite-overview) ----
+# ---- the compositor's plug-in has the row (kite-overview); the user says how many ----
 
 class FakeOverview(FakeWf):
-    """kite-overview's side: one empty desktop at the end, names as given."""
+    """kite-overview's side: only what it is asked changes the row. Its events wait in `events`."""
 
-    def __init__(self, count=2, names=None, **k):
+    def __init__(self, count=1, names=None, told=False, **k):
         super().__init__(grid=count, **k)
-        self.names = list(names or []) + [None] * count
-        self.names = self.names[:count]
+        self.names = (list(names or []) + [None] * count)[:count]
+        self.told, self.events = told, []
 
     def methods(self):
-        return {"kite-overview/desktops", "kite-overview/go", "window-rules/list-views"}
+        return {"kite-overview/desktops", "kite-overview/add", "kite-overview/go", "window-rules/list-views"}
+
+    def row(self, plan):
+        self.names = [None if old is None else self.names[old] for old in plan]
+        self.grid = len(plan)
+        self.events.append({"event": "kite-overview/desktops", "map": plan, "names": list(self.names)})
+
+    def state(self, **more):
+        return dict({"result": "ok", "names": list(self.names), "count": self.grid, "current": self.current}, **more)
 
     def call(self, method, data=None, timeout=2.0):
-        if method == "kite-overview/desktops":
-            self.calls.append((method, data))
-            if "names" in data:
-                given = data["names"]
-                needed = max([i + 1 for i, n in enumerate(given) if n] or [0]) + 1
-                self.grid = max(self.grid, needed)
-                self.names = (list(given) + [None] * self.grid)[:self.grid]
-            return {"result": "ok", "names": list(self.names), "count": self.grid, "current": self.current}
+        if not method.startswith("kite-overview/"):
+            return super().call(method, data, timeout)
+        self.calls.append((method, data))
         if method == "kite-overview/go":
-            self.calls.append((method, data))
             self.current = data["desktop"]
-            return {"result": "ok"}
-        return super().call(method, data, timeout)
+        elif method == "kite-overview/add":
+            if self.grid >= desktops.MAX_DESKTOPS:
+                raise desktops.wf.Error("no more")
+            self.row(list(range(self.grid)) + [None])
+            if data.get("go"):
+                self.current = self.grid - 1
+            return self.state(desktop=self.grid - 1)
+        elif "names" in data and not (data.get("start") and self.told):
+            self.told = True
+            wanted = len(data["names"]) or self.grid
+            self.row([i if i < self.grid else None for i in range(wanted)])
+            self.names = (list(data["names"]) + [None] * wanted)[:wanted]
+            self.row(list(range(wanted)))
+        elif "name" in data:
+            self.names[data["desktop"]] = data["name"] or None
+            self.row(list(range(self.grid)))
+        elif "close" in data:
+            if self.grid < 2:
+                raise desktops.wf.Error("the last one")
+            gone = data["close"]
+            self.row([i for i in range(self.grid) if i != gone])
+            self.current = min(self.current, self.grid - 1)
+        return self.state()
 
 
-def dynamic(tmp_path, monkeypatch, fake, entries=None):
+def with_plugin(tmp_path, monkeypatch, fake, entries=None):
     tmp_path.mkdir(exist_ok=True)
     m = model(tmp_path, monkeypatch, fake, entries)
     monkeypatch.setattr(desktops.wf, "methods", fake.methods)
-    assert m.start_dynamic()
+    assert m.start_plugin()
     return m
 
 
-def test_the_compositor_says_how_many_desktops_there_are(tmp_path, monkeypatch):
-    fake = FakeOverview(count=2)
-    m = dynamic(tmp_path, monkeypatch, fake)
-    assert m.count == 2 and m.names() == ["Desktop 1", "Desktop 2"]
-    assert m.grids == []                                      # the config is left alone
-    fake2 = FakeOverview(count=2)
-    m = dynamic(tmp_path / "b", monkeypatch, fake2, [None, "Work", None, None])
-    # only what has a name is handed over: the empty ones are the compositor's to keep
-    assert fake2.calls[0] == ("kite-overview/desktops", {"names": [None, "Work"]})
-    assert m.names() == ["Desktop 1", "Work", "Desktop 3"]
+def hear(m, fake):
+    """The events that were on their way arrive."""
+    while fake.events:
+        m.on_plan(fake.events.pop(0))
+
+
+def test_the_desktops_of_the_last_session_come_back(tmp_path, monkeypatch):
+    # empty ones too, wherever they are, whatever the compositor started with
+    for grid in (1, 2, 6):
+        fake = FakeOverview(count=grid)
+        m = with_plugin(tmp_path / str(grid), monkeypatch, fake, [None, "Work", None, None])
+        assert fake.calls[0] == ("kite-overview/desktops", {"names": [None, "Work", None, None], "start": True})
+        hear(m, fake)
+        assert m.names() == ["Desktop 1", "Work", "Desktop 3", "Desktop 4"] and fake.grid == 4
+        assert desktops.load(m.path) == [None, "Work", None, None]
+        assert m.grids == []                                  # the compositor's settings are left alone
+
+
+def test_a_first_sign_in_has_one_desktop(tmp_path, monkeypatch):
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake)
+    assert m.names() == ["Desktop 1"] and not os.path.exists(m.path)
+    assert not m.can_close(0) and not m.close(0)
+
+
+def test_a_shell_that_starts_again_takes_the_row_as_it_is(tmp_path, monkeypatch):
+    fake = FakeOverview(count=3, names=[None, "Mail", None], told=True)
+    m = with_plugin(tmp_path, monkeypatch, fake, [None, "Old"])
+    assert m.entries == [None, "Mail", None] and fake.names == [None, "Mail", None]
+    assert desktops.load(m.path) == [None, "Mail", None]
+
+
+def test_a_desktop_can_be_added_while_the_last_is_empty(tmp_path, monkeypatch):
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake)
+    assert m.add() == 1 and m.add() == 2 and fake.current == 0
+    assert m.add(then_switch=True) == 3 and fake.current == 3
+    hear(m, fake)
+    assert m.count == 4 and desktops.load(m.path) == [None] * 4    # there at the next sign-in
+    while m.count < desktops.MAX_DESKTOPS:
+        m.add()
+    assert m.add() is None and m.count == desktops.MAX_DESKTOPS
 
 
 def test_names_go_with_their_desktops(tmp_path, monkeypatch):
-    fake = FakeOverview(count=3)
-    m = dynamic(tmp_path, monkeypatch, fake, [None, "Work"])
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake, [None, "Work"])
     heard = []
     m.connect(lambda: heard.append(m.names()))
-    # a new desktop came between the first and "Work"
-    m.on_plan({"event": "kite-overview/desktops", "map": [0, None, 1, 2], "names": [None, None, "Work", None]})
-    assert heard[-1] == ["Desktop 1", "Desktop 2", "Work", "Desktop 4"]
+    # a window was dropped between the first and "Work"
+    m.on_plan({"event": "kite-overview/desktops", "map": [0, None, 1], "names": [None, None, "Work"]})
+    assert heard[-1] == ["Desktop 1", "Desktop 2", "Work"]
     assert desktops.load(m.path) == [None, None, "Work"]
-    # an empty one at the end came or went: nothing to write down
+    # nothing new: nothing written
     before = os.stat(m.path).st_mtime_ns
     m.on_plan({"event": "kite-overview/desktops", "map": [0, 1, 2], "names": [None, None, "Work"]})
-    assert os.stat(m.path).st_mtime_ns == before and m.count == 3
+    assert os.stat(m.path).st_mtime_ns == before
 
 
 def test_follow_plan():
     assert desktops.follow_plan(["a", None, "c"], [0, 2]) == ["a", "c"]
     assert desktops.follow_plan(["a"], [None, 0, None]) == [None, "a", None]
     assert desktops.follow_plan(["a"], []) == [None]
-    assert desktops.named([None, "Work", None, None]) == [None, "Work"]
-    assert desktops.named([None]) == []
 
 
-def test_a_new_desktop_is_the_empty_one_at_the_end(tmp_path, monkeypatch):
-    fake = FakeOverview(count=3)
-    m = dynamic(tmp_path, monkeypatch, fake)
-    assert m.add() == 2 and fake.current == 0
-    assert m.add(then_switch=True) == 2 and fake.current == 2
-    assert m.grids == []
-
-
-def test_the_empty_one_at_the_end_cannot_be_closed(tmp_path, monkeypatch):
-    fake = FakeOverview(count=3)
-    m = dynamic(tmp_path, monkeypatch, fake)
-    assert m.can_close(0) and m.can_close(1) and not m.can_close(2) and not m.can_close(3)
-    assert m.close(1)
-    assert ("kite-overview/desktops", {"close": 1}) in fake.calls
-    n = len(fake.calls)
+def test_any_desktop_but_the_only_one_can_be_closed(tmp_path, monkeypatch):
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake, [None, "Work", None])
+    hear(m, fake)
+    assert m.can_close(0) and m.can_close(1) and m.can_close(2) and not m.can_close(3)
     done = []
-    assert not m.close(2, done=lambda: done.append(1))
-    assert done == [1] and ("kite-overview/desktops", {"close": 2}) not in fake.calls[n:]
+    assert m.close(2, done=lambda: done.append(1)) and done == [1]
+    hear(m, fake)
+    assert m.close(0)
+    hear(m, fake)
+    assert m.entries == ["Work"] and desktops.load(m.path) == ["Work"]
+    assert not m.can_close(0) and not m.close(0)
+    assert m.entries == ["Work"]
 
 
 def test_rename_tells_the_compositor(tmp_path, monkeypatch):
-    fake = FakeOverview(count=3)
-    m = dynamic(tmp_path, monkeypatch, fake)
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake, [None, None, None])
     m.rename(1, "Mail")
-    assert fake.calls[-1] == ("kite-overview/desktops", {"names": [None, "Mail", None]})
-    assert desktops.load(m.path) == [None, "Mail"] and m.names()[1] == "Mail"
+    assert fake.calls[-1] == ("kite-overview/desktops", {"desktop": 1, "name": "Mail"})
+    assert desktops.load(m.path) == [None, "Mail", None] and m.names()[1] == "Mail"
+    m.rename(1, "")                                           # the default again; the desktop stays
+    assert m.names() == ["Desktop 1", "Desktop 2", "Desktop 3"] and fake.names == [None] * 3
 
 
-def test_move_to_offers_the_empty_one_as_a_new_desktop(tmp_path, monkeypatch):
-    fake = FakeOverview(count=3)
+def test_a_change_by_another_program_is_followed(tmp_path, monkeypatch):
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake, [None, "Work", None])
+    hear(m, fake)
+    n = len(fake.calls)
+    m.reload()
+    assert len(fake.calls) == n                               # the file is as it was: nothing asked
+    desktops.save(["Home", None], m.path)
+    m.reload()
+    assert fake.names == ["Home", None] and m.names() == ["Home", "Desktop 2"]
+
+
+def test_a_file_that_says_nothing_takes_no_desktops_away(tmp_path, monkeypatch):
+    names = [None, "Work", None, "Mail"]
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake, names)
+    hear(m, fake)
+
+    def spoil(text):
+        with open(m.path, "w", encoding="utf-8") as f:
+            f.write(text)
+    for text in ("", "{\"desk", "{}", "[]", "[" * 100000):
+        spoil(text)
+        m.reload()
+        assert fake.names == names and m.entries == names, text[:9]
+    os.unlink(m.path)
+    m.reload()
+    assert fake.names == names
+    m.add()                                                   # and the next change writes all of it
+    assert desktops.load(m.path) == names + [None]
+
+
+def test_a_file_that_cannot_be_read_is_not_written_over(tmp_path, monkeypatch):
+    path = tmp_path / "desktop.json"
+    path.write_text(json.dumps({"wallpaper": "/a.jpg", "desktops": [None]}))
+
+    def unreadable(_path):
+        raise PermissionError("no")
+    monkeypatch.setattr(desktops, "parse_json", unreadable)
+    try:
+        desktops.save([None, None], str(path))
+        raise AssertionError("written")
+    except PermissionError:
+        pass
+    assert json.loads(path.read_text()) == {"wallpaper": "/a.jpg", "desktops": [None]}
+
+
+def test_reset_tells_the_plugin(tmp_path, monkeypatch):
+    """kite-shell-config reset-desktop: the shell that runs hears of it, the one started after it finds one desktop."""
+    with open(os.path.join(PKG, "usr", "bin", "kite-shell-config"), encoding="utf-8") as f:
+        code = f.read()
+    reset = code[code.index("def reset_desktop():"):]
+    assert reset.index("write(path") < reset.index("forget_desktops()") < reset.index('"kite-shell-action", "restart"')
+    assert 'wf.call("kite-overview/desktops", {"names": [None]})' in code
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake, ["Home", "Work"])
+    hear(m, fake)
+    with open(m.path, "w", encoding="utf-8") as f:
+        f.write("{}")
+    fake.call("kite-overview/desktops", {"names": [None]})
+    again = desktops.Desktops(m.path)
+    assert again.start_plugin() and again.names() == ["Desktop 1"]
+
+
+def test_a_file_that_cannot_be_written_loses_nothing(tmp_path, monkeypatch):
+    fake = FakeOverview(count=1)
+    m = with_plugin(tmp_path, monkeypatch, fake, [None])
+
+    def full(*_a):
+        raise OSError("no space")
+    monkeypatch.setattr(desktops, "save", full)
+    m.add()
+    m.add()
+    m.rename(2, "Work")
+    hear(m, fake)
+    m.reload()
+    assert m.names() == ["Desktop 1", "Desktop 2", "Work"] and fake.grid == 3
+
+
+def test_move_to_a_new_desktop(tmp_path, monkeypatch):
+    fake = FakeOverview(count=1)
     fake.add(1, 0, app="kite-files", title="Home")
-    fake.add(2, 1, app="kite-text", title="Notes")
-    m = dynamic(tmp_path, monkeypatch, fake)
+    m = with_plugin(tmp_path, monkeypatch, fake, [None, None])
     assert m.targets(["kite-files"], "Home") == [(1, "Desktop 2"), (2, "New desktop")]
+    assert m.move_window(["kite-files"], "Home", 2)
+    assert fake.where(1) == 2 and m.count == 3 and fake.current == 0
+
+
+def test_the_session_of_the_update_keeps_the_file(tmp_path, monkeypatch):
+    """A shell started again before the sign-out that brings the new plug-in: the old one keeps one empty
+    desktop by its own rule. What the file says is for the next session."""
+    fake = FakeOverview(count=2)
+    fake.methods = lambda: {"kite-overview/desktops", "kite-overview/go"}
+    m = with_plugin(tmp_path, monkeypatch, fake, [None, None, None, None])
+    m.on_plan({"event": "kite-overview/desktops", "map": [0, 1], "names": [None, None]})
+    assert m.add(then_switch=True) == 1 and fake.current == 1
+    assert desktops.load(m.path) == [None] * 4
+    m.rename(1, "Mail")                                       # a name is kept, the old way
+    assert fake.calls[-1] == ("kite-overview/desktops", {"names": [None, "Mail"]})
+    assert desktops.load(m.path) == [None, "Mail", None, None]
 
 
 def test_without_the_plugin_nothing_changes(tmp_path, monkeypatch):
     fake = FakeWf(grid=1)
     m = model(tmp_path, monkeypatch, fake, [None, "Work"])
     monkeypatch.setattr(desktops.wf, "methods", lambda: {"scale/toggle"})
-    assert not m.start_dynamic() and not m.dynamic
+    assert not m.start_plugin() and not m.plugin
     m.sync_grid()
     assert m.grids == [2]
 
@@ -449,6 +593,35 @@ def test_a_place_in_the_row_that_was_kept_is_not_trusted():
     held = body(code, "void touch_held()")
     assert "touch_now()" in held and "ask_name(*touch_on, touch_hit.desk)" not in code
     assert "act(touch_hit)" not in code
+
+
+def test_a_desktop_goes_only_when_it_was_asked_for():
+    """Owner, 2026-12-23: "dont automatically remove empty". What takes desktops away is a list the user's closing fills."""
+    code = source("kite-overview.cpp")
+    tidy = body(code, "void tidy_now()")
+    assert "for (auto& d : doomed)" in tidy and "without(count(), gone)" in tidy
+    assert code.count("doomed.push_back(") == 2                # an X or a key; a list from the shell that is shorter
+    assert "doomed.push_back(" in body(code, "bool close_desktop(int number)")
+    assert "tidy(" not in source("kite-overview-rules.hpp")
+    # shut, a window that opens or closes is no business of Task view's
+    soon = body(code, "void soon()")
+    assert soon.index("if (phase != SHUT)") < soon.index("idle_scan") < soon.index("idle_tidy")
+
+
+def test_wayfire_s_own_overview_has_no_keys():
+    """scale's default key is Super+P, the choices for a second screen here: it came up behind them, and Task view
+    could not open while it was there (found on 2026-12-24, before the release that has both)."""
+    with open(os.path.join(PKG, "usr", "share", "kite", "shell", "wayfire.ini"), encoding="utf-8") as f:
+        ini = f.read()
+    scale = ini[ini.index("\n[scale]\n"):ini.index("\n[scale-title-filter]")].splitlines()
+    assert "toggle = none" in scale and "toggle_all = none" in scale
+    assert " scale " in ini[ini.index("plugins ="):].splitlines()[0]        # still there for the shell to ask for
+
+
+def test_the_row_is_always_there():
+    code = source("kite-overview.cpp")
+    assert "return s.output == home;" in body(code, "bool has_strip(const screen_t& s) const")
+    assert "MOST_DESKTOPS = %d;" % desktops.MAX_DESKTOPS in source("kite-overview-rules.hpp")
 
 
 def test_the_keys_are_task_view_s_from_the_first_moment():
