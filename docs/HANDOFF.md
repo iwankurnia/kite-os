@@ -5302,3 +5302,24 @@ music card had 2.5, the battery's tag 2.0. The frosted picture was darkened by i
   they would keep the old shade: `cover.stamp(...)` in `write_covers()` needs `wallpaper.picture_key(background)` beside `background`.
 - **Tests:** `test_lock_logic.py` measures ten pictures and the ink; `test_shell_fixround.py` the plate. In the rig: the real lock screen with a wrong password (100 %, and
   125 % in 1920 x 1080), the login page and setup in dark mode, the desktop. Not proven: a real screen, the N4020's times.
+
+## Login without flashes (2026-12-24, for KiteOS 2026.12.13: kite-shell 2.1.82, kite-wayfire-plugins 0.5.42, kite-cage 0.2.0-2+kite2, kite-wayfire 0.9.0-5+kite2)
+
+Owner, from a real computer: "check and fix login screen animation, it glich few times after booting and few times on login process".
+- **Before,** filmed from outside a virtual machine: 1.7 to 6.1 s without a picture after the boot splash (8.3 s on a first start), black or one colour at 8 of
+  9 sign-ins and all 9 sign-outs, a login page that jumped. **Now:** none in the author's films nor the reviewer's; Enter to the desktop in 3.4 s, was 4.9.
+- `kite-boot-handover` (in place of `plymouth quit`) puts the boot splash's look (`boot-WxH.cover`, 4 bytes a pixel) on greetd's terminal, brings that to the
+  front and ends the splash, all before greetd and the text logins start. **Nothing may start while plymouthd still has its terminal:** a first version
+  let it, and a hung-up tty1 left greetd waiting for ever (review; forced timing, 3 of 6 starts). A splash that does not answer is ended by force.
+- **The net,** once, in the background: a login screen that does not come, or does not stay 10 s, gets its terminal again, then one restart of greetd, then
+  tty1's text login; never while somebody is at another terminal or the computer switches off.
+- kite-splash sets `/sys/class/graphics/fb0/state` to 1 so that the console cannot clear the picture, until a compositor has the screen, another terminal comes to
+  the front, 10 s pass, or it dies or stands still (a second process sees to that). Any member of the group video can set it, too
+  (74-kite-splash.rules); that group can write the framebuffer itself already.
+- kite-cage fades the login page in and out (SIGUSR1, `KITE_COVER_LEAVE`); the page appears once everything on it has answered (1.2 s; 4 s if its background
+  must be made). Fades slower than 45 ms a frame are cut short. Damaged pictures are made again.
+- **Checked:** 25 plain starts and 18 with plymouthd held by the reviewer, slow processors, every program killed in the middle, updates and going back in every
+  mix, 800x600 to 4K, an encrypted installation with hibernation (GitHub). `journalctl -t kite-login` has each hand-over with its time.
+- **Battery:** nothing runs outside these seconds.
+- **Not tried:** a real computer (a panel that goes dark at a mode set, i915), NVIDIA, a turned panel, two different screens. A kernel panic during a hand-over is not
+  seen on the screen, as before. If it still flashes: the time of it and `journalctl -b -t kite-login -o short-precise`.
