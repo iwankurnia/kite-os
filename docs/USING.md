@@ -58,7 +58,11 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 - **Passwords saved by apps** (VS Code, Brave, Git credential helpers) go into
   the GNOME keyring, which your login password unlocks when you log in; no
   extra password prompt. If you change your password with `passwd`, the
-  keyring follows.
+  keyring follows. VS Code does not know KiteOS by name, so KiteOS tells it
+  once per account, in `~/.vscode/argv.json` (`"password-store":
+  "gnome-libsecret"`); change it there if you want another store. After a
+  sign-in with a finger or a face the keyring is still locked, and the first
+  app that needs it asks for your password.
 - **Password prompts** for system tasks (installing, Settings pages that
   change the system) come from a small window that asks for your password.
 

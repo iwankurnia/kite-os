@@ -21,6 +21,10 @@ Once per account (marker ~/.config/kite/shell-setup):
   on screen, so the desktop, Start and the lock screen have it from the
   very first login.
 
+Once per account as well, with a marker of its own (it came later, and waits
+until VS Code is installed): VS Code keeps its secrets in the GNOME keyring
+(code_keyring).
+
 Every login (cheap, and they reach accounts set up before they existed):
 the window buttons (minimise, maximise, close), the gtk.css imports of
 KiteOS's touches for GTK 3 and GTK 4 apps, and kite-accent in the background (as 1.x
@@ -45,6 +49,8 @@ WALLPAPER = "/usr/share/backgrounds/kite/bloom.jpg"
 DEFAULTS = {"gtk-theme": "Fluent-Light", "icon-theme": "KiteOS", "font-name": "Inter 10",
             "document-font-name": "Inter 10",       # GNOME's default, Cantarell, is not shipped
             "monospace-font-name": "JetBrains Mono 10", "cursor-theme": "DMZ-White", "cursor-size": "24"}
+CODE = os.environ.get("KITE_CODE", "/usr/bin/code")
+CODE_MARKER = os.path.join(KITE, "code-keyring")
 ACCENT = os.environ.get("KITE_ACCENT", "/usr/lib/kite/desktop/kite-accent")
 SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG", "/usr/bin/kite-shell-config")
 XSETTINGS = {"gtk-theme": ("Net", "ThemeName"), "icon-theme": ("Net", "IconThemeName"),
@@ -265,6 +271,65 @@ def _read(path):
         return ""
 
 
+# VS Code's ~/.vscode/argv.json, as far as it matters here: comments, strings
+# and what stands between them (it is JSON with comments).
+JSONC = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[^\s"/]|/', re.S)
+
+
+def code_argv(text):
+    """The text of argv.json with the GNOME keyring as VS Code's password
+    store; None when there is nothing to change or it cannot be read. All
+    else, comments included, stays as it is."""
+    store = '"password-store": "gnome-libsecret"'
+    if not text.strip():
+        return "// VS Code's own start-up options; KiteOS made this file.\n{\n\t%s\n}\n" % store
+    tokens = [m for m in JSONC.finditer(text) if not m.group().startswith(("//", "/*"))]
+    if not tokens or tokens[0].group() != "{" or tokens[-1].group() != "}":
+        return None
+    depth = 0
+    for i, token in enumerate(tokens):
+        word = token.group()
+        depth += (word in ("{", "[")) - (word in ("}", "]"))
+        if depth == 1 and word == '"password-store"' and i + 2 < len(tokens) and tokens[i + 1].group() == ":":
+            value = tokens[i + 2]
+            # "basic" is what VS Code writes after "Use weaker encryption", the
+            # way out it offers when it does not know the desktop; "gnome" and
+            # "gnome-keyring" are older names it no longer takes. Anything else
+            # (KWallet) is somebody's choice.
+            if value.group() not in ('"basic"', '"gnome"', '"gnome-keyring"'):
+                return None
+            return text[:value.start()] + '"gnome-libsecret"' + text[value.end():]
+    comma = "" if tokens[1].group() == "}" else ","
+    at = tokens[0].end()
+    return text[:at] + "\n\t" + store + comma + text[at:]
+
+
+def code_keyring():
+    """VS Code only uses the keyring by itself on desktops it knows by name;
+    on KiteOS it said that no keyring could be identified and offered weaker
+    encryption instead. Told once per account; what somebody sets in
+    argv.json afterwards stays."""
+    if os.path.exists(CODE_MARKER) or not os.path.exists(CODE):
+        return
+    folder = os.path.expanduser("~/.vscode")
+    if os.path.islink(folder) and not os.path.isdir(folder):
+        return                                  # on the external disk (App Centre), which is not here: next time
+    path = os.path.realpath(os.path.join(folder, "argv.json"))
+    text = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    new = code_argv(text)
+    if new is not None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".kite", "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(path + ".kite", path)
+    os.makedirs(KITE, exist_ok=True)
+    with open(CODE_MARKER, "w", encoding="utf-8") as f:
+        f.write("1\n")
+
+
 def main(args):
     if args and args[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -272,6 +337,10 @@ def main(args):
     # Every login (cheap, and they reach accounts set up before they existed).
     window_buttons()
     apps_css()
+    try:
+        code_keyring()
+    except (OSError, UnicodeError) as e:        # never in the way of what comes next
+        print("kite-shell-init: VS Code's keyring: %s" % e, file=sys.stderr)
     if os.path.exists(MARKER) and "--again" not in args:
         accent(wait=False)
         return 0

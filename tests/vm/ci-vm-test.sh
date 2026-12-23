@@ -480,6 +480,7 @@ has   "first start: the computer name and the account setup made" 'echo "host=$(
 has   "first start: language and time zone set" 'echo "lang=$(sed -n "s/^LANG=//p" /etc/default/locale) zone=$(readlink /etc/localtime | sed "s#.*/zoneinfo/##")"' '^lang=[a-z]{2}_[A-Z]{2}\.UTF-8 zone=[A-Za-z]+/'
 lacks "first start: setup switched itself off (no pending flag, no sudo rule for its account)" 'ls /var/lib/kite/setup/pending /etc/sudoers.d/kite-setup 2>/dev/null' '/'
 has   "first start: signed in with the password through greetd, so the login keyring opens with it" 'ls ~/.local/share/keyrings/' 'login\.keyring'
+has   "first start: VS Code is told to keep its secrets in that keyring" 'test -x /usr/bin/code && grep -v "^ *//" ~/.vscode/argv.json' '"password-store": "gnome-libsecret"'
 has   "installed: compositor (Wayfire) and the shell run" 'echo "wayfire=$(pgrep -cx wayfire) shell=$(pgrep -cf "/usr/lib/kite/shell/kite-shell( |\$)")"' '^wayfire=1 shell=1$'
 has   "installed: KiteOS's build of Wayfire, X11 apps at the screen's own resolution" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}" kite-wayfire; echo; grep "^force_xwayland_scaling" ~/.config/kite/wayfire.ini' 'ii  ?kite-wayfire'
 has   "installed: KiteOS's build of cage (the login screen's picture instead of black)" 'dpkg-query -W -f "\${db:Status-Abbrev} \${Package}" kite-cage; echo; ls /var/cache/kite-cover' 'ii  ?kite-cage'
