@@ -110,7 +110,10 @@ class Progress:
 class Result:
     def __init__(self):
         self.created = []        # top-level paths made in the target folder(s)
-        self.pairs = []          # (source, what it became) for each top-level item: for Undo
+        self.pairs = []          # (source, what it became) for each thing really made: for Undo.
+        #                          Of a folder merged into one that was there, only what went into it
+        self.replaced = []       # files that were written over by choice: Undo cannot bring them back
+        self.emptied = {}        # {source folder a merge emptied and removed: its mode}
         self.skipped = []        # sources skipped by choice
         self.failed = []         # (source, message)
         self.cancelled = False
@@ -152,6 +155,42 @@ def rename_noreplace(src, dst):
     if os.path.lexists(dst):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
     os.rename(src, dst)
+
+
+def rename_item(old, new):
+    """Rename OLD to NEW for the person: never over something else. Only the
+    case may change (photo.jpg to Photo.jpg): on a drive that ignores case
+    (FAT, NTFS) NEW then "exists" already, as OLD itself, and is no clash. On
+    one that does not, Photo.jpg is another file and stays."""
+    try:
+        rename_noreplace(old, new)
+    except FileExistsError:
+        if not same_entry(old, new):
+            raise
+        # FAT keeps the old spelling when a name is renamed to itself in other
+        # letters: by way of a name of its own.
+        folder, name = os.path.split(new)
+        aside = os.path.join(folder, ".%s.%s" % (name[:60], secrets.token_hex(3)))
+        rename_noreplace(old, aside)
+        try:
+            rename_noreplace(aside, new)
+        except OSError:
+            rename_noreplace(aside, old)
+            raise
+
+
+def same_entry(old, new):
+    """True when NEW is only another spelling of OLD: one entry in the folder,
+    found by both names. The folder's own list says so, not the file's number:
+    a network folder (GVfs) gives another number for each spelling."""
+    folder, name = os.path.split(old)
+    if folder != os.path.dirname(new) or name.casefold() != os.path.basename(new).casefold():
+        return False
+    try:
+        return os.path.lexists(new) and \
+            [n for n in os.listdir(folder or ".") if n.casefold() == name.casefold()] == [name]
+    except OSError:
+        return False
 
 
 def place_noreplace(tmp, dst):
@@ -288,6 +327,7 @@ class Job:
         self._all = {}           # kind -> answer chosen "for all"
         self._skip_errors = False
         self._clashes = 0
+        self._inside = 0            # > 0 while filling a folder this job made: Undo takes the folder
 
     # ---- public ----
     def run(self):
@@ -348,7 +388,6 @@ class Job:
                 made = self._item(src, target, top=True, fast=fast)
             if made:
                 self.result.created.append(made)
-                self.result.pairs.append((src, made))
             # Whatever was skipped inside still counts as handled.
             p.done_bytes = max(p.done_bytes, before[0] + size)
             p.done_items = max(p.done_items, before[1] + items)
@@ -437,13 +476,14 @@ class Job:
                 except FileExistsError:
                     return self._item_once(src, target, top, fast, auto_keep)
             self.progress.done_items += 1
-            return target
+            return self._made(src, target, answer == REPLACE)
 
         if stat.S_ISLNK(st.st_mode):
             link = os.readlink(src)
             tmp = temp_name(os.path.dirname(target), os.path.basename(target))
             os.symlink(link, tmp)
-            self._finish(tmp, target, answer == REPLACE)
+            target = self._finish(tmp, target, answer == REPLACE)
+            self._made(src, target, answer == REPLACE)
             self._done_with_source(src, st)
             return target
 
@@ -451,11 +491,21 @@ class Job:
             return self._folder(src, target, st, answer == MERGE)
 
         if stat.S_ISREG(st.st_mode):
-            self._copy_file(src, target, st, answer == REPLACE)
+            target = self._copy_file(src, target, st, answer == REPLACE)
+            self._made(src, target, answer == REPLACE)
             self._done_with_source(src, st)
             return target
 
         raise OSError(errno.EPERM, "Special files (devices, pipes, sockets) are not copied", src)
+
+    def _made(self, src, target, replaced=False):
+        """Note what became of SRC, for Undo: only what this job itself made.
+        Something inside a folder it made goes with that folder."""
+        if replaced:
+            self.result.replaced.append(target)
+        elif not self._inside:
+            self.result.pairs.append((src, target))
+        return target
 
     def _folder(self, src, target, st, merge):
         if not merge:
@@ -464,8 +514,21 @@ class Job:
             except FileExistsError:
                 # Appeared in the meantime: ask again.
                 answer, target = self._clash(src, target, st)
-                if answer != MERGE:
+                merge = answer == MERGE
+                if not merge:
                     os.mkdir(target, 0o700)
+        if merge:
+            return self._fill(src, target, st, True)
+        self._made(src, target)
+        self._inside += 1
+        try:
+            return self._fill(src, target, st, False)
+        finally:
+            self._inside -= 1
+
+    def _fill(self, src, target, st, merge):
+        """What is in the folder SRC goes into the folder TARGET, which was
+        there (MERGE) or has just been made."""
         self.progress.done_items += 1
         all_done = True
         fast = self.op == "move" and _same_device(src, target)
@@ -474,7 +537,8 @@ class Job:
         except OSError as e:
             answer = self._error(src, e)
             if answer == RETRY:
-                return self._folder(src, target, st, True)
+                self.progress.done_items -= 1
+                return self._fill(src, target, st, merge)
             self.result.failed.append((src, _message(e)))
             children, all_done = [], False
         for child in children:
@@ -492,6 +556,8 @@ class Job:
         if self.op == "move" and all_done:
             try:
                 os.rmdir(src)
+                if merge:
+                    self.result.emptied[src] = stat.S_IMODE(st.st_mode)
             except OSError as e:
                 if e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
                     raise
@@ -550,7 +616,7 @@ class Job:
                 shutil.copystat(src, tmp, follow_symlinks=False)
             except OSError:
                 pass
-            self._finish(tmp, target, replace)
+            target = self._finish(tmp, target, replace)
             ok = True
         finally:
             if not ok:
@@ -559,21 +625,20 @@ class Job:
                 except OSError:
                     pass
         self.progress.done_items += 1
+        return target
 
     def _finish(self, tmp, target, replace):
-        """Give TMP its real name."""
+        """Give TMP its real name; returns the name it got."""
         if replace:
             os.replace(tmp, target)
-            return
+            return target
         try:
             place_noreplace(tmp, target)
         except FileExistsError:
             # Something took the name while we copied: keep both, never overwrite.
-            folder, name = os.path.split(target)
-            st = os.lstat(tmp)
-            place_noreplace(tmp, self._free(target, st))
-        except BaseException:
-            raise
+            target = self._free(target, os.lstat(tmp))
+            place_noreplace(tmp, target)
+        return target
 
     def _done_with_source(self, src, st):
         if self.op == "move":

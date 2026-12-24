@@ -11,6 +11,11 @@ Kinds and their pairs:
     rename  [(old, new)]           renamed back
     move    [(source, moved_to)]   moved back (rename on one drive, copy and remove across)
     copy    [(source, copy)]       the copies go to the Trash (nothing is deleted for good)
+
+The pairs of a move or a copy are engine.Result.pairs: only what the job made.
+A folder merged into one that was there is not among them, the things that
+went into it are; a file that was written over is not either (what it held is
+gone, so there is nothing to put back).
 """
 import os
 
@@ -20,14 +25,17 @@ KINDS = ("trash", "rename", "move", "copy")
 
 
 class Record:
-    def __init__(self, kind, pairs):
+    def __init__(self, kind, pairs, folders=None):
+        """FOLDERS: engine.Result.emptied, the folders a merge emptied and
+        removed, made again when something goes back into them."""
         if kind not in KINDS:
             raise ValueError("unknown kind %r" % kind)
         self.kind = kind
         self.pairs = list(pairs)
+        self.folders = dict(folders or {})
 
     def __bool__(self):
-        return bool(self.pairs)
+        return bool(self.pairs or self.folders)
 
     def label(self):
         return {"trash": "Undo delete", "rename": "Undo rename", "move": "Undo move",
@@ -46,6 +54,13 @@ class Record:
             except OSError as e:
                 path = pair.original if self.kind == "trash" else pair[1]
                 failed.append((path, engine._message(e)))
+        for folder in sorted(self.folders):     # those nothing went back into: they were empty, or held
+            if cancel is not None and cancel.is_set():      # only what replaced something
+                break
+            try:
+                self._folder_again(folder)
+            except OSError as e:
+                failed.append((folder, engine._message(e)))
         return back, failed
 
     # ---- one item each ----
@@ -56,15 +71,23 @@ class Record:
     @staticmethod
     def _rename(pair):
         old, new = pair
-        engine.rename_noreplace(new, old)
+        engine.rename_item(new, old)
         return old
 
-    @staticmethod
-    def _move(pair):
+    def _folder_again(self, folder):
+        """Make FOLDER again if the merge being undone removed it."""
+        if folder not in self.folders or os.path.lexists(folder):
+            return
+        self._folder_again(os.path.dirname(folder))
+        os.mkdir(folder, 0o700)
+        os.chmod(folder, self.folders[folder])
+
+    def _move(self, pair):
         source, moved = pair
         if not os.path.lexists(moved):
             raise FileNotFoundError(2, "It is no longer there", moved)
         folder = os.path.dirname(source)
+        self._folder_again(folder)
         target = source
         if os.path.lexists(target):            # something took its name meanwhile: keep both
             target = os.path.join(folder, names.free_name(
@@ -76,11 +99,17 @@ class Record:
         except OSError as e:
             if getattr(e, "errno", None) != 18:  # EXDEV: across drives, copy then remove
                 raise
-        res = engine.Job("move", [moved], folder).run()
+
+        def ask(clash):
+            # A move that was stopped half-way left part of the folder where
+            # it was: the rest joins it. Anything else is kept beside.
+            inside = clash.dst == source or clash.dst.startswith(source + os.sep)
+            return (engine.MERGE if inside and engine.MERGE in clash.choices else engine.KEEP), False
+        res = engine.Job("move", [moved], folder, ask_conflict=ask).run()
         if not res.ok or not res.created:
             raise OSError(5, "Could not move it back", moved)
         made = res.created[0]
-        if made != target and not os.path.lexists(target):
+        if made not in (source, target) and not os.path.lexists(target):
             engine.rename_noreplace(made, target)
             made = target
         return made
@@ -91,3 +120,19 @@ class Record:
         if os.path.lexists(copy):
             trash.trash(copy)
         return None
+
+
+def transfer_words(op, result):
+    """What a move or copy did, for the status line (engine.Result): files
+    that were written over are named apart, as Undo cannot bring them back."""
+    made = [path for _source, path in result.pairs]
+    paths = made or result.replaced or list(result.emptied)
+    n = len(paths)
+    words = ("Moved %s" if op == "move" else "Copied %s") % (
+        "“%s”" % os.path.basename(paths[0]) if n == 1 else "%d items" % n)
+    if result.replaced:
+        n = len(result.replaced)
+        words += ", replacing the one that was there" if not made and n == 1 else \
+            ", replacing those that were there" if not made else \
+            "; %d file%s replaced for good" % (n, "" if n == 1 else "s")
+    return words

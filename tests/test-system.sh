@@ -259,7 +259,7 @@ check "kite-desktop 2.0 removes the X11 settings files it shipped (rm_conffile i
     "for s in preinst postinst postrm; do grep -q 'rm_conffile /etc/xdg/autostart/kite-start.desktop 2.0~' '$REPO/packages/kite-desktop/DEBIAN/'\$s && grep -q 'rm_conffile /etc/lightdm/lightdm.conf.d/50-kite.conf' '$REPO/packages/kite-desktop/DEBIAN/'\$s || exit 1; done"
 check "no settings file removed that kite-shell now ships" bash -c \
     "! grep -o 'rm_conffile [^ ]*' '$REPO/packages/kite-desktop/DEBIAN/postinst' | cut -d' ' -f2 | while read -r c; do [ -e '$REPO/packages/kite-shell'\"\$c\" ] && echo \"\$c\"; done | grep ."
-for p in wayfire xwayland greetd cage swayidle kite-wayfire-plugins libglx-mesa0 librsvg2-common polkitd gir1.2-polkit-1.0 gnome-keyring libpam-gnome-keyring python3-pampy gir1.2-gtksessionlock-0.1 gir1.2-libxfce4windowing-0.0 libinput-tools; do
+for p in wayfire xwayland greetd cage swayidle kite-wayfire-plugins libglx-mesa0 librsvg2-common polkitd gir1.2-polkit-1.0 gnome-keyring libpam-gnome-keyring python3-pampy gir1.2-gtksessionlock-0.1 gir1.2-libxfce4windowing-0.0 libinput-tools gvfs-fuse gvfs-backends; do
     check "kite-shell depends on $p" dep "$p"
 done
 check "kite-shell depends on nothing of XFCE, LightDM or X11 tools" bash -c \
@@ -267,7 +267,7 @@ check "kite-shell depends on nothing of XFCE, LightDM or X11 tools" bash -c \
 check "ISO: no XFCE, LightDM, X server or the XFCE apps" bash -c \
     "! cat '$LISTS'/*.list.chroot | grep -v '^#' | grep -Eqx 'xfce4.*|xfwm4|xfdesktop4|xfconf|thunar.*|lightdm.*|picom|ristretto|mousepad|xarchiver|exo-utils|xserver-xorg.*|kite-docklike|kite-screensaver|kite-power-manager-plugins|kite-desktop|blueman'"
 check "ISO: the Wayland desktop and its login screen" bash -c \
-    "for p in kite-shell kite-wayfire xwayland kite-wayfire-plugins greetd kite-cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
+    "for p in kite-shell kite-wayfire xwayland kite-wayfire-plugins greetd kite-cage swayidle libglx-mesa0 librsvg2-common libgtk-session-lock0 python3-pampy gvfs gvfs-fuse gvfs-backends udisks2 libarchive-tools; do grep -qx \"\$p\" '$LISTS/kite-desktop.list.chroot' || exit 1; done"
 check "ISO: Mesa's GLX listed before Wayfire (else NVIDIA's from non-free)" bash -c \
     "[ \$(grep -nx libglx-mesa0 '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) -lt \$(grep -nx kite-wayfire '$LISTS/kite-desktop.list.chroot' | cut -d: -f1) ]"
 check "ISO apps: VS Code (Microsoft repo, pinned key) and git" bash -c "grep -qx code '$LISTS/kite-apps.list.chroot' && grep -qx git '$LISTS/kite-apps.list.chroot' && grep -q '^\"vscode|https://packages.microsoft.com/keys/microsoft.asc|EB3E94ADBE1229CF|deb \[arch=amd64\] https://packages.microsoft.com/repos/code stable main\"' '$REPO/scripts/fetch-vendor-keys.sh'"
@@ -301,7 +301,7 @@ check "default apps: folders in Files, text in Text Editor, pictures in Image Vi
 check "every default app named exists (KiteOS's own, or Brave, ONLYOFFICE)" bash -c \
     "sed -n 's/^[^#[][^=]*=//p' '$M' | tr ';' '\n' | sort -u | while read -r d; do [ -z \"\$d\" ] && continue; ls '$REPO'/packages/*/usr/share/applications/\"\$d\" >/dev/null 2>&1 || case \$d in brave-browser.desktop|onlyoffice-desktopeditors.desktop) ;; *) echo \"\$d\"; exit 1 ;; esac; done"
 check "keyring for apps (VS Code, Brave), unlocked by the login password (greetd's PAM)" dep libpam-gnome-keyring
-check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the kite-update that picks its release by major (earlyoom spares it)" grep -q 'kite-system (>= 1.5.1)' "$SC"
+check "kite-shell needs the kite-system that knows Balanced, the charge limit, the new desktop and the kite-update that picks its release by major (earlyoom spares it)" grep -q 'kite-system (>= 1.5.22)' "$SC"
 
 echo "== kite-login-theme (login screen background)"
 LT=$REPO/packages/kite-shell/usr/bin/kite-login-theme; G=$T/greeter/login.conf; GS=$T/greeter/store; LG=$T/greeter/legacy.conf

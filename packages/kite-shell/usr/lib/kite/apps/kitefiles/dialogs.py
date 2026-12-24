@@ -63,7 +63,7 @@ def rename(parent, path):
         new = entry.get_text()
         why = names.valid_name(new)
         if why is None and new != name and os.path.lexists(os.path.join(folder, new)) \
-                and new.casefold() != name.casefold():
+                and not engine.same_entry(path, os.path.join(folder, new)):
             why = "There is already something called “%s” here." % new
         hint.set_text(why or "")
         ok.set_sensitive(why is None)

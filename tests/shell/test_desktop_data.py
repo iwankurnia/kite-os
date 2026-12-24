@@ -187,6 +187,8 @@ def test_rename_check(tmp_path):
     assert d.rename_check(folder, "a.txt", "c.txt") is None
     assert d.rename_check(folder, "a.txt", "A.txt") is None         # case only
     assert "already" in d.rename_check(folder, "a.txt", "b.txt")
+    with open(os.path.join(folder, "A.txt"), "w"):                  # another file on a drive that tells them apart
+        assert "already" in d.rename_check(folder, "a.txt", "A.txt")
     assert d.rename_check(folder, "a.txt", "x/y")
     assert d.rename_check(folder, "a.txt", "  ")
     assert d.stem_length("Report v2.pdf") == len("Report v2")

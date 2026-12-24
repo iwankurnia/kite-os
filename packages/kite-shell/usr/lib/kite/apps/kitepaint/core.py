@@ -10,6 +10,7 @@ Pixels are cairo's FORMAT_ARGB32 in memory on a little-endian computer:
 four bytes B, G, R, A per pixel, colours premultiplied by alpha."""
 import colorsys
 import math
+import mimetypes
 import os
 import random
 
@@ -816,11 +817,21 @@ def format_of_path(path):
     return None
 
 
+def _document_ext(ext):
+    """Is EXT (".heic") the ending of a picture or a PDF?"""
+    kind = mimetypes.guess_type("x" + ext.lower(), strict=False)[0] or ""
+    return kind.startswith("image/") or kind == "application/pdf" or \
+        ext.lower() in (".heic", ".heif", ".avif", ".jxl", ".jp2", ".xcf", ".psd")
+
+
 def with_extension(path, fmt):
     """PATH with FMT's extension (kept when it already is one of FMT's)."""
     if format_of_path(path) == fmt:
         return path
-    return os.path.splitext(path)[0] + format_info(fmt)[2][0]
+    stem, ext = os.path.splitext(path)
+    if format_of_path(path) is None and not _document_ext(ext):
+        stem = path                     # "holiday.v2" is a name, not a kind of file
+    return stem + format_info(fmt)[2][0]
 
 
 def saver_options(fmt, quality=JPEG_QUALITY):

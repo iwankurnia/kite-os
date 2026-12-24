@@ -32,7 +32,7 @@ for _fallback in ("/usr/lib/kite/apps",):
     if os.path.isdir(_fallback) and _fallback not in sys.path:
         sys.path.append(_fallback)
 
-from kitefiles import names  # noqa: E402
+from kitefiles import engine, names  # noqa: E402
 
 HOME = "::home"
 COMPUTER = "::computer"     # the old "This computer" icon, now Home (owner, 2026-12-01)
@@ -414,7 +414,8 @@ def rename_check(folder, old, new):
     problem = names.valid_name(new)
     if problem:
         return problem
-    if new != old and os.path.lexists(os.path.join(folder, new)) and new.lower() != old.lower():
+    target = os.path.join(folder, new)
+    if new != old and os.path.lexists(target) and not engine.same_entry(os.path.join(folder, old), target):
         return "There is already an item called “%s” here." % new
     return None
 

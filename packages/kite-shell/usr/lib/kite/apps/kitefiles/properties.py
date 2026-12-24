@@ -338,10 +338,7 @@ class Properties(Gtk.Dialog):
             if plan.rename:
                 old, new = plan.rename
                 try:
-                    if os.path.basename(new).casefold() == os.path.basename(old).casefold():
-                        os.rename(old, new)
-                    else:
-                        engine.rename_noreplace(old, new)
+                    engine.rename_item(old, new)
                     try:
                         attrs.rename_in_hidden_list(old, new)
                     except OSError:
@@ -591,8 +588,8 @@ class GeneralPage(Page):
         new = self.name.get_text()
         old = os.path.basename(self.entry.path)
         why = names.valid_name(new)
-        if why is None and new != old and new.casefold() != old.casefold() and \
-                os.path.lexists(os.path.join(os.path.dirname(self.entry.path), new)):
+        target = os.path.join(os.path.dirname(self.entry.path), new)
+        if why is None and new != old and os.path.lexists(target) and not engine.same_entry(self.entry.path, target):
             why = "There is already something called “%s” here." % new
         return why
 

@@ -554,3 +554,60 @@ def test_merge_for_all_still_asks_about_files(tree):
     job("copy", [tree / "src" / "folder", tree / "src" / "a.txt"], dst, conflict=ask).run()
     assert asked == ["folder", "file", "file"]       # b.txt inside, then a.txt
     assert read(str(dst / "a.txt")) == b"OLD"
+
+
+# ------------------------------------------------- renaming by the person --
+def test_rename_item_never_takes_another_files_place(tmp_path):
+    """photo.jpg to Photo.jpg on a drive that tells them apart, where both are."""
+    small, big = write(str(tmp_path / "photo.jpg"), b"small"), write(str(tmp_path / "Photo.jpg"), b"big")
+    with pytest.raises(FileExistsError):
+        engine.rename_item(small, big)
+    assert read(small) == b"small" and read(big) == b"big"
+    os.unlink(big)
+    engine.rename_item(small, big)
+    assert os.listdir(tmp_path) == ["Photo.jpg"]
+
+
+def test_rename_item_hard_links_are_two_files(tmp_path):
+    small, big = write(str(tmp_path / "a.txt")), str(tmp_path / "A.txt")
+    os.link(small, big)
+    assert not engine.same_entry(small, big)
+    with pytest.raises(FileExistsError):
+        engine.rename_item(small, big)
+
+
+def test_rename_item_on_a_drive_that_ignores_case(tmp_path, monkeypatch):
+    """As FAT does it: every spelling finds the file, and a name cannot be
+    renamed to itself in other letters."""
+    small, big = write(str(tmp_path / "photo.jpg"), b"data"), str(tmp_path / "Photo.jpg")
+    real_lstat, calls = os.lstat, []
+
+    def find(path):
+        folder, name = os.path.split(os.fspath(path))
+        return next((os.path.join(folder, n) for n in os.listdir(folder) if n.lower() == name.lower()), path)
+
+    def rename(src, dst):
+        calls.append(os.path.basename(dst))
+        if os.path.exists(find(dst)):
+            raise FileExistsError(17, "File exists", dst)
+        os.rename(find(src), dst)
+    monkeypatch.setattr(engine, "rename_noreplace", rename)
+    monkeypatch.setattr(engine.os, "lstat", lambda p, **k: real_lstat(find(p), **k))
+    assert engine.same_entry(small, big)
+    engine.rename_item(small, big)
+    monkeypatch.undo()
+    assert os.listdir(tmp_path) == ["Photo.jpg"] and read(big) == b"data" and len(calls) == 3
+
+
+def test_a_name_taken_during_the_copy_is_reported_right(tree, monkeypatch):
+    """Undo gets the copy's real name, not the file that took it."""
+    real = engine.place_noreplace
+
+    def late(tmp, dst):
+        if not os.path.exists(dst) and dst.endswith("a.txt"):
+            write(dst, b"somebody else")
+        return real(tmp, dst)
+    monkeypatch.setattr(engine, "place_noreplace", late)
+    result = job("copy", [tree / "src" / "a.txt"], tree / "dst").run()
+    ((_src, made),) = result.pairs
+    assert os.path.basename(made) == "a (2).txt" and read(made) == b"alpha"

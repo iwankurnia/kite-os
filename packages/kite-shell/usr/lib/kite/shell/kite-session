@@ -180,6 +180,20 @@ case ${KITE_COVER:-} in
 esac
 export KITE_COVER
 
+# The compositor's control socket (Task view, window previews, the taskbar's
+# windows) in this account's own runtime folder. Wayfire's own place for it is
+# /tmp, by the display's name: after a crash it stayed there, and the next
+# person to sign in could neither take it away nor have one of their own.
+# What starts programs takes the variable out again (kite-autostart for the
+# shell and all it opens; kite-run-app, kite-terminal and kite-tasks for
+# Wayfire's own keys), so that a second Wayfire started in this session does
+# not take this one's socket.
+if [ -d "${XDG_RUNTIME_DIR:-}" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
+    export _WAYFIRE_SOCKET="$XDG_RUNTIME_DIR/kite-wayfire.socket"
+else
+    unset _WAYFIRE_SOCKET
+fi
+
 config="${XDG_CONFIG_HOME:-$HOME/.config}/kite/wayfire.ini"
 [ -s "$config" ] || config=/usr/share/kite/shell/wayfire.ini
 exec wayfire -c "$config"

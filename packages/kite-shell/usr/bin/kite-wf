@@ -26,10 +26,17 @@ class Error(Exception):
 def call(method, data=None, timeout=3.0, path=None):
     """One request, one answer (a dict). Raises Error when it cannot."""
     path = path or os.environ.get("WAYFIRE_SOCKET")
-    if not path and os.environ.get("WAYLAND_DISPLAY"):
-        # Wayfire's own name for it, for programs D-Bus or systemd started.
-        guess = "/tmp/wayfire-%s.socket" % os.environ["WAYLAND_DISPLAY"]
-        path = guess if os.path.exists(guess) else None
+    if not path:
+        # For programs D-Bus or systemd started: kite-session's place for it,
+        # then Wayfire's own; never another account's.
+        for guess in (os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "kite-wayfire.socket"),
+                      "/tmp/wayfire-%s.socket" % os.environ.get("WAYLAND_DISPLAY")):
+            try:
+                if os.lstat(guess).st_uid == os.getuid():
+                    path = guess
+                    break
+            except OSError:
+                continue
     if not path:
         raise Error("WAYFIRE_SOCKET is not set: not inside a KiteOS Wayland session")
     payload = json.dumps({"method": method, "data": data or {}}).encode()

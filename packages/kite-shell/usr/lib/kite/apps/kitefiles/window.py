@@ -1593,10 +1593,7 @@ class FilesWindow(kiteui.Window):
             return
         target = os.path.join(os.path.dirname(old), new)
         try:
-            if new.casefold() == os.path.basename(old).casefold():
-                os.rename(old, target)          # only the case changes
-            else:
-                engine.rename_noreplace(old, target)
+            engine.rename_item(old, target)
         except OSError as e:
             kiteui.message(self, "Could not rename", engine._message(e), error=True)
             return
@@ -1652,11 +1649,9 @@ class FilesWindow(kiteui.Window):
     def _after_transfer(self, result, error, clear_cut=False, op="copy"):
         if clear_cut and result is not None and not result.cancelled:
             self.app.clipboard.clear()
-        if result is not None and getattr(result, "pairs", None):
-            n = len(result.pairs)
-            what = "“%s”" % os.path.basename(result.pairs[0][1]) if n == 1 else "%d items" % n
-            self.remember(undo.Record(op, result.pairs),
-                          ("Moved %s" if op == "move" else "Copied %s") % what, banner=False)
+        if result is not None and (result.pairs or result.replaced or result.emptied):
+            self.remember(undo.Record(op, result.pairs, result.emptied), undo.transfer_words(op, result),
+                          banner=False)
         if result is None or self.page is None or not self.is_folder():
             return
         made = [p for p in result.created if os.path.dirname(p) == self.location]

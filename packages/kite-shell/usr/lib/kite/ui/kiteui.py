@@ -1302,6 +1302,16 @@ def confirm(parent, title, text=None, ok="OK", cancel="Cancel", destructive=Fals
     return answer == Gtk.ResponseType.OK
 
 
+def confirm_replace(parent, asked, target):
+    """After a Save dialog: True when TARGET may be written. The dialog asked
+    about replacing ASKED, the name as typed; when the app gave it another
+    ending since and that file is there, it has not been asked about yet."""
+    if target == asked or not os.path.lexists(target):
+        return True
+    return confirm(parent, "Replace “%s”?" % os.path.basename(target), "A file with that name is already there.",
+                   ok="Replace", destructive=True)
+
+
 def message(parent, title, text=None, error=False):
     dialog = Gtk.MessageDialog(transient_for=parent, modal=True,
                                message_type=Gtk.MessageType.ERROR if error else Gtk.MessageType.INFO,

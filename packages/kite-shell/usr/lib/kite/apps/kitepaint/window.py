@@ -830,7 +830,9 @@ class PaintWindow(kiteui.Window):
         typed = core.format_of_path(target)
         if typed in formats:
             fmt = typed                 # a name typed with another known extension wins, as Windows
-        target = core.with_extension(target, fmt)
+        asked, target = target, core.with_extension(target, fmt)
+        if not kiteui.confirm_replace(self, asked, target):
+            return False
         self.s["jpeg_quality"] = q
         self._write(target, fmt, then, rename=True)
         return True

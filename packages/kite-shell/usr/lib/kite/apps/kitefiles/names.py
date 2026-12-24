@@ -326,6 +326,8 @@ def parse_typed_path(text, cwd, home=None):
         if text.startswith("file://"):
             return uri_to_path(text)
         return text
+    if text.startswith("\\\\"):
+        return network_uri(text) or cwd
     if text == "~" or text.startswith("~/"):
         text = (home or os.path.expanduser("~")) + text[1:]
     if not text.startswith("/"):
@@ -334,6 +336,22 @@ def parse_typed_path(text, cwd, home=None):
 
 
 # ------------------------------------------------------------------ URIs ---
+
+def network_uri(text):
+    """The URI of a network folder as people write one: \\\\computer\\folder
+    (Windows'), //computer/folder, computer/folder, or a URI, which is taken as
+    it is. None when it names no computer."""
+    text = (text or "").strip()
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]", text):
+        # a space is written %20 (the bookmarks file ends an address at a space)
+        return None if text.lower().startswith("file:") else quote(text, safe="/%:@?#[]!$&'()*+,;=~")
+    if "://" in text or re.match(r"[A-Za-z]:|[/\\]([^/\\]|$)", text):     # a folder of a computer: C:\Users, /home
+        return None
+    parts = [p for p in text.replace("\\", "/").split("/") if p]
+    if not parts or parts[0] in (".", "..", "~") or re.search(r"\s", parts[0]):
+        return None
+    return "smb://" + "/".join([parts[0]] + [quote(p, safe="") for p in parts[1:]]) + ("" if parts[1:] else "/")
+
 
 def path_to_uri(path):
     return "file://" + quote(os.fsencode(path) if isinstance(path, str) else path, safe="/")

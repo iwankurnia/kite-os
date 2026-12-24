@@ -45,6 +45,10 @@ def user_dirs():
     return out
 
 
+# GVfs mounts of a phone or camera on a cable: with the drives, not the network.
+PHONE_URIS = ("mtp://", "gphoto2://", "afc://")
+
+
 def read_bookmarks():
     try:
         with open(BOOKMARKS, encoding="utf-8") as f:
@@ -68,6 +72,14 @@ def add_bookmark(path):
         return
     items.append((uri, ""))
     write_bookmarks(items)
+
+
+def add_network_bookmark(uri):
+    """Keep the network folder URI in the sidebar (once)."""
+    items = read_bookmarks()
+    if not any(u.rstrip("/") == uri.rstrip("/") for u, _n in items):
+        items.append((uri, ""))
+        write_bookmarks(items)
 
 
 def add_bookmarks(paths):
@@ -253,7 +265,7 @@ class Sidebar(Gtk.Box):
         root = PlaceRow("place", "File system", "drive-harddisk-symbolic", "/")
         root.where = ("/", None, None)
         add("Devices", root)
-        network_rows = []
+        network_rows, connected = [], set()
         mounts = [m for m in self.volumes.get_mounts() if not m.is_shadowed()]
         volumes = self.volumes.get_volumes()
         objs = self._udisks.snapshot() if self._udisks is not None else None
@@ -285,9 +297,12 @@ class Sidebar(Gtk.Box):
             if mount.can_eject() or mount.can_unmount():
                 eject = (lambda m=mount: self.emit("eject", m))
             location = path or uri
-            if not uri.startswith("file://") or (path and path.startswith(os.path.join(
+            if uri.startswith(PHONE_URIS):
+                add("Devices", PlaceRow("mount", label, icon, location, mount, eject))
+            elif not uri.startswith("file://") or (path and path.startswith(os.path.join(
                     os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()), "gvfs"))):
                 network_rows.append(PlaceRow("mount", label, icon, location, mount, eject))
+                connected.add(uri.rstrip("/"))
             else:
                 add("Devices", PlaceRow("mount", label, icon, location, mount, eject))
         for volume in volumes:
@@ -303,8 +318,11 @@ class Sidebar(Gtk.Box):
             if path is not None:
                 if os.path.isdir(path):
                     local.append(PlaceRow("bookmark", label, "folder-symbolic", path))
-            else:
-                remote.append(PlaceRow("network", label, "folder-remote-symbolic", uri))
+            elif uri.rstrip("/") not in connected:       # a connected one has its row already
+                row = PlaceRow("network", label, "folder-remote-symbolic", uri)
+                row.bookmark_uri = uri
+                remote.append(row)
+        remote.append(PlaceRow("connect", "Add a network folder", "list-add-symbolic"))
         for row in network_rows + remote:
             add("Network", row)
         for row in local:
@@ -389,6 +407,9 @@ class Sidebar(Gtk.Box):
         if row.kind == "network":
             self._mount_uri(row.location)
             return
+        if row.kind == "connect":
+            self._add_network_folder()
+            return
         if row.location:
             self.emit("open", row.location)
 
@@ -407,10 +428,28 @@ class Sidebar(Gtk.Box):
                 self.emit("open", mount.get_root().get_path())
         volume.mount(Gio.MountMountFlags.NONE, op, None, done)
 
-    def _mount_uri(self, uri):
+    def _add_network_folder(self):
+        """Ask for a shared folder's address, connect, and keep it here."""
+        self.select_location(self._current)         # the row is a button, not a place
+        text = kiteui.ask_text(self.get_toplevel(), "Add a network folder",
+                               "Type the address of a folder shared by a Windows computer, a NAS or a server.",
+                               ok="Connect", placeholder="\\\\computer\\folder")
+        if not text or not text.strip():
+            return
+        uri = names.network_uri(text)
+        if uri is None:
+            self.emit("failed", "“%s” is not the address of a network folder. It looks like \\\\computer\\folder, "
+                                "or sftp://computer/folder for a server with SSH." % text.strip())
+            return
+        self._mount_uri(uri, keep=True)
+
+    def _mount_uri(self, uri, keep=False):
+        """Connect to URI and open it; KEEP: as a bookmark once it worked."""
         gfile = Gio.File.new_for_uri(uri)
         path = gfile.get_path()
         if path and os.path.isdir(path):
+            if keep:
+                add_network_bookmark(uri)
             self.emit("open", path)
             return
         op = Gtk.MountOperation(parent=self.get_toplevel())
@@ -423,12 +462,14 @@ class Sidebar(Gtk.Box):
                     if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.FAILED_HANDLED):
                         self.emit("failed", "Could not connect to %s: %s" % (uri, e.message))
                     return
+            if keep:
+                add_network_bookmark(uri)
             local = f.get_path()
             if local:
                 self.emit("open", local)
             else:
                 self.emit("failed", "%s is connected, but KiteOS Files needs GVfs's FUSE folder "
-                                    "(package gvfs-fuse) to show it." % uri)
+                                    "(packages gvfs-backends and gvfs-fuse) to show it." % uri)
         gfile.mount_enclosing_volume(Gio.MountMountFlags.NONE, op, None, done)
 
     def _pressed(self, _list, event):
@@ -456,7 +497,9 @@ class Sidebar(Gtk.Box):
                 item("Open in new window", lambda: Gio.Application.get_default().open_window(row.location))
         if row.kind == "trash":
             item("Empty Trash", lambda: self.get_toplevel().activate_action("empty-trash", None))
-        if row.kind == "bookmark":
+        if row.kind == "network":
+            item("Connect", lambda: self._mount_uri(row.location))
+        if row.kind in ("bookmark", "network"):
             item("Remove from bookmarks", lambda: remove_bookmark(row.bookmark_uri))
         if row.kind == "mount" and row.obj is not None and (row.obj.can_eject() or row.obj.can_unmount()):
             item("Eject" if row.obj.can_eject() else "Unmount", lambda: self.emit("eject", row.obj))

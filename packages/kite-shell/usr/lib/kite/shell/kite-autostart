@@ -156,6 +156,7 @@ def main(args):
         for name, argv in entries():
             print("%s\t%s" % (name, " ".join(argv)))
         return 0
+    os.environ.pop("_WAYFIRE_SOCKET", None)     # for the session's own Wayfire only (kite-session)
     present = [v for v in SESSION_VARS if os.environ.get(v)]
     # The language and formats kite-session took from ~/.config/kite/locale.conf,
     # for apps D-Bus and systemd start.

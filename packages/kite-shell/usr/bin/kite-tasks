@@ -45,6 +45,7 @@ import sys
 import time
 from collections import deque
 
+os.environ.pop("_WAYFIRE_SOCKET", None)     # for the session's own Wayfire only (kite-session)
 PROC = os.environ.get("KITE_PROC", "/proc")
 SYS = os.environ.get("KITE_SYS", "/sys")
 APP_DIRS = [d for d in os.environ.get("KITE_APP_DIRS", "").split(":") if d] or [

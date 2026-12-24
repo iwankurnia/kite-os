@@ -60,9 +60,14 @@ libglib2.0-bin
 gir1.2-poppler-0.18
 webp-pixbuf-loader
 qpdf
-# Files: drives, the trash, archives
+# Files: drives, the trash, archives. gvfs-backends: shared folders of Windows
+# computers and NAS boxes (SMB), servers (SFTP, WebDAV), and Android phones
+# and cameras on a cable (36 MB installed, Samba's libraries for the
+# most part). Its helpers start on request; the four that watch for phones,
+# cameras and online accounts wait for events.
 gvfs
 gvfs-fuse
+gvfs-backends
 udisks2
 libarchive-tools
 # Settings > Backup: dated backups of the home folder (kite-backup); its

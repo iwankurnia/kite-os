@@ -80,7 +80,7 @@ def test_rsync_options_fat_one_copy_no_links_two_second_times():
 # ---------------------------------------------------------- exclusions --
 def test_exclude_list_leaves_out_caches_and_trash_but_not_your_files():
     patterns = E.read_excludes(EXCLUDES)
-    for p in ("/.cache/", "/.local/share/Trash/", "/.thumbnails/", "/.local/share/containers/",
+    for p in ("/.cache/", "/.local/share/Trash/", "/.thumbnails/", "/.local/share/containers/cache/",
               "/.config/**/Code Cache/", "/.config/**/GPUCache/", "/.config/**/Service Worker/CacheStorage/",
               "/.config/**/ShaderCache/", "/.config/Code/CachedData/", "/.config/Code/CachedExtensionVSIXs/"):
         assert p in patterns, p
@@ -646,3 +646,120 @@ def test_shell_part_says_when_it_failed_and_not_when_not_due(tmp_path, monkeypat
     # started by hand: no "Backing up" card (Settings shows it)
     said = run_shell_part(tmp_path, monkeypatch, "echo start unix /media/x\nexit 0\n", auto=False)
     assert [s[0] for s in said] == ["Backup finished"]
+
+
+# ------------------------------------- containers, partial runs, networks --
+@needs_rsync
+def test_container_volumes_are_backed_up_images_are_not(tmp_path):
+    home, dest = tmp_path / "home", tmp_path / "usb"
+    dest.mkdir()
+    for store in (".local/share/containers/storage", ".local/share/docker"):
+        for sub in ("volumes/db/_data/table", "overlay/ab/diff/bin", "vfs/dir/x", "image/y"):
+            path = home / store / sub
+            path.parent.mkdir(parents=True)
+            path.write_text("x")
+    E.write_config(folder=str(dest), auto=False)
+    assert E.Run(source=str(home), out=io.StringIO(), mounts=[mount(tmp_path)])(auto=False) == E.OK
+    root = E.backup_root(str(dest))
+    kept = os.path.join(root, E.list_snapshots(root)[-1][1])
+    for store in (".local/share/containers/storage", ".local/share/docker"):
+        assert os.listdir(os.path.join(kept, store)) == ["volumes"]
+        assert os.path.isfile(os.path.join(kept, store, "volumes/db/_data/table"))
+
+
+@needs_rsync
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_a_backup_that_left_something_out_says_so(tmp_path):
+    home, dest = tmp_path / "home", tmp_path / "usb"
+    dest.mkdir()
+    (home / "shut").mkdir(parents=True)
+    (home / "a.txt").write_text("a")
+    (home / "shut").chmod(0)
+    E.write_config(folder=str(dest), auto=False)
+    try:
+        assert E.Run(source=str(home), out=io.StringIO(), mounts=[mount(tmp_path)])(auto=False) == E.OK
+    finally:
+        (home / "shut").chmod(0o700)
+    state = E.read_state()
+    assert state["problems"] == 1 and state["problem_names"] == ["shut"]
+    words = E.summary({"configured": True, "present": True, "state": state, "config": {}})[1]
+    assert "“shut”" in words and "Your files are backed up" not in words
+
+
+@needs_rsync
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_a_closed_volume_does_not_stop_the_tidying(tmp_path):
+    """rsync takes a folder it cannot read for a disk fault and then deletes
+    nothing, so on a drive with one copy deleted files came back for ever."""
+    home, dest = tmp_path / "home", tmp_path / "usb"
+    dest.mkdir()
+    volumes = home / ".local/share/containers/storage/volumes"
+    data = volumes / "pg [1]" / "_data"
+    (volumes / "web" / "_data").mkdir(parents=True)
+    (volumes / "web" / "_data" / "page").write_text("x")
+    data.mkdir(parents=True)
+    (data / "table").write_text("x")
+    (home / "old.txt").write_text("old")
+    E.write_config(folder=str(dest), auto=False)
+
+    def back_up(day):
+        assert E.Run(source=str(home), out=io.StringIO(), mounts=[mount(tmp_path, "exfat")],
+                     now=datetime.datetime(2026, 12, day, 10, 0))(auto=False) == E.OK
+        root = E.backup_root(str(dest))
+        (_when, name), = E.list_snapshots(root)
+        return os.path.join(root, name)
+    back_up(1)
+    assert not E.read_state()["problems"]
+    (home / "old.txt").unlink()
+    data.chmod(0)
+    try:
+        assert E.closed_volumes(str(home)) == [".local/share/containers/storage/volumes/pg [1]/_data"]
+        kept = back_up(2)
+    finally:
+        data.chmod(0o700)
+    state = E.read_state()
+    assert state["problems"] == 1 and state["problem_names"] == ["pg [1]"]
+    assert not os.path.exists(os.path.join(kept, "old.txt"))
+    there = os.path.join(kept, ".local/share/containers/storage/volumes")
+    assert os.path.isfile(os.path.join(there, "web/_data/page"))
+    assert os.path.isfile(os.path.join(there, "pg [1]/_data/table"))        # from when it could be read
+
+
+def test_rsync_literal():
+    assert E.rsync_literal("a\\b") == "a\\b"            # no wildcard: a backslash is itself
+    assert E.rsync_literal("a[1]*\\") == "a\\[1]\\*\\\\"
+
+
+def test_problem_words():
+    assert E.problem_words({"problems": 1, "problem_names": ["a"]}) == \
+        "1 file or folder could not be copied (“a”)."
+    assert E.problem_words({"problems": 5, "problem_names": ["a", "b", "c"]}) == \
+        "5 files or folders could not be copied (“a”, “b” and 3 more)."
+
+
+def test_a_network_folder_that_is_not_connected_is_not_written_to(tmp_path):
+    """Its mount point stays behind as an empty folder on this computer."""
+    nas = tmp_path / "nas"
+    (nas / "backups").mkdir(parents=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    here, there = mount(tmp_path, source="/dev/sda1"), mount(nas, "cifs", source="//nas/share")
+    choice = E.choice_for_path(str(nas / "backups"), [here, there], home=str(home))
+    assert choice["mount"] == str(nas)
+    E.write_config(auto=False, **choice)
+    assert E.find_destination(E.read_config(), [here, there])["path"] == str(nas / "backups")
+    assert E.find_destination(E.read_config(), [here]) is None
+    out = io.StringIO()
+    assert E.Run(source=str(home), out=out, mounts=[here])(auto=False) == E.NO_DESTINATION
+    assert "not connected" in out.getvalue() and os.listdir(nas / "backups") == []
+
+
+@needs_rsync
+def test_a_network_folder_chosen_earlier_is_remembered_at_the_next_run(tmp_path):
+    nas, home = tmp_path / "nas", tmp_path / "home"
+    nas.mkdir()
+    home.mkdir()
+    E.write_config(folder=str(nas), auto=False)                 # as written before 2026.12.16
+    mounts = [mount(tmp_path, source="/dev/sda1"), mount(nas, "nfs4", source="nas:/x")]
+    assert E.Run(source=str(home), out=io.StringIO(), mounts=mounts)(auto=False) == E.OK
+    assert E.read_config()["mount"] == str(nas)

@@ -113,6 +113,8 @@ def test_names_and_options():
     assert pv.with_extension("/p/photo.jpeg", "jpeg") == "/p/photo.jpeg"
     assert pv.with_extension("/p/photo.jpeg", "png") == "/p/photo.png"
     assert pv.with_extension("/p/report.pdf", "jpeg") == "/p/report.jpg"
+    assert pv.with_extension("/p/report 1.2", "pdf") == "/p/report 1.2.pdf"
+    assert pv.with_extension("/p/photo.heic", "jpeg") == "/p/photo.jpg"
     assert pv.format_of_path("A.TIFF") == "tiff"
     assert pv.format_of_path("a.gif") is None
     assert pv.saver_options("jpeg", 85) == (["quality"], ["85"])
@@ -722,3 +724,31 @@ def test_exif_bad_files(tmp_path):
         assert pv.read_exif(str(p)) == {}
     assert pv.read_exif(str(tmp_path / "missing.jpg")) == {}
     assert pv.describe_exif({}) == []
+
+
+def test_a_protected_pdf_keeps_its_password(tmp_path):
+    import cairo
+    import shutil
+    import subprocess
+    import pytest
+    if shutil.which("qpdf") is None:
+        pytest.skip("qpdf is not installed")
+    plain, locked = str(tmp_path / "plain.pdf"), str(tmp_path / "locked.pdf")
+    surface = cairo.PDFSurface(plain, 200, 100)
+    cairo.Context(surface).show_text("secret")
+    surface.finish()
+    word = "pass wörd --x"
+    subprocess.run(["qpdf", "--encrypt", "--user-password=" + word, "--owner-password=boss", "--bits=256",
+                    "--modify=none", "--", plain, locked], check=True)
+
+    def opens(path, password):
+        return subprocess.run(["qpdf", "--password=" + password, "--check", path], capture_output=True).returncode == 0
+    copy, out = str(tmp_path / "copy.pdf"), str(tmp_path / "out.pdf")
+    pv.unlock_pdf(locked, word, copy)
+    assert opens(copy, "")
+    pv.lock_pdf(copy, locked, word, out)
+    assert not opens(out, "") and opens(out, word) and opens(out, "boss")
+    how = subprocess.run(["qpdf", "--password=" + word, "--show-encryption", out], capture_output=True, text=True).stdout
+    assert "modify anything: not allowed" in how and "AESv3" in how
+    with pytest.raises(RuntimeError):
+        pv.unlock_pdf(locked, "wrong", copy)

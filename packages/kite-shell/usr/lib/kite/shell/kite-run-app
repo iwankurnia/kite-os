@@ -37,6 +37,7 @@
 # container), or if the scope cannot be made, COMMAND simply runs where it
 # is, and --pid only raises the score.
 set -u
+unset _WAYFIRE_SOCKET          # for the session's own Wayfire only (kite-session)
 
 OOM_SCORE=200
 id=""

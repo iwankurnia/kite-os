@@ -2,6 +2,8 @@
 (kitefiles.names)."""
 import os
 import sys
+
+import pytest
 import time
 from types import SimpleNamespace as E
 
@@ -162,3 +164,23 @@ def test_numbers_before_letters():
              entry("9 lives.txt")]
     assert [e.name for e in names.sort_entries(items)] == [
         "5000 files", "project", "9 lives.txt", "10 things.txt", "b.txt"]
+
+
+@pytest.mark.parametrize("typed,uri", [
+    (r"\\nas\My files\2026", "smb://nas/My%20files/2026"), (r"\\nas", "smb://nas/"), ("//nas/music", "smb://nas/music"),
+    ("nas/music", "smb://nas/music"), ("sftp://server/srv", "sftp://server/srv"), ("192.168.1.5/share", "smb://192.168.1.5/share"),
+    ("", None), ("file:///etc", None), ("../x", None), ("two words/x", None), ("smb://", None),
+    ("C:\\Users", None), ("/home/me", None)])
+def test_network_address_as_people_write_it(typed, uri):
+    assert names.network_uri(typed) == uri
+
+
+def test_a_network_bookmark_with_a_space_comes_back():
+    uri = names.network_uri("smb://nas/My Folder")
+    assert uri == "smb://nas/My%20Folder" and names.network_uri(uri) == uri
+    assert names.parse_bookmarks(names.format_bookmarks([(uri, "")]))[0][0] == uri
+
+
+def test_a_windows_address_in_the_path_field():
+    assert names.parse_typed_path(r"\\nas\music", "/home/x") == "smb://nas/music"
+    assert names.parse_typed_path("//usr/share", "/home/x") != "smb://usr/share"      # a path of this computer

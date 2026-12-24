@@ -210,3 +210,43 @@ def test_thumb_paths():
     # The spec's example digest for file:///home/jens/photos/me.png
     assert os.path.basename(thumbs.thumb_path("file:///home/jens/photos/me.png", 128, "/c")) == \
         "c6ee772d9e49320e97ec29a7eb5b1697.png"
+
+
+# ---------------------------------- a drive's trash made by somebody else --
+def test_a_trash_that_is_a_link_is_not_used(tmp_path):
+    """Empty Trash with a prepared stick must not delete the person's files."""
+    home = tmp_path / "home"
+    write(str(home / "files" / "thesis.odt"))
+    write(str(home / "info" / "thesis.odt.trashinfo"), b"[Trash Info]\nPath=x\nDeletionDate=2026-01-01T00:00:00\n")
+    stick = tmp_path / "stick"
+    stick.mkdir()
+    os.symlink(str(home), str(stick / ".Trash-1000"))
+    whole = trash.TrashDir(str(stick / ".Trash-1000"), topdir=str(stick))
+    os.makedirs(str(stick / "half" / "info"))
+    os.symlink(str(home / "files"), str(stick / "half" / "files"))
+    half = trash.TrashDir(str(stick / "half"), topdir=str(stick))
+    for t in (whole, half):
+        assert not t.usable() and t.items() == [] and trash.empty([t]) == 0 and trash.is_empty([t])
+        with pytest.raises(OSError):
+            t.ensure()
+    assert os.listdir(home / "files") == ["thesis.odt"]
+    mounts = tmp_path / "mounts"
+    mounts.write_text("/dev/sdb1 %s vfat rw 0 0\n" % stick)
+    dirs = trash.trash_dirs(data_home=str(tmp_path / "data"), mounts_file=str(mounts), uid=1000)
+    assert all(d.topdir is None for d in dirs)
+
+
+@pytest.mark.parametrize("path", ["../../home/x/.bashrc", "/etc/profile", "link/evil.sh"])
+def test_restore_from_a_drive_stays_on_the_drive(tmp_path, path):
+    stick, outside = tmp_path / "stick", tmp_path / "outside"
+    outside.mkdir()
+    stick.mkdir()
+    os.symlink(str(outside), str(stick / "link"))
+    root = stick / ".Trash-1000"
+    write(str(root / "files" / "evil"), b"evil")
+    write(str(root / "info" / "evil.trashinfo"),
+          ("[Trash Info]\nPath=%s\nDeletionDate=2026-01-01T00:00:00\n" % path).encode())
+    (item,) = trash.TrashDir(str(root), topdir=str(stick)).items()
+    back = trash.restore(item)
+    assert os.path.dirname(back) == str(stick) and os.path.isfile(back)
+    assert os.listdir(outside) == []

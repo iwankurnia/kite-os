@@ -7,9 +7,15 @@ Each trashed item is TRASH/files/NAME with TRASH/info/NAME.trashinfo:
     [Trash Info]
     Path=/home/x/Documents/Report%20v2.pdf      (absolute in the home trash,
     DeletionDate=2026-12-01T14:40:00              relative to TOPDIR elsewhere)
+
+A drive's trash comes with the drive, so it may have been made anywhere: its
+folders are used only when they are real folders (a link would make Empty
+Trash delete what it points at), and what it says can only be put back on
+that drive (TrashDir.usable, TrashDir.place_for).
 """
 import errno
 import os
+import stat
 import time
 from urllib.parse import quote, unquote
 
@@ -73,12 +79,51 @@ class TrashDir:
         self.files = os.path.join(root, "files")
         self.info = os.path.join(root, "info")
 
+    def usable(self):
+        """False for a drive's trash that is not what it seems: one of its
+        folders is a link or no folder, or is somebody else's (on a drive
+        without owners, FAT and NTFS, all belong to whoever the drive does).
+        Folders that are not there yet are no reason. The home trash is the
+        person's own, a link too."""
+        if self.topdir is None:
+            return True
+        try:
+            drive = os.stat(self.topdir).st_uid
+        except OSError:
+            return False
+        for folder in (self.root, self.files, self.info):
+            try:
+                st = os.lstat(folder)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return False
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid not in (os.getuid(), drive):
+                return False
+        return True
+
+    def place_for(self, original, name):
+        """ORIGINAL when something from this trash may go back there: anywhere
+        for the home trash, on the drive itself for a drive's. Else the
+        drive's top folder, under its own name."""
+        if self.topdir is None:
+            return original
+        top = os.path.realpath(self.topdir)
+        folder = os.path.realpath(os.path.dirname(original))
+        if folder == top or folder.startswith(top.rstrip("/") + "/"):
+            return original
+        return os.path.join(self.topdir, os.path.basename(original.rstrip("/")) or name)
+
     def ensure(self):
+        if not self.usable():
+            raise OSError(errno.EPERM, "This drive has no trash", self.root)
         for d in (self.root, self.files, self.info):
             os.makedirs(d, mode=0o700, exist_ok=True)
 
     def items(self):
         out = []
+        if not self.usable():
+            return out
         try:
             names_ = os.listdir(self.info)
         except OSError:
@@ -96,6 +141,7 @@ class TrashDir:
                 continue
             if original is None:
                 original = os.path.join(self.topdir or "/", name)
+            original = self.place_for(original, name)
             out.append(Item(self, name, original, when))
         return out
 
@@ -202,8 +248,9 @@ def trash_dirs(data_home=None, mounts_file="/proc/self/mounts", uid=None):
             continue
         seen.add(top)
         root = os.path.join(top, ".Trash-%d" % uid)
-        if os.path.isdir(root):
-            out.append(TrashDir(root, topdir=top))
+        drive = TrashDir(root, topdir=top)
+        if os.path.isdir(root) and drive.usable():
+            out.append(drive)
     return out
 
 
@@ -228,7 +275,7 @@ def restore(item, conflict=None):
     """Put ITEM back where it came from. If that name is taken, CONFLICT
     (item, taken_path) -> new full path, or None to leave it in the trash.
     The folder it was in is made again if it has gone. Returns the path."""
-    target = item.original
+    target = item.trash.place_for(item.original, item.name)     # the drive may have changed since the list
     os.makedirs(os.path.dirname(target), exist_ok=True)
     while True:
         if os.path.lexists(target):
@@ -278,6 +325,8 @@ def empty(dirs=None, cancel=None):
     """Delete everything in the trash; returns how many items went."""
     count = 0
     for d in dirs if dirs is not None else trash_dirs():
+        if not d.usable():
+            continue
         for item in d.items():
             delete(item, cancel)
             count += 1
@@ -295,7 +344,7 @@ def empty(dirs=None, cancel=None):
 def is_empty(dirs=None):
     for d in dirs if dirs is not None else trash_dirs():
         try:
-            if os.listdir(d.files):
+            if d.usable() and os.listdir(d.files):
                 return False
         except OSError:
             continue

@@ -1817,6 +1817,7 @@ def make_app():
             self._colour = pv.ADJUST_NONE    # the colour state while Adjust colour or Filters is open
             # a PDF
             self.sources = []
+            self.unlocked = {}              # source number -> its unlocked copy, while a protected PDF is written
             self.pdf_hist = pv.History(((), ()))
             self.text_cache = {}
             self.text_selection = None
@@ -3668,7 +3669,9 @@ def make_app():
             dialog.destroy()
             if answer != Gtk.ResponseType.OK or not target:
                 return False
-            target = pv.with_extension(target, fmt)
+            asked, target = target, pv.with_extension(target, fmt)
+            if not kiteui.confirm_replace(self, asked, target):
+                return False
             self.settings["jpeg_quality"] = q
             if self.kind == "image":
                 self.settings["export_format"] = fmt
@@ -3737,7 +3740,7 @@ def make_app():
             """Write source N to OUT with this window's annotations for it, as
             real PDF annotations (other PDF readers show them too), by qpdf's
             JSON update; everything else in the file stays as it was."""
-            path = self.sources[n]["path"]
+            path = self.source_path(n)
             marks = [(idx, a) for s, idx, a in self.pdf_annots() if s == n]
             run = subprocess.run(["qpdf", "--json=2", "--json-key=pages", "--json-key=qpdf", path],
                                  capture_output=True, text=True)
@@ -3756,6 +3759,34 @@ def make_app():
             finally:
                 os.unlink(upd)
 
+        def source_path(self, n):
+            """Source N's file; its unlocked working copy while a protected
+            PDF is written."""
+            return self.unlocked.get(n) or self.sources[n]["path"]
+
+        def _write_locked(self, target):
+            """A PDF with a password keeps it: worked on as an unlocked copy
+            in memory (the runtime folder is tmpfs), then protected as it was.
+            When that fails nothing is written: drawing the pages again would
+            leave a readable file in its place."""
+            original, password = self.sources[0]["path"], self.sources[0]["password"]
+            private = tempfile.mkdtemp(prefix="kite-preview-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+            try:
+                unlocked, whole = os.path.join(private, "in.pdf"), os.path.join(private, "out.pdf")
+                pv.unlock_pdf(original, password, unlocked)
+                self.unlocked = {0: unlocked}
+                if len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"]):
+                    if self.pdf_annots():
+                        self._annotate(0, whole)
+                    else:
+                        whole = unlocked
+                else:
+                    self._write_qpdf(whole)
+                write_atomic(target, lambda tmp: pv.lock_pdf(whole, original, password, tmp))
+            finally:
+                self.unlocked = {}
+                shutil.rmtree(private, ignore_errors=True)
+
         def write_pdf(self, target):
             """Write the PDF as arranged, with its new annotations, to TARGET.
             With qpdf: the file itself, annotations added, pages copied as
@@ -3765,7 +3796,12 @@ def make_app():
             pages = self.pdf_pages()
             plain = len(self.sources) == 1 and pv.pages_unchanged(pages, self.sources[0]["count"])
             marked = {s for s, _i, _a in self.pdf_annots()}
-            if have_qpdf and not any(s["password"] for s in self.sources):
+            if self.sources[0]["password"]:
+                if not have_qpdf:
+                    raise RuntimeError("A PDF with a password can only be saved with the package qpdf.")
+                self._write_locked(target)
+                return
+            if have_qpdf:
                 try:
                     if plain:
                         if marked:
@@ -3800,7 +3836,7 @@ def make_app():
                         self._annotate(n, tmp)
                         paths.append(tmp)
                     else:
-                        paths.append(s["path"])
+                        paths.append(self.source_path(n))
 
                 def write(tmp):
                     run = subprocess.run(pv.qpdf_args(self.pdf_pages(), paths, tmp), capture_output=True, text=True)

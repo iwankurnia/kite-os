@@ -7,8 +7,10 @@ small EXIF reader for the Inspector. tests/shell/test_apps_preview.py tests
 all of it.
 """
 import math
+import mimetypes
 import os
 import struct
+import subprocess
 import sys
 import time
 
@@ -166,11 +168,21 @@ def export_formats(kind, writable):
     return pics + ["pdf"]
 
 
+def _document_ext(ext):
+    """Is EXT (".heic") the ending of a picture or a PDF?"""
+    kind = mimetypes.guess_type("x" + ext.lower(), strict=False)[0] or ""
+    return kind.startswith("image/") or kind == "application/pdf" or \
+        ext.lower() in (".heic", ".heif", ".avif", ".jxl", ".jp2", ".xcf", ".psd")
+
+
 def with_extension(path, fmt):
     """PATH with the extension of FMT (kept when it already fits)."""
     if format_of_path(path) == fmt:
         return path
-    return os.path.splitext(path)[0] + format_info(fmt)[2]
+    stem, ext = os.path.splitext(path)
+    if format_of_path(path) is None and not _document_ext(ext):
+        stem = path                     # "holiday.v2" is a name, not a kind of file
+    return stem + format_info(fmt)[2]
 
 
 def saver_options(fmt, quality):
@@ -1042,6 +1054,26 @@ def qpdf_args(pages, paths, out):
         args += [paths[s], page_ranges(nums) if nums == sorted(nums) else ",".join(map(str, nums))]
     args += ["--", out]
     return args
+
+
+def _qpdf_locked(args):
+    """Run qpdf with ARGS given on its standard input ("@-", one a line): a
+    password on the command line could be read by every program running."""
+    run = subprocess.run(["qpdf", "@-"], input="\n".join(args) + "\n", capture_output=True, text=True)
+    if run.returncode not in (0, 3):                  # 3: written, with warnings
+        raise RuntimeError(run.stderr.strip() or "qpdf failed")
+
+
+def unlock_pdf(path, password, out):
+    """Write the PDF at PATH to OUT without its password (for a private
+    working copy: qpdf then adds to it as to any other)."""
+    _qpdf_locked(["--password=" + password, "--decrypt", path, out])
+
+
+def lock_pdf(plain, original, password, out):
+    """Write PLAIN to OUT, protected as ORIGINAL is (opened with PASSWORD):
+    the same passwords, encryption and permissions."""
+    _qpdf_locked([plain, "--copy-encryption=" + original, "--encryption-file-password=" + password, out])
 
 
 # --------------------------------------------------------- PDF geometry --

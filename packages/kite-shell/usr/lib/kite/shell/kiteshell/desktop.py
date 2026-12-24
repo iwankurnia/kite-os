@@ -1756,10 +1756,7 @@ class Desktop:
             return False
         target = os.path.join(self.dir, new)
         try:
-            if new.lower() == item.entry.name.lower():
-                os.rename(item.path, target)
-            else:
-                engine.rename_noreplace(item.path, target)
+            engine.rename_item(item.path, target)
         except OSError as e:
             self.tell("Could not rename “%s”" % item.entry.name, engine._message(e))
             return False

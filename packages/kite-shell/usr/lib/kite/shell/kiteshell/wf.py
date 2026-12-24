@@ -26,11 +26,19 @@ def socket_path():
     path = os.environ.get("WAYFIRE_SOCKET")
     if path:
         return path
-    display = os.environ.get("WAYLAND_DISPLAY")
-    if display:
-        guess = "/tmp/wayfire-%s.socket" % display
-        if os.path.exists(guess):
-            return guess
+    # For programs D-Bus or systemd started: kite-session's place for it, then
+    # Wayfire's own (a session from before 2026.12.16), never another account's.
+    guesses = []
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        guesses.append(os.path.join(os.environ["XDG_RUNTIME_DIR"], "kite-wayfire.socket"))
+    if os.environ.get("WAYLAND_DISPLAY"):
+        guesses.append("/tmp/wayfire-%s.socket" % os.environ["WAYLAND_DISPLAY"])
+    for guess in guesses:
+        try:
+            if os.lstat(guess).st_uid == os.getuid():
+                return guess
+        except OSError:
+            continue
     return None
 
 

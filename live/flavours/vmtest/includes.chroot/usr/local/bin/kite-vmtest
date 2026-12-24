@@ -44,7 +44,7 @@ session_env() {
     sock=$(find "$rt" -maxdepth 1 -name 'wayland-*' ! -name '*.lock' -type s -printf '%f\n' 2>/dev/null | sort | head -n1)
     [ -n "$sock" ] || return 1
     SESSION_ENV=("XDG_RUNTIME_DIR=$rt" "WAYLAND_DISPLAY=$sock" "DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus" "XDG_SESSION_TYPE=wayland")
-    [ -S "/tmp/wayfire-$sock.socket" ] && SESSION_ENV+=("WAYFIRE_SOCKET=/tmp/wayfire-$sock.socket")
+    [ -S "$rt/kite-wayfire.socket" ] && SESSION_ENV+=("WAYFIRE_SOCKET=$rt/kite-wayfire.socket")
     return 0
 }
 

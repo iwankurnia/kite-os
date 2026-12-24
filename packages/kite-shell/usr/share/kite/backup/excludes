@@ -33,9 +33,17 @@
 /.config/Code/logs/
 /.vscode/extensions/.obsolete
 
-# Containers and app bundles that are downloaded again
-/.local/share/containers/
-/.local/share/docker/
+# Containers: their images and layers are downloaded or built again. Their
+# volumes (storage/volumes, docker/volumes) hold what people kept in them, a
+# database for one, and are backed up: "all that does not begin with v", then
+# what else does.
+/.local/share/containers/cache/
+/.local/share/containers/podman/
+/.local/share/containers/storage/[!v]*
+/.local/share/containers/storage/vfs*
+/.local/share/docker/[!v]*
+/.local/share/docker/vfs*
+# App bundles that are downloaded again
 /.var/app/*/cache/
 /.local/share/flatpak/repo/tmp/
 /.local/share/Steam/appcache/

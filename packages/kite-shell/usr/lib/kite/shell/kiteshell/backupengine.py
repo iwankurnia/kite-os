@@ -57,6 +57,8 @@ UNIX_FS = {"ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "jfs", "reiserfs", "n
            "tmpfs", "nfs", "nfs4"}
 NTFS_FS = {"ntfs", "ntfs3"}
 FAT_FS = {"vfat", "fat", "msdos", "exfat", "fat12", "fat16", "fat32"}
+NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "fuse.rclone", "fuse.davfs2", "davfs", "9p",
+              "ceph", "glusterfs", "fuse.glusterfs"}
 NOT_A_PLACE = {"swap", "squashfs", "iso9660", "udf", "overlay", "erofs"}
 SYSTEM_TARGETS = ("/", "/boot", "/boot/efi", "/efi", "/home", "/usr", "/var", "/tmp", "/srv", "/opt", "/root")
 
@@ -136,14 +138,14 @@ def _write_json(path, data):
         raise
 
 
-CONFIG_DEFAULTS = {"uuid": "", "subpath": "", "folder": "", "label": "", "auto": True}
+CONFIG_DEFAULTS = {"uuid": "", "subpath": "", "folder": "", "mount": "", "label": "", "auto": True}
 
 
 def read_config():
     data = dict(CONFIG_DEFAULTS)
     data.update({k: v for k, v in _read_json(config_path()).items() if k in CONFIG_DEFAULTS})
     data["auto"] = bool(data["auto"])
-    for key in ("uuid", "subpath", "folder", "label"):
+    for key in ("uuid", "subpath", "folder", "mount", "label"):
         data[key] = str(data[key] or "")
     return data
 
@@ -297,15 +299,25 @@ def drive_label(mount):
 def choice_for_path(path, mounts, home=None):
     """What to remember for a chosen folder: by its filesystem's UUID and
     the path inside it when that filesystem is a drive of its own (found again
-    wherever it is mounted next time), else the folder itself."""
+    wherever it is mounted next time), else the folder itself and, for a
+    network folder, where it is mounted ("mount")."""
     path = os.path.realpath(path)
     mount = mount_for_path(path, mounts)
     drives = {m["uuid"] for m in candidate_drives(mounts, home)}
     if mount is not None and mount["uuid"] and mount["uuid"] in drives:
         sub = os.path.relpath(path, mount["target"])
-        return {"uuid": mount["uuid"], "subpath": "" if sub == "." else sub, "folder": "",
+        return {"uuid": mount["uuid"], "subpath": "" if sub == "." else sub, "folder": "", "mount": "",
                 "label": drive_label(mount) if sub == "." else "%s (%s)" % (drive_label(mount), os.path.basename(path))}
-    return {"uuid": "", "subpath": "", "folder": path, "label": os.path.basename(path) or path}
+    return {"uuid": "", "subpath": "", "folder": path, "mount": network_mount(path, mounts),
+            "label": os.path.basename(path) or path}
+
+
+def network_mount(path, mounts):
+    """Where the network drive that PATH is on is mounted, "" for a folder on
+    this computer. Its mount point stays there, an empty folder, when the
+    network does not answer: a backup must not go into that."""
+    mount = mount_for_path(path, mounts)
+    return mount["target"] if mount is not None and mount["fstype"] in NETWORK_FS else ""
 
 
 def find_destination(config, mounts):
@@ -318,6 +330,8 @@ def find_destination(config, mounts):
                         "fstype": m["fstype"], "family": fs_family(m["fstype"]), "uuid": m["uuid"]}
         return None
     folder = config.get("folder")
+    if folder and config.get("mount") and network_mount(folder, mounts) != config["mount"]:
+        return None                             # the network folder is not connected
     if folder and os.path.isdir(folder):
         m = mount_for_path(folder, mounts) or {"target": "/", "fstype": "", "uuid": ""}
         return {"path": folder, "target": m["target"], "fstype": m["fstype"], "family": fs_family(m["fstype"]),
@@ -579,8 +593,50 @@ def exclude_args(home, dest_root):
     return args
 
 
+# Where containers keep what people put in them (Podman's and Docker's own)
+VOLUMES = (".local/share/containers/storage/volumes", ".local/share/docker/volumes")
+
+
+def closed_volumes(home, stop=lambda: False):
+    """What rsync could not read in the containers' volumes: [path from HOME].
+    A database in a container keeps its files under an account number of its
+    own, closed to everyone else. rsync takes one unreadable folder for a
+    fault of the disk and then takes nothing away that was deleted since,
+    anywhere; so these are left out by name, and said."""
+    found = []
+    for tree in VOLUMES:
+        top = os.path.join(home, tree)
+        if not os.path.isdir(top) or os.path.islink(top):
+            continue
+        for folder, dirs, files in os.walk(top, onerror=lambda e: found.append(e.filename)):
+            if stop():
+                return []
+            for name in list(dirs):
+                path = os.path.join(folder, name)
+                if not os.path.islink(path) and not os.access(path, os.R_OK | os.X_OK):
+                    dirs.remove(name)
+                    found.append(path)
+            for name in files:
+                path = os.path.join(folder, name)
+                try:
+                    if stat.S_ISREG(os.lstat(path).st_mode) and not os.access(path, os.R_OK):
+                        found.append(path)
+                except OSError:
+                    pass                        # gone meanwhile
+    return [os.path.relpath(path, home) for path in dict.fromkeys(found)]
+
+
+def volume_name(path):
+    """The volume a path of closed_volumes() is in: "pg"."""
+    parts = path.split("volumes/", 1)
+    return parts[1].split("/", 1)[0] if len(parts) == 2 else os.path.basename(path)
+
+
 def rsync_literal(path):
-    """PATH with rsync's wildcard characters taken literally."""
+    """PATH with rsync's wildcard characters taken literally (without one of
+    them in the path a backslash is an ordinary character to rsync)."""
+    if not re.search(r"[*?[]", path):
+        return path
     for ch in ("\\", "[", "*", "?"):
         path = path.replace(ch, "\\" + ch)
     return path
@@ -725,6 +781,16 @@ def when_words(when, now=None):
     return "%s at %s" % (day, clock)
 
 
+def problem_words(state):
+    """"3 files or folders could not be copied (data, a.txt and 1 more)."""
+    n = state.get("problems") or 0
+    names = [str(x) for x in state.get("problem_names") or []][:2]
+    more = n - len(names)
+    which = ", ".join("“%s”" % x for x in names) + (" and %d more" % more if names and more > 0 else "")
+    return "%d file%s or folder%s could not be copied%s." % (n, "" if n == 1 else "s", "" if n == 1 else "s",
+                                                             " (%s)" % which if which else "")
+
+
 def summary(info, now=None):
     """(headline, detail) for the top of Settings > Backup."""
     state = info.get("state") or {}
@@ -746,16 +812,16 @@ def summary(info, now=None):
         return head, state.get("last_error") or "The last backup did not finish."
     notes = []
     if result == "ok" and state.get("problems"):
-        n = state["problems"]
-        notes.append("%d file%s could not be copied." % (n, "" if n == 1 else "s"))
+        notes.append(problem_words(state))
     if result == "ok" and state.get("skipped_links"):
         n = state["skipped_links"]
         notes.append("%d shortcut%s (symbolic link%s) left out: this drive cannot keep them."
                      % (n, "" if n == 1 else "s", "" if n == 1 else "s"))
     if not info.get("present"):
-        notes.append("Plug in %s to back up." % ((info.get("config") or {}).get("label") or "the drive"))
+        notes.append(("Plug in %s to back up." if (info.get("config") or {}).get("uuid") else
+                      "Connect to %s to back up.") % ((info.get("config") or {}).get("label") or "the drive"))
     elif isinstance(last, (int, float)) and not due(state):
-        notes.append("Your files are backed up.")
+        notes.append("Everything else is backed up." if state.get("problems") else "Your files are backed up.")
     return head, " ".join(notes)
 
 
@@ -775,6 +841,7 @@ class Run:
         self.mounts = mounts
         self.proc = None
         self.problems = self.skipped = 0
+        self.problem_names = []
         self.stopping = False
         self.last_progress = 0.0
         self.progress = {}
@@ -847,7 +914,12 @@ class Run:
                 self.emit("skipped", why)
                 return NOT_DUE
         if dest is None:
-            return self.fail(NO_DESTINATION, "%s is not plugged in." % (config.get("label") or "The drive"))
+            return self.fail(NO_DESTINATION, "%s is not %s." % (
+                config.get("label") or "The drive", "plugged in" if config.get("uuid") else "connected"))
+        if not config.get("uuid") and not config.get("mount"):
+            mount = network_mount(dest["path"], mounts)     # chosen before KiteOS remembered this
+            if mount:
+                config = write_config(mount=mount)
         family = dest["family"]
         root = backup_root(dest["path"])
         work = os.path.join(root, IN_PROGRESS)
@@ -872,6 +944,10 @@ class Run:
                             label=config.get("label") or "", phase="scanning")
         self.emit("start", family, dest["path"])
         argv = [env("KITE_BACKUP_RSYNC", "rsync")] + rsync_options(family, newest)
+        closed = closed_volumes(self.source, lambda: self.stopping)
+        for path in closed:
+            # not sent; a copy from a time when it could be read stays
+            argv += ["--exclude=/" + rsync_literal(path), "--filter=P /" + rsync_literal(path)]
         argv += exclude_args(self.source, root)
         extra = os.environ.get("KITE_BACKUP_RSYNC_EXTRA")       # tests: --bwlimit
         if extra:
@@ -907,7 +983,10 @@ class Run:
                     last_change=stats["changed"], last_result="ok", last_error="",
                     last_attempt=started, last_seconds=round(time.time() - started),
                     skipped_links=skipped if one_copy(family) else 0,
-                    problems=self.problems if code == 23 else 0, label=config.get("label") or "")
+                    problems=len(closed) + (max(1, self.problems) if code == 23 else 0),
+                    problem_names=(list(dict.fromkeys(volume_name(p) for p in closed)) +
+                                   (self.problem_names if code == 23 else []))[:3],
+                    label=config.get("label") or "")
         self.emit("done", stats["total"], stats["changed"], skipped, name)
         return OK
 
@@ -915,6 +994,7 @@ class Run:
         """Run rsync; (exit status, its output lines, its error lines)."""
         lines, errors = [], []
         self.problems = self.skipped = 0
+        self.problem_names = []
         env_c = dict(os.environ, LC_ALL="C")
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -929,6 +1009,9 @@ class Run:
                 line = raw.decode("utf-8", "replace").rstrip("\n")
                 if line.startswith("rsync:"):           # one file or folder that could not be copied
                     self.problems += 1
+                    name = re.search(r'"(.+)"', line)
+                    if name and len(self.problem_names) < 3:
+                        self.problem_names.append(os.path.basename(name.group(1).rstrip("/")))
                 errors.append(line)
                 del errors[:-200]
         reader = threading.Thread(target=drain_errors, daemon=True)

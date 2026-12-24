@@ -697,6 +697,8 @@ def test_formats_follow_what_gdkpixbuf_writes():
     assert "gif" not in core.writable_formats(writable)                  # GdkPixbuf writes no GIF
     assert core.with_extension("/a/b.png", "jpeg") == "/a/b.jpg"
     assert core.with_extension("/a/b.JPEG", "jpeg") == "/a/b.JPEG"
+    assert core.with_extension("/a/plan.v2", "png") == "/a/plan.v2.png"     # not over plan.png
+    assert core.with_extension("/a/b.heic", "png") == "/a/b.png"
     assert core.format_of_path("x.TIF") == "tiff" and core.format_of_path("x.txt") is None
     assert core.saver_options("jpeg", 85) == (["quality"], ["85"])
     assert core.needs_flatten("jpeg") and core.needs_flatten("bmp") and not core.needs_flatten("png")
