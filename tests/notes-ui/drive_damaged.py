@@ -76,6 +76,27 @@ def scenario(win):
         win.canvas._text_tap(*[v + 60 for v in win.canvas.page_rect(bad)[:2]])
         check("the damaged page takes nothing", not win.nb.page(bad)["items"] and not win.canvas.editing
               and bad not in win.dirty)
+
+        # exported, it says so too: never an empty page that looks right
+        from kitenotes import dialogs, export
+        got, plain = [], (export.export_pdf, Gtk.FileChooserNative, Gtk.Dialog.run)
+
+        class Chooser:
+            new = staticmethod(lambda *_a: Chooser())
+            run = staticmethod(lambda: Gtk.ResponseType.ACCEPT)
+            get_filename = staticmethod(lambda: os.path.join(OUT, "damaged.pdf"))
+
+            def __getattr__(self, _name):
+                return lambda *_a: None
+        export.export_pdf = lambda own, *_a, **_k: got.append(dict(own.damaged))
+        dialogs._notify_exported = lambda *_a: None
+        Gtk.FileChooserNative, Gtk.Dialog.run = Chooser, lambda _self: Gtk.ResponseType.OK
+        try:
+            dialogs.export_dialog(win, win.nb)
+            pump(400)
+        finally:
+            export.export_pdf, Gtk.FileChooserNative, Gtk.Dialog.run = plain
+        check("the export knows which page can't be read", [list(d) for d in got] == [[bad]])
         labels = {i[0]: i[2] for i in win._page_items(bad) if i}
         check("its menu offers no Duplicate and no paper", not labels["Duplicate"] and not labels["Paper: Lined"])
         win.canvas.scroll_to_page(good) if hasattr(win.canvas, "scroll_to_page") else None

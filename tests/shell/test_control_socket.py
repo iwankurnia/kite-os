@@ -74,3 +74,22 @@ def test_the_session_puts_it_there_and_apps_do_not_inherit_it(run):
     assert out() == "none"
     with open(os.path.join(SHELL, "kite-autostart"), encoding="utf-8") as f:
         assert 'os.environ.pop("_WAYFIRE_SOCKET", None)' in f.read()
+
+
+def test_programs_started_by_a_key_do_not_inherit_it(run):
+    """Wayfire's own key bindings start these with Wayfire's environment."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(run), "_WAYFIRE_SOCKET": "/run/x"}
+    out = subprocess.run(["sh", os.path.join(SHELL, "kite-run-app"), "--id", "t", "--", "env"], env=env,
+                         capture_output=True, text=True, check=True).stdout
+    assert "HOME=" in out and "_WAYFIRE_SOCKET" not in out
+    bindir = os.path.join(SHELL, "..", "..", "..", "bin")
+    with open(os.path.join(bindir, "kite-terminal"), encoding="utf-8") as f:
+        text = f.read()
+    seen = run / "terminal"
+    seen.write_text("#!/bin/sh\nenv\n")
+    seen.chmod(0o755)
+    out = subprocess.run(["sh", "-c", text.replace("/usr/lib/kite/apps/kite-terminal", str(seen))], env=env,
+                         capture_output=True, text=True, check=True).stdout
+    assert "HOME=" in out and "_WAYFIRE_SOCKET" not in out
+    with open(os.path.join(bindir, "kite-tasks"), encoding="utf-8") as f:
+        assert 'os.environ.pop("_WAYFIRE_SOCKET", None)' in f.read()
