@@ -5428,6 +5428,7 @@ input when focus looks weird, not like windows 11". Three looks were drawn on hi
 - **It keeps its size** whatever it says: the finger's words stand over its hint now. Room for them only with a reader or a camera switched on (`Card.expect_signin`). On a low screen with the on-screen keyboard up the small clock goes.
 - **Bottom left of the login page:** Accessibility in the bottom row, the people floating above it in a tray of their own (owner: "not in same container"). The menu is new there: larger text (the
   dots per inch, a quarter more) and high contrast (`.kl-contrast`: no glass, lines all round), kept in kite-greeter.json. Not on the lock screen: a lock surface cannot show menus.
+- **Bottom right:** one Power button with Sleep, Restart and Shut down in its menu, where the login page had three; the lock screen keeps its Sleep button.
 - **The movements are untouched:** FADE, the blur that fades in with the sign-in, the breathing finger, the boot picture into the page and the page into the desktop. For the
   last, `cover.compose()` draws the card's glass too (`Card.draw_glass`), and the spinner and its words take the ink that reads there (`cover.ink`).
 - **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`, cover.VERSION 2).

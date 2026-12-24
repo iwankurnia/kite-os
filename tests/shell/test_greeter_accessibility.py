@@ -29,3 +29,13 @@ def test_the_welcome_picture_knows_them():
     source = open(os.path.join(SHELL, "kite-greeter"), encoding="utf-8").read()
     stamp = source[source.index("mark = cover.stamp("):source.index("names = [os.path.basename(cover.path(kind")]
     assert "gtk-xft-dpi" in stamp and "kl-contrast" in stamp and "wallpaper.picture_key(background)" in stamp
+
+
+def test_one_power_button_in_a_fixed_order():
+    """Owner, 2026-12-24: the bottom row has one Power button; what logind allows is in its menu."""
+    g = greeter()
+    assert [words for _a, _i, words in g.POWER] == ["Sleep", "Restart", "Shut down"]
+    source = open(os.path.join(SHELL, "kite-greeter"), encoding="utf-8").read()
+    power = source[source.index("def add_power("):source.index("def person_button(")]
+    assert power.count("Gtk.MenuButton()") == 1 and "add_corner_button" not in power
+    assert power.index("self.power_menu.popdown()") < power.index("self.power(action)")
