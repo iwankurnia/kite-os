@@ -167,6 +167,33 @@ def _ci_path(root, *names):
     return cur
 
 
+# Where Linux keeps its root inside a btrfs file system: at the top, or in a
+# subvolume, a folder seen from the top (Ubuntu, Mint and Arch: @, Debian:
+# @rootfs, Fedora: root).
+ROOTS = ("", "@", "@rootfs", "root")
+
+
+def _linux_name(root):
+    """The name in os-release of the Linux whose root is the folder ROOT."""
+    for rel in ("etc/os-release", "usr/lib/os-release"):
+        path = os.path.join(root, rel)
+        if os.path.islink(path):
+            target = os.readlink(path)
+            path = os.path.join(root, target.lstrip("/")) if target.startswith("/") else \
+                os.path.join(os.path.dirname(path), target)
+        real = os.path.realpath(path)
+        if not real.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(real):
+            continue
+        try:
+            with open(real, encoding="utf-8", errors="replace") as f:
+                name = parse_os_release(f.read(16384))
+        except OSError:
+            name = None
+        if name:
+            return name
+    return None
+
+
 def look_inside(root):
     """What a mounted file system holds: {"os", "windows_boot", "used", "free"}."""
     found = {"os": None, "windows_boot": False, "used": None, "free": None}
@@ -177,22 +204,9 @@ def look_inside(root):
     if system32 and os.path.isdir(system32):
         found["os"] = "Windows"
     else:
-        for rel in ("etc/os-release", "usr/lib/os-release"):
-            path = os.path.join(root, rel)
-            if os.path.islink(path):
-                target = os.readlink(path)
-                path = os.path.join(root, target.lstrip("/")) if target.startswith("/") else \
-                    os.path.join(os.path.dirname(path), target)
-            real = os.path.realpath(path)
-            if not real.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(real):
-                continue
-            try:
-                with open(real, encoding="utf-8", errors="replace") as f:
-                    name = parse_os_release(f.read(16384))
-            except OSError:
-                name = None
-            if name:
-                found["os"] = name
+        for sub in ROOTS:
+            found["os"] = _linux_name(os.path.join(root, sub) if sub else root)
+            if found["os"]:
                 break
     try:
         st = os.statvfs(root)
@@ -336,6 +350,8 @@ def assemble(firmware, secure_boot, ram, devices, tables, blkid, ntfs, ext, insi
             "path": path, "model": (d.get("model") or "").strip() or None, "size": size,
             "transport": d.get("tran"), "removable": bool(d.get("rm")),
             "live_medium": path == live_disk, "table": label if label in ("gpt", "dos") else None,
+            # a disk used whole, without partitions (LUKS or a file system on all of it)
+            "fstype": d.get("fstype") if not parts else None,
             "partitions": parts, "free": _free_regions(table, size) if label in ("gpt", "dos") else [],
             "sector_size": ss, "ssd": not d.get("rota", True),
             # what tells this disk from another at the same path (the plan's "expect")
@@ -376,6 +392,12 @@ def _next_gap_end(disk, end):
     return end
 
 
+def gap_after(disk, part):
+    """The unused space right behind PART, in whole MiB (0: none)."""
+    end = part["start"] + part["size"]
+    return max(0, align_down(_next_gap_end(disk, end)) - align_up(end))
+
+
 def _alongside(disk, firmware, ntfs, ext, linux_hibernated):
     disk["alongside"] = []
     if disk["live_medium"]:
@@ -387,7 +409,9 @@ def _alongside(disk, firmware, ntfs, ext, linux_hibernated):
         if _upper(p["type"]) == GPT_WINDOWS_RECOVERY:
             continue
         entry = {"partition": p["path"], "os": p["os"], "fstype": p["fstype"], "size": p["size"],
-                 "used": p["used"], "kite_min": MIN_SIZE, "kite_max": 0, "blocker": None}
+                 "used": p["used"], "kite_min": MIN_SIZE, "kite_max": 0, "blocker": None,
+                 # room for KiteOS already made behind it: used without shrinking
+                 "gap": gap_after(disk, p)}
         keep = None
         special = None
         if disk["table"] == "dos" and (p["number"] or 0) > 4:
@@ -418,7 +442,8 @@ def _alongside(disk, firmware, ntfs, ext, linux_hibernated):
             entry["blocker"] = _add_blocker(disk, firmware, new_slot=True)
         if keep is not None:
             room_end = align_down(_next_gap_end(disk, p["start"] + p["size"]))
-            entry["kite_max"] = max(0, room_end - align_up(p["start"] + keep))
+            # a system too full to give anything still has the room behind it to share
+            entry["kite_max"] = max(entry["gap"], room_end - align_up(p["start"] + keep))
             if not entry["blocker"] and entry["kite_max"] < MIN_SIZE:
                 entry["blocker"] = "too-full"
         entry["reason"] = special or reason(entry["blocker"], p["os"])

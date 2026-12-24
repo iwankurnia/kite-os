@@ -760,16 +760,15 @@ class Installer:
                                 icon=icon("usb" if disk.get("removable") else "ssd", 20)))
             body.pack_start(card, False, False, 0)
         self.where_body = body
-        group = None
+        group = Gtk.RadioButton()       # stays out of sight, so that none of these can be the one chosen
         first = None
         for kind, entry in model.offers(self.probe, disk):
             key = {"alongside": "computer", "erase": "erase", "partition": "partition"}[kind]
             radio = choice(group, model.offer_title(kind, entry, disk), model.offer_text(kind, entry, disk), key)
-            group = group or radio
             radio.set_active(kind == self.choice["mode"] and entry is self.choice["entry"])
             radio.connect("toggled", self.offer_toggled, kind, entry)
             body.pack_start(radio, False, False, 0)
-            if radio.get_active():
+            if radio.get_active() or first is None:
                 first = radio
         if self.first_where is None:
             self.first_where = first
@@ -799,7 +798,8 @@ class Installer:
     def page_share(self):
         entry, disk = self.choice["entry"], self.choice["disk"]
         part = model.partition_of(disk, entry["partition"]) or {}
-        total = part.get("size") or entry.get("size") or (entry.get("kite_max", 0) * 2)
+        whole = part.get("size") or entry.get("size") or 0
+        total = whole + int(entry.get("gap") or 0) or entry.get("kite_max", 0) * 2
         low, high, start = model.share_range(entry)
         size = self.choice.get("kite_size") or 0
         if self.choice.get("share_of") is not entry or not low <= size <= high:
@@ -817,11 +817,16 @@ class Installer:
         os_row = ui.Row(os_name, "", icon=icon("computer", 20))
         used = part.get("used") if part.get("used") is not None else entry.get("used")
 
+        spare = text("", "kx-text")
+        spare.set_no_show_all(not entry.get("gap"))
+
         def show(size):
-            keep = max(0, total - size)
+            keep = model.kept_size(entry, part, size)
+            spare.set_text(model.spare_text(entry, part, size))
             kite_row.set_subtitle("%s · at least %s" % (model.size_text(size), model.size_text(low)))
             os_row.set_subtitle("%s · %s in use" % (model.size_text(keep), model.size_text(used))
                                 if used is not None else model.size_text(keep))
+            bar.total = max(total if size > (entry.get("gap") or 0) else keep + size, 1)
             bar.set_kite(size)
 
         def moved(a):
@@ -832,8 +837,8 @@ class Installer:
         card = ui.Card()
         card.add_row(kite_row)
         card.add_row(os_row)
-        body = vbox(bar, scale, card,
-                    ui.banner("Before you go on: back up anything important. Shrinking %s is safe on a "
+        body = vbox(bar, scale, card, spare,
+                    ui.banner("Before you go on: back up anything important. Making room beside %s is safe on a "
                               "healthy disk, but nothing is ever risk-free." % os_name), spacing=14)
         self.first_share = scale
         return self.frame("share", 1, "disk", "Share the disk",
@@ -990,7 +995,7 @@ class Installer:
                 "language": c["language"], "keyboard": dict(c["keyboard"])}
         if c["mode"] == "alongside":
             made.update(shrink_partition=c["entry"]["partition"], kite_size=c["kite_size"],
-                        os=model.alongside_name(c["entry"]))
+                        os=model.alongside_name(c["entry"]), gap=c["entry"].get("gap") or 0)
         elif c["mode"] == "partition":
             made["target"] = c["target"]
         return made

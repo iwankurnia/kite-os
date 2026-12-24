@@ -380,6 +380,42 @@ check("can't shrink → erase → Encrypt", w.press("Next") and w.title() == "En
 check("Back twice reaches Where again", w.press("Back") and w.press("Back") and w.title() == "Where should KiteOS go?")
 w.close()
 
+# --------------------------------------------- an encrypted Linux: look first --
+w = Walk("luks")
+w.press("Next")
+radios = w.widgets(Gtk.RadioButton)
+check("encrypted Linux: nothing is chosen, Next waits",
+      [r.get_accessible().get_name() for r in radios] == ["Erase the disk and install KiteOS", "Choose a partition"]
+      and not any(r.get_active() for r in radios) and not w.button("Next").get_sensitive())
+check("encrypted Linux: said what is there and what erasing removes",
+      any("Encrypted Linux partition" in t for t in w.words())
+      and "Removes an encrypted Linux partition and every file on this disk." in w.words())
+tabs["Where (encrypted Linux)"] = w.tab_order()
+w.shot("02d-where-luks")
+w.choose("Erase the disk and install KiteOS")
+check("encrypted Linux: erase once it is chosen", w.press("Next") and w.title() == "Encrypt KiteOS?")
+w.close()
+
+# ------------------------------------- room for KiteOS made in Windows before --
+w = Walk("room")
+w.press("Next")
+w.press("Next")
+adj = w.widgets(Gtk.Scale)[0].get_adjustment()
+note = "KiteOS takes only room that is not in use yet. Windows 11 is not shrunk."
+check("room made before: the slider starts at it, Windows is not shrunk",
+      w.title() == "Share the disk" and adj.get_value() == 100 * 1024 ** 3 and note in w.words())
+w.shot("03c-share-room")
+adj.set_value(130 * 10 ** 9)
+pump()
+check("room made before: beyond it, the note says that Windows is shrunk for the rest",
+      note not in w.words() and any("is shrunk for the rest" in t for t in w.words()))
+adj.set_value(100 * 1024 ** 3)
+w.press("Next")
+w.press("Next")
+check("room made before: Ready says that Windows stays as it is",
+      any(t.startswith("Windows 11 stays as it is") for t in w.words()))
+w.close()
+
 # ------------------------------------------------------------- an empty disk --
 w = Walk("empty")
 w.press("Next")

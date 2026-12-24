@@ -1,5 +1,6 @@
 """The probe: recorded lsblk / sfdisk / blkid / ntfsresize / dumpe2fs output
 for kinds of computer, and what the installer app is told about them."""
+import os
 import unittest
 
 from helpers import FakeTools, fixture, probe_of
@@ -180,6 +181,49 @@ class Chromebook(unittest.TestCase):
         self.assertEqual(exfat["blocker"], "too-small")
 
 
+def room_behind_windows(size):
+    """The Windows 11 computer after SIZE bytes were taken off drive C: in
+    Windows' own Disk Management: unused space right behind it."""
+    fx = fixture("windows11")
+    table = fx["sfdisk"]["/dev/nvme0n1"]["partitiontable"]["partitions"]
+    c = next(p for p in table if p["node"] == "/dev/nvme0n1p3")
+    c["size"] -= size // 512
+    kid = next(k for k in fx["lsblk"]["blockdevices"][0]["children"] if k["path"] == "/dev/nvme0n1p3")
+    kid["size"] = c["size"] * 512
+    return fx
+
+
+class RoomMade(unittest.TestCase):
+    """Free space somebody made behind the other system beforehand."""
+
+    def test_gap(self):
+        plain = probe_of("windows11")["disks"][0]["alongside"][0]
+        self.assertLess(plain["gap"], 20 * GiB)
+        entry = probe.gather(FakeTools(room_behind_windows(100 * GiB)))["disks"][0]["alongside"][0]
+        self.assertIsNone(entry["blocker"])
+        self.assertAlmostEqual(entry["gap"], 100 * GiB, delta=2 * MiB)
+        self.assertEqual(entry["gap"] % MiB, 0)
+        self.assertGreater(entry["kite_max"], entry["gap"])
+
+    def test_a_full_windows_with_room_behind_it(self):
+        fx = room_behind_windows(100 * GiB)
+        size = next(p for p in fx["sfdisk"]["/dev/nvme0n1"]["partitiontable"]["partitions"]
+                    if p["node"] == "/dev/nvme0n1p3")["size"] * 512
+        fx["ntfsresize"]["/dev/nvme0n1p3"] = [0, "You might resize at %d bytes or 1 MB\n" % (size - 4096)]
+        entry = probe.gather(FakeTools(fx))["disks"][0]["alongside"][0]
+        self.assertIsNone(entry["blocker"])
+        self.assertEqual(entry["kite_max"], entry["gap"])
+
+    def test_encrypted_whole_disk(self):
+        fx = fixture("empty-nvme")
+        path = fx["lsblk"]["blockdevices"]
+        dev = next(d for d in path if d["path"].startswith("/dev/nvme"))
+        dev["fstype"] = "crypto_LUKS"
+        d = disk(probe.gather(FakeTools(fx)), dev["path"])
+        self.assertEqual(d["fstype"], "crypto_LUKS")
+        self.assertIsNone(disk(probe_of("empty-nvme"), dev["path"])["fstype"])
+
+
 class Logical(unittest.TestCase):
     """An MBR disk whose second system is a logical partition (inside the
     extended one): the space freed would be where only another logical
@@ -288,6 +332,19 @@ class Parsers(unittest.TestCase):
 
     def test_os_release(self):
         self.assertEqual(probe.parse_os_release('NAME="Fedora Linux"\nPRETTY_NAME="Fedora Linux 41"\n'), "Fedora Linux 41")
+
+    def test_look_inside_btrfs_subvolumes(self):
+        import tempfile
+        for sub in ("@", "@rootfs", "root"):
+            with tempfile.TemporaryDirectory() as top:
+                os.makedirs(os.path.join(top, sub, "etc"))
+                with open(os.path.join(top, sub, "etc", "os-release"), "w") as f:
+                    f.write('PRETTY_NAME="Fedora Linux 43"\n')
+                self.assertEqual(probe.look_inside(top)["os"], "Fedora Linux 43", sub)
+        with tempfile.TemporaryDirectory() as top:      # a link out of the file system is not followed
+            os.makedirs(os.path.join(top, "@", "etc"))
+            os.symlink("../../../../../../etc/os-release", os.path.join(top, "@", "etc", "os-release"))
+            self.assertIsNone(probe.look_inside(top)["os"])
 
     def test_look_inside(self):
         import os

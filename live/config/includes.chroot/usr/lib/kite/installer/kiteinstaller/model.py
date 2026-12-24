@@ -75,6 +75,46 @@ def systems(disk):
     return seen
 
 
+# File systems that keep a system or its files where the installer cannot
+# look: what to call one, in a sentence. The rest is told by its own name.
+CLOSED = {"crypto_luks": "an encrypted Linux partition", "lvm2_member": "a Linux volume group (LVM)",
+          "linux_raid_member": "part of a RAID array", "isw_raid_member": "part of a RAID array",
+          "ddf_raid_member": "part of a RAID array", "zfs_member": "a ZFS pool",
+          "bcachefs": "a Linux partition", "btrfs": "a Linux partition", "xfs": "a Linux partition",
+          "f2fs": "a Linux partition", "apfs": "a macOS partition", "hfsplus": "a macOS partition",
+          "ufs": "a BSD partition"}
+
+
+def closed_name(part):
+    """What PART (or a disk without partitions) is when a system may be in it
+    that the installer could not see: "an encrypted Linux partition"; or None."""
+    if part.get("os") or part.get("esp"):
+        return None
+    return CLOSED.get((part.get("fstype") or "").lower())
+
+
+def closed(disk):
+    """closed_name() of everything on DISK, each once."""
+    seen = []
+    for part in disk.get("partitions") or [disk]:
+        name = closed_name(part)
+        if name and name not in seen:
+            seen.append(name)
+    return seen
+
+
+def has_content(disk):
+    """False only for a disk with nothing on it."""
+    return bool(disk.get("partitions") or disk.get("fstype"))
+
+
+def lost(disk):
+    """What goes when DISK is erased, for a sentence: its systems, and what may
+    be one ("Windows 11 and an encrypted Linux partition"); "" for neither."""
+    names = systems(disk) + closed(disk)
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
 def disk_contents(disk):
     """What is on DISK, in a line: "Windows 11 (412 GB, 196 GB free) · EFI · Recovery"."""
     words = []
@@ -90,13 +130,19 @@ def disk_contents(disk):
                 words.append("%s (%s)" % (part["os"], size_text(size)))
         elif part.get("esp"):
             words.append("EFI")
+        elif closed_name(part):
+            name = re.sub(r"^an? ", "", closed_name(part))
+            words.append("%s (%s)" % (name[0].upper() + name[1:], size_text(size)))
         elif part.get("label"):
             words.append(part["label"])
         elif part.get("fstype") and size >= GB:
             words.append("%s %s" % (part["fstype"], size_text(size)))
     free = sum(f.get("size") or 0 for f in disk.get("free", []))
     if not disk.get("partitions"):
-        return "Empty"
+        if not disk.get("fstype"):
+            return "Empty"
+        name = closed_name(disk)
+        return "%s on the whole disk" % (name[0].upper() + name[1:] if name else disk["fstype"])
     if free >= GB:
         words.append("%s not in use" % size_text(free))
     return " · ".join(words) if words else "%d partitions" % len(disk["partitions"])
@@ -142,8 +188,10 @@ def offers(probe, disk):
 
 def default_offer(probe, disk):
     """The choice picked to begin with: keeping what is there (alongside)
-    where it can, else erasing a disk that holds no system, else nothing
-    chosen yet (a system is there and cannot be shrunk: the person picks)."""
+    where it can, else erasing a disk with nothing on it, else nothing chosen
+    yet: something is there that cannot be kept beside KiteOS, or that the
+    installer cannot look into (an encrypted Linux), and only the person can
+    say that it may go."""
     choices = offers(probe, disk)
     for test in (lambda e: e.get("os") and not e.get("blocker"),     # a system, can be shrunk
                  lambda e: not e.get("blocker"),                     # files only, can be shrunk
@@ -151,9 +199,9 @@ def default_offer(probe, disk):
         for kind, entry in choices:
             if kind == "alongside" and test(entry):
                 return kind, entry
-    if choices and not systems(disk):
+    if choices and not has_content(disk):
         return "erase", None
-    return choices[0] if choices else (None, None)
+    return None, None
 
 
 def default_disk(probe):
@@ -186,21 +234,43 @@ def offer_text(kind, entry, disk):
             return "Keep its files and give part of its room to KiteOS."
         return "Keep %s. Choose which one starts each time the computer turns on." % entry["os"]
     if kind == "erase":
-        found = systems(disk)
-        if found:
-            return "Removes %s and every file on this disk." % " and ".join(found)
-        if disk.get("partitions"):
+        if lost(disk):
+            return "Removes %s and every file on this disk." % lost(disk)
+        if has_content(disk):
             return "Removes every file on this disk."
         return "Uses the whole disk for KiteOS."
     return "For people who know partitions: pick one to format for KiteOS."
 
 
 # ------------------------------------------------------- share the disk --
+def kept_size(entry, part, kite_size):
+    """How big PART is once KiteOS has KITE_SIZE: the unused space behind it
+    is taken first, so it may keep all it has."""
+    size = part.get("size") or entry.get("size") or 0
+    return max(0, min(size, size + int(entry.get("gap") or 0) - kite_size))
+
+
+def spare_text(entry, part, kite_size):
+    """What KITE_SIZE means for the system beside it when there is unused
+    space behind that already; "" when there is none worth a word."""
+    gap = int(entry.get("gap") or 0)
+    if gap < GB:
+        return ""
+    name = alongside_name(entry)
+    if kept_size(entry, part, kite_size) >= (part.get("size") or entry.get("size") or 0):
+        return "KiteOS takes only room that is not in use yet. %s is not shrunk." % name
+    return "%s behind %s is not in use yet. KiteOS takes that first, and %s is shrunk for the rest." % (
+        size_text(gap), name, name)
+
+
 def share_range(entry):
-    """(smallest, largest, starting) size for KiteOS beside ENTRY's system."""
+    """(smallest, largest, starting) size for KiteOS beside ENTRY's system.
+    Starting: the unused space behind it when somebody made enough, so that
+    nothing has to be shrunk; else half of what could be had."""
     low = int(entry.get("kite_min") or 0)
     high = max(low, int(entry.get("kite_max") or 0))
-    start = max(low, min(high, round(high / 2 / GB) * GB))
+    gap = int(entry.get("gap") or 0)
+    start = min(high, gap) if gap >= low else max(low, min(high, round(high / 2 / GB) * GB))
     return low, high, start
 
 
@@ -229,16 +299,22 @@ BLOCKERS = {
 def blocker_text(entry, disk, probe):
     """Why ENTRY's system cannot be shrunk, in words: what to do about it
     (the back end's own sentence where it gives one)."""
-    if entry.get("reason"):
-        return entry["reason"]
     reason = entry.get("blocker") or ""
-    part = partition_of(disk, entry.get("partition")) or {}
     name = alongside_name(entry)
+    room = ""
+    if reason == "bitlocker" and int(entry.get("gap") or 0) >= int(entry.get("kite_min") or 0) > 0:
+        # installing into that room leaves the encrypted partition alone
+        room = (" Or choose a partition below: the %s not in use behind %s can hold KiteOS as it is. Have your "
+                "BitLocker recovery key at hand then, since %s may ask for it at its next start." % (
+                    size_text(entry["gap"]), name, name))
+    if entry.get("reason"):
+        return entry["reason"] + room
+    part = partition_of(disk, entry.get("partition")) or {}
     windows = "windows" in name.lower() or (part.get("fstype") or "").lower() in ("ntfs", "bitlocker")
     key = "dirty-linux" if reason == "dirty" and not windows else reason
     words = BLOCKERS.get(key, "{os} can’t be shrunk ({reason}).")
     return words.format(os=name, min=size_text(probe.get("min_size")),
-                        fstype=part.get("fstype") or "unknown", reason=reason)
+                        fstype=part.get("fstype") or "unknown", reason=reason) + room
 
 
 def blocker_title(entry):
@@ -388,7 +464,10 @@ def summary(choice, disk):
     if mode == "alongside":
         part = partition_of(disk, choice["shrink_partition"]) or {}
         os_name = choice.get("os") or "The partition"
-        keep = max(0, (part.get("size") or 0) - choice["kite_size"])
+        keep = kept_size(choice, part, choice["kite_size"])
+        if keep >= (part.get("size") or 0):
+            return "KiteOS gets %s not in use behind %s on %s. %s stays as it is." % (
+                size_text(choice["kite_size"]), os_name, name, os_name)
         return "%s will be shrunk to %s, and KiteOS gets %s on %s. Its files are kept." % (
             os_name, size_text(keep), size_text(choice["kite_size"]), name)
     target = choice["target"]
@@ -402,11 +481,16 @@ def summary(choice, disk):
 def ready_disk_line(choice, disk):
     mode = choice["mode"]
     if mode == "erase":
-        found = systems(disk)
-        return ("%s and every file on it removed" % " and ".join(found)) if found else "The whole disk for KiteOS"
+        found = lost(disk)
+        if found:
+            return "%s and every file on it removed" % (found[0].upper() + found[1:])
+        return "The whole disk for KiteOS" + (", every file on it removed" if has_content(disk) else "")
     if mode == "alongside":
         part = partition_of(disk, choice["shrink_partition"]) or {}
-        keep = max(0, (part.get("size") or 0) - choice["kite_size"])
+        keep = kept_size(choice, part, choice["kite_size"])
+        if keep >= (part.get("size") or 0):
+            return "%s stays as it is, KiteOS gets %s" % (choice.get("os") or "The other system",
+                                                          size_text(choice["kite_size"]))
         return "%s shrunk to %s, KiteOS gets %s" % (choice.get("os") or "The system", size_text(keep),
                                                     size_text(choice["kite_size"]))
     target = choice["target"]

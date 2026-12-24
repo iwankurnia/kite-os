@@ -3,7 +3,8 @@
 no disk: the installer app's tests point KITE_INSTALL_RUN at it.
 
   fake-install-run probe          the computer of KITE_FAKE_PROBE:
-                                  empty, windows, bitlocker, two, small, none
+                                  empty, windows, room, luks, bitlocker, two, small,
+                                  none
   fake-install-run run PLAN.json  writes down what it was given (argv, the
                                   plan, stdin) in KITE_FAKE_OUT, then prints
                                   the steps as the real one does; DONE, or
@@ -80,6 +81,20 @@ def probe(kind):
     elif kind == "windows":
         disks = [windows_disk(), LIVE]
         base["secure_boot"] = True
+    elif kind == "room":                # 100 GiB already taken off Windows, in Windows itself
+        disks = [windows_disk(), LIVE]
+        d, gap = disks[0], 100 * GIB
+        c = d["partitions"][2]
+        c["size"] -= gap
+        d["free"].insert(0, {"start": c["start"] + c["size"], "size": gap})
+        d["alongside"][0]["gap"] = gap
+    elif kind == "luks":
+        disks = [windows_disk(), LIVE]
+        d = disks[0]
+        d["alongside"] = []
+        d["partitions"] = [d["partitions"][0], dict(d["partitions"][2], fstype="crypto_LUKS", label=None, os=None,
+                                                    used=None)]
+        d["targets"] = [dict(d["targets"][0], fstype="crypto_LUKS", os=None)]
     elif kind == "bitlocker":
         disks = [windows_disk("bitlocker"), LIVE]
         base["secure_boot"] = True

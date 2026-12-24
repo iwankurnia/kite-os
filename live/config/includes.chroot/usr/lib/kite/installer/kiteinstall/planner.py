@@ -310,6 +310,12 @@ def _layout_alongside(p, disk, fw):
         if f["start"] == align_up(end):
             room_end = f["start"] + f["size"]
     start = align_down(align_down(room_end) - size)
+    if start >= end:
+        # The room is there already, unused, right behind the other system
+        # (made in Windows' own Disk Management, say): nothing is shrunk.
+        node, new = _new_partition(disk, start, size)
+        lay.update(root=node, partition=_release(disk) + new, destroyed=set(), as_it_is=True)
+        return lay
     keep = start - part["start"]
     # The same floor the probe used: what the system needs plus room to grow.
     floor = (part["used"] or 0) + (HEADROOM_WINDOWS if (part["fstype"] or "").lower() == "ntfs" else HEADROOM_LINUX)
@@ -619,7 +625,7 @@ def build(plan, probe, ctx):
         acts = steps.get(ident)
         if not acts:
             continue
-        if ident == "partition" and p["mode"] == "alongside":
+        if ident == "partition" and p["mode"] == "alongside" and not lay.get("as_it_is"):
             words = "Making room on %s" % p["shrink_partition"]
         if ident == "format" and enc:
             words = "Encrypting and formatting"

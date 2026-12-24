@@ -70,6 +70,62 @@ linux = {"partition": "/dev/sda2", "os": "Debian GNU/Linux 13", "blocker": "dirt
 check("a Linux system's unclean file system: words of its own, not Windows' Fast startup",
       "Fast startup" not in model.blocker_text(linux, {"partitions": []}, bl))
 
+# ------------------------------------------ what the installer cannot see into --
+def with_parts(*parts):
+    d = json.loads(json.dumps(disk))
+    d.update(alongside=[], partitions=list(parts), esp=None)
+    return d
+
+
+luks = {"path": "/dev/sda2", "size": 400 * model.GB, "fstype": "crypto_LUKS", "os": None, "esp": False}
+for fstype, words in (("crypto_LUKS", "an encrypted Linux partition"), ("LVM2_member", "a Linux volume group (LVM)"),
+                      ("btrfs", "a Linux partition"), ("apfs", "a macOS partition")):
+    d = with_parts(dict(luks, fstype=fstype))
+    check("%s: nothing is chosen to begin with, erase least of all" % fstype,
+          model.default_offer(win, d) == (None, None))
+    check("%s: erase says what goes" % fstype,
+          model.offer_text("erase", None, d) == "Removes %s and every file on this disk." % words)
+d = with_parts(dict(luks))
+check("LUKS: named in the disk's line", model.disk_contents(d).startswith("Encrypted Linux partition (400 GB)"))
+check("LUKS: named on the Ready page", model.ready_disk_line({"mode": "erase"}, d) ==
+      "An encrypted Linux partition and every file on it removed")
+d = with_parts({"path": "/dev/sda1", "size": 400 * model.GB, "fstype": "exfat", "os": None, "esp": False})
+check("files only: nothing chosen, and said that they go", model.default_offer(win, d) == (None, None)
+      and model.offer_text("erase", None, d) == "Removes every file on this disk.")
+d = dict(with_parts(), fstype="crypto_LUKS")
+check("a whole disk encrypted without partitions is not called empty",
+      model.disk_contents(d) == "An encrypted Linux partition on the whole disk"
+      and model.default_offer(win, d) == (None, None))
+d = with_parts()
+check("a RAID member keeps its words", model.disk_contents({"partitions": [
+    {"fstype": "linux_raid_member", "size": 500 * 10 ** 9}]}) == "Part of a RAID array (500 GB)")
+check("an empty disk: erase is chosen, as ever", model.disk_contents(d) == "Empty"
+      and model.default_offer(win, d) == ("erase", None))
+
+# ------------------------------------------------ room made in Windows before --
+GIB = 1024 ** 3
+part3 = model.partition_of(disk, entry["partition"])
+made = dict(entry, gap=100 * GIB, kite_max=entry["kite_max"] + 100 * GIB)
+low, high, start = model.share_range(made)
+check("room made before: the slider starts at just that", start == 100 * GIB)
+check("room made before: Windows keeps all it has up to there", model.kept_size(made, part3, start) == part3["size"]
+      and model.kept_size(made, part3, 30 * GIB) == part3["size"])
+check("room made before: beyond it Windows gives the rest",
+      model.kept_size(made, part3, start + 10 * GIB) == part3["size"] - 10 * GIB)
+check("room made before: the words follow the slider", "is not shrunk" in model.spare_text(made, part3, start)
+      and "is shrunk for the rest" in model.spare_text(made, part3, start + 10 * GIB)
+      and model.spare_text(entry, part3, start) == "")
+pick = {"mode": "alongside", "disk": disk["path"], "shrink_partition": entry["partition"], "kite_size": start,
+        "gap": made["gap"], "os": "Windows 11"}
+check("room made before: summary and Ready page say Windows stays as it is",
+      "Windows 11 stays as it is" in model.summary(pick, disk)
+      and model.ready_disk_line(pick, disk).startswith("Windows 11 stays as it is"))
+check("a few MB behind it do not count as room made", model.share_range(dict(entry, gap=2 ** 20))[2] ==
+      model.share_range(entry)[2])
+words = model.blocker_text(dict(bentry, gap=100 * GIB, kite_min=20 * GIB), bdisk, bl)
+check("BitLocker with room made before: told that it can be used, and about the recovery key",
+      "Choose a partition".lower() in words.lower() and "recovery key" in words)
+
 check("the back end's own sentence is shown as it is when it gives one",
       model.blocker_text(dict(bentry, blocker="no-esp", reason="This disk has no EFI partition."), bdisk, bl)
       == "This disk has no EFI partition.")

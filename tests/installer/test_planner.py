@@ -4,8 +4,8 @@ import copy
 import re
 import unittest
 
-from helpers import FakeRT, flat, probe_of, text
-from kiteinstall import planner
+from helpers import FakeRT, FakeTools, flat, probe_of, text
+from kiteinstall import planner, probe
 from kiteinstall.actions import SECRET, CheckPartition, Run, SetKeys, Write
 from kiteinstall.common import GiB, MiB, PlanError
 
@@ -270,6 +270,34 @@ class Alongside(unittest.TestCase, Common):
         self.assertEqual(len(touching), 2)
         self.assertFalse([a for s in steps for a in s.actions if isinstance(a, Run)
                           and a.argv[0] in ("wipefs", "mkfs.ext4", "mkfs.fat") and "/dev/nvme0n1p3" in a.argv])
+
+    def test_room_made_beforehand_is_used_without_shrinking(self):
+        from test_probe import room_behind_windows
+        data = probe.gather(FakeTools(room_behind_windows(100 * GiB)))
+        d = data["disks"][0]
+        c = next(p for p in d["partitions"] if p["path"] == "/dev/nvme0n1p3")
+        end, gap = c["start"] + c["size"], d["alongside"][0]["gap"]
+        for size in (gap, 40 * GiB):
+            steps, summary = planner.build(plan("alongside", "/dev/nvme0n1", shrink={
+                "partition": "/dev/nvme0n1p3", "kite_size": size}), data, ctx())
+            self.common_checks(steps, summary)
+            self.plain_checks(steps)
+            self.assertNotIn("ntfsresize", text(steps))
+            runs = actions(steps, "partition", Run)
+            self.assertFalse(any("-N" in a.argv for a in runs))
+            (new,) = actions(steps, "partition", CheckPartition)
+            self.assertEqual(new.size, size)
+            self.assertGreaterEqual(new.start, end)
+            following = min(p["start"] for p in d["partitions"] if p["start"] >= end)
+            self.assertLessEqual(new.start + new.size, following)
+            self.assertFalse(next(s for s in steps if s.id == "partition").words.startswith("Making room"))
+        # more than was made: Windows gives the rest, and its new end meets KiteOS
+        size = gap + 20 * GiB
+        steps, _summary = planner.build(plan("alongside", "/dev/nvme0n1", shrink={
+            "partition": "/dev/nvme0n1p3", "kite_size": size}), data, ctx())
+        first, second = actions(steps, "partition", CheckPartition)
+        self.assertEqual((first.start + first.size, second.size), (second.start, size))
+        self.assertLess(first.size, c["size"])
 
     def test_windows_encrypted(self):
         steps, summary = planner.build(plan("alongside", "/dev/nvme0n1", True, shrink={
