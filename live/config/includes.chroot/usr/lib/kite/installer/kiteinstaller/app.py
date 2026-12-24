@@ -65,9 +65,9 @@ radiobutton.kx-choice:disabled { opacity: 0.55; }
 radiobutton.kx-choice > radio { margin-right: 14px; }
 .kx-choice-title { font-weight: 600; font-size: 14px; }
 .kx-corner { color: white; font-size: 13px; }
-.kx-corner-btn { color: white; background: alpha(black, 0.18); border-radius: 6px; padding: 6px 10px;
+.kx-corner-btn { color: white; background: alpha(black, 0.46); border-radius: 6px; padding: 6px 10px;
                  border: none; box-shadow: none; min-height: 0; }
-button.kx-corner-btn:hover { background: alpha(black, 0.30); }
+button.kx-corner-btn:hover { background: alpha(black, 0.60); }
 .kx-progress progress, .kx-progress trough { min-height: 6px; border-radius: 3px; }
 .kx-steplist { font-size: 13px; }
 .kx-done { color: @kite_accent; }

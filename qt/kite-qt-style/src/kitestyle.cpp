@@ -131,8 +131,8 @@ void drawButton(QPainter *p, const QRectF &r, const Look &s, bool isDefault, boo
 void drawField(QPainter *p, const QRectF &r, const Look &s, bool focus, qreal radius = S)
 {
     fillRound(p, r, radius, s.base);
-    if (focus && s.enabled) {
-        lineRound(p, r, radius, s.accent);
+    if (focus && s.enabled) {        // Windows 11's: the bottom edge is the accent, cut by the corners
+        lineRound(p, r, radius, s.line());
         p->save();
         p->setClipRect(QRectF(r.left(), r.bottom() - 2, r.width(), 2));
         fillRound(p, r, radius, s.accent);

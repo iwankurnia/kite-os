@@ -524,7 +524,8 @@ def run(windowed):
             index, keep, whole = cover.load_index(), {"index.json"}, True
             found = screens()
             for width, height, scale in found:
-                mark = cover.stamp(background, self.person, person.full_name if person else "", face, scale,
+                # picture_key: the file, and how it is frosted (a new recipe makes new pictures)
+                mark = cover.stamp(wallpaper.picture_key(background) if background else "", self.person, person.full_name if person else "", face, scale,
                                    self.view.get_allocated_width(), self.view.get_allocated_height())
                 names = [os.path.basename(cover.path(kind, width, height)) for kind in ("login", "welcome")]
                 names += ["tone", "person"]

@@ -1,8 +1,8 @@
 /* KiteOS lock screen and login screen: one look for both (kitelock/ui.py).
  *
  * As on Windows 11, with the KiteOS shapes: the sign-in sits straight on the
- * frosted picture (kitelock/wallpaper.py makes it, darkened just enough for
- * white text), no box round it: a large round picture with a soft shadow,
+ * frosted picture (kitelock/wallpaper.py makes it; it keeps its own light),
+ * no box round it: a large round picture with a soft shadow,
  * the name, one text box with the arrow inside its right end, a line for a
  * message or the Caps Lock hint, a line for a finger or a face. The accent
  * comes from the theme (@theme_selected_bg_color: the lock screen's from
@@ -11,7 +11,10 @@
  * buttons 5 px, the 28 px arrow and finger button 4 px, the battery tag a
  * pill, a person's picture round.
  *
- * Text on the sign-in is white with a soft shadow; the large clock is
+ * Text on the sign-in is white with a soft shadow. On a pale picture
+ * (.on-pale) glass in the picture's own dark colour is behind the small text, one
+ * tray for each corner, not a chip for each button; it leaves 4.5 : 1
+ * (tests/shell/test_lock_logic.py measures it). The large clock is
  * white on a dark picture (.on-dark) and dark on a light one (.on-light).
  */
 
@@ -22,6 +25,11 @@
 @define-color kl_glass_hover rgba(255, 255, 255, 0.20);
 @define-color kl_glass_line rgba(255, 255, 255, 0.18);
 @define-color kl_error #ffb4ab;
+@define-color kl_error_glass #ffdad6;
+/* The glass on a pale picture: ui.py makes them again for the picture that is
+   shown (its own dark colour, as strong as it takes: wallpaper.glass) */
+@define-color kl_plate rgba(20, 24, 30, 0.66);
+@define-color kl_plate_corner rgba(20, 24, 30, 0.54);
 
 .kl-window { background-color: #1b2a3a; }
 .kl-screen { font-family: Inter, sans-serif; }
@@ -49,7 +57,9 @@
 .kl-small-clock {
     font-size: 11pt;
     font-weight: 600;
-    margin-top: 26px;
+    margin-top: 22px;
+    padding: 4px 14px;               /* room for the glass on a pale picture */
+    border-radius: 999px;
     color: @kl_on;
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.40);
 }
@@ -57,9 +67,9 @@
 .kl-card label { color: @kl_on; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
 .kl-name { font-size: 20pt; font-weight: 600; margin: 6px 0 20px; }
 
-/* The box: translucent white, a fine line, an accent line along the
-   bottom while it has the keyboard (an inset shadow: the box does not
-   change size). Room on the right for the arrow inside it. */
+/* The box: translucent white, a fine line; its bottom edge is the accent
+   while it has the keyboard, cut by the round corners as in Windows 11 (a
+   background under a transparent edge: the box does not change size). Room on the right for the arrow inside it. */
 entry.kl-entry {
     min-height: 34px;                /* 36 with its 1 px line */
     padding: 0 44px 0 12px;
@@ -76,7 +86,11 @@ entry.kl-entry {
 entry.kl-entry:focus {
     background-color: rgba(255, 255, 255, 0.95);
     border-color: rgba(255, 255, 255, 0.75);
-    box-shadow: inset 0 -2px 0 @theme_selected_bg_color;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    background-image: linear-gradient(to top, @theme_selected_bg_color 2px, transparent 2px);
+    background-origin: border-box;
+    background-clip: border-box;
 }
 entry.kl-entry:disabled { opacity: 0.6; }
 entry.kl-entry selection { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
@@ -121,7 +135,8 @@ button.kl-pill.accent:disabled { opacity: 0.5; }
 button.kl-pill.accent label { color: @theme_selected_fg_color; text-shadow: none; }
 
 /* The two lines under the box (their height is kept in Card.keep_room). */
-.kl-status { margin-top: 12px; }
+.kl-status { margin-top: 8px; }
+.kl-message, .kl-signin-line { padding: 4px 12px; border-radius: 5px; }     /* GLASS_PAD in ui.py: the room for the glass */
 .kl-message { font-size: 10pt; font-weight: 500; }
 .kl-card .kl-message.error { color: @kl_error; font-weight: 600; }
 /* What the box asks for when it is not the password ("Code"), above it. */
@@ -203,6 +218,22 @@ popover.kl-menu button:focus {
     outline-offset: 1px;
     -gtk-outline-radius: 5px;
 }
+
+/* ---- a pale picture: glass behind what is small and white ---- */
+.kl-screen.on-pale .kl-name { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.40), 0 1px 12px rgba(0, 0, 0, 0.45); }
+.kl-screen.on-pale .kl-message.has-words,
+.kl-screen.on-pale .kl-signin-line.has-words,
+.kl-screen.on-pale .kl-prompt { background-color: @kl_plate; }
+.kl-screen.on-pale .kl-message.has-words, .kl-screen.on-pale .kl-prompt { text-shadow: none; }
+.kl-screen.on-pale .kl-message.error { color: @kl_error_glass; }
+.kl-screen.on-pale .kl-prompt { padding: 2px 8px; border-radius: 4px; }
+.kl-screen.on-pale .kl-small-clock { background-color: @kl_plate_corner; text-shadow: none; }
+/* one tray for a corner's buttons, 8 px as a card; its buttons as on a dark picture */
+.kl-screen.on-pale .kl-corner.has-items { background-color: @kl_plate_corner; border-radius: 8px; padding: 3px; }
+.kl-screen.on-pale .kl-corner label, .kl-screen.on-pale .kl-corner image { text-shadow: none; -gtk-icon-shadow: none; }
+.kl-screen.on-pale .kl-chip { background-color: transparent; border-color: transparent; padding: 0 8px; }
+/* the keyboard's ring inside the tray, where white can be seen */
+.kl-screen.on-pale .kl-corner button:focus { outline-offset: -3px; -gtk-outline-radius: 4px; }
 
 /* ---- the login screen's people, bottom left, as Windows 11 ---- */
 button.kl-person {

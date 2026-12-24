@@ -75,8 +75,12 @@ entry.kite-dialog-entry {
     box-shadow: none;
 }
 entry.kite-dialog-entry:focus {
-    border-bottom: 2px solid @theme_selected_bg_color;
-    padding-bottom: 0;
+    border-color: @borders;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    background-image: linear-gradient(to top, @theme_selected_bg_color 2px, transparent 2px);
+    background-origin: border-box;
+    background-clip: border-box;
 }
 
 /* The power choices: square tiles, icon over the label. */

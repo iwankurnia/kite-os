@@ -315,8 +315,10 @@ button.kite-pill.compact:focus, button.kite-round.compact:focus,
  * Windows 11's Settings and Notepad; only a search field that stands alone
  * in a bar (Start's, a taskbar search) is a pill: entry.kite-search-bar. ---- */
 /* One look for every field and page search (A5-13; Windows 11's): white,
- * a 1 px line, the accent line when it has the focus. kite-pill (the old
- * name kiteui.search_entry() gives) and kite-field are the same. */
+ * a 1 px line; with the focus its bottom edge is 2 px of the accent, cut by the
+ * round corners (owner, 2026-12-24: a strip inside the outline "looks weird, not
+ * like windows 11"; GTK draws it as a background under a transparent edge).
+ * kite-pill (the old name kiteui.search_entry() gives) and kite-field are the same. */
 entry.kite-pill {
     min-height: 36px;
     border-radius: 5px;
@@ -326,7 +328,6 @@ entry.kite-pill {
     background-image: none;
     background-color: @kite_surface;
 }
-entry.kite-pill:focus { border-color: @kite_accent; box-shadow: inset 0 -1px @kite_accent; }
 entry.kite-field {
     min-height: 36px;
     border-radius: 5px;
@@ -336,7 +337,14 @@ entry.kite-field {
     background-image: none;
     background-color: @kite_surface;
 }
-entry.kite-field:focus { border-color: @kite_accent; box-shadow: inset 0 -1px @kite_accent; }
+entry.kite-pill:focus, entry.kite-field:focus {
+    border-color: @kite_line;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    background-image: linear-gradient(to top, @kite_accent 2px, transparent 2px);
+    background-origin: border-box;
+    background-clip: border-box;
+}
 /* several lines (kiteui.ask_text(multiline=True)): the field's frame round a text view */
 scrolledwindow.kite-field-lines {
     border-radius: 5px;
@@ -348,6 +356,7 @@ entry.kite-pill.kite-search-bar, entry.kite-search-bar {
     border-radius: 999px;
     padding: 0 16px;
 }
+entry.kite-pill.kite-search-bar:focus { border-bottom-color: @kite_line; }     /* a pill keeps its whole outline */
 
 /* ---- titles and labels ---- */
 .kite-title { font-size: 20pt; font-weight: 700; letter-spacing: -0.3px; }

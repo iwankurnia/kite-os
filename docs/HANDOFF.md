@@ -5415,3 +5415,21 @@ Owner: "I need git credentials manager in kite os". An opt-in extra like Notes a
   After a finger or face sign-in the keyring is locked, and its own window asks for the password first.
 - **Known:** without a session bus (SSH) it says so and git asks in the terminal. It is not told apart from the person's other sign-ins on removal: they stay in the keyring.
 - **Battery:** nothing runs until git asks.
+
+## Login and lock screen: lighter, as on Windows 11; the text boxes' focus (2026-12-24, for KiteOS 2026.12.15: kite-shell 2.1.84, kite-qt-style 1.0.3)
+
+Owner: "make the login and lockscreen background lighter like in windows 11", "make the look nice", "bottom outline in input when focus looks weird, not like
+windows 11". 2026.12.13 had held every light place of the frosted picture down so that small text read on it (`calm()`), which made light wallpapers dark grey.
+- **The picture keeps its own light** (`kitelock/wallpaper.py`, VERSION 4): `finish()` gives a light one an even shade of 13 % and no more; dark ones get none, and
+  their bright places stay bright. `glow()` measures what is behind the person's name and adds only the soft, screen-wide shade it needs (2.6 : 1 before the name's
+  two shadows; 3 : 1 was seen as a grey haze), often none. `calm()` and its limits are gone.
+- **Glass where the picture is pale** (`glass()`, the page's `.on-pale`): in the picture's own dark colour and as strong as it takes for 4.5 : 1, 30 to 80 %. Behind the
+  message line, the finger line, "Code" and the small clock, and as **one tray for each corner**, not a chip for each button (Microsoft: no see-through panels side by
+  side, no coloured text on them; so the error line there is a paler red). `ui.use_glass()` sets lock.css's colours. A picture that is dark all over looks as before.
+- **Text boxes:** with the focus the bottom edge itself is 2 px of the accent, cut by the round corners: a gradient under a transparent edge (`background-origin` and
+  `-clip: border-box`); pills keep their whole outline. In kite-ui.css, its dark sheet, files, start, shell, lock, sysdialog, polkitagent, gtk-plain, gtk4-plain, and
+  `drawField()` of the Qt style. `tests/shell/test_field_focus.py` keeps the strip out and looks at GTK's own pixels.
+- **First-start setup and the installer** share the picture: their corner buttons' glass is darker (18 -> 46 %). The installer's comes with the ISO only.
+- **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`), the gap named in "Small text over pictures".
+- **After the update** the lock screen's new picture is made in the background after the next sign-in, as for every new recipe. Nothing new runs.
+- **Not tried:** a real screen; GTK 4 and Qt apps by eye.

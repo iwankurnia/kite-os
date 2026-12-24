@@ -211,42 +211,62 @@ def contrast(ink, behind):
 
 
 ERROR = (255, 180, 171)                    # kl_error, lock.css
+ERROR_GLASS = (255, 218, 214)              # kl_error_glass: the same on the glass of a pale picture
 
 
-def test_calm_holds_back_light_places_and_leaves_dark_ones():
+def test_a_pale_picture_stays_light_and_a_dark_one_as_it_is():
+    """Owner, 2026-12-24: "lighter like in windows 11"."""
     pytest.importorskip("cairo")
     n = 24 * 24
-    for rgb in ((250, 250, 250), (255, 220, 120), (120, 190, 255), (240, 90, 90)):
-        data = wallpaper.finish(*([v * 9] * n for v in rgb), 9)          # sums of a 3 x 3 blur (divisor 9)
+    for rgb in ((250, 250, 250), (255, 220, 120), (170, 200, 235)):
+        data = wallpaper.finish(*([v * 9] * n for v in rgb), 9)              # sums of a 3 x 3 blur (divisor 9)
         assert len(data) == 4 * n and data[3] == 255
-        wallpaper.calm(data, 24, 24)
-        behind = luminance(data[2], data[1], data[0])
-        assert contrast(luminance(*ERROR), behind) >= 4.5 and contrast(1.0, behind) >= 7
-        assert behind > 0.05                                             # dark, not black
-    data = wallpaper.finish([20 * 9] * n, [20 * 9] * n, [30 * 9] * n, 9)
+        edge = data[2], data[1], data[0]
+        assert 0.6 < luminance(*edge) ** (1 / 2.2) / luminance(*rgb) ** (1 / 2.2) < 0.85    # a thin shade, no more
+        order = sorted(range(3), key=lambda c: rgb[c])
+        assert [edge[c] for c in order] == sorted(edge)                      # its own colour
+        wallpaper.glow(data, 24, 24)
+        middle = 4 * (24 * 12 + 12)
+        inside = data[middle + 2], data[middle + 1], data[middle]
+        assert contrast(1.0, luminance(*inside)) >= 2.5                      # the name, 20 pt, before its shadows
+        assert luminance(*inside) > 0.5 * luminance(*edge)                   # and no dark spot
+    data = wallpaper.finish([20 * 9] * n, [40 * 9] * n, [90 * 9] * n, 9)
     before = bytes(data)
-    wallpaper.calm(data, 24, 24)
-    assert bytes(data) == before                                         # dark enough: left alone
-    # a bright spot in a dark picture is held back too (an average would not see it), the rest hardly changes
-    data = bytearray(b"\x30\x20\x20\xff" * n)
-    for y in range(9, 15):
-        data[4 * (24 * y + 9):4 * (24 * y + 15)] = b"\xff\xff\xff\xff" * 6
-    wallpaper.calm(data, 24, 24)
-    middle = 4 * (24 * 12 + 12)
-    assert luminance(data[middle + 2], data[middle + 1], data[middle]) <= wallpaper.LIGHTEST + 0.003
-    assert data[0] >= 0x2c
+    assert wallpaper.glow(data, 24, 24) == 0 and bytes(data) == before
+    assert before[:3] >= bytes((int(90 * 0.88), int(40 * 0.8), 0))           # a dark one gets no shade
+
+
+def test_glass_only_where_a_picture_is_pale_and_in_its_colour():
+    cairo = pytest.importorskip("cairo")
+
+    def picture(rgb, spot=0.0):
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 320, 180)
+        cr = cairo.Context(surface)
+        cr.set_source_rgb(*rgb)
+        cr.paint()
+        cr.set_source_rgb(1, 1, 1)
+        cr.rectangle(0, 0, 320 * spot, 180)
+        cr.fill()
+        surface.flush()
+        return surface
+    r, g, b, white, error = wallpaper.glass(picture((0.5, 0.6, 0.9)))
+    assert r < g < b < 0.25 and wallpaper.GLASS_LEAST <= white < error <= wallpaper.GLASS_MOST
+    assert wallpaper.glass(picture((0.95, 0.95, 0.95)))[3] > wallpaper.glass(picture((0.6, 0.6, 0.6)))[3]
+    assert wallpaper.glass(picture((0.05, 0.08, 0.2), spot=0.1)) is not None
+    assert wallpaper.glass(picture((0.05, 0.08, 0.2))) is None
+    assert wallpaper.glass(cairo.ImageSurface(cairo.FORMAT_RGB24, 3, 2)) is None     # tiny ones do no harm
 
 
 def test_lock_text_reads_on_every_kind_of_picture(tmp_path):
-    """The error line, the smallest text, white on the see-through buttons; the date under the clock: 4.5 : 1 with
-    what is behind them in all but the worst fiftieth, without the text's shadow."""
+    """The error line, the smallest text, white on the see-through buttons (on a pale picture: on their dark glass);
+    the date under the clock: 4.5 : 1 with what is behind them in all but the worst fiftieth, without the text's shadow."""
     gi = pytest.importorskip("gi")
     pytest.importorskip("cairo")
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
     folder = os.path.join(ROOT, "usr", "share", "backgrounds", "kite")
     pictures = [os.path.join(folder, n + ".jpg") for n in
-                ("bloom", "bloom-dark", "cabin", "kites", "kites-dark", "mirror", "pebbles-dark", "login-frosted")]
+                ("aurora", "bloom", "bloom-dark", "flower-dark", "cabin", "contour", "mist", "kites", "kites-dark", "mirror", "pebbles-dark", "login-frosted")]
     white = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 36)
     white.fill(0xffffffff)
     busy = white.copy()
@@ -261,14 +281,28 @@ def test_lock_text_reads_on_every_kind_of_picture(tmp_path):
         surface = wallpaper.acrylic(path, width, height)
         data, stride = bytes(surface.get_data()), surface.get_stride()
 
-        def worst(left, right, ink, glass):         # GLASS: how much white is over the picture
-            found = sorted(luminance(*(v + glass * (255 - v) for v in (data[i + 2], data[i + 1], data[i])))
-                           for y in range(2, height, 9)
+        def worst(left, right, ink, glass, top=0.0, bottom=1.0):
+            """GLASS: what is over the picture, (r, g, b, alpha)."""
+            r, g, b, alpha = glass
+            found = sorted(luminance(data[i + 2] + alpha * (r - data[i + 2]), data[i + 1] + alpha * (g - data[i + 1]),
+                                     data[i] + alpha * (b - data[i]))
+                           for y in range(int(top * height) + 2, int(bottom * height), 5)
                            for i in range(y * stride + 4 * left, y * stride + 4 * right, 28))
-            return contrast(ink, found[-len(found) // 50])
-        half = int(wallpaper.MIDDLE * height)
-        assert worst(width // 2 - half, width // 2 + half, luminance(*ERROR), 0) >= 4.5, path
-        assert worst(0, width, 1.0, 0.14) >= 4.5, path      # the battery's tag, the chosen person
+            return contrast(ink, found[-1 - len(found) // 50])
+        half = int(0.46 * height)
+        middle = (width // 2 - half, width // 2 + half)
+        found = wallpaper.glass(surface)
+        if found:
+            ink = tuple(255 * c for c in found[:3])
+            words, line, error = ink + (found[3],), ink + (found[4],), ERROR_GLASS
+        else:                               # white see-through buttons on a dark picture
+            words, line, error = (255, 255, 255, 0.14), (0, 0, 0, 0), ERROR
+        assert worst(*middle, luminance(*error), line) >= 4.5, path
+        # the small clock, the corner buttons and the battery's tag; the chosen person (white glass on a dark picture)
+        assert worst(0, width, 1.0, words) >= 4.5, path
+        # the name, 20 pt, before its two shadows
+        name = (width // 2 - height // 4, width // 2 + height // 4)         # 26 letters at most (ui.py)
+        assert worst(*name, 1.0, (0, 0, 0, 0), 0.44, 0.56) >= 2.5, path
         sharp = wallpaper.sharp(path, width, height)
         ink = luminance(27, 27, 27) if wallpaper.lightness(sharp, wallpaper.CLOCK_AREA) > wallpaper.INK_LIMIT else 1.0
         text = wallpaper._part(sharp, wallpaper.CLOCK_TEXT)
@@ -294,6 +328,7 @@ def test_the_clocks_place_and_ink_are_the_pages_own():
     assert "wallpaper.lightness(pixbuf, CLOCK_AREA) > %s" % wallpaper.INK_LIMIT in page
     css = open(os.path.join(ROOT, "usr", "share", "kite", "shell", "lock.css"), encoding="utf-8").read()
     assert "@define-color kl_error #%02x%02x%02x;" % ERROR in css
+    assert "@define-color kl_error_glass #%02x%02x%02x;" % ERROR_GLASS in css
 
 
 def test_frosted_cache(tmp_path, monkeypatch):
