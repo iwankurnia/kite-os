@@ -343,7 +343,8 @@ def test_full_walk_online(tmp):
         # Extras: a pen and Intel Wi-Fi here, the firewall already installed
         rows = {pkg: s.get_active() for pkg, s in walk.page.switches.items()}
         assert rows == {"kite-phone": True, "kite-firewall": True, "kite-notes": True,
-                        "kite-machines": False, "kite-wifi-channels": False}, rows
+                        "kite-machines": False, "kite-git-credentials": False,
+                        "kite-wifi-channels": False}, rows
         assert not walk.page.switches["kite-firewall"].get_sensitive()
         walk.shot("16-setup-extras")
         walk.next()

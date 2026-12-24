@@ -5392,3 +5392,26 @@ Tried in a container with the released packages of 2026.12.12, its real session 
   patch 11 mends. Same seeds, page at rest: both at the 9th pull with one seed, neither in 12 pulls with two others. Typing at that moment: both at the 2nd to 4th.
 - **Many pulls in one lock:** about 16 MB more for each kept window (300 to 350 MB after 12), all given back at the unlock.
 - **Sign out and in:** everything is new, the person's choices, desktops and shortcuts are kept. **Back to 2026.12.12** in a running session: it lives.
+
+## Git Credential Manager (2026-12-24, for KiteOS 2026.12.14: new extra kite-git-credentials 1.0.0, kite-system 1.5.21, kite-storage 1.3.18, kite-shell 2.1.83)
+
+Owner: "I need git credentials manager in kite os". An opt-in extra like Notes and Machines (App Centre, first start with its switch off,
+`kite-update --add kite-git-credentials`), not on the ISO.
+- **What it carries:** Git Credential Manager 3.0.2 from its maker's release, pinned with its SHA-256 in `scripts/git-credential-manager.conf` and
+  put into the package tree by `scripts/fetch-git-credential-manager.sh` as `build-packages.sh` runs (`KITE_NO_DOWNLOADS=1`, or the older
+  `KITE_NO_PHONE_TOOLS=1`, skips this and the phone tools). Debian has no package of it. 3.x is native code: no .NET, 55 ms a call. 14 MB, 45 MB installed.
+- **Set-up is one line in /etc/gitconfig** (git has no folder for such pieces): the postinst includes `/usr/share/kite/git-credentials/gitconfig`,
+  the prerm takes the line out, and the file too when nothing else is in it. Helper, keyring (`secretservice`), Azure's path. `~/.gitconfig` is read later
+  and wins; `gh auth setup-git` goes on working for github.com, as it empties the list of helpers first.
+- **Microsoft's broker is off, and its library (38 MB) left out.** It needs Intune, Edge and GNOME. With upstream's default (on), signing in to Azure Repos
+  fails here with "Unable to load shared library 'msalruntime'", with the whole upstream release too; with it off the browser opens.
+- **Its Depends are found by hand:** upstream names none of the libraries it opens at run time, and without libicu76 it aborts at once. ICU's
+  package name changes with every Debian release.
+- **Notes** never makes it open a window: kitenotes/sync.py already set `GCM_INTERACTIVE=never`; it uses a sign-in that is there.
+- **Checked** in a clean Debian 13 container with the built package: kept in and read back from gnome-keyring, taken out again, no plain text on the disk;
+  the windows for GitHub and Bitbucket; their button and Azure Repos open the browser at the right address; 63 ms to a plain "no" when prompts are off.
+  `tests/test-git-credentials.sh` has the rest.
+- **Not tried:** a whole sign-in with a real account, GitLab, and the windows on a KiteOS desktop (they are X11, so Xwayland's; at 125 % too).
+  After a finger or face sign-in the keyring is locked, and its own window asks for the password first.
+- **Known:** without a session bus (SSH) it says so and git asks in the terminal. It is not told apart from the person's other sign-ins on removal: they stay in the keyring.
+- **Battery:** nothing runs until git asks.

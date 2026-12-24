@@ -97,6 +97,9 @@ rm -f live/config/packages.chroot/kite-notes_*.deb
 # Machines is opt-in too (owner, 2026-12-21): containers and virtual machines
 # bring Podman, QEMU and libvirt (a few hundred MB) that most people never use.
 rm -f live/config/packages.chroot/kite-machines_*.deb
+# Git Credential Manager is opt-in too: 45 MB that only people who use git over
+# https have a use for.
+rm -f live/config/packages.chroot/kite-git-credentials_*.deb
 # Fix packages for one kind of computer (kite-quirks-<name>) are not
 # installed in the image (they would apply on every computer): they go in a
 # pool inside it, and the installer installs the ones that are for the

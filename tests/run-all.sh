@@ -20,9 +20,9 @@ echo "  ok   ${#py[@]} Python files compile"
 find packages -name __pycache__ -prune -exec rm -rf {} +
 echo "  ok"
 echo "== package build"
-# (no download of the phone tools here: the tests run offline, without curl;
+# (no downloads for kite-phone and kite-git-credentials here: the tests run offline, without curl;
 # the release's own package build fetches and checks them)
-d=$(mktemp -d); KITE_NO_PHONE_TOOLS=1 scripts/build-packages.sh "$d"; rm -rf "$d"
+d=$(mktemp -d); KITE_NO_DOWNLOADS=1 scripts/build-packages.sh "$d"; rm -rf "$d"
 tests/test-system.sh
 tests/test-hardware.sh
 tests/test-bios.sh
@@ -34,6 +34,7 @@ tests/test-flavour.sh
 tests/test-firewall.sh
 tests/test-notes.sh
 tests/test-machines.sh
+tests/test-git-credentials.sh
 tests/test-installer.sh
 tests/test-installer-app.sh
 tests/test-setup.sh

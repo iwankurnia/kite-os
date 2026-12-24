@@ -1451,6 +1451,11 @@ KITE_EXTRAS = (
     ("kite-machines", "Machines",
      "Containers and virtual machines in one window, like Docker Desktop and VMware (about 500 MB)",
      "kite-machines", ["/usr/lib/kite/machines/kite-machines"]),
+    # (owner, 2026-12-24) git over https signs in once per host, in the browser,
+    # and the keyring keeps it. git starts it: no window to open from here.
+    ("kite-git-credentials", "Git Credential Manager",
+     "Signs git in to GitHub, Bitbucket, GitLab and Azure Repos, and remembers it in your keyring",
+     "kite-passwords", None),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)

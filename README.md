@@ -88,6 +88,7 @@ packages/
   kite-shell/               the desktop: session, shell, Start, lock and sign-in screens, on-screen keyboard, Settings, apps, icons, artwork
   kite-storage/             kite-storage CLI + App Centre (GTK 3), APT safety hooks
   kite-phone/               KiteOS Phone (optional extra, not on the ISO)
+  kite-git-credentials/     Git Credential Manager, set up for git (optional extra, not on the ISO)
   kite-desktop/             empty since 2.0: moves a KiteOS 1.x computer to kite-shell
 compositor/kite-wayfire/    KiteOS's own Wayfire plug-ins (kite-wayfire-plugins: animations, Task view, touch and edge swipes, rotation, power key, phone keys)
 live/                       live-build config, KiteOS's installer (kite-installer, kite-install-run), boot menu, test flavours

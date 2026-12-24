@@ -8,11 +8,14 @@ mkdir -p "$OUT"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# kite-phone carries scrcpy and adb (scripts/phone-tools.conf): fetched and
-# checked before the packages are built. KITE_NO_PHONE_TOOLS=1 skips it (no
-# network); kite-phone is then built without them and is not for release.
-if [ -d "$REPO/packages/kite-phone" ] && [ -z "${KITE_NO_PHONE_TOOLS:-}" ]; then
-    "$REPO/scripts/fetch-phone-tools.sh"
+# kite-phone carries scrcpy and adb (scripts/phone-tools.conf), and
+# kite-git-credentials Git Credential Manager (scripts/git-credential-manager.conf):
+# fetched and checked before the packages are built. KITE_NO_DOWNLOADS=1 (or its
+# older name, KITE_NO_PHONE_TOOLS=1) skips both (no network); the two packages
+# are then built without them and are not for release.
+if [ -z "${KITE_NO_DOWNLOADS:-${KITE_NO_PHONE_TOOLS:-}}" ]; then
+    if [ -d "$REPO/packages/kite-phone" ]; then "$REPO/scripts/fetch-phone-tools.sh"; fi
+    if [ -d "$REPO/packages/kite-git-credentials" ]; then "$REPO/scripts/fetch-git-credential-manager.sh"; fi
 fi
 
 for src in "$REPO"/packages/*/; do

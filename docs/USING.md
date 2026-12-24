@@ -70,6 +70,18 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   "gnome-libsecret"`); change it there if you want another store. After a
   sign-in with a finger or a face the keyring is still locked, and the first
   app that needs it asks for your password.
+- **Signing in from git:** add **Git Credential Manager** from App Centre →
+  KiteOS extras. The first `git clone`, `pull` or `push` over https then opens
+  a window, and your browser signs you in (GitHub, Bitbucket, GitLab, Azure
+  Repos; other servers get a user name and password). The sign-in goes into
+  the same keyring. To sign out, or change account: `printf
+  "url=https://HOST\n\n" | git credential reject`; for GitHub also
+  `git-credential-manager github list` and `git-credential-manager github
+  logout NAME`. Addresses that start with
+  `git@` use SSH keys and never ask it. KiteOS's settings for it come from
+  `/etc/gitconfig`; to use another helper instead, put an empty `helper =`
+  line before it under `[credential]` in `~/.gitconfig`. Over SSH, without a
+  desktop session, there is no keyring to ask: use SSH keys there.
 - **Password prompts** for system tasks (installing, Settings pages that
   change the system) come from a small window that asks for your password.
 
