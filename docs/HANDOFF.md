@@ -5377,3 +5377,15 @@ A fresh auditor ran all of the night's compositor work together, under AddressSa
 - **Known and left:** when the only screen goes while locked, kite-lock still ends with a protocol error; black for about 2.5 s after the screen is back,
   then the lock screen. On a computer that needs more than 120 ms for a frame the first lock is black for a moment.
 - **Not tried:** a real monitor, a real touch screen.
+
+## The update inside a running session (2026-12-24, 2026.12.12 to 2026.12.13)
+
+Tried in a container with the released packages of 2026.12.12, its real session on two screens that count as real ones, and `kite-update`'s own apt call.
+- **Nothing ends:** Wayfire, taskbar and shell go on with what they have loaded; preserve-output stays until the sign-out (`until_sign_out()`). Moving,
+  snapping, Alt+Tab, Task view, Start, Settings, a pulled screen: the same before and after, also after a changed setting and with the shell started again
+  in the old session. Super+P's card comes at the next sign-in.
+- **Found and mended: the lock.** The new kite-lock keeps the window of a monitor that was pulled, and its caret blinked on; the Wayfire still
+  running has no patch 11 and used the freed screen. With the sign-in page on that monitor the first pull ended the session (2 of 2; 2026.12.12: 12
+  of 12 pulls survived). The window does not draw any more (`freeze_updates()`): 12 of 12. Typing at the very moment of the pull ends a session of
+  2026.12.12 (2nd to 4th pull) and one that was updated and not signed out yet; after the sign-in 13 of 13 pulls were survived.
+- **Sign out and in:** everything is new, the person's choices, desktops and shortcuts are kept. **Back to 2026.12.12** in a running session: it lives.
