@@ -13,6 +13,29 @@ system-config-printer
 sane-airscan
 simple-scan
 
+# Drivers for printers from before driverless printing (about 2013 and older,
+# and many cheap lasers): kite-system depends on them, so an updated computer
+# has them too. Only files, read when a printer is added and while it prints:
+# 30 MB installed, 10 MB to download. HP; Epson, Canon and other inkjets
+# (Gutenprint, ESC/P-R); Brother; Samsung and Xerox lasers (splix);
+# Konica Minolta, Kodak, Ricoh; PPDs from OpenPrinting.
+printer-driver-hpcups
+printer-driver-postscript-hp
+printer-driver-pxljr
+printer-driver-pnm2ppa
+printer-driver-gutenprint
+printer-driver-escpr
+printer-driver-brlaser
+printer-driver-ptouch
+printer-driver-splix
+printer-driver-foo2zjs
+printer-driver-min12xxw
+printer-driver-c2esp
+printer-driver-m2300w
+printer-driver-sag-gdi
+foomatic-db-compressed-ppds
+openprinting-ppds
+
 # Thunderbolt / USB4 docks: authorised when plugged in (boltd starts on
 # request; /usr/lib/udev/rules.d/90-kite-thunderbolt.rules)
 bolt

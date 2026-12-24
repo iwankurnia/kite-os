@@ -207,7 +207,7 @@ check "installer: unused firmware goes after the live packages and before the st
         "drivers chroot /target /usr/sbin/kite-drivers trim$NOTED" \
         "initramfs chroot /target update-initramfs -u -k all" "finish chroot /target /usr/lib/kite/installer/finish-install$NOTED"
 check "peripherals: printers and scanners, Thunderbolt, firmware updates, fingerprint readers" bash -c \
-    "for p in cups ipp-usb system-config-printer sane-airscan simple-scan bolt fwupd fprintd libpam-fprintd; do grep -qx \"\$p\" '$LISTS/kite-peripherals.list.chroot' || exit 1; done"
+    "for p in cups printer-driver-hpcups printer-driver-gutenprint printer-driver-splix printer-driver-brlaser foomatic-db-compressed-ppds ipp-usb system-config-printer sane-airscan simple-scan bolt fwupd fprintd libpam-fprintd; do grep -qx \"\$p\" '$LISTS/kite-peripherals.list.chroot' || exit 1; done"
 PH=$REPO/live/config/hooks/normal/0700-kite-peripherals.hook.chroot
 check "battery first: printing and printer discovery start on request, no daily firmware check, no printer browser" bash -c \
     "grep -q 'systemctl disable cups.service' '$PH' && grep -q 'systemctl enable cups.socket cups.path' '$PH' && grep -q 'systemctl disable avahi-daemon.service' '$PH' && grep -q 'systemctl enable avahi-daemon.socket' '$PH' && grep -q 'systemctl mask fwupd-refresh.timer' '$PH' && ! grep -q cups-browsed '$LISTS/kite-peripherals.list.chroot'"
