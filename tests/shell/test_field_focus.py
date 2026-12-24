@@ -8,8 +8,8 @@ import re
 import pytest
 
 KITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "packages", "kite-shell", "usr", "share", "kite")
-SHEETS = {"ui/kite-ui.css": "entry.kite-field:focus", "ui/kite-chrome-dark.css": "headerbar.kite-header entry:focus",
-          "apps/files.css": "entry.kite-files-search:focus", "shell/shell.css": ".kite-emoji entry.search:focus",
+SHEETS = {"ui/kite-ui.css": "spinbutton:focus", "ui/kite-chrome-dark.css": "headerbar.kite-header entry:focus",
+          "apps/files.css": "entry.kite-files-search:focus", "shell/shell.css": ".kite-popup-card entry:focus",
           "shell/start.css": ".kite-start entry.search:focus", "shell/lock.css": "entry.kl-entry:focus",
           "shell/sysdialog.css": "entry.kite-dialog-entry:focus",
           "shell/gtk-plain.css": "window:not(.kite-own) spinbutton:not(.vertical):focus",
@@ -28,6 +28,13 @@ def test_the_edge_is_the_boxes_own(name):
     pill = "entry.search" in SHEETS[name]           # its outline stays whole, or it has gaps beside the accent
     assert ("border-bottom-color: transparent" in rule) != pill and "background-origin: border-box" in rule
     assert "background-clip: border-box" in rule and re.search(r"linear-gradient\(to top, [^ ]+ 2px, transparent 2px\)", rule)
+
+
+def test_a_box_of_several_lines_and_the_desktops_rename_too():
+    assert ".kite-field-lines.kite-has-focus" in read("ui/kite-ui.css")
+    with open(os.path.join(KITE, "..", "..", "lib", "kite", "ui", "kiteui.py"), encoding="utf-8") as f:
+        assert f.read().count("kite-has-focus") == 2                    # on and off again
+    assert "2px, transparent 2px" in read("shell/desktop.css")
 
 
 def test_no_strip_inside_a_box_any_more():

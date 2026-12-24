@@ -319,6 +319,38 @@ button.kite-pill.compact:focus, button.kite-round.compact:focus,
  * round corners (owner, 2026-12-24: a strip inside the outline "looks weird, not
  * like windows 11"; GTK draws it as a background under a transparent edge).
  * kite-pill (the old name kiteui.search_entry() gives) and kite-field are the same. */
+/* Every other box: one without a class, a number box, an editable list, a box
+ * joined to a button. The theme's own had a thick grey frame with the focus.
+ * They keep their size. (Owner, 2026-12-24: "not just in login screen but
+ * everywhere in kite os".) Rules for one box alone have a class and win. */
+entry, spinbutton {
+    border: 1px solid @kite_line;
+    border-radius: 5px;
+    box-shadow: none;
+    background-image: none;
+    background-color: @kite_surface;
+}
+entry:focus, spinbutton:focus, .kite-field-lines.kite-has-focus {
+    border-color: @kite_line;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    background-image: linear-gradient(to top, @kite_accent 2px, transparent 2px);
+    background-origin: border-box;
+    background-clip: border-box;
+}
+entry.error, entry.error:focus {
+    border-color: @kite_danger;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    background-image: linear-gradient(to top, @kite_danger 2px, transparent 2px);
+    background-origin: border-box;
+    background-clip: border-box;
+}
+entry:disabled, spinbutton:disabled { background-color: alpha(@kite_surface, 0.5); }
+/* a number box's own parts: the box round them has the frame */
+spinbutton entry, spinbutton entry:focus { border: none; box-shadow: none; background: none; }
+.linked:not(.vertical) > entry:not(:last-child):not(:only-child):not(.combo) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.linked:not(.vertical) > entry:not(:first-child):not(:only-child):not(.combo) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 entry.kite-pill {
     min-height: 36px;
     border-radius: 5px;

@@ -140,7 +140,7 @@ def make_app():
             self.buffer = view.get_buffer()
             self.buffer.connect("changed", self.edited)
             scroll = Gtk.ScrolledWindow()
-            kiteui.add_class(scroll, "kite-field", "kite-field-lines")
+            kiteui.lines_field(scroll, view)
             for side in ("top", "bottom", "start", "end"):
                 getattr(scroll, "set_margin_" + side)(16)
             scroll.add(view)

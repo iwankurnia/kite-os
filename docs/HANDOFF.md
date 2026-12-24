@@ -5428,8 +5428,13 @@ windows 11". 2026.12.13 had held every light place of the frosted picture down s
   side, no coloured text on them; so the error line there is a paler red). `ui.use_glass()` sets lock.css's colours. A picture that is dark all over looks as before.
 - **Text boxes:** with the focus the bottom edge itself is 2 px of the accent, cut by the round corners: a gradient under a transparent edge (`background-origin` and
   `-clip: border-box`); pills keep their whole outline. In kite-ui.css, its dark sheet, files, start, shell, lock, sysdialog, polkitagent, gtk-plain, gtk4-plain, and
-  `drawField()` of the Qt style. `tests/shell/test_field_focus.py` keeps the strip out and looks at GTK's own pixels.
+  the Qt style (`drawFieldLine()`). `tests/shell/test_field_focus.py` keeps the strip out and looks at GTK's own pixels.
+- **Every text box was looked at** (owner: "not just in login screen ya, but everywhere"), drawn with the focus in light and dark with the real theme. A box without a
+  class in KiteOS's apps, number boxes, Clock's wheels, editable lists, joined boxes and the Wi-Fi password had the theme's thick grey frame: kite-ui.css styles
+  `entry` and `spinbutton` themselves now, so a new box needs no class. A box of several lines showed nothing (GTK 3 has no :focus-within): `kiteui.lines_field()`.
+  Also the desktop's rename box, Task view's desktop name, Start's folder name, and tall number boxes in other apps (a ring for each part before).
+  Not fields, so left: Calculator's display, the text being typed on a page in Notes and Paint.
 - **First-start setup and the installer** share the picture: their corner buttons' glass is darker (18 -> 46 %). The installer's comes with the ISO only.
 - **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`), the gap named in "Small text over pictures".
 - **After the update** the lock screen's new picture is made in the background after the next sign-in, as for every new recipe. Nothing new runs.
-- **Not tried:** a real screen; GTK 4 and Qt apps by eye.
+- **Not tried:** a real screen; GTK 4 apps by eye.

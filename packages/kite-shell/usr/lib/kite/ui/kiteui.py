@@ -1350,6 +1350,17 @@ def ask_text(parent, title, text=None, value="", ok="OK", placeholder=None, pass
     return result
 
 
+def lines_field(scroller, view):
+    """SCROLLER with VIEW (several lines of text) in it as a field: its frame
+    shows the focus as an entry's does. GTK 3's style sheets cannot see that
+    the view inside has it."""
+    add_class(scroller, "kite-field", "kite-field-lines")
+    context = scroller.get_style_context()
+    view.connect("focus-in-event", lambda *_: context.add_class("kite-has-focus"))
+    view.connect("focus-out-event", lambda *_: context.remove_class("kite-has-focus"))
+    return scroller
+
+
 def _ask_lines(dialog, value, ok, placeholder):
     view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False)
     view.set_left_margin(8)
@@ -1358,7 +1369,7 @@ def _ask_lines(dialog, value, ok, placeholder):
     view.set_bottom_margin(6)
     view.get_buffer().set_text(value or "")
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-    add_class(scroller, "kite-field", "kite-field-lines")
+    lines_field(scroller, view)
     scroller.set_size_request(360, 110)
     scroller.add(view)
     if placeholder:

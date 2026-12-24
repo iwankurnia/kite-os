@@ -90,7 +90,8 @@ button.tv-close:hover {
     padding: 0 6px;
     background-color: @tv_pill;
     border-radius: 8px;
-    box-shadow: 0 3px 12px @tv_pill_shadow, 0 0 0 2px @theme_selected_bg_color;
+    background-image: linear-gradient(to top, @theme_selected_bg_color 2px, transparent 2px);   /* as every field with the focus */
+    box-shadow: 0 3px 12px @tv_pill_shadow;
 }
 entry.tv-rename,
 entry.tv-rename:focus {

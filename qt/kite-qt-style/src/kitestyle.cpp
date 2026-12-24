@@ -128,15 +128,24 @@ void drawButton(QPainter *p, const QRectF &r, const Look &s, bool isDefault, boo
 }
 
 // A field: the surface, a hair line, an accent line when it has the focus
-void drawField(QPainter *p, const QRectF &r, const Look &s, bool focus, qreal radius = S)
+// A box's outline; with the focus its bottom edge is 2 px of the accent, cut by
+// the round corners, as in Windows 11 (owner, 2026-12-24).
+void drawFieldLine(QPainter *p, const QRectF &r, const Look &s, bool focus, qreal radius = S)
 {
-    fillRound(p, r, radius, s.base);
-    if (focus && s.enabled) {        // Windows 11's: the bottom edge is the accent, cut by the corners
-        lineRound(p, r, radius, s.line());
+    lineRound(p, r, radius, s.line());
+    if (focus && s.enabled) {
         p->save();
         p->setClipRect(QRectF(r.left(), r.bottom() - 2, r.width(), 2));
         fillRound(p, r, radius, s.accent);
         p->restore();
+    }
+}
+
+void drawField(QPainter *p, const QRectF &r, const Look &s, bool focus, qreal radius = S)
+{
+    fillRound(p, r, radius, s.base);
+    if (focus && s.enabled) {
+        drawFieldLine(p, r, s, true, radius);
     } else {
         lineRound(p, r, radius, s.hover && !strong() ? alpha(s.text, 0.26) : s.line());
     }
@@ -558,7 +567,7 @@ void KiteStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption *o, QPaint
         return;
     }
     case PE_FrameLineEdit:
-        lineRound(p, r, S, s.focus && s.enabled ? s.accent : s.line());
+        drawFieldLine(p, r, s, s.focus);
         return;
     case PE_Frame: {
         if (isComboPopup(w)) {
@@ -572,7 +581,7 @@ void KiteStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption *o, QPaint
                 fillRound(p, r, S, v->palette().color(v->backgroundRole()));
             const bool focus = s.focus && s.enabled && !qobject_cast<const QAbstractItemView *>(w)
                 && (a->inherits("QTextEdit") || a->inherits("QPlainTextEdit"));
-            lineRound(p, r, S, focus ? s.accent : s.line());
+            drawFieldLine(p, r, s, focus);
             return;
         }
         lineRound(p, r, S, s.line());
