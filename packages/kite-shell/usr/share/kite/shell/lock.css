@@ -70,10 +70,10 @@
 
 .glass-light .kl-card { background-color: @kl_light; border-color: @kl_light_edge; }
 .glass-dark .kl-card { background-color: @kl_dark; border-color: @kl_dark_edge; }
-.glass-light .kl-small-clock, .glass-light .kl-corner.has-items, .glass-light .kl-media-row {
+.glass-light .kl-small-clock, .glass-light .kl-corner.has-items, .glass-light .kl-tray, .glass-light .kl-media-row {
     background-color: @kl_light_tray; border-color: @kl_light_edge;
 }
-.glass-dark .kl-small-clock, .glass-dark .kl-corner.has-items, .glass-dark .kl-media-row {
+.glass-dark .kl-small-clock, .glass-dark .kl-corner.has-items, .glass-dark .kl-tray, .glass-dark .kl-media-row {
     background-color: @kl_dark_tray; border-color: @kl_dark_edge;
 }
 .glass-light .kl-small-clock, .glass-light .kl-card label, .glass-light .kl-card image,
@@ -191,6 +191,9 @@ button.kl-signin.failed:hover { background-color: alpha(currentColor, 0.16); }
    (Microsoft: no see-through panels side by side); 36 px buttons with their
    words, a tint on hover; the battery and the network plain ---- */
 .kl-corner { margin: 20px; border: 1px solid transparent; border-radius: 10px; padding: 4px; }
+/* the login page's bottom left: two trays, the people floating above Accessibility */
+.kl-tray { border: 1px solid transparent; border-radius: 10px; padding: 4px; }
+.kl-screen .kl-corner.kl-stack { background-color: transparent; border-color: transparent; padding: 0; border-width: 0; }
 button.kl-pill,
 button.kl-round,
 .kl-chip,
@@ -249,8 +252,6 @@ button.kl-person {
     font-weight: 500;
     transition: background-color 120ms ease-out;
 }
-/* Accessibility under the people, in the same tray */
-button.kl-access.under-people { min-height: 38px; margin-top: 4px; padding: 0 12px 0 14px; }
 .glass-light button.kl-person:checked { background-color: rgba(0, 0, 0, 0.08); }
 .glass-dark button.kl-person:checked { background-color: rgba(255, 255, 255, 0.13); }
 
@@ -297,10 +298,10 @@ button.kl-media-button:focus {
 .glass-light button.kl-media-button:focus { outline-color: @kl_ink; }
 
 /* ---- Accessibility > High contrast (the login page's): no glass, lines all round ---- */
-.kl-contrast.glass-light .kl-card, .kl-contrast.glass-light .kl-small-clock, .kl-contrast.glass-light .kl-corner.has-items {
+.kl-contrast.glass-light .kl-card, .kl-contrast.glass-light .kl-small-clock, .kl-contrast.glass-light .kl-corner.has-items, .kl-contrast.glass-light .kl-tray {
     background-color: #ffffff; border: 2px solid #000000;
 }
-.kl-contrast.glass-dark .kl-card, .kl-contrast.glass-dark .kl-small-clock, .kl-contrast.glass-dark .kl-corner.has-items {
+.kl-contrast.glass-dark .kl-card, .kl-contrast.glass-dark .kl-small-clock, .kl-contrast.glass-dark .kl-corner.has-items, .kl-contrast.glass-dark .kl-tray {
     background-color: #000000; border: 2px solid #ffffff;
 }
 .kl-contrast.glass-light entry.kl-entry { border-color: #000000; }

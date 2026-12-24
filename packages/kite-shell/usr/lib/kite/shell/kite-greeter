@@ -11,8 +11,8 @@ It looks like the lock screen (kitelock.ui): the login background, frosted
 its accent colour (/etc/kite/login.conf, /var/lib/kite/login-accent.css; see
 kitelock/loginconf.py), a small clock, the sign-in (the chosen person's
 picture and name, a box for what PAM asks: a password, then maybe a code),
-the other people at the bottom left as on Windows 11 with Accessibility
-under them (larger text, high contrast; kept), and at the bottom
+the other people at the bottom left as on Windows 11, above Accessibility
+(larger text, high contrast; kept), and at the bottom
 right a session chooser when there is more than one session, the network,
 the battery, and Sleep, Restart and Shut down (logind).
 
@@ -194,14 +194,14 @@ def run(windowed):
                 # Windows 11: reached with Tab, a long name cut short with an
                 # ellipsis (the whole name shows while it is cut).
                 column = ui.add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                                              valign=Gtk.Align.END), "kl-people")
+                                              valign=Gtk.Align.END), "kl-people", "kl-tray")
                 same = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
                 for person in self.people[:9]:
                     button = self.person_button(person)
                     same.add_widget(button)
                     column.pack_start(button, False, False, 0)
                 self.view.left.pack_start(column, False, False, 0)
-            self.build_accessibility(under_people=len(self.people) > 1)
+            self.build_accessibility()
             self.build_session_chooser()
             # The on-screen keyboard (kitelock/keyboard.py), owner 2026-12-10: shown
             # by itself when the device is in tablet mode or a touch screen has no
@@ -302,18 +302,17 @@ def run(windowed):
             self.toggles[person.name] = button
             return button
 
-        def build_accessibility(self, under_people):
-            """Bottom left, under the people (owner, 2026-12-24): what first-start setup has there, too."""
+        def build_accessibility(self):
+            """Bottom left, what first-start setup has there, too: a tray of its own in the bottom row; the people
+            float above it in theirs (owner, 2026-12-24)."""
             self.view.left.set_orientation(Gtk.Orientation.VERTICAL)
+            self.view.left.set_spacing(10)
+            ui.add_class(self.view.left, "kl-stack")
             button = Gtk.MenuButton()
-            ui.add_class(button, "kl-pill", "kl-access")
+            ui.add_class(button, "kl-pill")
             button.set_focus_on_click(False)
             button.set_direction(Gtk.ArrowType.UP)
-            if not under_people:
-                button.set_halign(Gtk.Align.START)
-            else:                               # its icon under the people's pictures, its word under their names
-                ui.add_class(button, "under-people")
-            box = Gtk.Box(spacing=16 if under_people else 6)
+            box = Gtk.Box(spacing=6)
             box.pack_start(Gtk.Image.new_from_icon_name("preferences-desktop-accessibility-symbolic",
                                                         Gtk.IconSize.BUTTON), False, False, 0)
             box.pack_start(Gtk.Label(label="Accessibility"), False, False, 0)
@@ -339,7 +338,9 @@ def run(windowed):
             menu.add(rows)
             button.set_popover(menu)
             button.get_accessible().set_name("Accessibility")
-            self.view.left.pack_start(button, False, False, 0)
+            tray = ui.add_class(Gtk.Box(halign=Gtk.Align.START), "kl-tray")
+            tray.pack_start(button, False, False, 0)
+            self.view.left.pack_start(tray, False, False, 0)
 
         def use_larger_text(self, on):
             settings = Gtk.Settings.get_default()
