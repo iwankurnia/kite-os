@@ -183,6 +183,7 @@ def run(windowed):
             self.window.connect("key-press-event", self.on_key)
             self.window.connect("delete-event", lambda *_a: True)   # nothing closes the login screen
             card = self.view.card
+            card.expect_signin(signin.lock_methods(service="greetd"))
             card.go.set_tooltip_text("Sign in")
             card.go.get_accessible().set_name("Sign in")
             card.on_retry = self.retry_signin

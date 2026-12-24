@@ -5425,7 +5425,7 @@ input when focus looks weird, not like windows 11". Three looks were drawn on hi
 - **The card** (`ui.Card`, lock.css): 16 px corners, light glass with dark words on a light picture, dark glass with white ones on a dark one (`wallpaper.is_light()`,
   `.glass-light` / `.glass-dark` on the page). Each corner is one tray, not a chip for each button; the small clock and what is playing are glass, too.
   `test_lock_logic.py` measures ten kinds of picture: 7 : 1 for the words on the card, 4.5 for the trays and the error line.
-- **It keeps its size** whatever it says: the finger's words stand over its hint now. On a low screen with the on-screen keyboard up the small clock goes.
+- **It keeps its size** whatever it says: the finger's words stand over its hint now. Room for them only with a reader or a camera switched on (`Card.expect_signin`). On a low screen with the on-screen keyboard up the small clock goes.
 - **The movements are untouched:** FADE, the blur that fades in with the sign-in, the breathing finger, the boot picture into the page and the page into the desktop. For the
   last, `cover.compose()` draws the card's glass too (`Card.draw_glass`), and the spinner and its words take the ink that reads there (`cover.ink`).
 - **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`, cover.VERSION 2).

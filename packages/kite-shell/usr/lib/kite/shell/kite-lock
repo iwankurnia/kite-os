@@ -672,6 +672,7 @@ def screen(notify_fd, ping_fd=None):
             view = ui.Screen(self.picture, lambda text, m=monitor: self.submit(m, text),
                              hint="Start typing to unlock", twelve_hour=self.twelve)
             view.card.set_person(self.me.full_name, self.face)
+            view.card.expect_signin(self.methods)
             # No tooltips here: a lock surface cannot show them (no parent for a pop-up).
             view.card.on_retry = self.retry_signin
             view.set_battery(self.battery_state)

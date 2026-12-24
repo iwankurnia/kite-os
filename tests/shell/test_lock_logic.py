@@ -424,12 +424,15 @@ def test_the_card_keeps_its_size_whatever_it_says():
     window.add(card)
     card.set_person("Sam", None)
     window.show_all()
+    bare = card.get_preferred_height()[1]
+    card.expect_signin({"fingerprint"})
 
     def size():
         while Gtk.events_pending():
             Gtk.main_iteration_do(False)
         return card.get_preferred_width()[1], card.get_preferred_height()[1]
     empty = size()
+    assert empty[1] >= bare + 28                    # no empty strip without a reader or a camera
     for kind in ("fingerprint", "face"):
         card.set_signin("dialog-password-symbolic", "waiting", signin.prompt_words(kind), signin.waiting_hint())
         assert size() == empty

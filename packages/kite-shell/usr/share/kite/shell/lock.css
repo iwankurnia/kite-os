@@ -60,12 +60,13 @@
 }
 .kl-middle { margin-bottom: 28px; }          /* a little above the middle, as Windows */
 .kl-card {
-    padding: 22px 36px 18px;
+    padding: 20px 36px 26px;
     border-radius: 16px;
     border: 1px solid transparent;
     box-shadow: 0 18px 48px rgba(10, 16, 32, 0.20), 0 2px 8px rgba(10, 16, 32, 0.12);
 }
 .kl-name { font-size: 18pt; font-weight: 600; margin: 2px 0 18px; }
+.kl-prompts .kl-name { margin-bottom: 3px; }
 
 .glass-light .kl-card { background-color: @kl_light; border-color: @kl_light_edge; }
 .glass-dark .kl-card { background-color: @kl_dark; border-color: @kl_dark_edge; }
@@ -151,7 +152,7 @@ button.kl-pill.accent:disabled { opacity: 0.5; }
 .kl-screen .kl-card button.kl-pill.accent label { color: @theme_selected_fg_color; }
 
 /* The two lines under the box (their height is kept in Card.keep_room). */
-.kl-status { margin-top: 12px; }
+.kl-status { margin-top: 12px; margin-bottom: -4px; }
 .kl-message { font-size: 10pt; font-weight: 500; }
 .glass-light .kl-card .kl-message.error { color: @kl_light_error; font-weight: 600; }
 .glass-dark .kl-card .kl-message.error { color: @kl_error; font-weight: 600; }
@@ -179,6 +180,8 @@ button.kl-signin {
     -gtk-icon-shadow: none;
     transition: background-color 120ms ease-out;
 }
+.glass-light button.kl-signin { color: @kl_ink; }
+.glass-dark button.kl-signin { color: @kl_on; }
 .kl-screen button.kl-signin.waiting { border-color: @theme_selected_bg_color; box-shadow: 0 0 0 1px @theme_selected_bg_color; }
 button.kl-signin.waiting image { animation: kl-breathe 1400ms ease-in-out infinite; }
 button.kl-signin.failed:hover { background-color: alpha(currentColor, 0.16); }
@@ -187,7 +190,7 @@ button.kl-signin.failed:hover { background-color: alpha(currentColor, 0.16); }
 /* ---- the corners: one tray of glass for each, not a chip for each button
    (Microsoft: no see-through panels side by side); 36 px buttons with their
    words, a tint on hover; the battery and the network plain ---- */
-.kl-corner { margin: 20px; border: 1px solid transparent; border-radius: 8px; padding: 3px; }
+.kl-corner { margin: 20px; border: 1px solid transparent; border-radius: 10px; padding: 4px; }
 button.kl-pill,
 button.kl-round,
 .kl-chip,

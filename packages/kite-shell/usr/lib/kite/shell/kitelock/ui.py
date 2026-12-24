@@ -346,6 +346,8 @@ class Card(Gtk.Box):
         self.on_submit = on_submit
         self.busy = False
         self.prompts = prompts
+        if prompts:                 # its line is always there, empty mostly
+            add_class(self, "kl-prompts")
         self.text = ""              # the message line's message
         self.error = False
         self.caps_on = False
@@ -449,6 +451,9 @@ class Card(Gtk.Box):
         self.line.pack_start(self.signin, False, False, 0)
         self.line.pack_start(says, False, False, 0)
         self.line.get_accessible().set_name("Sign-in options")
+        self.line.set_no_show_all(True)
+        says.show_all()
+        self.hint.hide()
         status.pack_start(self.line, False, False, 0)
         self.pack_start(status, False, False, 0)
         self.message.connect("style-updated", lambda _w: self.keep_room())
@@ -459,6 +464,11 @@ class Card(Gtk.Box):
         context, width, height = self.get_style_context(), self.get_allocated_width(), self.get_allocated_height()
         Gtk.render_background(context, cr, 0, 0, width, height)
         Gtk.render_frame(context, cr, 0, 0, width, height)
+
+    def expect_signin(self, on):
+        """Keep room for a finger or a face, so that nothing moves when it is asked for. Without a reader or a camera
+        the card ends under the message."""
+        self.line.set_visible(bool(on))
 
     def show_placeholder(self):
         self.placeholder.set_visible(not self.entry.get_text())
@@ -551,6 +561,7 @@ class Card(Gtk.Box):
             if text is not None:
                 self.say(text)
             return
+        self.line.show()
         self.signin_icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
         context.add_class(state)
         self.signin.get_accessible().set_name(text)

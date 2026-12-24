@@ -50,12 +50,12 @@ def methods_in(text):
     return found
 
 
-def lock_methods(folder=None):
-    """What may unlock the lock screen besides the password. Empty when
+def lock_methods(folder=None, service=None):
+    """What may unlock the lock screen (SERVICE: or sign in) besides the password. Empty when
     nothing is switched on or the file cannot be read: then the lock screen
     asks only for the password, as always."""
     try:
-        with open(os.path.join(folder or pam_dir(), LOCK_SERVICE), encoding="utf-8") as f:
+        with open(os.path.join(folder or pam_dir(), service or LOCK_SERVICE), encoding="utf-8") as f:
             return methods_in(f.read())
     except OSError:
         return set()
