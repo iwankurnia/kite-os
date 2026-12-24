@@ -285,14 +285,32 @@ class Store:
         try:
             meta = self.get(snap_id)
             step = progress or (lambda _f, _t: None)
+            self._check_disks(meta)
+            # The marker is for a crash half-way (recover() finishes the job).
+            # A revert that fails says so and is over: left behind, the marker
+            # made every look at the snapshots stop the machine and put the
+            # disks back once more, over what was done on it since.
             marker = os.path.join(self.folder, "reverting")
             with open(marker, "w", encoding="utf-8") as f:
                 f.write(snap_id)
-            self._revert(meta, step)
-            os.remove(marker)
+            try:
+                self._revert(meta, step)
+            finally:
+                _remove(marker)
             step(1.0, "Done")
         finally:
             self._unlock(lock)
+
+    @staticmethod
+    def _check_disks(meta):
+        """Every disk is there and has the snapshot, before anything is
+        touched: one disk put back and another not would be a broken machine."""
+        tag = PREFIX + meta["id"]
+        for path in meta["disks"]:
+            if not os.path.isfile(path):
+                raise virt.Error("The disk %s is missing, so the snapshot cannot come back." % path)
+            if not _has_snapshot(path, tag):
+                raise virt.Error("The disk %s does not have this snapshot any more, so it cannot come back." % path)
 
     def _revert(self, meta, step):
         folder = self._snap_dir(meta["id"])
@@ -307,8 +325,6 @@ class Store:
             raise virt.Error(virt._msg(e))
         step(0.3, "Putting the disks back")
         for path in meta["disks"]:
-            if not os.path.isfile(path):
-                raise virt.Error("The disk %s is missing, so the snapshot cannot come back." % path)
             virt._qemu_img("snapshot", "-a", PREFIX + meta["id"], path)
         step(0.6, "Putting the settings back")
         xml_path = os.path.join(folder, "domain.xml")
@@ -373,18 +389,47 @@ class Store:
                     raise virt.Error("Could not delete the snapshot from %s." % path)
 
     # ---- crash recovery ----
-    def recover(self):
-        marker = os.path.join(self.folder, "reverting")
-        if os.path.isfile(marker):
+    def before_start(self):
+        """Finish a revert that a crash cut short before the machine starts:
+        its disks may be half back, and done later it would go over what was
+        done on the machine meanwhile."""
+        if not os.path.isfile(os.path.join(self.folder, "reverting")):
+            return
+        lock = self._lock(wait=False)
+        if lock is not None:
             try:
-                with open(marker, encoding="utf-8") as f:
-                    snap_id = f.read().strip()
-                meta = self._read_meta(self._snap_dir(snap_id))
-                if meta and meta.get("status") == "ready":
+                self._finish_revert()
+            finally:
+                self._unlock(lock)
+
+    def _finish_revert(self):
+        marker = os.path.join(self.folder, "reverting")
+        try:
+            with open(marker, encoding="utf-8") as f:
+                snap_id = f.read().strip()
+        except FileNotFoundError:
+            return
+        try:
+            active = self._dom().isActive()
+        except (virt.Error, self.lv.libvirtError) as e:
+            virt._log("an interrupted revert waits, the machine cannot be asked: %s" % e)
+            return                              # nothing was tried: the next time
+        try:
+            meta = self._read_meta(self._snap_dir(snap_id)) if snap_id else None
+            if meta and meta.get("status") == "ready":
+                if active:
+                    # started since: what is on its disks now is the person's
+                    virt._log("an interrupted revert to %s is not finished: the machine is running" % snap_id)
+                else:
+                    self._check_disks(meta)
                     self._revert(meta, lambda _f, _t: None)
-                os.remove(marker)
-            except (virt.Error, OSError, self.lv.libvirtError) as e:
-                virt._log("could not finish an interrupted revert: %s" % e)
+        except (virt.Error, OSError, self.lv.libvirtError) as e:
+            virt._log("could not finish an interrupted revert: %s" % e)
+        finally:
+            _remove(marker)                     # tried once, never again and again
+
+    def recover(self):
+        self._finish_revert()
         try:
             names = os.listdir(self.folder)
         except OSError:
@@ -416,6 +461,13 @@ class Store:
                 virt._log("half-made snapshot %s: %s" % (snap_id, e))
                 continue
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 def _has_snapshot(path, tag):

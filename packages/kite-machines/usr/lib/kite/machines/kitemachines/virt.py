@@ -642,8 +642,10 @@ class Manager:
         if spec.get("shared_folder") and not os.path.isdir(spec["shared_folder"]):
             raise Error("The shared folder %s is missing. Choose another one in the machine's "
                         "settings, or stop sharing." % spec["shared_folder"])
+        self.snapshots(name).before_start()
         try:
-            dom.create()
+            if not dom.isActive():              # a finished revert may have brought it back running
+                dom.create()
         except self.libvirt.libvirtError as e:
             raise Error(_msg(e))
 

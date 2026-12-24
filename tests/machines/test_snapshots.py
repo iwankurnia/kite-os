@@ -142,3 +142,70 @@ def test_no_recovery_while_a_take_holds_the_lock(tmp):
         store._unlock(lock)
     assert store.list() == [] and not os.path.exists(folder)
     m.delete("kite-snap-busy")
+
+
+def test_a_revert_that_fails_is_not_repeated_behind_the_persons_back(tmp):
+    """Left behind, the marker made every look at the snapshots put the disks
+    back again, over what was done on the machine since."""
+    if not _ready():
+        return
+    m, disk = _machine(tmp, "kite-snap-fail")
+    store = m.snapshots("kite-snap-fail")
+    snap = store.take("One")
+    marker = os.path.join(store.folder, "reverting")
+    aside = disk + ".away"
+    os.rename(disk, aside)                                          # the disk is missing: nothing is touched
+    try:
+        store.revert(snap["id"])
+    except virt.Error as e:
+        assert "missing" in str(e)
+    else:
+        raise AssertionError("it said nothing")
+    os.rename(aside, disk)
+    assert not os.path.exists(marker)
+    real, calls = store._revert, []
+
+    def fails(meta, step):
+        calls.append(meta["id"])
+        raise virt.Error("no room")
+    store._revert = fails
+    try:
+        store.revert(snap["id"])
+    except virt.Error:
+        pass
+    assert calls and not os.path.exists(marker)
+    # after a crash half-way it is finished once, and only while the machine is off
+    for running in (False, True):
+        del calls[:]
+        with open(marker, "w") as f:
+            f.write(snap["id"])
+        if running:
+            m.start("kite-snap-fail")
+        store.list()
+        store.list()
+        assert calls == ([] if running else [snap["id"]]) and not os.path.exists(marker)
+    m.force_off("kite-snap-fail")
+    # the machine cannot be asked: nothing was tried, so the marker waits
+    with open(marker, "w") as f:
+        f.write(snap["id"])
+    asked = store._dom
+
+    def silent():
+        raise virt.Error("no libvirt")
+    store._dom = silent
+    store._finish_revert()
+    assert os.path.exists(marker) and calls == []
+    store._dom = asked
+    # started before anyone looked: the revert is finished first, never after
+    tried, plain = [], snapshots.Store._revert
+    snapshots.Store._revert = lambda _self, meta, _step: tried.append((meta["id"], m.state("kite-snap-fail")))
+    try:
+        m.start("kite-snap-fail")
+    finally:
+        snapshots.Store._revert = plain
+    assert [t[0] for t in tried] == [snap["id"]] and tried[0][1] != "running"
+    assert m.state("kite-snap-fail") == "running" and not os.path.exists(marker)
+    m.force_off("kite-snap-fail")
+    store._revert = real
+    store.revert(snap["id"])
+    m.delete("kite-snap-fail")
