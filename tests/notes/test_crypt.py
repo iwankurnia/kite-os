@@ -2,6 +2,7 @@
 merging without the password, pictures and PDFs sealed, password changes."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -281,10 +282,15 @@ def test_password_change_interrupted_opens_with_the_new_password(tmp):
     for item in again.page(first)["items"]:
         if item["type"] == "image":
             assert again.asset_bytes(item["asset"])[:4] == b"\x89PNG"
-    # the next complete change finishes cleanly and drops the old key
+    # the next complete change finishes cleanly; no former password opens it
     again.change_password("third-password")
     final = model.open_notebook(nb.path)
-    assert "previous" not in final.data["encryption"]
+    for former in ("old-password", "new-password"):
+        try:
+            final.unlock(former)
+        except crypt.WrongPassword:
+            continue
+        raise AssertionError("a former password must not open it")
     final.unlock("third-password")
     assert final.page(second)["items"][0]["points"][0] == 22
 
@@ -336,3 +342,118 @@ def test_swapped_ciphertext_does_not_open(tmp):
     again.unlock("pw-bound")
     items = again.page(pid)["items"]
     assert all("enc" in i for i in items)      # kept as stored, not decoded into the wrong kind
+
+
+def test_written_offline_with_a_former_password_still_opens(tmp):
+    """The other computer was away while the password changed twice; its pages
+    then come in with a pull."""
+    nb = model.create(tmp, "Away", password="first-pw")
+    pid = nb.page_ids[0]
+    pic = nb.add_asset(png_bytes(tmp), "png")
+    picture = {"id": "img", "type": "image", "asset": pic, "x": 0, "y": 0, "w": 10, "h": 10, "t": 1}
+    nb.page(pid)["items"] = [picture]
+    nb.save_page(pid)
+    away = os.path.join(tmp, "away")
+    shutil.copytree(nb.path, away)
+    other = model.open_notebook(away)
+    other.unlock("first-pw")
+    other.page(pid)["items"] = [dict(picture, x=500, t=2), stroke("offline", 33)]      # moved, and written beside it
+    other.save_page(pid)
+    nb.change_password("second-pw")
+    nb.change_password("third-pw")
+    shutil.copy(other.page_path(pid), nb.page_path(pid))
+    here = model.open_notebook(nb.path)
+    here.unlock("third-pw")
+    items = {i["id"]: i for i in here.page(pid)["items"]}
+    assert items["offline"]["points"][0] == 33 and items["img"]["x"] == 500
+    assert here.asset_bytes(items["img"]["asset"])[:4] == b"\x89PNG"
+    raw = model.read_json(os.path.join(nb.path, "notebook.json"))
+    assert pic not in str(raw)                  # the file names stand there sealed
+    here.save_page(pid)                         # saved again: under the new key only
+    params = dict(here.data["encryption"])
+    params.pop("previous"), params.pop("older")
+    here.data["encryption"] = params
+    here.use_key(here.codec.key)
+    assert not any("enc" in i for i in here.page(pid)["items"])
+
+
+def test_a_picture_moved_before_the_password_reached_this_computer(tmp):
+    nb = model.create(tmp, "Plain first")
+    pid = nb.page_ids[0]
+    pic = nb.add_asset(png_bytes(tmp), "png")
+    picture = {"id": "img", "type": "image", "asset": pic, "x": 0, "y": 0, "w": 10, "h": 10, "t": 1}
+    nb.page(pid)["items"] = [picture]
+    nb.save_page(pid)
+    nb.encrypt("a-password")
+    model.write_text(nb.page_path(pid), model.dumps_page({"id": pid, "items": [dict(picture, x=700, t=2)]}))
+    here = model.open_notebook(nb.path)
+    here.unlock("a-password")
+    item = here.page(pid)["items"][0]
+    assert item["x"] == 700 and here.asset_bytes(item["asset"])[:4] == b"\x89PNG"
+
+
+def test_a_password_is_not_changed_around_a_damaged_page(tmp):
+    nb = model.create(tmp, "Broken", password="first-pw")
+    second = nb.add_page()
+    with open(nb.page_path(second), "w") as f:
+        f.write('{"items": [')
+    again = model.open_notebook(nb.path)
+    again.unlock("first-pw")
+    for change in (lambda: again.change_password("second-pw"), again.decrypt):
+        try:
+            change()
+        except model.DamagedPage as e:
+            assert "Page 2" in str(e)
+        else:
+            raise AssertionError("it went on without the page")
+    model.open_notebook(nb.path).unlock("first-pw")
+    assert open(nb.page_path(second)).read() == '{"items": ['
+
+
+def test_a_password_change_is_no_change_of_every_item(tmp):
+    """One computer changes the password while the other, offline, deletes one
+    text, moves another and copies a PDF page: the merge takes just that."""
+    nb = model.create(tmp, "Two computers", password="one")
+    pdf = nb.add_asset(b"%PDF pretend", "pdf")
+    pid = nb.add_page(background={"pdf": pdf, "page": 0, "w": 21000, "h": 29700})
+    nb.page(pid)["items"] = [text("stay", "stays", t=5), text("gone", "deleted", t=5), text("moved", "moved", t=5)]
+    nb.save_page(pid)
+    nb.save_notebook()
+    base = os.path.join(tmp, "base")
+    there = os.path.join(tmp, "other", nb.id)
+    shutil.copytree(nb.path, base)
+    shutil.copytree(nb.path, there)
+    other = model.open_notebook(there)
+    other.unlock("one")
+    copied = other.duplicate_page(pid)
+    other.page(pid)["items"] = [dict(i, x=4000, t=9) if i["id"] == "moved" else i
+                                for i in other.page(pid)["items"] if i["id"] != "gone"]
+    other.save_page(pid)
+    other.save_notebook()
+    nb.change_password("two")
+
+    def read(folder, rel):
+        with open(os.path.join(folder, rel), encoding="utf-8") as f:
+            return f.read()
+    for ours, theirs in ((nb.path, there), (there, nb.path)):
+        merged = os.path.join(tmp, "merged-" + os.path.basename(os.path.dirname(ours)), nb.id)
+        shutil.copytree(nb.path, merged)
+        shutil.copy(os.path.join(there, "pages", copied + ".json"), os.path.join(merged, "pages"))
+        for rel in ("notebook.json", "pages/%s.json" % pid):
+            model.write_text(os.path.join(merged, rel),
+                             model.merge_texts(read(base, rel), read(ours, rel), read(theirs, rel)))
+        check = model.open_notebook(merged)
+        check.unlock("two")
+        assert [(i["text"], i["x"]) for i in check.page(pid)["items"]] == \
+            [("stays", nb.page(pid)["items"][0]["x"]), ("moved", 4000)]
+        assert check.asset_bytes(check.page(copied)["background"]["pdf"]) == b"%PDF pretend"
+
+
+def test_merge_keeps_what_can_be_opened():
+    """The password was taken off on one computer: a text changed under it
+    offline must not take the place of the readable one without a copy."""
+    base = {"id": "a", "type": "text", "t": 1, "enc": "old"}
+    sealed, plain = dict(base, t=9, enc="new"), text("a", "readable", t=1)
+    merged = model._merge_items([base], [sealed], [plain])
+    assert sorted("enc" in i for i in merged) == [False, True]
+    assert model._merge_items([base], [], [plain]) == []        # deleted offline: stays deleted

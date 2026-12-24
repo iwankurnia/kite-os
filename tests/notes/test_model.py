@@ -144,3 +144,61 @@ def test_prefs_pen_style_and_shape_defaults(tmp):
     assert loaded["pen"]["style"] == "ballpoint" and loaded["shape"]["kind"] == "rectangle"
     assert loaded["tool"] == "shape"
     os.unlink(prefs.path())
+
+
+def test_a_damaged_page_is_never_written_over(tmp):
+    nb = model.create(tmp, "Damaged")
+    good, bad = nb.page_ids[0], nb.add_page()
+    for text in ('{"items": [{"id"', '<<<<<<< HEAD\n{}', '[]', '{"items": 5}', '\x00\x00'):
+        with open(nb.page_path(bad), "w") as f:
+            f.write(text)
+        again = model.open_notebook(nb.path)
+        assert again.page(bad)["items"] == [] and bad in again.damaged and good not in again.damaged
+        for call in (again.save_page, again.duplicate_page):
+            try:
+                call(bad)
+            except model.DamagedPage:
+                pass
+            else:
+                raise AssertionError("written over: %r" % text)
+        assert open(nb.page_path(bad)).read() == text
+    with open(nb.page_path(bad), "wb") as f:            # not even text
+        f.write(b"\xff\xfe\x80")
+    assert bad in _opened(nb.path, bad).damaged
+    os.unlink(nb.page_path(bad))                        # no file at all: an empty page, as ever
+    again = _opened(nb.path, bad)
+    assert not again.damaged
+    again.save_page(bad)
+    assert os.path.exists(nb.page_path(bad))
+
+
+def _opened(path, pid):
+    nb = model.open_notebook(path)
+    nb.page(pid)
+    return nb
+
+
+def test_a_page_that_the_disk_does_not_give_is_not_written(tmp):
+    nb = model.create(tmp, "Unreadable")
+    pid = nb.page_ids[0]
+    os.unlink(nb.page_path(pid))
+    os.mkdir(nb.page_path(pid))                         # any OSError but "no such file"
+    again = _opened(nb.path, pid)
+    assert pid in again.damaged
+
+
+def test_damaged_file_of_a_page_that_is_open_is_put_aside(tmp):
+    nb = model.create(tmp, "Aside")
+    pid = nb.page_ids[0]
+    nb.page(pid)
+    with open(nb.page_path(pid), "w") as f:
+        f.write("{")
+    names = [nb.set_aside(pid)]
+    with open(nb.page_path(pid), "w") as f:
+        f.write("{{")
+    names.append(nb.set_aside(pid))
+    nb.save_page(pid)
+    assert len(set(names)) == 2
+    folder = os.path.dirname(nb.page_path(pid))
+    assert [open(os.path.join(folder, n)).read() for n in names] == ["{", "{{"]
+    assert model.open_notebook(nb.path).page_ids == [pid]

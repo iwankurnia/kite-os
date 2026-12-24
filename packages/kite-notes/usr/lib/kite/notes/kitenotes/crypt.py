@@ -31,9 +31,14 @@ file nonces. They are kept only in memory while Notes runs and never written
 anywhere. A forgotten password cannot be recovered.
 
 Changing the password is crash-safe: notebook.json first gets the new
-settings plus the old key sealed under the new one ("previous"), so every
-item and file opens with the new password whether it was rewritten yet or
-not; "previous" goes when everything is rewritten.
+settings plus the old key sealed under the new one ("previous"; the keys
+before it in the list "older"), so every item and file opens with the new
+password whether it was rewritten yet or not. They stay (since 1.1.3):
+another computer that was offline may have written pages with the old key,
+which come in with a later pull; they are sealed with the new key when their
+page is next saved. Until then somebody with the old password and the files
+can read those pages, and only those: the old key opens nothing that was
+written with the new one, and does not lead to it.
 
 The AES itself is python3-cryptography's (Debian's package, a dependency of
 kite-notes); it is imported only when an encrypted notebook is used, so
@@ -139,6 +144,43 @@ def unwrap_previous(master, nb_id, data):
         return None
 
 
+def seal_former(new_master, former, nb_id):
+    """The settings that keep the FORMER keys (the latest first) for whoever
+    has the new one: {"previous", "older"}. Notes before 1.1.3 knows only
+    "previous"."""
+    out = {}
+    if former:
+        out["previous"] = wrap_previous(new_master, former[0], nb_id)
+    if former[1:]:
+        out["older"] = [wrap_previous(new_master, key, nb_id) for key in former[1:]]
+    return out
+
+
+def former_keys(master, nb_id, params):
+    """The keys seal_former() kept in PARAMS, the latest first."""
+    older = params.get("older")
+    sealed = [params.get("previous")] + (older if isinstance(older, list) else [])
+    keys = [unwrap_previous(master, nb_id, x) for x in sealed if isinstance(x, str)]
+    return [k for k in keys if k]
+
+
+def seal_names(master, nb_id, names):
+    """{former file name: name now}, sealed (the name of a plain file is a
+    hash of what is in it, so it does not stand in the notebook readable)."""
+    return encrypt_bytes(master, nb_id, json.dumps(names, sort_keys=True).encode("utf-8"), b"names")
+
+
+def open_names(master, nb_id, data):
+    """What seal_names() sealed; {} when there is none or it does not open."""
+    if not isinstance(data, str):
+        return {}
+    try:
+        names = json.loads(decrypt_bytes(master, nb_id, data, b"names").decode("utf-8"))
+    except ValueError:
+        return {}
+    return names if isinstance(names, dict) else {}
+
+
 def _ad(nb_id, extra=b""):
     return nb_id.encode("utf-8") + (b"|" + extra if extra else b"")
 
@@ -187,7 +229,7 @@ class ItemCodec:
     def __init__(self, key, nb_id, older=()):
         self.key = key
         self.nb_id = nb_id
-        self.older = [k for k in older if k]    # keys of a password change not finished yet
+        self.older = [k for k in older if k]    # the keys of former passwords, the latest first
         self.known = {}                 # item id -> (plain JSON, type|t, enc)
 
     @staticmethod

@@ -522,7 +522,20 @@ def draw_page_items(cr, nb, page_id, page, scale, pattern=True, background=True,
     if pattern and not bg.get("pdf"):
         draw_pattern(cr, nb.pattern(page_id), w_mm, h_mm, scale, colour)
     draw_items(cr, nb, page.get("items", []), scale, skip)
+    if page_id in nb.damaged:
+        draw_damaged(cr, w_mm, scale, colour, nb.damaged[page_id])
     cr.restore()
+
+
+def draw_damaged(cr, w_mm, scale, paper_colour, why):
+    """The words on a page whose file cannot be read (never saved: it is what
+    Notes shows, prints and exports in its place)."""
+    margin = 15 * model.UNIT
+    words = "This page can't be read (%s). Nothing is written over it. An older version may be in your backups, " \
+            "or in the history of your repository." % (why[:1].lower() + why[1:])
+    draw_text(cr, {"type": "text", "x": margin, "y": margin, "w": max(3000, int(w_mm * model.UNIT) - 2 * margin),
+                   "text": words, "size": 120, "bold": True,
+                   "colour": "#f28b82" if is_dark(paper_colour) else "#b3261e"}, scale)
 
 
 # ------------------------------------------------------------- geometry --

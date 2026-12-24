@@ -47,6 +47,7 @@ class NotesWindow(kiteui.Window):
         self.nb = None
         self.notebooks = []
         self.dirty = set()              # page ids waiting to be written
+        self.save_error = ""            # why the last save failed
         self.dirty_nb = False
         self.save_source = 0
         self.saved_items = {}           # page id -> items as last written (the base of an in-memory merge)
@@ -409,15 +410,20 @@ class NotesWindow(kiteui.Window):
         self.open_notebook(nb, hit.get("page_id"))
 
     def show_library(self):
-        if self.nb:
+        """Back to the library; False when the open notebook stays (it could
+        not be saved and is not to be given up)."""
+        was_open = self.nb is not None
+        if not self.close_notebook():
+            return False
+        if was_open:
             self.prefs["last"] = None           # back in the library: the next start opens here too
-        self.close_notebook()
         self.side_stack.set_visible_child_name("library")
         self.main_stack.set_visible_child_name("library")
         self.centre.set_visible_child_name("library")
         self.set_title("Notes")
         self.fill_library()
         self._show_mode()
+        return True
 
     # ================================================================ notebook
     def _pages_side(self):
@@ -492,8 +498,8 @@ class NotesWindow(kiteui.Window):
         nb = nb or self.nb
         if nb is None:
             return
-        if nb is self.nb:
-            self.show_library()
+        if nb is self.nb and not self.show_library():
+            return
         self.keys.pop(nb.id, None)
         nb.lock()
         render.forget_caches()          # no decoded picture or PDF of it stays in memory
@@ -510,7 +516,8 @@ class NotesWindow(kiteui.Window):
     def open_notebook(self, nb, page_id=None):
         if not self.unlocked(nb):
             return
-        self.close_notebook()
+        if not self.close_notebook():
+            return
         try:
             nb.reload()
         except (OSError, ValueError):
@@ -536,12 +543,35 @@ class NotesWindow(kiteui.Window):
         if self.syncer:
             self.syncer.pull()
         self.canvas.area.grab_focus()
+        self._tell_damaged(nb)
+
+    def _tell_damaged(self, nb):
+        numbers = [str(n) for n, pid in enumerate(nb.page_ids, 1) if pid in nb.damaged]
+        if not numbers:
+            return
+        one = len(numbers) == 1
+        reasons = sorted({nb.damaged[pid] for pid in nb.page_ids if pid in nb.damaged})
+        why = "" if one else "They are pages %s and %s. " % (", ".join(numbers[:-1]), numbers[-1])
+        why += "; ".join(reasons) + "."
+        kiteui.message(self, "Page %s can't be read" % numbers[0] if one else
+                       "%d pages can't be read" % len(numbers),
+                       "%s Nothing is written over %s. An older version may be in your backups, or in the history "
+                       "of your repository." % (why, "it" if one else "them"), error=True)
 
     def close_notebook(self, push=True):
+        """Save and close the open notebook; False when it stays open because
+        it could not be saved."""
         if not self.nb:
-            return
+            return True
         self.canvas.finish_text()
-        self.save_now()
+        if not self.save_now(tell=False):
+            if not kiteui.confirm(self, "“%s” couldn't be saved" % self.nb.title,
+                                  "%s\n\nIf you close it now, what you wrote since it was last saved is lost."
+                                  % self.save_error, ok="Close without saving", cancel="Keep it open",
+                                  destructive=True):
+                return False
+            self.dirty.clear()
+            self.dirty_nb = False
         self.prefs.setdefault("zoom", {})[self.nb.id] = round(self.canvas.zoom, 3)
         self._save_prefs()
         if self.syncer and push:
@@ -549,6 +579,7 @@ class NotesWindow(kiteui.Window):
         self.nb = None
         self.canvas.set_notebook(None)
         self._clear_thumbs()
+        return True
 
     def _notebook_info(self):
         nb = self.nb
@@ -657,15 +688,17 @@ class NotesWindow(kiteui.Window):
         index = nb.page_ids.index(pid)
         last = len(nb.page_ids) - 1
         own = nb.page(pid).get("pattern")
+        whole = pid not in nb.damaged
         patterns = [("Paper: as the notebook%s" % (" ✓" if not own else ""),
-                     lambda: self.set_page_pattern(pid, None), True, None)]
+                     lambda: self.set_page_pattern(pid, None), whole, None)]
         for name in model.PATTERNS:
             patterns.append(("Paper: %s%s" % (name.capitalize(), " ✓" if own == name else ""),
-                             lambda n=name: self.set_page_pattern(pid, n), not (nb.page(pid).get("background")),
+                             lambda n=name: self.set_page_pattern(pid, n),
+                             whole and not nb.page(pid).get("background"),
                              None))
         return [
             ("Add a page after this", lambda: self.add_page(after=pid), True, "list-add-symbolic"),
-            ("Duplicate", lambda: self.duplicate_page(pid), True, "edit-copy-symbolic"),
+            ("Duplicate", lambda: self.duplicate_page(pid), whole, "edit-copy-symbolic"),
             ("Move up", lambda: self.move_page(pid, index - 1), index > 0, "go-up-symbolic"),
             ("Move down", lambda: self.move_page(pid, index + 1), index < last, "go-down-symbolic"),
             None] + patterns + [None,
@@ -784,35 +817,37 @@ class NotesWindow(kiteui.Window):
         self.save_now()
         return False
 
-    def save_now(self):
+    def save_now(self, tell=True):
+        """Write what is waiting; False when that failed (self.save_error
+        says why, and with TELL a message does)."""
         if self.save_source:
             GLib.source_remove(self.save_source)
             self.save_source = 0
         nb = self.nb
         self._refresh_thumbs()
         if not nb or not (self.dirty or self.dirty_nb):
-            return
+            return True
         written = False
         for pid in list(self.dirty):
             if pid in nb.page_ids:
-                self._merge_disk_first(pid)
                 try:
+                    self._merge_disk_first(pid)
                     nb.save_page(pid)
                     self.saved_items[pid] = list(nb.page(pid)["items"])
                     written = True
                 except (OSError, ValueError) as e:
-                    self._save_failed(e)
-                    return
+                    return self._save_failed(e, tell)
         self.dirty.clear()
         try:
             nb.save_notebook()
             self.saved_nb = copy.deepcopy(nb.data)
         except (OSError, ValueError) as e:
-            self._save_failed(e)
-            return
+            self.dirty_nb = True
+            return self._save_failed(e, tell)
         self.dirty_nb = False
         if written:
             self._committed([nb.path])
+        return True
 
     def _merge_disk_first(self, pid):
         """Before a page is written: if the file changed since this window
@@ -823,7 +858,11 @@ class NotesWindow(kiteui.Window):
         base = self.saved_items.get(pid)
         if base is None or not os.path.exists(nb.page_path(pid)):
             return
-        disk = nb.read_page(pid)
+        try:
+            disk = nb.read_page(pid)
+        except model.DamagedPage:
+            print("kite-notes: %s was damaged; it is kept as %s" % (nb.page_path(pid), nb.set_aside(pid)))
+            return                      # the page is whole here: it is written anew
         if [i.get("id") for i in disk["items"]] == [i.get("id") for i in base] and disk["items"] == base:
             return
         merged = model.merge_page({"id": pid, "items": base}, nb.page(pid), disk)
@@ -832,8 +871,11 @@ class NotesWindow(kiteui.Window):
         self.canvas.page_changed(pid)
         self.canvas.forget_history(pid)
 
-    def _save_failed(self, error):
-        kiteui.message(self, "Couldn't save this notebook", str(error), error=True)
+    def _save_failed(self, error, tell=True):
+        self.save_error = getattr(error, "strerror", None) or str(error)
+        if tell:
+            kiteui.message(self, "Couldn't save this notebook", self.save_error, error=True)
+        return False
 
     def _committed(self, paths):
         if self.syncer and self.nb:
@@ -1353,7 +1395,8 @@ class NotesWindow(kiteui.Window):
         if not answer:
             return
         if nb is self.nb:
-            self.save_now()
+            if not self.save_now():
+                return
         else:
             nb.reload()                 # a pull may have landed while the dialog was open
         nb.set_title(answer["title"])
@@ -1378,8 +1421,8 @@ class NotesWindow(kiteui.Window):
         name = kiteui.ask_text(self, "Rename notebook", value=nb.title, ok="Rename")
         if name is None or not name.strip():
             return
-        if nb is self.nb:
-            self.save_now()
+        if nb is self.nb and not self.save_now():
+            return
         nb.reload()
         nb.set_title(name)
         nb.save_notebook()
@@ -1403,13 +1446,24 @@ class NotesWindow(kiteui.Window):
                               ok="Delete", destructive=True):
             return
         if nb is self.nb:
-            self.dirty.clear()              # it goes: nothing of it is written again
+            self.canvas.finish_text()
+            self.save_now(tell=False)       # it may be taken out of the Bin again
+            self.dirty.clear()
+            self.dirty_nb = False
             self.show_library()
         try:
             Gio.File.new_for_path(nb.path).trash(None)
-        except GLib.Error:
+        except GLib.Error as e:
+            if not kiteui.confirm(self, "Delete “%s” for good?" % nb.title,
+                                  "It can't be moved to the Bin: %s.\n\nDeleting it for good can't be undone."
+                                  % e.message.rstrip("."), ok="Delete for good", destructive=True):
+                self.fill_library()
+                return
             import shutil
-            shutil.rmtree(nb.path, ignore_errors=True)
+            try:
+                shutil.rmtree(nb.path)
+            except OSError as problem:
+                kiteui.message(self, "Couldn't delete all of “%s”" % nb.title, str(problem), error=True)
         if self.syncer:
             self.syncer.saved([nb.path], self._message_for(nb, "deleted"))
         self.fill_library()
@@ -1448,7 +1502,8 @@ class NotesWindow(kiteui.Window):
                 return
         if nb is self.nb:
             self.canvas.finish_text()
-            self.save_now()
+            if not self.save_now():
+                return
         else:
             nb.reload()                 # a pull may have landed while the dialog was open
         try:
@@ -1492,9 +1547,8 @@ class NotesWindow(kiteui.Window):
             return
         folder, sync_on = result
         changed = folder != self.folder or sync_on != self.prefs.get("sync", True)
-        if not changed:
+        if not changed or not self.show_library():
             return
-        self.show_library()
         if self.syncer:
             self.syncer.close()
             self.syncer = None
@@ -1671,8 +1725,8 @@ class NotesWindow(kiteui.Window):
             try:
                 theirs = nb.read_page(pid)
             except (OSError, ValueError):
-                nb.pages.pop(pid, None)
-                continue
+                continue                # what is open is whole: it stays, and a save writes it anew
+            nb.damaged.pop(pid, None)
             if pid in self.dirty:
                 base = {"id": pid, "items": self.saved_items.get(pid, [])}
                 nb.pages[pid] = model.merge_page(base, nb.pages[pid], theirs)
@@ -1739,7 +1793,8 @@ class NotesWindow(kiteui.Window):
         return True
 
     def _closing(self, *_args):
-        self.close_notebook(push=False)          # close() below hands the push to a process of its own
+        if not self.close_notebook(push=False):  # close() below hands the push to a process of its own
+            return True
         if self.syncer:
             self.syncer.close()
         self._save_prefs()

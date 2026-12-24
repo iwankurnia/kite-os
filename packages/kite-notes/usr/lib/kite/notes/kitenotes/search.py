@@ -85,7 +85,7 @@ def _page_text(nb, page_id):
     try:
         with open(nb.page_path(page_id), encoding="utf-8") as f:
             raw = f.read()
-    except OSError:
+    except (OSError, ValueError):       # ValueError: damaged, not even text
         return ""
     if _TEXT_MARK not in raw and '"type": "text"' not in raw:
         return ""

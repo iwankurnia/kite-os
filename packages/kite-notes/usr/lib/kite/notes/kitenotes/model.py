@@ -51,6 +51,11 @@ COVERS = ("#2f6fde", "#e8890c", "#2e9e5b", "#9b3fc4", "#d6336c", "#0f9aa8", "#6b
 CUSTOM_MIN_MM, CUSTOM_MAX_MM = 50, 1000
 
 
+class DamagedPage(ValueError):
+    """A page's file is there but cannot be read as a page. It is never
+    written over (Notebook.damaged)."""
+
+
 def now_ms():
     return int(time.time() * 1000)
 
@@ -172,7 +177,9 @@ class Notebook:
         self.path = path
         self.data = data
         self.pages = {}             # id -> page dict (read ones)
+        self.damaged = {}           # id -> why its file cannot be read: shown empty, never written
         self.codec = None           # crypt.ItemCodec while an encrypted notebook is unlocked
+        self.moved = {}             # former name -> name of the files a password gave a new one
 
     # -- encryption (kitenotes.crypt) --
     @property
@@ -204,14 +211,17 @@ class Notebook:
         params = self.data.get("encryption") or {}
         if not crypt.fits(key, params, self.id):
             raise crypt.WrongPassword("That is not the key of this notebook")
-        older = crypt.unwrap_previous(key, self.id, params["previous"]) if params.get("previous") else None
-        self.codec = crypt.ItemCodec(key, self.id, older=[older])
+        self.codec = crypt.ItemCodec(key, self.id, older=crypt.former_keys(key, self.id, params))
+        self.moved = crypt.open_names(key, self.id, params.get("files"))
         if not keep_pages:
             self.pages = {}
+            self.damaged = {}
 
     def lock(self):
         self.codec = None
+        self.moved = {}
         self.pages = {}
+        self.damaged = {}
 
     def _sealed_text(self, text, extra):
         from . import crypt
@@ -230,7 +240,7 @@ class Notebook:
         from . import crypt
         if self.encrypted:
             raise ValueError("already encrypted")
-        pages = {pid: self.page(pid) for pid in self.page_ids}
+        pages = self._whole()
         title = self.title
         files = self._open_files()
         params, key = crypt.new_params(password, self.id)
@@ -238,6 +248,7 @@ class Notebook:
         self.use_key(key)
         renamed = self._store_files(files)
         self._rename_in(pages, renamed)
+        self._keep_names({}, renamed)
         self.set_title(title)
         self.save_notebook()
         self._write_pages(pages)
@@ -246,25 +257,25 @@ class Notebook:
 
     def change_password(self, password):
         """A new password. notebook.json first gets the new settings and the
-        old key sealed under the new one, so a crash half-way leaves a
-        notebook the new password opens completely."""
+        old keys sealed under the new one, so a crash half-way leaves a
+        notebook the new password opens completely. They stay there: another
+        computer may have written pages with the old password meanwhile, which
+        come in with a later pull and could never be opened without them."""
         from . import crypt
-        pages = {pid: self.page(pid) for pid in self.page_ids}
+        pages = self._whole()
         title = self.title
         files = self._open_files()
-        old = self.codec.key
+        former, moved = [self.codec.key] + self.codec.older, self.moved
         params, key = crypt.new_params(password, self.id)
-        params["previous"] = crypt.wrap_previous(key, old, self.id)
+        params.update(crypt.seal_former(key, former, self.id))
         self.data["encryption"] = params
         self.use_key(key)
         self.set_title(title)
         renamed = self._store_files(files)
         self._rename_in(pages, renamed)
+        self._keep_names(moved, renamed)
         self.save_notebook()
         self._write_pages(pages)
-        self.data["encryption"].pop("previous", None)
-        self.use_key(key, keep_pages=True)
-        self.save_notebook()
         self._drop(renamed)
         return key
 
@@ -272,7 +283,12 @@ class Notebook:
         """Take the password off (the notebook must be unlocked). The pages
         are written plain first (an encrypted notebook opens plain items),
         then notebook.json loses the settings, then the sealed files go."""
-        pages = {pid: self.page(pid) for pid in self.page_ids}
+        pages = self._whole()
+        for page in pages.values():
+            if any("enc" in i for i in page["items"]):
+                raise ValueError("Something on page %d was written with a password that this notebook does not know "
+                                 "any more. Without a password it could never be opened again."
+                                 % (self.page_ids.index(page["id"]) + 1))
         title = self.title
         files = self._open_files()
         self.codec = None               # from here everything is written plain
@@ -288,6 +304,17 @@ class Notebook:
         self.set_title(title)
         self.save_notebook()
         self._drop(renamed)
+
+    def _whole(self):
+        """Every page, or DamagedPage: what rewrites the whole notebook must
+        not leave one behind."""
+        pages = {pid: self.page(pid) for pid in self.page_ids}
+        for pid in self.page_ids:
+            if pid in self.damaged:
+                raise DamagedPage("Page %d of this notebook cannot be read, so it would be left out. Put its file "
+                                  "back from a backup, or delete the page, and try again."
+                                  % (self.page_ids.index(pid) + 1))
+        return pages
 
     def _open_files(self):
         out = {}
@@ -306,6 +333,16 @@ class Notebook:
             if new != name:
                 renamed[name] = new
         return renamed
+
+    def _keep_names(self, moved, renamed):
+        """Remember, sealed, which file became which: a picture moved on a
+        computer that did not know the new password yet still names the file
+        by its former name (read_page puts it right)."""
+        from . import crypt
+        self.moved = {old: renamed.get(new, new) for old, new in moved.items()}
+        self.moved.update(renamed)
+        if self.moved:
+            self.data["encryption"]["files"] = crypt.seal_names(self.codec.key, self.id, self.moved)
 
     def _rename_in(self, pages, renamed):
         for page in pages.values():
@@ -380,27 +417,65 @@ class Notebook:
         return os.path.join(self.path, "pages", page_id + ".json")
 
     def page(self, page_id):
+        """The page, read when first asked for. One whose file cannot be read
+        is an empty page here and stands in self.damaged: save_page refuses it."""
         if page_id not in self.pages:
-            self.pages[page_id] = self.read_page(page_id)
+            try:
+                self.pages[page_id] = self.read_page(page_id)
+                self.damaged.pop(page_id, None)
+            except (OSError, ValueError) as e:
+                self.pages[page_id] = blank_page(page_id)
+                self.damaged[page_id] = getattr(e, "strerror", None) or str(e)
         return self.pages[page_id]
 
     def read_page(self, page_id):
         """A page as it is on disk now, decrypted when the notebook is
-        unlocked. An item that does not open stays as it is stored, so
-        writing the page back never loses it."""
+        unlocked; a blank one when it has no file. An item that does not open
+        stays as it is stored, so writing the page back never loses it.
+        DamagedPage when the file is no page (cut short, a merge's conflict
+        marks), OSError when the disk does not give it."""
         try:
-            page = clean_page(read_json(self.page_path(page_id)), page_id)
-        except (OSError, ValueError):
+            page = read_json(self.page_path(page_id))
+        except FileNotFoundError:
             return blank_page(page_id)
+        except ValueError as e:
+            raise DamagedPage("Its file is damaged") from e
+        if not isinstance(page, dict) or not isinstance(page.get("items", []), list):
+            raise DamagedPage("Its file is not a page")
+        page = clean_page(page, page_id)
         if self.codec is not None:
             page["items"] = [self.codec.decrypt(i) or i for i in page["items"]]
+            for item in page["items"]:
+                self._name_now(item, "asset")
+            if isinstance(page.get("background"), dict):
+                self._name_now(page["background"], "pdf")
         return page
+
+    def _name_now(self, where, key):
+        """A file's name of before a password change, put right."""
+        name = where.get(key)
+        if isinstance(name, str) and name in self.moved and not os.path.exists(self.asset_path(name)):
+            where[key] = self.moved[name]
+
+    def set_aside(self, page_id):
+        """Give the damaged file of a page that is whole in memory a name of
+        its own beside it, so that the page can be written; returns that name."""
+        path = self.page_path(page_id)
+        stem = "%s.damaged-%s" % (path[:-len(".json")], time.strftime("%Y%m%d-%H%M%S"))
+        aside, n = stem + ".json", 1
+        while os.path.lexists(aside):
+            n += 1
+            aside = "%s-%d.json" % (stem, n)
+        os.rename(path, aside)
+        self.damaged.pop(page_id, None)
+        return os.path.basename(aside)
 
     def reload(self):
         """Read notebook.json again and forget the pages read so far (after a
         merge brought changes in)."""
         self.data = clean_notebook(read_json(os.path.join(self.path, "notebook.json")))
         self.pages = {}
+        self.damaged = {}
 
     def asset_path(self, asset):
         return os.path.join(self.path, asset)
@@ -420,6 +495,8 @@ class Notebook:
         if self.locked and not getattr(self, "_plain_on_purpose", False):   # never plain items into an encrypted one
             raise ValueError("This notebook is locked")
         page = self.page(page_id)
+        if page_id in self.damaged:
+            raise DamagedPage("This page cannot be read (%s), so nothing is written over it." % self.damaged[page_id])
         if self.codec is not None and self.encrypted:
             page = dict(page, items=[i if "enc" in i else self.codec.encrypt(i) for i in page.get("items", [])])
         write_text(self.page_path(page_id), dumps_page(page))
@@ -440,6 +517,8 @@ class Notebook:
 
     def duplicate_page(self, page_id):
         src = self.page(page_id)
+        if page_id in self.damaged:
+            raise DamagedPage("This page cannot be read, so it cannot be copied.")
         new = self.add_page(after=page_id, pattern=src.get("pattern"), background=copy.deepcopy(src.get("background")))
         stamp = now_ms()
         self.pages[new]["items"] = [dict(copy.deepcopy(item), id=new_id(), t=stamp) for item in src.get("items", [])]
@@ -450,6 +529,7 @@ class Notebook:
         if page_id in self.page_ids:
             self.page_ids.remove(page_id)
         self.pages.pop(page_id, None)
+        self.damaged.pop(page_id, None)
         try:
             os.unlink(self.page_path(page_id))
         except OSError:
@@ -583,6 +663,13 @@ def _key(item):
     return json.dumps(item, sort_keys=True)
 
 
+def _resealed(a, b):
+    """The same version of an item under another password, or with one and
+    without: every change gives an item a new "t"."""
+    return ("enc" in a or "enc" in b) and a.get("t") is not None and a.get("t") == b.get("t") and \
+        a.get("type") == b.get("type")
+
+
 def _after(order, prev, ours_new):
     """Where something new from the other computer goes: after the entry it
     follows there, and after anything new on this computer that follows that
@@ -614,6 +701,10 @@ def _merge_items(base, ours, theirs):
                 result[item_id] = oi
             elif bi is not None and _key(oi) == _key(bi):
                 result[item_id] = ti
+            elif bi is not None and _resealed(ti, bi) and not _resealed(oi, bi) and ("enc" not in oi or "enc" in ti):
+                result[item_id] = oi            # theirs only has another password
+            elif bi is not None and _resealed(oi, bi) and not _resealed(ti, bi) and ("enc" not in ti or "enc" in oi):
+                result[item_id] = ti
             else:                               # both changed (or both added the same id)
                 newer, older = (oi, ti) if oi.get("t", 0) >= ti.get("t", 0) else (ti, oi)
                 result[item_id] = newer
@@ -624,10 +715,10 @@ def _merge_items(base, ours, theirs):
                         copy_item["y"] = older.get("y", 0) + max(600, older.get("size", 120) * 6)
                     extra.append((item_id, copy_item))
         elif oi is not None:                     # not in theirs
-            if bi is None or _key(oi) != _key(bi):
+            if bi is None or _key(oi) != _key(bi) and not _resealed(oi, bi):
                 result[item_id] = oi             # new in ours, or deleted there but changed here
         elif ti is not None:                     # not in ours
-            if bi is None or _key(ti) != _key(bi):
+            if bi is None or _key(ti) != _key(bi) and not _resealed(ti, bi):
                 result[item_id] = ti
     order = [i["id"] for i in ours if i["id"] in result]
     ours_new = set(o) - set(b)
@@ -714,6 +805,8 @@ def merge_texts(base_text, ours_text, theirs_text):
     result as text. Raises ValueError for a file that is not ours."""
     ours = json.loads(ours_text)
     theirs = json.loads(theirs_text)
+    if not isinstance(ours, dict) or not isinstance(theirs, dict):
+        raise ValueError("not a KiteOS Notes file")
     try:
         base = json.loads(base_text) if base_text and base_text.strip() else {}
     except ValueError:

@@ -424,7 +424,9 @@ def export_dialog(parent, nb, chosen=None):
     import copy as _copy
     own = model.Notebook(nb.path, _copy.deepcopy(nb.data))
     own.codec = nb.codec
+    own.moved = dict(nb.moved)
     own.pages = {pid: _copy.deepcopy(nb.page(pid)) for pid in pages}
+    own.damaged = dict(nb.damaged)              # those say so, as on the screen
 
     def work():
         if kind == "pdf":

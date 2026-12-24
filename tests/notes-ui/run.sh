@@ -29,7 +29,7 @@ export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
 export KITE_NOTES_INPUTS=touch,pen          # a headless compositor has neither; the drives say which they test
 unset WAYLAND_DISPLAY DISPLAY
 failed=0
-for drive in drive drive_paths drive_sync; do
+for drive in drive drive_paths drive_damaged drive_sync; do
     rm -rf "$SANDBOX/home/Documents" "$SANDBOX/home/.config/kite"
     dbus-run-session -- cage -- python3 "$HERE/$drive.py" "$OUT" >"$OUT/$drive.log" 2>&1 || true
     line=$(grep -E '^[0-9]+ checks' "$OUT/$drive.log" || echo "did not finish")

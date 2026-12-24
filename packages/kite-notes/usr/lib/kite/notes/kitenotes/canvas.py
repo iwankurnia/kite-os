@@ -879,7 +879,7 @@ class Canvas(Gtk.Overlay):
                 return
             self.active = {"kind": "lasso", "who": who, "page": pid, "poly": [(ux, uy)], "x0": vx, "y0": vy}
             return
-        if pid is None:
+        if pid is None or pid in self.nb.damaged:       # a page that can't be read takes nothing
             self.active = {"kind": "none", "who": who}
             return
         self.clear_selection()
@@ -1299,6 +1299,8 @@ class Canvas(Gtk.Overlay):
         self.on_state()
 
     def add_items(self, pid, items, select=True):
+        if pid in self.nb.damaged:
+            return
         page = self.nb.page(pid)
         before = list(page["items"])
         self._apply(pid, before, before + list(items))
@@ -1424,7 +1426,7 @@ class Canvas(Gtk.Overlay):
 
     def _text_tap(self, vx, vy):
         pid, (ux, uy) = self.page_at(vx, vy)
-        if pid is None:
+        if pid is None or pid in self.nb.damaged:
             return
         item = self._text_at(pid, ux, uy)
         if item is None:
