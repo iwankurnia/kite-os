@@ -10,10 +10,8 @@ Two pictures per screen size:
             Gaussian blur, a tint that lifts a black one a little, more
             colour, and a very light monochrome noise so that the
             smooth gradients do not band. It keeps its own light (owner,
-            2026-12-24: "lighter like in windows 11"): a light one gets a thin
-            shade (SHADE), and what the name needs behind it (glow). White
-            small text does not read on that by itself: glass() says what the
-            page puts behind it on a pale picture (.on-pale, lock.css)
+            2026-12-24: "lighter like in windows 11"): what is written stands
+            on glass, light or dark as the picture is (is_light, lock.css)
 
 The acrylic picture is made once per picture and screen size and kept in
 ~/.cache/kite/lock-bg-<hash>-<W>x<H>.png, as small as it was worked out: a
@@ -48,18 +46,7 @@ SIGMA = 0.028               # the blur's sigma, of the screen height (30 px at 1
 TINT_DARK = 0.12            # how light the tint colour is
 TINT = 0.12                 # how much of it
 SATURATION = 1.3            # a touch more colour, as acrylic has (the tint greys it)
-SHADE = 0.13                # a light picture's thin shade: how much darker it is made, evenly,
-SHADE_FROM, SHADE_TO = 0.30, 0.60       # none up to this lightness (the picture's average), all of it from this one
-NAME = (0.25, 0.07)         # where the person's name can be: this far from the middle (parts of the screen's height)
-NAME_LIGHTEST = 0.36        # the light (relative luminance) that may be behind it: white has 2.6 : 1 by itself, and
-                            # the name's two shadows (lock.css) make its edges clear; more shade was seen as a haze
-GLOW_SIZE = 1.0             # what it takes for that is darkest in the middle and fades out this far from it
-PALE = 0.087                # the light (relative luminance) from which small text needs the glass: the error line
-                            # (#ffb4ab, lock.css) has 4.5 : 1 up to it
-GLASS_LIGHT = 0.012         # the glass: the picture's own colour, this dark,
-GLASS_WHITE, GLASS_ERROR = 0.160, 0.115     # and as strong as it takes for the picture's lightest places to get this
-                            # dark under it: white, and the error line's paler red (#ffdad6), have 4.5 : 1 and a little
-GLASS_LEAST, GLASS_MOST = 0.30, 0.80
+LIGHT = 0.50                # how light (0 to 1, on average) a frosted picture is from which its glass is light
 NOISE = 5                   # the noise's strongest alpha, of 255 (2 %)
 NOISE_MIN_HEIGHT = 200      # no noise on thumbnails
 PREFIX = "lock-bg-"
@@ -67,7 +54,7 @@ CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)     # where the large clock is, and the ligh
 INK_LIMIT = 0.62                        # (both as in kitelock/ui.py, which chooses the ink)
 CLOCK_TEXT = (0.34, 0.17, 0.32, 0.33)   # where the date and the hint under it can be
 CLOCK_DARKEST, CLOCK_LIGHTEST = 0.25, 0.165     # relative luminance: under dark ink, under white ink
-SCRIM = (0.05, 0.07, 0.10, 0.30)    # the tint over the sharp picture until the acrylic one is there
+SCRIM = (0.05, 0.07, 0.10, 0.20)    # the tint over the sharp picture until the acrylic one is there
 
 
 def desktop_json():
@@ -152,17 +139,16 @@ def blur(channels, width, height, sigma):
 
 
 def finish(red, green, blue, divisor):
-    """The tint, the extra colour and a light picture's thin shade, on the
-    blurred channels: BGRX bytes for cairo."""
+    """The tint and the extra colour, on the blurred channels: BGRX bytes for
+    cairo."""
     n = len(red)
     inv = 1.0 / (divisor * 255.0)
     mean = [sum(c) * inv / n for c in (red, green, blue)]
     light = 0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]
-    part = min(1.0, max(0.0, (light - SHADE_FROM) / (SHADE_TO - SHADE_FROM)))
-    # the tint: the picture's own colour, made dark
-    k = TINT_DARK / light if light > 0.01 else 0.0
+    # the tint: a dark picture's own colour lifted a little, a light one's as it is (no veil over it)
+    k = max(TINT_DARK, light) / light if light > 0.01 else 0.0
     tint = [min(1.0, c * k) if k else TINT_DARK for c in mean]
-    keep = (1.0 - TINT) * (1.0 - SHADE * part) * inv * 255.0        # sums -> 0..255, times what stays
+    keep = (1.0 - TINT) * inv * 255.0                   # sums -> 0..255, times what stays
     add = [t * TINT * 255.0 + 0.5 for t in tint]
     grey = keep * (1.0 - SATURATION)
     keep *= SATURATION
@@ -177,7 +163,19 @@ def finish(red, green, blue, divisor):
     return data
 
 
-# ------------------------------------------------- text on a pale one --
+def is_light(surface):
+    """Whether a picture (a cairo surface, any size) is a light one: its glass
+    is light then, with dark words. Looks at some 1,500 places."""
+    width, height, stride = surface.get_width(), surface.get_height(), surface.get_stride()
+    data = surface.get_data()
+    across, down = max(1, width // 48), max(1, height // 32)
+    found = [0.0722 * data[i] + 0.7152 * data[i + 1] + 0.2126 * data[i + 2]
+             for y in range(down // 2, height, down)
+             for i in range(y * stride + 4 * (across // 2), y * stride + 4 * width, 4 * across)]
+    return bool(found) and sum(found) / len(found) > 255 * LIGHT
+
+
+# --------------------------------------------------------------- light --
 _linear = [v / 3294.6 if v <= 10 else ((v / 255.0 + 0.055) / 1.055) ** 2.4 for v in range(256)]
 _red, _green, _blue = ([v * part for v in _linear] for part in (0.2126, 0.7152, 0.0722))
 
@@ -185,68 +183,6 @@ _red, _green, _blue = ([v * part for v in _linear] for part in (0.2126, 0.7152, 
 def _grey(light):
     """How bright (0 to 1) a grey with this relative luminance is."""
     return 12.92 * light if light <= 0.0031308 else 1.055 * light ** (1 / 2.4) - 0.055
-
-
-def glow(data, width, height, screen=None, middle=None):
-    """As much soft shade behind the sign-in as the person's name needs, often
-    none, on the small picture, in place. SCREEN: the screen's height in rows of
-    the picture, MIDDLE: the column the screen's middle is at. It is too wide to
-    be seen as a spot. Returns how strong it is in the middle (0 to 1)."""
-    import math
-    x, y = width / 2.0 if middle is None else middle, height / 2.0
-    screen = screen or height
-    left, right = max(0, int(x - NAME[0] * screen)), min(width, int(x + NAME[0] * screen) + 1)
-    top, bottom = max(0, int(y - NAME[1] * screen)), min(height, int(y + NAME[1] * screen) + 1)
-    found = sorted(_blue[data[i]] + _green[data[i + 1]] + _red[data[i + 2]]
-                   for row in range(top, bottom, 2)
-                   for i in range(4 * (row * width + left), 4 * (row * width + right), 8))
-    if not found or found[-1 - len(found) // 50] <= NAME_LIGHTEST:
-        return 0.0
-    # at the name's ends the shade has already faded a little
-    ends = 0.5 + 0.5 * math.cos(math.pi * math.hypot(*NAME) / GLOW_SIZE)
-    amount = min(0.5, (1.0 - _grey(NAME_LIGHTEST) / _grey(found[-1 - len(found) // 50])) / ends)
-    import cairo
-    surface = cairo.ImageSurface.create_for_data(data, cairo.FORMAT_RGB24, width, height, 4 * width)
-    cr = cairo.Context(surface)
-    shade = cairo.RadialGradient(x, y, 0, x, y, GLOW_SIZE * screen)
-    for i in range(9):          # a cosine: no edge where it begins or ends
-        shade.add_color_stop_rgba(i / 8.0, 0, 0, 0, amount * (0.5 + 0.5 * math.cos(math.pi * i / 8.0)))
-    cr.set_source(shade)
-    cr.paint()
-    surface.flush()
-    return amount
-
-
-def glass(surface):
-    """What small white text needs behind it on this frosted picture (a cairo
-    surface, any size): None when it reads without, else the glass: (red, green,
-    blue, how strong under white words, how strong under the error line), all 0
-    to 1. A fiftieth of the picture may be lighter. Looks at some 1,500 places."""
-    width, height, stride = surface.get_width(), surface.get_height(), surface.get_stride()
-    data = surface.get_data()
-    across, down = max(1, width // 48), max(1, height // 32)
-    places = [i for y in range(down // 2, height, down)
-              for i in range(y * stride + 4 * (across // 2), y * stride + 4 * width, 4 * across)]
-    found = sorted((_blue[data[i]] + _green[data[i + 1]] + _red[data[i + 2]], i) for i in places)
-    if not found or found[-1 - len(found) // 50][0] <= PALE:
-        return None
-    # the picture's colour, dark: a mixture of what is in it, a little greyer
-    mean = [sum(_linear[data[i + c]] for i in places) / len(places) for c in (2, 1, 0)]
-    light = 0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]
-    ink = [_grey(min(1.0, GLASS_LIGHT * (0.35 + 0.65 * c / light))) for c in mean]
-    lightest = [data[i + 2] / 255.0 for _y, i in found[-1 - len(found) // 50:]], \
-        [data[i + 1] / 255.0 for _y, i in found[-1 - len(found) // 50:]], \
-        [data[i] / 255.0 for _y, i in found[-1 - len(found) // 50:]]
-    top = [sorted(c)[len(c) // 2] for c in lightest]
-
-    def strength(limit):
-        for step in range(int(100 * GLASS_LEAST), int(100 * GLASS_MOST)):
-            a = step / 100.0
-            under = [int(255 * (t + a * (i - t))) for t, i in zip(top, ink)]
-            if _red[under[0]] + _green[under[1]] + _blue[under[2]] <= limit:
-                return a
-        return GLASS_MOST
-    return (*ink, strength(GLASS_WHITE), strength(GLASS_ERROR))
 
 
 def _channels(pixbuf):
@@ -304,7 +240,7 @@ def frost(path, width, height):
     no picture."""
     import cairo
     try:
-        w, h, x, _y, small_w, small_h = _placed(path, width, height)
+        _w, h, _x, _y, small_w, small_h = _placed(path, width, height)
         from gi.repository import GdkPixbuf
         small = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, small_w, small_h, False)
     except Exception:           # GLib.Error, or a file that is no picture
@@ -312,7 +248,6 @@ def frost(path, width, height):
     small_w, small_h = small.get_width(), small.get_height()
     channels, divisor = blur(_channels(small), small_w, small_h, SIGMA * height * small_h / h)
     data = finish(*channels, divisor)
-    glow(data, small_w, small_h, height * small_h / h, (x + width / 2.0) * small_w / w)
     return cairo.ImageSurface.create_for_data(data, cairo.FORMAT_RGB24, small_w, small_h, small_w * 4)
 
 

@@ -2,6 +2,7 @@
 people, wallpaper (the frosted picture and its cache), login background,
 battery and network text."""
 import os
+import re
 import sys
 import time
 import types
@@ -210,63 +211,43 @@ def contrast(ink, behind):
     return (b + 0.05) / (a + 0.05)
 
 
-ERROR = (255, 180, 171)                    # kl_error, lock.css
-ERROR_GLASS = (255, 218, 214)              # kl_error_glass: the same on the glass of a pale picture
 
 
-def test_a_pale_picture_stays_light_and_a_dark_one_as_it_is():
+def test_a_picture_keeps_its_own_light():
     """Owner, 2026-12-24: "lighter like in windows 11"."""
-    pytest.importorskip("cairo")
     n = 24 * 24
-    for rgb in ((250, 250, 250), (255, 220, 120), (170, 200, 235)):
-        data = wallpaper.finish(*([v * 9] * n for v in rgb), 9)              # sums of a 3 x 3 blur (divisor 9)
+    for rgb in ((250, 250, 250), (170, 200, 235), (255, 220, 120), (60, 40, 120)):
+        data = wallpaper.finish(*([v * 9] * n for v in rgb), 9)          # sums of a 3 x 3 blur (divisor 9)
         assert len(data) == 4 * n and data[3] == 255
-        edge = data[2], data[1], data[0]
-        assert 0.6 < luminance(*edge) ** (1 / 2.2) / luminance(*rgb) ** (1 / 2.2) < 0.85    # a thin shade, no more
-        order = sorted(range(3), key=lambda c: rgb[c])
-        assert [edge[c] for c in order] == sorted(edge)                      # its own colour
-        wallpaper.glow(data, 24, 24)
-        middle = 4 * (24 * 12 + 12)
-        inside = data[middle + 2], data[middle + 1], data[middle]
-        assert contrast(1.0, luminance(*inside)) >= 2.5                      # the name, 20 pt, before its shadows
-        assert luminance(*inside) > 0.5 * luminance(*edge)                   # and no dark spot
-    data = wallpaper.finish([20 * 9] * n, [40 * 9] * n, [90 * 9] * n, 9)
-    before = bytes(data)
-    assert wallpaper.glow(data, 24, 24) == 0 and bytes(data) == before
-    assert before[:3] >= bytes((int(90 * 0.88), int(40 * 0.8), 0))           # a dark one gets no shade
+        out = data[2], data[1], data[0]
+        assert abs(sum(out) - sum(rgb)) < 45, (rgb, out)                 # as light as it was, a touch more colour
+        assert sorted(range(3), key=lambda c: out[c]) == sorted(range(3), key=lambda c: rgb[c])
+    black = wallpaper.finish([0] * n, [0] * n, [0] * n, 9)
+    assert 0 < black[0] < 20                                             # lifted a little
 
 
-def test_glass_only_where_a_picture_is_pale_and_in_its_colour():
+def test_glass_is_light_on_a_light_picture():
     cairo = pytest.importorskip("cairo")
-
-    def picture(rgb, spot=0.0):
+    for grey, light in ((0.95, True), (0.62, True), (0.4, False), (0.05, False)):
         surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 320, 180)
         cr = cairo.Context(surface)
-        cr.set_source_rgb(*rgb)
+        cr.set_source_rgb(grey, grey, grey)
         cr.paint()
-        cr.set_source_rgb(1, 1, 1)
-        cr.rectangle(0, 0, 320 * spot, 180)
-        cr.fill()
         surface.flush()
-        return surface
-    r, g, b, white, error = wallpaper.glass(picture((0.5, 0.6, 0.9)))
-    assert r < g < b < 0.25 and wallpaper.GLASS_LEAST <= white < error <= wallpaper.GLASS_MOST
-    assert wallpaper.glass(picture((0.95, 0.95, 0.95)))[3] > wallpaper.glass(picture((0.6, 0.6, 0.6)))[3]
-    assert wallpaper.glass(picture((0.05, 0.08, 0.2), spot=0.1)) is not None
-    assert wallpaper.glass(picture((0.05, 0.08, 0.2))) is None
-    assert wallpaper.glass(cairo.ImageSurface(cairo.FORMAT_RGB24, 3, 2)) is None     # tiny ones do no harm
+        assert wallpaper.is_light(surface) is light
+    wallpaper.is_light(cairo.ImageSurface(cairo.FORMAT_RGB24, 3, 2))     # tiny ones do no harm
 
 
 def test_lock_text_reads_on_every_kind_of_picture(tmp_path):
-    """The error line, the smallest text, white on the see-through buttons (on a pale picture: on their dark glass);
-    the date under the clock: 4.5 : 1 with what is behind them in all but the worst fiftieth, without the text's shadow."""
+    """The words on the card and in the corners, the error line and the word "Password" on their glass; the date under the
+    clock: 4.5 : 1 with what is behind them in all but the worst fiftieth, without the text's shadow."""
     gi = pytest.importorskip("gi")
     pytest.importorskip("cairo")
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
     folder = os.path.join(ROOT, "usr", "share", "backgrounds", "kite")
     pictures = [os.path.join(folder, n + ".jpg") for n in
-                ("aurora", "bloom", "bloom-dark", "flower-dark", "cabin", "contour", "mist", "kites", "kites-dark", "mirror", "pebbles-dark", "login-frosted")]
+                ("aurora", "bloom", "bloom-dark", "cabin", "contour", "flower-dark", "mist", "kites", "kites-dark", "mirror", "pebbles-dark", "login-frosted")]
     white = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 36)
     white.fill(0xffffffff)
     busy = white.copy()
@@ -277,32 +258,26 @@ def test_lock_text_reads_on_every_kind_of_picture(tmp_path):
         pictures.append(str(tmp_path / (name + ".png")))
         picture.savev(pictures[-1], "png", [], [])
     width, height = 640, 360
+    css = open(os.path.join(ROOT, "usr", "share", "kite", "shell", "lock.css"), encoding="utf-8").read()
+    glass = {name: tuple(float(v) for v in values.split(",")) for name, values in
+             re.findall(r"@define-color (kl_\w+) rgba\(([^)]*)\);", css)}
+    solid = {name: tuple(int(v[i:i + 2], 16) for i in (0, 2, 4)) for name, v in
+             re.findall(r"@define-color (kl_\w+) #(\w{6});", css)}
     for path in pictures:
         surface = wallpaper.acrylic(path, width, height)
         data, stride = bytes(surface.get_data()), surface.get_stride()
+        kind = "light" if wallpaper.is_light(surface) else "dark"
+        words, error = (solid["kl_ink"], solid["kl_light_error"]) if kind == "light" else (solid["kl_on"], solid["kl_error"])
 
-        def worst(left, right, ink, glass, top=0.0, bottom=1.0):
-            """GLASS: what is over the picture, (r, g, b, alpha)."""
-            r, g, b, alpha = glass
-            found = sorted(luminance(data[i + 2] + alpha * (r - data[i + 2]), data[i + 1] + alpha * (g - data[i + 1]),
-                                     data[i] + alpha * (b - data[i]))
-                           for y in range(int(top * height) + 2, int(bottom * height), 5)
-                           for i in range(y * stride + 4 * left, y * stride + 4 * right, 28))
-            return contrast(ink, found[-1 - len(found) // 50])
-        half = int(0.46 * height)
-        middle = (width // 2 - half, width // 2 + half)
-        found = wallpaper.glass(surface)
-        if found:
-            ink = tuple(255 * c for c in found[:3])
-            words, line, error = ink + (found[3],), ink + (found[4],), ERROR_GLASS
-        else:                               # white see-through buttons on a dark picture
-            words, line, error = (255, 255, 255, 0.14), (0, 0, 0, 0), ERROR
-        assert worst(*middle, luminance(*error), line) >= 4.5, path
-        # the small clock, the corner buttons and the battery's tag; the chosen person (white glass on a dark picture)
-        assert worst(0, width, 1.0, words) >= 4.5, path
-        # the name, 20 pt, before its two shadows
-        name = (width // 2 - height // 4, width // 2 + height // 4)         # 26 letters at most (ui.py)
-        assert worst(*name, 1.0, (0, 0, 0, 0), 0.44, 0.56) >= 2.5, path
+        def worst(ink, pane):
+            r, g, b, alpha = glass[pane]
+            found = sorted(contrast(luminance(*ink),
+                                    luminance(data[i + 2] + alpha * (r - data[i + 2]), data[i + 1] + alpha * (g - data[i + 1]),
+                                              data[i] + alpha * (b - data[i])))
+                           for y in range(2, height, 9) for i in range(y * stride, y * stride + 4 * width, 28))
+            return found[len(found) // 50]
+        assert worst(words, "kl_" + kind) >= 7 and worst(words, "kl_%s_tray" % kind) >= 4.5, path
+        assert worst(error, "kl_" + kind) >= 4.5, path
         sharp = wallpaper.sharp(path, width, height)
         ink = luminance(27, 27, 27) if wallpaper.lightness(sharp, wallpaper.CLOCK_AREA) > wallpaper.INK_LIMIT else 1.0
         text = wallpaper._part(sharp, wallpaper.CLOCK_TEXT)
@@ -326,9 +301,6 @@ def test_the_clocks_place_and_ink_are_the_pages_own():
     page = open(os.path.join(ROOT, "usr", "lib", "kite", "shell", "kitelock", "ui.py"), encoding="utf-8").read()
     assert "CLOCK_AREA = %r" % (wallpaper.CLOCK_AREA,) in page
     assert "wallpaper.lightness(pixbuf, CLOCK_AREA) > %s" % wallpaper.INK_LIMIT in page
-    css = open(os.path.join(ROOT, "usr", "share", "kite", "shell", "lock.css"), encoding="utf-8").read()
-    assert "@define-color kl_error #%02x%02x%02x;" % ERROR in css
-    assert "@define-color kl_error_glass #%02x%02x%02x;" % ERROR_GLASS in css
 
 
 def test_frosted_cache(tmp_path, monkeypatch):
@@ -438,3 +410,33 @@ def test_network_text():
     assert system.network_text({"State": 70, "PrimaryConnectionType": "802-3-ethernet"})[1] == "Connected by cable"
     assert system.network_text({"State": 40})[1] == "Connecting"
     assert system.network_text({"State": 20}) == ("network-offline-symbolic", "Not connected")
+
+
+def test_the_card_keeps_its_size_whatever_it_says():
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    if not Gtk.init_check([])[0]:
+        pytest.skip("no display")
+    from kitelock import signin, ui
+    ui.load_css()
+    window, card = Gtk.OffscreenWindow(), ui.Card(lambda _text: None)
+    window.add(card)
+    card.set_person("Sam", None)
+    window.show_all()
+
+    def size():
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+        return card.get_preferred_width()[1], card.get_preferred_height()[1]
+    empty = size()
+    for kind in ("fingerprint", "face"):
+        card.set_signin("dialog-password-symbolic", "waiting", signin.prompt_words(kind), signin.waiting_hint())
+        assert size() == empty
+        card.set_signin("dialog-password-symbolic", "failed", signin.failed_words(kind), signin.retry_hint())
+        assert size() == empty
+    card.set_signin(None)
+    card.say("That password is not right. Try again.", error=True)
+    assert size() == empty
+    card.set_person("A Very Long Name That Does Not Fit On The Card", None)
+    assert size() == empty

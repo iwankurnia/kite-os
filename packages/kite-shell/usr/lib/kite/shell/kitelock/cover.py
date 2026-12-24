@@ -30,7 +30,7 @@ import stat
 import struct
 
 FOLDER = os.environ.get("KITE_COVER_DIR", "/var/cache/kite-cover")
-VERSION = 1
+VERSION = 2                 # 2: the glass card (2026-12-24)
 MAGIC = b"KITECOV1"
 HEADER = struct.Struct("<8s8I")
 RING = 36                   # logical px, the spinner
@@ -135,9 +135,21 @@ def read(source):
 
 
 # ----------------------------------------------------------- the picture --
+def ink(still, spin):
+    """What reads on STILL where the spinner is: white, or near black on light glass."""
+    x, y, w, h = spin
+    still.flush()
+    data, stride = still.get_data(), still.get_stride()
+    found = [0.0722 * data[i] + 0.7152 * data[i + 1] + 0.2126 * data[i + 2]
+             for row in range(y, min(y + h, still.get_height()), max(1, h // 8))
+             for i in range(row * stride + 4 * x, row * stride + 4 * min(x + w, still.get_width()), 4 * max(1, w // 8))]
+    return (0.106, 0.106, 0.106) if found and sum(found) / len(found) > 140 else (1.0, 1.0, 1.0)
+
+
 def ring_frames(still, spin, scale):
-    """The spinner: a faint ring and a quarter of it, bright, going round; over what is behind it in STILL."""
+    """The spinner: a faint ring and a quarter of it, strong, going round; over what is behind it in STILL."""
     import cairo
+    colour = ink(still, spin)
     x, y, w, h = spin
     out = []
     for n in range(FRAMES):
@@ -148,11 +160,11 @@ def ring_frames(still, spin, scale):
         cr.translate(w / 2.0, h / 2.0)
         cr.set_line_width(LINE * scale)
         radius = (RING - LINE) / 2.0 * scale
-        cr.set_source_rgba(1, 1, 1, 0.22)
+        cr.set_source_rgba(*colour, 0.22)
         cr.arc(0, 0, radius, 0, 2 * math.pi)
         cr.stroke()
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        cr.set_source_rgba(1, 1, 1, 0.95)
+        cr.set_source_rgba(*colour, 0.95)
         start = 2 * math.pi * n / FRAMES - math.pi / 2
         cr.arc(0, 0, radius, start, start + math.pi / 2)
         cr.stroke()
@@ -161,13 +173,14 @@ def ring_frames(still, spin, scale):
 
 
 def words(still, spin, scale, text):
-    """TEXT, white with the page's soft shadow, centred under the spinner; drawn into STILL."""
+    """TEXT centred under the spinner, white with a soft shadow, dark on light glass; drawn into STILL."""
     import cairo
     import gi
     gi.require_version("Pango", "1.0")
     gi.require_version("PangoCairo", "1.0")
     from gi.repository import Pango, PangoCairo
     x, y, w, h = spin
+    colour = ink(still, spin)
     cr = cairo.Context(still)
     layout = PangoCairo.create_layout(cr)
     PangoCairo.context_set_resolution(layout.get_context(), 96.0 * scale)
@@ -176,12 +189,12 @@ def words(still, spin, scale, text):
     layout.set_text(text, -1)
     wide, _high = layout.get_pixel_size()
     left, top = round(x + (w - wide) / 2.0), round(y + h + WORDS_GAP * scale)
-    for dx, dy, alpha in ((0, 1, 0.20), (0, 2, 0.10), (-1, 1, 0.07), (1, 1, 0.07)):
+    for dx, dy, alpha in ((0, 1, 0.20), (0, 2, 0.10), (-1, 1, 0.07), (1, 1, 0.07)) if colour[0] == 1.0 else ():
         cr.move_to(left + dx * scale, top + dy * scale)
         cr.set_source_rgba(0, 0, 0, alpha)
         PangoCairo.show_layout(cr, layout)
     cr.move_to(left, top)
-    cr.set_source_rgb(1, 1, 1)
+    cr.set_source_rgb(*colour)
     PangoCairo.show_layout(cr, layout)
     still.flush()
 
@@ -286,6 +299,13 @@ def compose(view, backdrop, width, height, scale):
     left = (width / scale - view.get_allocated_width()) / 2.0
     top = (height / scale - view.get_allocated_height()) / 2.0
     card = view.card
+    at = card.translate_coordinates(view, 0, 0) if card.get_mapped() else None
+    if at:
+        cr.save()
+        cr.scale(scale, scale)
+        cr.translate(left + at[0], top + at[1])
+        card.draw_glass(cr)
+        cr.restore()
     for widget in (card.avatar, card.name):
         at = widget.translate_coordinates(view, 0, 0)
         if not at or not widget.get_mapped():

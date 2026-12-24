@@ -10,7 +10,7 @@ import pytest
 KITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "packages", "kite-shell", "usr", "share", "kite")
 SHEETS = {"ui/kite-ui.css": "spinbutton:focus", "ui/kite-chrome-dark.css": "headerbar.kite-header entry:focus",
           "apps/files.css": "entry.kite-files-search:focus", "shell/shell.css": ".kite-popup-card entry:focus",
-          "shell/start.css": ".kite-start entry.search:focus", "shell/lock.css": "entry.kl-entry:focus",
+          "shell/start.css": ".kite-start entry.search:focus", "shell/lock.css": ".kl-screen entry.kl-entry:focus",
           "shell/sysdialog.css": "entry.kite-dialog-entry:focus",
           "shell/gtk-plain.css": "window:not(.kite-own) spinbutton:not(.vertical):focus",
           "shell/gtk4-plain.css": "spinbutton:not(.vertical):focus-within"}

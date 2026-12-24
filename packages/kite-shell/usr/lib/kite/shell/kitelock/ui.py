@@ -16,9 +16,10 @@
             the artist, previous / play-pause / next, at the bottom middle on
             both stages, as on a phone's or Windows 11's lock screen
 
-Text on the sign-in is white, with a soft shadow. The frosted picture keeps
-its own light, as on Windows 11; where it is pale, glass in its own dark colour
-(wallpaper.glass) is behind the small text and the corners (.on-pale). The large
+The sign-in is a glass card on the frosted picture, which keeps its own light
+(owner, 2026-12-24: "lighter", "can we design new looks"); the corners are glass
+too. The glass is light with dark words on a light picture and dark with white
+ones on a dark picture (.glass-light, .glass-dark: wallpaper.is_light). The large
 clock is white on a dark picture and dark on a light one (.on-dark,
 .on-light), measured where the clock is.
 
@@ -40,14 +41,13 @@ from . import clock, wallpaper  # noqa: E402
 
 CSS = os.environ.get("KITE_LOCK_CSS", "/usr/share/kite/shell/lock.css")
 FADE = 150                      # ms, the one animation
-GLASS_PAD = 4                   # px above and below the lines under the box: the glass's room (lock.css)
-GLASS = (0.08, 0.09, 0.12, 0.54, 0.66)     # wallpaper.glass() for a picture that could not be measured
 PLAIN = (0.106, 0.165, 0.227)   # the compositor's background colour, when there is no picture
-PORTRAIT = 128                  # px, the person's picture on the sign-in
+PORTRAIT = 96                   # px, the person's picture on the sign-in
 COVER = 56                      # px, the now-playing cover (corners 56 / 8)
 MEDIA_WIDTH = 400               # px, the now-playing card
 MEDIA_LIFT = 84                 # px, from the bottom (above the corners' row)
 MEDIA_ROOM = 64                 # px: the media card's height before it is first laid out
+CLOCK_ROOM = 64                 # px from the top to under the small clock, and a little
 MEDIA_GAP = 8                   # px between the media card and the sign-in moved up above it
 FIELD_WIDTH = 300               # px, the text box (and the button that can take its place)
 CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)
@@ -74,26 +74,6 @@ def load_css(*extra):
             continue
         Gtk.StyleContext.add_provider_for_screen(screen, provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + step)
-
-
-_glass_css = None
-
-
-def use_glass(glass):
-    """The colours of lock.css's glass (kl_plate...), for the picture shown now
-    (every screen has the same one)."""
-    global _glass_css
-    r, g, b, white, error = glass
-    colour = "%d, %d, %d" % tuple(round(255 * c) for c in (r, g, b))
-    try:
-        if _glass_css is None:
-            _glass_css = Gtk.CssProvider()
-            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), _glass_css,
-                                                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 5)
-        _glass_css.load_from_data(("@define-color kl_plate rgba(%s, %.2f);\n@define-color kl_plate_corner rgba(%s, %.2f);\n"
-                                   % (colour, error, colour, white)).encode())
-    except Exception as e:              # lock.css's own colours stay
-        print("kitelock: %s: %s" % (type(e).__name__, e))
 
 
 def add_class(widget, *names):
@@ -124,14 +104,14 @@ class Backdrop(Gtk.DrawingArea):
     made once per size; the frosted one comes from the cache, or is made in
     a thread while the sharp one under a dark tint stands in.
     `on_light(bool)` is told whether the sharp picture is light where the
-    large clock is, `on_pale(glass)` what small white text needs behind it on
-    the frosted one, or on the sharp one while that is made (wallpaper.glass)."""
+    large clock is, `on_glass(bool)` whether the frosted one is light, or the
+    sharp one while that is made."""
 
-    def __init__(self, path, on_light=None, sharp=True, on_pale=None):
+    def __init__(self, path, on_light=None, sharp=True, on_glass=None):
         super().__init__()
         self.path = path
         self.on_light = on_light
-        self.on_pale = on_pale
+        self.on_glass = on_glass or (lambda _light: None)
         self.want_sharp = sharp
         self.sharp = None
         self.frosted = None
@@ -156,7 +136,7 @@ class Backdrop(Gtk.DrawingArea):
             return
         self.frosted = wallpaper.load_cached(self.path, width, height)
         if self.frosted is not None:
-            self.tell_pale(self.frosted)
+            self.on_glass(wallpaper.is_light(self.frosted))
             if done:
                 done()
         if self.want_sharp or self.frosted is None:
@@ -167,7 +147,7 @@ class Backdrop(Gtk.DrawingArea):
                     self.on_light(wallpaper.lightness(pixbuf, CLOCK_AREA) > 0.62)
         if self.frosted is None:
             if self.sharp is not None:
-                self.tell_pale(self.sharp)
+                self.on_glass(wallpaper.is_light(self.sharp))
             size = (width, height)
 
             def made(surface):
@@ -191,20 +171,10 @@ class Backdrop(Gtk.DrawingArea):
         if surface is None or size != self.size:
             return
         self.frosted = surface
-        self.tell_pale(surface)
+        self.on_glass(wallpaper.is_light(surface))
         if not self.want_sharp:
             self.sharp = None
         self.queue_draw()
-
-    def tell_pale(self, surface):
-        if self.on_pale is None:
-            return
-        try:
-            glass = wallpaper.glass(surface)
-        except Exception as e:          # glass is never wrong, only sometimes not needed
-            print("kitelock: %s: %s" % (type(e).__name__, e))
-            glass = GLASS
-        self.on_pale(glass)
 
     def set_mix(self, mix, animate=True):
         """0: the sharp picture, 1: the frosted one."""
@@ -353,8 +323,8 @@ class Portrait(Gtk.Overlay):
         cy = widget.get_allocated_height() / 2.0 + 3
         r = self.size / 2.0
         shade = cairo.RadialGradient(c, cy, r - 8, c, cy, r + self.PAD)
-        shade.add_color_stop_rgba(0, 0, 0, 0, 0.32)
-        shade.add_color_stop_rgba(0.45, 0, 0, 0, 0.14)
+        shade.add_color_stop_rgba(0, 0, 0, 0, 0.16)
+        shade.add_color_stop_rgba(0.45, 0, 0, 0, 0.06)
         shade.add_color_stop_rgba(1, 0, 0, 0, 0)
         cr.set_source(shade)
         cr.arc(c, cy, r + self.PAD, 0, 2 * math.pi)
@@ -363,8 +333,8 @@ class Portrait(Gtk.Overlay):
 
 
 class Card(Gtk.Box):
-    """The sign-in: who, a box to type in, and what there is to say. It
-    sits straight on the frosted picture; there is no box round it.
+    """The sign-in: who, a box to type in, and what there is to say, on a
+    card of glass (lock.css).
 
     on_submit(text) is called for Enter or the arrow with what was typed
     (never for an empty box), and with None for the plain button that
@@ -384,7 +354,7 @@ class Card(Gtk.Box):
         self.pack_start(self.avatar, False, False, 0)
         self.name = add_class(Gtk.Label(), "kl-name")
         self.name.set_ellipsize(Pango.EllipsizeMode.END)
-        self.name.set_max_width_chars(26)
+        self.name.set_max_width_chars(22)
         self.pack_start(self.name, False, False, 0)
 
         # The box, with what it asks for above it when that is not the
@@ -449,9 +419,8 @@ class Card(Gtk.Box):
         # No tooltips: a lock surface cannot show them.
         status = add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4), "kl-status")
         self.message = add_class(Gtk.Label(), "kl-message")
-        self.message.set_halign(Gtk.Align.CENTER)
         self.message.set_line_wrap(True)
-        self.message.set_max_width_chars(48)
+        self.message.set_max_width_chars(40)
         self.message.set_justify(Gtk.Justification.CENTER)
         status.pack_start(self.message, False, False, 0)
         self.line = add_class(Gtk.Box(spacing=8, halign=Gtk.Align.CENTER), "kl-signin-line")
@@ -468,24 +437,38 @@ class Card(Gtk.Box):
         self.hint = add_class(Gtk.Label(xalign=0), "kl-signin-hint")
         self.hint.set_no_show_all(True)
         self.hint.connect("activate-link", lambda _l, _uri: self.retry() or True)
-        for widget in (self.signin, self.signin_text, self.hint):
-            widget.set_valign(Gtk.Align.CENTER)
-            self.line.pack_start(widget, False, False, 0)
+        # what is happening and, under it, the hint: beside each other they
+        # made the card wider when they came (it keeps its width)
+        says = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.signin_text.set_xalign(0)
+        for widget in (self.signin_text, self.hint):
+            widget.set_ellipsize(Pango.EllipsizeMode.END)
+            widget.set_max_width_chars(38)
+            says.pack_start(widget, False, False, 0)
+        self.signin.set_valign(Gtk.Align.CENTER)
+        self.line.pack_start(self.signin, False, False, 0)
+        self.line.pack_start(says, False, False, 0)
         self.line.get_accessible().set_name("Sign-in options")
         status.pack_start(self.line, False, False, 0)
         self.pack_start(status, False, False, 0)
         self.message.connect("style-updated", lambda _w: self.keep_room())
         self.keep_room()
 
+    def draw_glass(self, cr):
+        """The card without what is on it, for the pictures of the login page (cover.compose)."""
+        context, width, height = self.get_style_context(), self.get_allocated_width(), self.get_allocated_height()
+        Gtk.render_background(context, cr, 0, 0, width, height)
+        Gtk.render_frame(context, cr, 0, 0, width, height)
+
     def show_placeholder(self):
         self.placeholder.set_visible(not self.entry.get_text())
 
     def keep_room(self):
         """Each line's height: one line of its text (the size follows the
-        text size setting); the finger line at least its picture's 28 px."""
+        text size setting); the finger's two at least its picture's 28 px."""
         height = self.message.create_pango_layout("Ag").get_pixel_size()[1]
-        self.message.set_size_request(-1, height + 2 * GLASS_PAD)
-        self.line.set_size_request(-1, max(28, height) + 2 * GLASS_PAD)
+        self.message.set_size_request(-1, height)
+        self.line.set_size_request(-1, max(28, 2 * height))
 
     def take_typing(self, window, event):
         """A letter typed while Tab has put the keyboard on a person, a
@@ -545,7 +528,6 @@ class Card(Gtk.Box):
         caps = "Caps Lock is on" if self.caps_on else ""
         self.message.set_text("  ·  ".join(t for t in (self.text, caps) if t))
         context = self.message.get_style_context()
-        (context.add_class if self.message.get_text() else context.remove_class)("has-words")
         if self.error:
             context.add_class("error")
         else:
@@ -561,8 +543,6 @@ class Card(Gtk.Box):
         for name in ("waiting", "failed"):
             context.remove_class(name)
         self.signin_state = state
-        words = self.line.get_style_context()
-        (words.add_class if state is not None and icon else words.remove_class)("has-words")
         if state is None or not icon:
             self.signin.hide()
             self.signin_text.set_text("")
@@ -725,13 +705,14 @@ class MediaCard(Gtk.EventBox):
             Gdk.cairo_set_source_pixbuf(cr, self.art, 0, 0)
             cr.paint()
             return False
-        cr.set_source_rgba(1, 1, 1, 0.12)
+        ink = widget.get_style_context().get_color(widget.get_state_flags())     # the card's words' (lock.css)
+        cr.set_source_rgba(ink.red, ink.green, ink.blue, 0.10)
         cr.paint()
         scale = widget.get_scale_factor()
         info = Gtk.IconTheme.get_default().lookup_icon_for_scale("audio-x-generic-symbolic", 24, scale, 0)
         if info is not None:
             try:
-                pixbuf, _was = info.load_symbolic(Gdk.RGBA(1, 1, 1, 1), None, None, None)
+                pixbuf, _was = info.load_symbolic(ink, None, None, None)
                 cr.scale(1.0 / scale, 1.0 / scale)
                 Gdk.cairo_set_source_pixbuf(cr, pixbuf, (size * scale - pixbuf.get_width()) / 2.0,
                                             (size * scale - pixbuf.get_height()) / 2.0)
@@ -765,11 +746,11 @@ class Screen(Gtk.Overlay):
 
     def __init__(self, picture, on_submit, start="clock", hint="", twelve_hour=False, prompts=False):
         super().__init__()
-        add_class(self, "kl-screen", "on-dark")
+        add_class(self, "kl-screen", "on-dark", "glass-dark")
         self.twelve_hour = twelve_hour
         self.stage = start
         # The sharp picture is only needed where there is a clock stage.
-        self.backdrop = Backdrop(picture, self.set_light, sharp=(start == "clock"), on_pale=self.set_pale)
+        self.backdrop = Backdrop(picture, self.set_light, sharp=(start == "clock"), on_glass=self.set_glass)
         self.add(self.backdrop)
 
         self.stack = Gtk.Stack()
@@ -845,18 +826,17 @@ class Screen(Gtk.Overlay):
 
     def set_light(self, light):
         """Dark text on a light picture, white text on a dark one (the
-        large clock; the sign-in's text is always white: set_pale)."""
+        large clock; the sign-in has its glass: set_glass)."""
         context = self.get_style_context()
         context.remove_class("on-dark" if light else "on-light")
         context.add_class("on-light" if light else "on-dark")
 
-    def set_pale(self, glass):
-        """Glass (wallpaper.glass) behind the sign-in's small text and the
-        corners on a picture too light for white words; None: it is not."""
-        if glass is not None:
-            use_glass(glass)
+    def set_glass(self, light):
+        """The card and the corners: light glass with dark words, or dark
+        glass with white ones."""
         context = self.get_style_context()
-        (context.add_class if glass is not None else context.remove_class)("on-pale")
+        context.remove_class("glass-dark" if light else "glass-light")
+        context.add_class("glass-light" if light else "glass-dark")
 
     def mark_corners(self):
         """A corner has its tray only while something is in it."""
@@ -963,6 +943,9 @@ class Screen(Gtk.Overlay):
             if up and self.media.get_visible():
                 media = max(self.media.get_allocated_height(), MEDIA_ROOM) + MEDIA_GAP
         self.middle.set_margin_bottom(keys + KEYBOARD_LIFT + media if up else 0)
+        # a low screen: the card needs the small clock's place
+        above = self.get_allocated_height() - keys - KEYBOARD_LIFT - media - self.middle.get_preferred_height()[1]
+        self.small.set_opacity(0.0 if up and above < 2 * CLOCK_ROOM else 1.0)
         context = self.keyboard_button.get_style_context()
         (context.add_class if up else context.remove_class)("kl-on")
 

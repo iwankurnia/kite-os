@@ -5416,16 +5416,19 @@ Owner: "I need git credentials manager in kite os". An opt-in extra like Notes a
 - **Known:** without a session bus (SSH) it says so and git asks in the terminal. It is not told apart from the person's other sign-ins on removal: they stay in the keyring.
 - **Battery:** nothing runs until git asks.
 
-## Login and lock screen: lighter, as on Windows 11; the text boxes' focus (2026-12-24, for KiteOS 2026.12.15: kite-shell 2.1.84, kite-qt-style 1.0.3)
+## Login and lock screen: a glass card; the text boxes' focus (2026-12-24, for KiteOS 2026.12.15: kite-shell 2.1.84, kite-qt-style 1.0.3)
 
-Owner: "make the login and lockscreen background lighter like in windows 11", "make the look nice", "bottom outline in input when focus looks weird, not like
-windows 11". 2026.12.13 had held every light place of the frosted picture down so that small text read on it (`calm()`), which made light wallpapers dark grey.
-- **The picture keeps its own light** (`kitelock/wallpaper.py`, VERSION 4): `finish()` gives a light one an even shade of 13 % and no more; dark ones get none, and
-  their bright places stay bright. `glow()` measures what is behind the person's name and adds only the soft, screen-wide shade it needs (2.6 : 1 before the name's
-  two shadows; 3 : 1 was seen as a grey haze), often none. `calm()` and its limits are gone.
-- **Glass where the picture is pale** (`glass()`, the page's `.on-pale`): in the picture's own dark colour and as strong as it takes for 4.5 : 1, 30 to 80 %. Behind the
-  message line, the finger line, "Code" and the small clock, and as **one tray for each corner**, not a chip for each button (Microsoft: no see-through panels side by
-  side, no coloured text on them; so the error line there is a paler red). `ui.use_glass()` sets lock.css's colours. A picture that is dark all over looks as before.
+Owner: "make the login and lockscreen background lighter like in windows 11", "can we design new looks", "make sure the animation stay intact", "bottom outline in
+input when focus looks weird, not like windows 11". Three looks were drawn on his wallpapers (Horizon, Glass card, Side); the card was built, as he left the choice open.
+- **The picture keeps its own light** (`kitelock/wallpaper.py`, VERSION 4): 2026.12.13 had held its light places down so that small text read on it (`calm()`, gone),
+  which made light wallpapers dark grey. Nothing is written on it any more but the large clock.
+- **The card** (`ui.Card`, lock.css): 16 px corners, light glass with dark words on a light picture, dark glass with white ones on a dark one (`wallpaper.is_light()`,
+  `.glass-light` / `.glass-dark` on the page). Each corner is one tray, not a chip for each button; the small clock and what is playing are glass, too.
+  `test_lock_logic.py` measures ten kinds of picture: 7 : 1 for the words on the card, 4.5 for the trays and the error line.
+- **It keeps its size** whatever it says: the finger's words stand over its hint now. On a low screen with the on-screen keyboard up the small clock goes.
+- **The movements are untouched:** FADE, the blur that fades in with the sign-in, the breathing finger, the boot picture into the page and the page into the desktop. For the
+  last, `cover.compose()` draws the card's glass too (`Card.draw_glass`), and the spinner and its words take the ink that reads there (`cover.ink`).
+- **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`, cover.VERSION 2).
 - **Text boxes:** with the focus the bottom edge itself is 2 px of the accent, cut by the round corners: a gradient under a transparent edge (`background-origin` and
   `-clip: border-box`); pills keep their whole outline. In kite-ui.css, its dark sheet, files, start, shell, lock, sysdialog, polkitagent, gtk-plain, gtk4-plain, and
   the Qt style (`drawFieldLine()`). `tests/shell/test_field_focus.py` keeps the strip out and looks at GTK's own pixels.
@@ -5434,7 +5437,7 @@ windows 11". 2026.12.13 had held every light place of the frosted picture down s
   `entry` and `spinbutton` themselves now, so a new box needs no class. A box of several lines showed nothing (GTK 3 has no :focus-within): `kiteui.lines_field()`.
   Also the desktop's rename box, Task view's desktop name, Start's folder name, and tall number boxes in other apps (a ring for each part before).
   Not fields, so left: Calculator's display, the text being typed on a page in Notes and Paint.
-- **First-start setup and the installer** share the picture: their corner buttons' glass is darker (18 -> 46 %). The installer's comes with the ISO only.
+- **First-start setup and the installer** share the picture: their corner buttons' glass is darker (18 -> 52 %). The installer's comes with the ISO only.
 - **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`), the gap named in "Small text over pictures".
 - **After the update** the lock screen's new picture is made in the background after the next sign-in, as for every new recipe. Nothing new runs.
 - **Not tried:** a real screen; GTK 4 apps by eye.
