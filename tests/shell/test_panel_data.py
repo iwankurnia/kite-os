@@ -630,3 +630,13 @@ def test_mpris_metadata_and_pick():
     assert mpris.pick([paused, playing]) is playing          # playing wins over paused
     older, newer = player("Paused", stamp=1), player("Paused", stamp=3)
     assert mpris.pick([older, newer]) is newer               # else the latest paused
+
+
+def test_the_speaker_is_no_larger_than_its_neighbours():
+    """Its drawing fills the square, Wi-Fi's and the battery's do not."""
+    panel = pytest.importorskip("kiteshell.panel")
+    for level, muted in ((0, False), (20, False), (50, False), (90, False), (50, True)):
+        assert panel.status_size(quick.volume_icon(level, muted), 20) == 16
+    assert [panel.status_size("audio-volume-high-symbolic", px) for px in (16, 24, 32)] == [16, 20, 24]
+    for name in ("network-wireless-signal-good-symbolic", "battery-level-80-symbolic", panel.PLANE, panel.PHONE_ICON):
+        assert panel.status_size(name, 20) == 20

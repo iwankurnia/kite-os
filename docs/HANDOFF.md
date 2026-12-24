@@ -5466,6 +5466,8 @@ independent review of the finished diff found 11 faults in it; all are mended an
 - **Installer** (`probe.py`, `planner.py`, `model.py`): `gap`, the unused room beside a Windows partition, counts towards the share; Windows is shrunk only for the rest, or not at all.
   `CLOSED` names what a system may be in that cannot be seen (LUKS, LVM, RAID, ZFS, Btrfs, APFS ...); with one of these on the disk Erase is not chosen beforehand.
 - **Compositor's socket:** `kite-session` puts it into `$XDG_RUNTIME_DIR` (`_WAYFIRE_SOCKET`); in /tmp it survived a crash and belonged to the last person. What starts programs unsets the variable.
+- **Taskbar's speaker** (owner: "seems bigger than others"): Fluent's fills 16 of 20 px, Wi-Fi 11, the battery 10 to 13. `panel.status_size()` gives it the next smaller drawing (16 px, 12 high); the tablet
+  layout's status bar draws all of them at 16 and has no smaller drawing, so it is as it was.
 - **Network folders and phones:** kite-shell depends on gvfs-backends and gvfs-fuse. Debian 13 has no wsdd, so newer Windows computers are not listed by themselves: the address is typed.
 - **Printers:** kite-system depends on 14 `printer-driver-*` packages, `foomatic-db-compressed-ppds | foomatic-db` and openprinting-ppds. The alternative matters: they conflict, and kite-update
   refuses an update that would remove a package.

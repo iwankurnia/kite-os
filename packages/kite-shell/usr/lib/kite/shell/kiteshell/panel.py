@@ -118,6 +118,14 @@ def status_icons(network, volume, battery, flight=False, phone=None):
     return icons
 
 
+def status_size(name, size):
+    """The px for the icon NAME among status icons of SIZE. The speaker fills
+    its square (16 px of 20) where Wi-Fi is 11 high and the battery 10 to 13,
+    so it looked larger than they do (owner, 2026-12-24): it takes the next
+    smaller of Fluent's drawings, 12 px high beside those."""
+    return symbolsize.nearest(size * .8) if name.startswith("audio-volume-") else size
+
+
 BATTERY_KEY = "battery_percentage"       # kite-shell key: Settings > Battery > Show battery percentage
 
 
@@ -942,7 +950,7 @@ class Panel:
         self.kb_icon.set_pixel_size(self.glyph)
         self.bell.set_pixel_size(self.glyph)
         for image in self.status_images:
-            image.set_pixel_size(self.status_icon)
+            image.set_pixel_size(status_size(image.get_icon_name()[0] or "", self.status_icon))
         if self.tray is not None:
             self.tray.set_icon_size(self.glyph)
         bar_h = self.bar_room()
@@ -1434,7 +1442,7 @@ class Panel:
         for i, image in enumerate(self.status_images):
             if i < len(names):
                 image.set_from_icon_name(names[i], Gtk.IconSize.MENU)
-                image.set_pixel_size(self.status_icon)
+                image.set_pixel_size(status_size(names[i], self.status_icon))
                 image.show()
             else:
                 image.hide()
