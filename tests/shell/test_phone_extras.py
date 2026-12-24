@@ -793,3 +793,38 @@ def test_no_screen_off_from_windows_while_managed(tmp_path, monkeypatch):
     a.spawn(app)
     a.spawn(mirror)
     assert asked[2:] == [False, False]
+
+
+def test_sending_never_replaces_a_file_on_the_phone(tmp_path):
+    """adb push writes over a file of that name, and a phone has no Undo."""
+    import subprocess
+    from kitephone import library
+    phone = tmp_path / "it's a phone"
+    phone.mkdir()
+    pushed = []
+
+    class Phone:
+        """Its shell is a real one here."""
+
+        def run(self, *args, serial=None, timeout=20, binary=False):
+            if args[0] == "push":
+                pushed.append(args[2])
+                return 0, "", ""
+            if args[1] == "am":
+                return 0, "", ""
+            done = subprocess.run(["sh", "-c", " ".join(args[1:])], capture_output=True, text=True)
+            return done.returncode, done.stdout, done.stderr
+
+    lib = library.Library(Phone(), "s", "p")
+    for n in ("photo.jpg", "photo (2).jpg", "folder"):
+        (phone / n).write_text("theirs")
+    for name in ("photo.jpg", "new one.jpg", "folder", "$(reboot) `x`.txt"):
+        here = tmp_path / "here" / name
+        here.parent.mkdir(exist_ok=True)
+        here.write_text("mine")
+        assert lib.push(str(here), str(phone))
+    assert [os.path.basename(p) for p in pushed] == ["photo (3).jpg", "new one.jpg", "folder (2)", "$(reboot) `x`.txt"]
+    assert all(os.path.dirname(p) == str(phone) for p in pushed)
+    gone = LibAdb(runs={("shell",): (1, "", "error: device offline")})
+    assert library.Library(gone, "s", "p").push(str(here)) is False
+    assert not [c for c in gone.calls if c[0] == "push"]

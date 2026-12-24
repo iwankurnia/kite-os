@@ -201,11 +201,27 @@ class Library:
                 os.unlink(os.path.join(folder, old))
         return self.pull(item["path"], folder, item["name"])
 
+    def free_path(self, folder, name):
+        """Where NAME can go in FOLDER on the phone: "photo (2).jpg" when
+        there is a photo.jpg (adb push writes over it, and there is no Undo on
+        a phone). None when the phone does not answer."""
+        stem, ext = os.path.splitext(name)
+        folder = folder.rstrip("/") + "/"
+        rc, out, _err = self.adb.run("shell", "d=%s; s=%s; e=%s; p=$d$s$e; n=2; while [ -e \"$p\" ] || [ -L \"$p\" ]; "
+                                     "do p=\"$d$s ($n)$e\"; n=$((n+1)); done; echo \"$((n-1))\""
+                                     % tuple(shlex.quote(x) for x in (folder, stem, ext)),
+                                     serial=self.serial, timeout=20)
+        if rc != 0 or not out.strip().isdigit():
+            return None
+        n = int(out.strip())
+        return folder + (name if n < 2 else "%s (%d)%s" % (stem, n, ext))
+
     def push(self, local, remote_dir=PHONE_DOWNLOADS):
         """Send a file here to the phone's Download folder (Android lists it in
         its gallery and Files by itself)."""
-        name = safe_name(os.path.basename(local))
-        remote = remote_dir.rstrip("/") + "/" + name
+        remote = self.free_path(remote_dir, safe_name(os.path.basename(local)))
+        if remote is None:
+            return False
         rc, out, err = self.adb.run("push", local, remote, serial=self.serial, timeout=PULL_TIMEOUT)
         if rc == 0:
             self.scan(remote)
@@ -250,8 +266,9 @@ class Library:
         """A file or folder here into REMOTE_DIR on the phone."""
         if not phone_path_ok(remote_dir):
             return False
-        name = safe_name(os.path.basename(local.rstrip("/")))
-        remote = remote_dir.rstrip("/") + "/" + name
+        remote = self.free_path(remote_dir, safe_name(os.path.basename(local.rstrip("/"))))
+        if remote is None:
+            return False
         rc, _out, _err = self.adb.run("push", local, remote, serial=self.serial, timeout=PULL_TIMEOUT)
         if rc == 0 and os.path.isfile(local):
             self.scan(remote)
