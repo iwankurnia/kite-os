@@ -5444,3 +5444,34 @@ input when focus looks weird, not like windows 11". Three looks were drawn on hi
 - **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`), the gap named in "Small text over pictures".
 - **After the update** the lock screen's new picture is made in the background after the next sign-in, as for every new recipe. Nothing new runs.
 - **Not tried:** a real screen; GTK 4 apps by eye.
+
+## File-loss bugs, network folders, printers (2026-12-24, for KiteOS 2026.12.16: kite-shell 2.1.85, kite-system 1.5.22, kite-notes 1.1.3, kite-machines 1.0.4, kite-phone 1.3.25, installer)
+
+Owner: an audit of the whole system, so that KiteOS "can replace windows that people using. and very stable"; then "start on the file-loss bugs", "fix all this" (compositor
+socket, network shares and phones in Files, older printers, room made before the installer), "audit your works, after you confident enough, do release". An
+independent review of the finished diff found 11 faults in it; all are mended and have tests.
+- **Files, Undo** (`kitefiles/engine.py`, `undo.py`): `Result.pairs` is only what a job really made (of a merged folder, what went into it), `replaced` what it wrote over,
+  `emptied` the folders a merge removed. Undo had put a merged folder whole into the Trash, with what was there before.
+- **Names:** `rename_item()` for a change of case only. `same_entry()` goes by the folder's listing, not by inode numbers: a GVfs mount gives each spelling another one.
+- **A drive's trash is somebody else's data:** a link in place of `.Trash-1000/files` made Empty Trash delete what it pointed at, and an absolute `Path=` could restore anywhere.
+  `TrashDir.usable()` and `place_for()`.
+- **Paint, Preview, Notes' export:** the ending added after the chooser's own question is asked about (`kiteui.confirm_replace`). Preview keeps a PDF's password through qpdf, which gets it on its
+  standard input, never on the command line.
+- **Backup:** `storage/volumes` and `docker/volumes` are in, images are not. rsync takes one unreadable folder for a disk fault and then deletes nothing anywhere, so on a drive with one copy
+  (FAT, exFAT) deleted files would have stayed for ever: `closed_volumes()` finds them first, leaves them out by name and protects an earlier copy. A container's database is usually owned by a
+  sub-uid and closed to the person: it is **named as left out**, not backed up (`podman unshare` could read it; not done). A network folder is remembered with its mount (`mount`) and never written to while unmounted.
+- **Notes:** `Notebook.damaged` and `DamagedPage`: a page that cannot be read is shown as such, takes no input and is never written. A password change keeps the former keys sealed under the
+  new one (`older`) and the files' former names (`files`); a page written offline under the old password opens. The merge sees "same `t`, other `enc`" as unchanged. `save_now()` answers whether it saved.
+- **Machines:** the `reverting` marker goes once the revert was tried. `before_start()` finishes an interrupted one before the machine runs, never after.
+- **Installer** (`probe.py`, `planner.py`, `model.py`): `gap`, the unused room beside a Windows partition, counts towards the share; Windows is shrunk only for the rest, or not at all.
+  `CLOSED` names what a system may be in that cannot be seen (LUKS, LVM, RAID, ZFS, Btrfs, APFS ...); with one of these on the disk Erase is not chosen beforehand.
+- **Compositor's socket:** `kite-session` puts it into `$XDG_RUNTIME_DIR` (`_WAYFIRE_SOCKET`); in /tmp it survived a crash and belonged to the last person. What starts programs unsets the variable.
+- **Network folders and phones:** kite-shell depends on gvfs-backends and gvfs-fuse. Debian 13 has no wsdd, so newer Windows computers are not listed by themselves: the address is typed.
+- **Printers:** kite-system depends on 14 `printer-driver-*` packages, `foomatic-db-compressed-ppds | foomatic-db` and openprinting-ppds. The alternative matters: they conflict, and kite-update
+  refuses an update that would remove a package.
+- **Update on this laptop, simulated:** 2 upgraded, 42 new, none removed; 20 MB to download, 95 MB on the disk.
+- **Battery:** no new timer or loop. The printer drivers are files. GVfs starts its monitors for phones and cameras when Files asks for them, and they wait for udev; what they cost in memory was
+  not measured on a device. A backup reads the names in the volumes once more.
+- **Not tried on real hardware:** an older printer, a Windows or NAS share, a phone on a cable, a real dual-boot disk with room made before, an encrypted Linux beside it.
+- **Known gaps:** two computers that change a notebook's password at the same time; Notes 1.1.2 and older drops the former keys if it changes the password after 1.1.3 did; after a password is taken
+  off, what another computer wrote offline under it stays sealed (kept, not shown).

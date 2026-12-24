@@ -295,6 +295,15 @@ just works).
   from the last ten years, by USB or network) appear in **Settings → Print
   Settings** and in **Document Scanner**. Nothing for them runs until you
   print or scan.
+- **Older printers** (HP, Epson, Canon, Samsung, Brother, Kyocera and others):
+  the drivers Debian has are included. Add the printer in **Print Settings**
+  and choose its model there.
+- **Folders on other computers:** in Files, **Add a network folder** in the
+  sidebar takes the address as Windows writes it, `\\computer\folder`, or
+  `sftp://computer/folder` for a server with SSH. Newer Windows computers are
+  not listed by themselves, so type the computer's name or its IP address.
+- **Android phones and cameras on a USB cable** show in Files under Devices.
+  Unlock the phone and choose "File transfer" there.
 - **Thunderbolt / USB4 docks** work when plugged in, on computers whose
   firmware protects memory from such devices; on older ones use
   `boltctl enroll`.
