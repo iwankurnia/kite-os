@@ -5426,6 +5426,8 @@ input when focus looks weird, not like windows 11". Three looks were drawn on hi
   `.glass-light` / `.glass-dark` on the page). Each corner is one tray, not a chip for each button; the small clock and what is playing are glass, too.
   `test_lock_logic.py` measures ten kinds of picture: 7 : 1 for the words on the card, 4.5 for the trays and the error line.
 - **It keeps its size** whatever it says: the finger's words stand over its hint now. Room for them only with a reader or a camera switched on (`Card.expect_signin`). On a low screen with the on-screen keyboard up the small clock goes.
+- **Bottom left of the login page:** the people over Accessibility in one tray (owner: "put the other user above accessibility"). The menu is new there: larger text (the
+  dots per inch, a quarter more) and high contrast (`.kl-contrast`: no glass, lines all round), kept in kite-greeter.json. Not on the lock screen: a lock surface cannot show menus.
 - **The movements are untouched:** FADE, the blur that fades in with the sign-in, the breathing finger, the boot picture into the page and the page into the desktop. For the
   last, `cover.compose()` draws the card's glass too (`Card.draw_glass`), and the spinner and its words take the ink that reads there (`cover.ink`).
 - **The login page's saved pictures** now know the recipe (`wallpaper.picture_key` in `write_covers()`, cover.VERSION 2).

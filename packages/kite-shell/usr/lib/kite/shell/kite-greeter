@@ -11,7 +11,8 @@ It looks like the lock screen (kitelock.ui): the login background, frosted
 its accent colour (/etc/kite/login.conf, /var/lib/kite/login-accent.css; see
 kitelock/loginconf.py), a small clock, the sign-in (the chosen person's
 picture and name, a box for what PAM asks: a password, then maybe a code),
-the other people at the bottom left as on Windows 11, and at the bottom
+the other people at the bottom left as on Windows 11 with Accessibility
+under them (larger text, high contrast; kept), and at the bottom
 right a session chooser when there is more than one session, the network,
 the battery, and Sleep, Restart and Shut down (logind).
 
@@ -200,6 +201,7 @@ def run(windowed):
                     same.add_widget(button)
                     column.pack_start(button, False, False, 0)
                 self.view.left.pack_start(column, False, False, 0)
+            self.build_accessibility(under_people=len(self.people) > 1)
             self.build_session_chooser()
             # The on-screen keyboard (kitelock/keyboard.py), owner 2026-12-10: shown
             # by itself when the device is in tablet mode or a touch screen has no
@@ -299,6 +301,60 @@ def run(windowed):
             button.connect("toggled", self.on_person_toggled, person.name)
             self.toggles[person.name] = button
             return button
+
+        def build_accessibility(self, under_people):
+            """Bottom left, under the people (owner, 2026-12-24): what first-start setup has there, too."""
+            self.view.left.set_orientation(Gtk.Orientation.VERTICAL)
+            button = Gtk.MenuButton()
+            ui.add_class(button, "kl-pill", "kl-access")
+            button.set_focus_on_click(False)
+            button.set_direction(Gtk.ArrowType.UP)
+            if not under_people:
+                button.set_halign(Gtk.Align.START)
+            else:                               # its icon under the people's pictures, its word under their names
+                ui.add_class(button, "under-people")
+            box = Gtk.Box(spacing=16 if under_people else 6)
+            box.pack_start(Gtk.Image.new_from_icon_name("preferences-desktop-accessibility-symbolic",
+                                                        Gtk.IconSize.BUTTON), False, False, 0)
+            box.pack_start(Gtk.Label(label="Accessibility"), False, False, 0)
+            button.add(box)
+            menu = Gtk.Popover()
+            ui.add_class(menu, "kl-menu")
+            rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, border_width=8)
+            state = load_state()
+            for key, words, use in (("larger_text", "Larger text", self.use_larger_text),
+                                    ("high_contrast", "High contrast", self.use_high_contrast)):
+                row = Gtk.Box(spacing=28)
+                label = Gtk.Label(label=words, xalign=0)
+                switch = Gtk.Switch(active=bool(state.get(key)), valign=Gtk.Align.CENTER)
+                switch.get_accessible().set_name(words)
+                row.pack_start(label, True, True, 0)
+                row.pack_end(switch, False, False, 0)
+                rows.pack_start(row, False, False, 6)
+                switch.connect("notify::active", lambda s, _p, k=key, u=use: (
+                    u(s.get_active()), save_state(dict(load_state(), **{k: s.get_active()}))))
+                if switch.get_active():
+                    use(True)
+            rows.show_all()
+            menu.add(rows)
+            button.set_popover(menu)
+            button.get_accessible().set_name("Accessibility")
+            self.view.left.pack_start(button, False, False, 0)
+
+        def use_larger_text(self, on):
+            settings = Gtk.Settings.get_default()
+            if not hasattr(self, "dpi"):
+                self.dpi = settings.get_property("gtk-xft-dpi")
+                self.dpi = self.dpi if self.dpi > 0 else 96 * 1024
+            settings.set_property("gtk-xft-dpi", round(self.dpi * 1.25) if on else self.dpi)
+            self.cover_for = None
+            self.cover_soon()
+
+        def use_high_contrast(self, on):
+            context = self.view.get_style_context()
+            (context.add_class if on else context.remove_class)("kl-contrast")
+            self.cover_for = None
+            self.cover_soon()
 
         def build_session_chooser(self):
             self.session_button = None
@@ -448,7 +504,8 @@ def run(windowed):
                 else:
                     card.offer("Sign in")       # nothing to type for this account
             elif step.kind == "started":
-                save_state({"person": self.person, "session": self.session.id if self.session else None})
+                save_state(dict(load_state(), person=self.person,       # Accessibility's switches stay
+                                session=self.session.id if self.session else None))
                 self.leave()
             elif step.kind == "failed":
                 # A fresh attempt straight away, with the reason shown.
@@ -526,7 +583,9 @@ def run(windowed):
             found = screens()
             for width, height, scale in found:
                 # picture_key: the file, and how it is frosted (a new recipe makes new pictures)
-                mark = cover.stamp(wallpaper.picture_key(background) if background else "", self.person, person.full_name if person else "", face, scale,
+                mark = cover.stamp(wallpaper.picture_key(background) if background else "", self.person,
+                                   person.full_name if person else "", face, scale, Gtk.Settings.get_default().get_property("gtk-xft-dpi"),
+                                   self.view.get_style_context().has_class("kl-contrast"),
                                    self.view.get_allocated_width(), self.view.get_allocated_height())
                 names = [os.path.basename(cover.path(kind, width, height)) for kind in ("login", "welcome")]
                 names += ["tone", "person"]

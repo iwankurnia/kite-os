@@ -249,6 +249,8 @@ button.kl-person {
     font-weight: 500;
     transition: background-color 120ms ease-out;
 }
+/* Accessibility under the people, in the same tray */
+button.kl-access.under-people { min-height: 38px; margin-top: 4px; padding: 0 12px 0 14px; }
 .glass-light button.kl-person:checked { background-color: rgba(0, 0, 0, 0.08); }
 .glass-dark button.kl-person:checked { background-color: rgba(255, 255, 255, 0.13); }
 
@@ -293,3 +295,15 @@ button.kl-media-button:focus {
     -gtk-outline-radius: 999px;
 }
 .glass-light button.kl-media-button:focus { outline-color: @kl_ink; }
+
+/* ---- Accessibility > High contrast (the login page's): no glass, lines all round ---- */
+.kl-contrast.glass-light .kl-card, .kl-contrast.glass-light .kl-small-clock, .kl-contrast.glass-light .kl-corner.has-items {
+    background-color: #ffffff; border: 2px solid #000000;
+}
+.kl-contrast.glass-dark .kl-card, .kl-contrast.glass-dark .kl-small-clock, .kl-contrast.glass-dark .kl-corner.has-items {
+    background-color: #000000; border: 2px solid #ffffff;
+}
+.kl-contrast.glass-light entry.kl-entry { border-color: #000000; }
+.kl-contrast.glass-dark entry.kl-entry { border-color: #ffffff; background-color: #000000; }
+.kl-contrast.glass-light label.kl-placeholder { color: #000000; }
+.kl-contrast.glass-dark label.kl-placeholder { color: #ffffff; }
