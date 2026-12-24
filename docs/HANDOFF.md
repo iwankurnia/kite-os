@@ -5363,7 +5363,8 @@ work: compositor/kite-wayfire/README.md, "kite-overview".
 A fresh auditor ran all of the night's compositor work together, under AddressSanitizer, with mouse, finger, pen, keys, screens and the lock at random.
 - **Super+Shift+Down with Start open ended the session** (Wayfire's grid looked at the wrong pointer; every time): patch 10.
 - **A screen unplugged while locked** could end the session (11), and ended kite-lock, as gtk-session-lock takes a window's surface away before its
-  lock surface: `remove_monitor` keeps the window now. Safe only together with 11.
+  lock surface: `remove_monitor` keeps the window now. Safe only together with 11; for a session
+  that still runs the Wayfire from before the update, the kept window draws no more (`freeze_updates()`; see "The update inside a running session").
 - **Locked means locked** (12): when the lock screen's program had died, or a screen came while locked, the desktop was seen until a lock screen had drawn,
   and **the app behind heard keys, clicks and touches**. A black curtain lies at the back of every screen's LOCK layer from the lock to the unlock; the plug-in
   owns it, no lock client does. Checked on every frame: none with the desktop in it, before in up to 27.
@@ -5385,7 +5386,9 @@ Tried in a container with the released packages of 2026.12.12, its real session 
   snapping, Alt+Tab, Task view, Start, Settings, a pulled screen: the same before and after, also after a changed setting and with the shell started again
   in the old session. Super+P's card comes at the next sign-in.
 - **Found and mended: the lock.** The new kite-lock keeps the window of a monitor that was pulled, and its caret blinked on; the Wayfire still
-  running has no patch 11 and used the freed screen. With the sign-in page on that monitor the first pull ended the session (2 of 2; 2026.12.12: 12
-  of 12 pulls survived). The window does not draw any more (`freeze_updates()`): 12 of 12. Typing at the very moment of the pull ends a session of
-  2026.12.12 (2nd to 4th pull) and one that was updated and not signed out yet; after the sign-in 13 of 13 pulls were survived.
+  running has no patch 11 and used the freed screen. With the sign-in page on that monitor the first pull ended the session (2 of 2). The kept
+  window does not draw any more: WAYLAND_DEBUG shows no request at all for its surface after the pull (before: a commit 4 ms later).
+- **No worse than 2026.12.12 now, but no better before the sign-out:** a picture that is on its way as the cable is pulled still ends both, which only
+  patch 11 mends. Same seeds, page at rest: both at the 9th pull with one seed, neither in 12 pulls with two others. Typing at that moment: both at the 2nd to 4th.
+- **Many pulls in one lock:** about 16 MB more for each kept window (300 to 350 MB after 12), all given back at the unlock.
 - **Sign out and in:** everything is new, the person's choices, desktops and shortcuts are kept. **Back to 2026.12.12** in a running session: it lives.

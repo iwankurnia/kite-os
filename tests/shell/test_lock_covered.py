@@ -143,22 +143,54 @@ def test_negative_start_is_clamped():
     assert covered.presented_since(timings.get, -4, 0)
 
 
+def kite_lock_source():
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell", "kite-lock"),
+              encoding="utf-8") as f:
+        return f.read()
+
+
 def test_an_unplugged_screens_window_is_kept():
     """Destroying it is a protocol error (gtk-session-lock takes the surface
     away before its lock surface): the compositor ended kite-lock, and the
     screen that was left showed the desktop until the next one had drawn
-    (2026-12-24). Wayfire patch 11 makes keeping it safe. A session that was
-    updated while it runs has a Wayfire without that patch: there the window
-    must not draw again. With the caret blinking on it, the first pulled cable
-    ended the session (2 of 2); drawn no more, 12 of 12 pulls were survived,
-    as in 2026.12.12."""
+    (2026-12-24). Wayfire patch 11 makes keeping it safe."""
     import ast
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.join(here, "..", "..")
-    with open(os.path.join(root, "packages", "kite-shell", "usr", "lib", "kite", "shell", "kite-lock"),
-              encoding="utf-8") as f:
-        source = f.read()
-    method = next(n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef) and n.name == "remove_monitor")
+    method = next(n for n in ast.walk(ast.parse(kite_lock_source())) if isinstance(n, ast.FunctionDef) and n.name == "remove_monitor")
     called = {n.func.attr for n in ast.walk(method) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
     assert "destroy" not in called and {"append", "forget", "freeze_updates"} <= called
     assert os.path.isfile(os.path.join(root, "patches", "wayfire", "11-lock-surface-of-a-screen-that-goes.patch"))
+
+
+def test_an_unplugged_screens_window_draws_no_more():
+    """A session that was updated while it runs has a Wayfire without patch
+    11. The caret blinked on in the kept window, that Wayfire used the screen
+    it had freed, and the first pulled cable ended the session. Frozen, the
+    window sends nothing more (seen with WAYLAND_DEBUG)."""
+    import ast
+    import textwrap
+    source = kite_lock_source()
+    method = next(n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef) and n.name == "remove_monitor")
+    scope = {}
+    lines = source.splitlines()[method.lineno - 1:method.end_lineno]
+    exec(textwrap.dedent("\n".join(lines)), scope)
+    done = []
+
+    class Window:
+        def __init__(self, name, realised):
+            self.name, self.realised = name, realised
+
+        def get_window(self):
+            surface = type("Surface", (), {"freeze_updates": lambda _s: done.append("frozen " + self.name)})()
+            return surface if self.realised else None
+
+    shown, never = Window("shown", True), Window("never", False)
+    lock = type("Lock", (), {})()
+    lock.views, lock.unplugged = {"DP-1": (shown, None), "DP-2": (never, None)}, []
+    lock.covered = type("Covered", (), {"forget": lambda _s, monitor: done.append("forgot " + monitor)})()
+    for monitor in ("DP-1", "DP-2", "DP-3"):                # DP-3: gone before it had a window
+        scope["remove_monitor"](lock, monitor)
+    assert done == ["frozen shown", "forgot DP-1", "forgot DP-2", "forgot DP-3"]
+    assert lock.unplugged == [shown, never] and not lock.views
