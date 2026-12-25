@@ -70,9 +70,13 @@ devices, Send keys (Ctrl+Alt+Del …), Full screen.
   as the tar the engine makes of it, once. Files go in and out by the engine's archive calls, which name root as the
   owner of everything: after a file is saved in a running container its owner is put back (`chown`).
 - **Files of a volume** are reached through a small container of the app's own (`files.Helper`: label
-  `org.kiteos.machines.helper`, no network, removed with the page, ends by itself after 30 minutes, never listed). It is
+  `org.kiteos.machines.helper`, no network, removed with the page, ends by itself after 30 minutes, never listed; with Podman not `AutoRemove`, which would take a
+  volume without a name along, so `clear_helpers` removes what is left over at the next start). It is
   made from a busybox or alpine image that is here, else busybox (4 MB) is pulled. A rootless volume may belong to
   accounts only the engine can act as.
+- **Long work** gets an `engine.Stopper` from its dialog (`ui_dialog.job`): `check()` between steps, streams put in it are closed by
+  Cancel, `hold()` before a step that must not be left half done.
+- **Nothing is deleted by force** but a running container the person chose; what else goes with it is said first.
 - **Limits** go through the engine's update call. With Podman 5.4.2 and crun 1.21 "no processor limit" (-1), also when only
   the memory is changed, came out as **1 % of one processor**; Machines therefore always says every processor there is.
   Podman shows the new limits of a stopped container only once it runs, so they can be changed while it runs only.

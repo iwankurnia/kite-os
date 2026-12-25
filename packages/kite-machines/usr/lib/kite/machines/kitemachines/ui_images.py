@@ -556,7 +556,8 @@ class ImagesPage(EnginePage):
         if not one:
             text = ", ".join(r["title"] if not r["dangling"] else r["short_id"] for r in rows[:6]) + (" and %d more" % (len(rows) - 6) if len(rows) > 6 else "") + ". " + text
         if kept:
-            text += " %s used by %s and kept." % ("%s is" % called(kept[0]) if len(kept) == 1 else "%d of those you chose are" % len(kept), by)
+            text += (" %s is used by %s and stays." % (called(kept[0]), by) if len(kept) == 1 else
+                     " %d of those you chose are used by %s and stay." % (len(kept), by))
         if not kiteui.confirm(self.ctx.window, "Delete %s?" % (called(rows[0]) if one else "%d images" % len(rows)), text, ok="Delete", destructive=True):
             return
         client = self.client

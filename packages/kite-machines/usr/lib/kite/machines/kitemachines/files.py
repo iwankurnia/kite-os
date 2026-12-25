@@ -616,8 +616,8 @@ class Paused:
     def __init__(self, client, volume):
         self.client = client
         self.users = []                         # (id, name, whether it was paused)
-        for c in client.containers(all=False):
-            if not any(m.get("Type") == "volume" and m.get("Name") == volume for m in c.get("Mounts") or []):
+        for c in client.containers():           # (Podman's list of what runs leaves the paused ones out)
+            if (c.get("State") or "").lower() not in ("running", "paused") or not any(m.get("Type") == "volume" and m.get("Name") == volume for m in c.get("Mounts") or []):
                 continue
             info = client.container(c.get("Id"))
             name = (info.get("Name") or "").lstrip("/") or c.get("Id")[:12]

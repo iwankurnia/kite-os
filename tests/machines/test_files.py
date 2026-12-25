@@ -108,8 +108,9 @@ class Engine:
             raise engine.EngineError("no")
 
     def containers(self, all=True, helpers=False):                      # noqa: A002
-        return [{"Id": i, "Names": ["/" + i], "State": "running", "Mounts": c["Mounts"]} for i, c in self.there.items()
-                if helpers == (files.containers.HELPER_LABEL in c["Config"].get("Labels", {}))]
+        # as Podman: a paused one is only in the list of all
+        return [{"Id": i, "Names": ["/" + i], "State": "paused" if c["State"].get("Paused") else "running", "Mounts": c["Mounts"]}
+                for i, c in self.there.items() if (all or not c["State"].get("Paused")) and helpers == (files.containers.HELPER_LABEL in c["Config"].get("Labels", {}))]
 
     def container(self, ident):
         if ident not in self.there:

@@ -131,7 +131,8 @@ def job(ctx, title, work, done=None, words="Working…"):
     def held():
         state["held"] = True
         if state["open"] and not state["over"]:
-            button.set_label("Go on without this")
+            status.set_text("This cannot be stopped half done. It goes on when you close this.")
+            button.set_label("Close")
             button.set_sensitive(True)
         return False
     stopper = engine.Stopper(lambda: GLib.idle_add(held))
