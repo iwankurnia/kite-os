@@ -32,6 +32,7 @@ STATE_WORDS = {
     "configured": "Created", "initialized": "Created", "paused": "Paused",
     "restarting": "Restarting", "removing": "Deleting", "dead": "Failed", "unknown": "Unknown",
 }
+HELPER_LABEL = "org.kiteos.machines.helper"      # the app's own short-lived ones (files.Helper): never shown
 PROJECT_LABELS = ("com.docker.compose.project", "io.podman.compose.project")
 SERVICE_LABELS = ("com.docker.compose.service", "io.podman.compose.service")
 WORKDIR_LABEL = "com.docker.compose.project.working_dir"
@@ -142,6 +143,35 @@ def when_words(when, now=None):
     return day if t.tm_year == today.tm_year else "%s %d" % (day, t.tm_year)
 
 
+_HEALTH_WORDS = {"healthy": ", healthy", "unhealthy": ", not healthy"}
+_SPANS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 604800, "month": 2592000, "year": 31536000}
+
+
+def _start_of(api, now):
+    """When it last started, as a unix time (0: never). Docker's list says it only in words."""
+    started = api.get("StartedAt")
+    if isinstance(started, (int, float)):
+        return started if started > 0 else 0
+    match = re.match(r"up (?:about )?(an?|\d+) (second|minute|hour|day|week|month|year)", (api.get("Status") or "").lower())
+    if match:
+        return int(now - (1 if match.group(1) in ("a", "an") else int(match.group(1))) * _SPANS[match.group(2)])
+    return 0
+
+
+def _exit_code(api, state):
+    if state not in ("exited", "stopped", "dead"):
+        return None
+    if isinstance(api.get("ExitCode"), int):
+        return api["ExitCode"]
+    match = re.search(r"Exited \((-?\d+)\)", api.get("Status") or "")
+    return int(match.group(1)) if match else None
+
+
+def _health(api):
+    match = re.search(r"\((health: )?(healthy|unhealthy|starting)\)", api.get("Status") or "")
+    return match.group(2) if match else None
+
+
 def _status_words(api, state, now):
     """How long a container has run, as words that do not go stale (the
     page has no timer): "Running since 12:13", "Stopped at 09:02 (exit code
@@ -150,7 +180,7 @@ def _status_words(api, state, now):
     started = api.get("StartedAt")
     if state == "running":
         if isinstance(started, (int, float)) and started > 0:
-            return "Running since %s" % when_words(started, now)
+            return "Running since %s%s" % (when_words(started, now), _HEALTH_WORDS.get(_health(api), ""))
         if status.lower().startswith("up "):
             rest = status[3:].split(" (")[0]            # Podman: "Up Less than a second"
             return "Up " + rest[:1].lower() + rest[1:]
@@ -205,6 +235,10 @@ def container_row(api, now=None):
         "running": state == "running",
         "paused": state == "paused",
         "pod": api.get("PodName") or None,
+        "started": _start_of(api, now),
+        "exit_code": _exit_code(api, state),
+        "health": _health(api),
+        "command": " ".join(api["Command"]) if isinstance(api.get("Command"), list) else api.get("Command") or "",
     }
 
 
@@ -262,12 +296,15 @@ class LogDemux:
     0 for a TTY container's raw stream. TTY None: found from the first bytes
     (a frame header starts 0/1/2, 0, 0, 0)."""
 
-    def __init__(self, tty=None):
+    def __init__(self, tty=None, raw=False):
         self.tty = tty
+        self.raw = raw                          # bytes as they are, not text (a file's contents)
         self.buf = b""
         self.decoders = {}
 
     def _text(self, stream, data):
+        if self.raw:
+            return data
         dec = self.decoders.get(stream)
         if dec is None:
             dec = self.decoders[stream] = codecs.getincrementaldecoder("utf-8")("replace")
@@ -373,6 +410,20 @@ def stats_numbers(sample, previous=None):
                 span = 1.0
             rate = max(0.0, (out[key] - previous.get(key, 0)) / span)
         out[key + "_rate"] = rate
+    return out
+
+
+def libpod_stats(report):
+    """One report of Podman's own stats of every container, as {id: numbers} (see stats_numbers)."""
+    out = {}
+    for s in report.get("Stats") or []:
+        nets = (s.get("Network") or {}).values() if isinstance(s.get("Network"), dict) else ()
+        limit = s.get("MemLimit") or 0
+        out[s.get("ContainerID") or ""] = {
+            "cpu": max(0.0, float(s.get("CPU") or 0)), "mem": s.get("MemUsage") or 0,
+            "mem_limit": 0 if limit >= 1 << 60 else limit, "pids": s.get("PIDs") or 0,
+            "net_rx": sum(n.get("RxBytes") or 0 for n in nets), "net_tx": sum(n.get("TxBytes") or 0 for n in nets),
+            "blk_read": s.get("BlockInput") or 0, "blk_write": s.get("BlockOutput") or 0}
     return out
 
 
