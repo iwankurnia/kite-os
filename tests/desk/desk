@@ -4,6 +4,7 @@ itself. Nothing is installed and nothing reaches the desktop in use.
 
     desk up NAME [--size 1366x768] [--scale 1] [--theme light|dark] [--text 1.25]
                  [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE] [--bind DIR[:WHERE]] [--home-mb 30]
+                 [--over DIR]           (--over: packages unpacked with dpkg -x, laid over /usr: a compositor just built)
                  [--damage junk|nuls|empty]     (--app: a bare compositor with one program)
     desk down NAME | desk list | desk log NAME [WORDS]
     desk run NAME COMMAND ...           a program inside, in the background
@@ -116,6 +117,7 @@ class Desk:
         with open(self.dir + "/over/usr/share/kite/shell/wayfire.ini", "w", encoding="utf-8") as f:
             f.write(text)
         layers = [d for d in sorted(glob.glob(REPO + "/packages/*/usr")) if "/kite-chromebook/" not in d and "/kite-quirks" not in d]
+        layers += [os.path.join(os.path.abspath(d), "usr") for d in o.over or ()]
         cmd = ["bwrap", "--unshare-pid", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--hostname", "kite-desk",
                "--overlay-src", "/usr"]
         for d in layers + [self.dir + "/over/usr"]:
@@ -515,6 +517,7 @@ def main():
         p.add_argument("--set", action="append", help="KEY=VALUE for kite-shell-config set kite-shell")
         p.add_argument("--env", action="append")
         p.add_argument("--bind", action="append", help="DIR[:WHERE], a folder of this computer in the desk (a test's engine socket)")
+        p.add_argument("--over", action="append", help="a folder with a usr/ of its own that lies over this computer's (scripts/build-patched.sh, unpacked)")
         p.add_argument("--home-mb", type=int, help="the home on a disk of so many MB")
         p.add_argument("--damage", choices=("junk", "nuls", "empty"), help="every settings file is damaged like that")
         desk.up(p.parse_args(rest))
