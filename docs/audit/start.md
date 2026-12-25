@@ -71,7 +71,7 @@ With 100 pins: opening 12 to 38 ms, scrolling 3.4 ms a frame (worst 18), an app 
 - **Right click and Shift+F10**: a card, a folder's card, row and head, a recent app, an app in a folder, a file, a command, the search box, the foot. Pin and unpin (Start, taskbar), Rename, Move out of folder, Remove folder, Write it in the search box and Downloads were pressed and did it.
   Escape closes the menu, Start stays, the focus is back. Nothing has a menu where there is nothing to choose: letters, A to Z, a page of Settings, the web line, `>kill`.
 - Light on flower, nightfall and kites, dark on kites-dark, dunes and flower, each as it opens, with a folder and in a search: `desk check` finds no pale words. 1366x768, text 125 %, 1280x720 at 150 %, tablet layout, high contrast.
-- `stress --only shell`: seeds 31, 41 (light) and 42 (dark, tablet layout, 125 %), and STRESSSEEDS after the last change: no program ended, no traceback.
+- `stress --only shell`: seeds 31, 41 (light) and 42 (dark, tablet layout, 125 %), 51 (light), 52 (dark) and 61 after the last change: no program ended, no traceback.
 
 ## Left for the audit
 - **Escape while something is dragged** does not cancel: the compositor keeps the keyboard during a drag, Start never sees the key (as before). Letting go outside Start does cancel.
