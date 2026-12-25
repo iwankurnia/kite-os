@@ -228,6 +228,10 @@ def _make_start(app):
     gi.require_version("Gdk", "3.0")
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell
+    ui = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ui")
+    if ui not in sys.path:                      # (app.py has done it, but not when Start runs alone)
+        sys.path.append(ui)
+    import kitetouch
     from . import appicon, filesearch, startapps, startfoot, startkit, startresults
     from .startkit import Item, mark, style
 
@@ -1337,6 +1341,7 @@ def _make_start(app):
         # All Apps is by the alphabet: there an app goes only into a folder.
         # Held at the list's upper or lower edge, it scrolls.
         def draggable(self, item):
+            kitetouch.safe_drag(item)
             item.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, DRAGGED, Gdk.DragAction.MOVE)
             app_ = self.by_id.get(item.key)
             if app_ is not None and app_["info"].get_icon():

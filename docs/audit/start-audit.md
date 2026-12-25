@@ -84,9 +84,8 @@ command: Run in Terminal, Run without a window, Write it in the search box, Remo
 ## Not tried
 A real touch screen and the on-screen keyboard (the rig brings none up), a second monitor, a real indexer, a really full disk (the error was made), a screen reader by ear (the names were read).
 
-## Open: the shell ended once
-In one of 15 runs of `stress --only shell` (seed 12, the second run on that desk, 25 December 23:56:27) kite-shell ended with status 1:
-`Gdk-CRITICAL: gdk_wayland_window_get_wl_surface: assertion 'GDK_IS_WAYLAND_WINDOW (window)' failed`, then `Error 22 (Invalid argument) dispatching to Wayland display`. The guard started it again. The last steps were quick settings opened,
-some of its controls, two windows closed, and a drag from the Trash on the desktop. A window without a surface was handed to the compositor (a drag or a pop-up begun on something that had just gone); which one is **not known**.
-Not repeated: seeds 11 to 18 (12 four times), 270 drags from the desktop's icon between pop-ups, a drag and a menu of Start begun in every moment of its closing and rebuilding, with a handler that writes the Python stack at such a message. A right click while Start fades out
-still opened a menu on the window that was going: it opens none now, but that was not shown to be the cause.
+## The shell that ended once: found and mended (26 December, 00:45)
+Not Start: the **desktop**, and as old as its dragging. It came again with seed 72 of `stress --only shell` and after 50 drags of a small program that drags desktop icons while Start, quick settings and cards open and
+close (the Python stack: `desktop.py`, `on_motion`, `drag_begin_with_coordinates`). GTK 3 takes the surface a drag starts from out of "the window under the pointer" (`gdk_wayland_drag_context_manage_dnd`); when a window comes or goes at that
+instant there is none, the compositor is handed nothing, and libwayland ends the program: "Error 22 dispatching to Wayland display". `kitetouch.pointer_nowhere()` asks the same question first, `kitetouch.safe_drag()` does it for every widget
+GTK lets drag by itself (Start, taskbar, tabs, Files, Preview, Phone). Proof: the situation forced in the desk, with the guard the shell lives, without it the shell ends. `tests/shell/test_safe_drag.py` names any drag that is not guarded.
