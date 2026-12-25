@@ -165,6 +165,8 @@ class Desk:
         for sock in sorted(glob.glob(self.run + "/probe/*.sock")):
             try:
                 found.append((int(os.path.basename(sock)[:-5]), self.tell(sock, request, timeout)))
+            except (ConnectionResetError, BrokenPipeError, json.JSONDecodeError):
+                pass                            # it ended while it was asked
             except (ConnectionRefusedError, FileNotFoundError):
                 try:
                     os.unlink(sock)
