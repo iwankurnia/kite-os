@@ -648,7 +648,7 @@ class FolderView(Gtk.Box):
         view.pack_start(pix, False)
         view.add_attribute(pix, "surface", COL_SMALL)
         view.add_attribute(pix, "sensitive", COL_BRIGHT)
-        text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=0.0)
+        text = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE, xalign=0.0)
         view.pack_start(text, True)
         view.set_cell_data_func(text, _name_text, None)      # a right-to-left name keeps its extension at the end (A4-28)
         self._hook_iconview(view)

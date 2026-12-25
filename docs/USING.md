@@ -103,7 +103,9 @@ desktop itself has no right-click menu).
 **Task Manager** (Ctrl + Shift + Esc, or Task Manager in the menu): one list
 of everything running, each app with everything it started on one row, with
 CPU, memory, disk and network shaded by load; click a column to sort the whole
-list by it; **End task** quits one. (Network per
+list by it; **End task** quits one. Containers and virtual machines are one row,
+**Machines** (also found by searching docker or podman): open it for a row per container
+and virtual machine, which can be ended one by one. (Network per
 app counts TCP traffic: QUIC, which Brave uses for YouTube and Google, cannot
 be counted per app on Linux; Performance > Wi-Fi shows all of it.)
 **Performance** has live graphs for CPU, memory (with a swap graph and zswap's

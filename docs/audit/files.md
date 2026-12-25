@@ -51,8 +51,27 @@ Branch `claude/audit-files`. Kept current at every commit.
   off the main loop; the next look waits four times as long as the last one took to show. A folder of 5,000 is laid out in two thirds
   of the time (a Python property of the icon cell is gone). Left: GTK's icon view lays out all items at once, about 0.4 s for 5,000.
 - A closed Files window stayed in memory for good, with its files, and went on listening to the compositor. (shared: kiteui, mica.py)
+- List cuts names in the middle, as Details does: the ending and the number stay in sight.
 - Properties: drop-downs and fields have names for a screen reader. Partitions: the chosen one's frame is seen in dark mode.
 
 ## Launcher editor
 
-Read whole and looked at (form, 125 % text): no fault found.
+Read whole and looked at (form and text, 360 x 400, 125 % text): the text had no name for a screen reader, nothing else.
+
+## Not checked, and why
+
+- With real things: a stick that is pulled out or full, a FAT32 stick, a phone, a network folder, an encrypted drive. The desk has no
+  UDisks and no drives; tests stand in for them. Partitions, Format, Check and repair were read, not run.
+- Task Manager with a real Docker engine or a real virtual machine (tests on a fake /proc only). Real Podman containers: seen with
+  `--dump`, and a container of our own was ended with the command it uses. As administrator: read only.
+- Touch, drag and drop with the hand, Undo of a move across drives.
+
+## Proposals (for the owner)
+
+1. **Interrupted copies.** A note of each copy or move (what, from where, to where, what is done) in ~/.local/state/kite, written before it
+   starts and taken away at its end. After a power cut Files' Home shows one card: "Copying 214 items to STICK was interrupted", with
+   Go on and Leave it (which also takes away the half file, `.NAME.kite-part-...`, that is never cleaned today). About 200 lines, one small
+   write a copy. The phone project has it: kitemedia/files/journal.py, with tests that end the process between any two steps.
+2. **Big folders in icon view.** GTK 3's icon view lays out every item at each change (0.4 s for 5,000 on the Fujitsu). A view of our
+   own that only knows the rows on the screen would end that; large. Details does not have it.
+3. Files' Undo knows one step. Explorer and Nautilus keep a list.
