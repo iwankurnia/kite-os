@@ -354,7 +354,7 @@ def bar_css(m):
     if m["height"] == HEIGHT:
         return ""
     soft = m["soft"]
-    v = dict(m, time=9 * soft, date=8.5 * soft, count=6.5 * soft, dot=int(round(12 * soft)),
+    v = dict(m, time=9 * soft, date=9 * soft, count=6.5 * soft, dot=int(round(12 * soft)),
              bell=m["glyph"] + 8, tray=int(round(32 * soft)), more=int(round(28 * soft)),
              running=int(round(16 * m["mark"])), elsewhere=int(round(6 * m["mark"])),
              focused=int(round(20 * m["mark"])))

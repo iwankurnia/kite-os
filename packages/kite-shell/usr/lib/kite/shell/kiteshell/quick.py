@@ -77,6 +77,7 @@ client) only waits for "active connections changed"; it counts devices
 (`iw event`) only while the hotspot is on and this card is open.
 """
 import json
+import math
 import os
 import sys
 
@@ -463,6 +464,17 @@ def tile_pages(tiles, size=None):
         return [list(tiles)] if tiles else []
     size = size or TILE_PAGE
     return [tiles[i:i + size] for i in range(0, len(tiles), size)] or []
+
+
+TILE_ROWS = 3                   # of tiles a page, where they fit
+
+
+def tile_rows(rows, row_height, over, most=TILE_ROWS):
+    """How many rows of tiles a page holds: ROWS now, each ROW_HEIGHT px, and
+    the card is OVER px taller than its room (negative: that much is free)."""
+    if row_height <= 0:
+        return rows
+    return max(1, min(most, rows - math.ceil(over / row_height)))
 
 
 def screen_is_portrait():
@@ -1249,7 +1261,7 @@ def sign_out():
 
 _card = None
 TILE_COLUMNS = 3
-TILE_PAGE = 9                   # tiles a page: 3 x 3, more on the next (owner, 2026-12-13: "paginated")
+TILE_PAGE = TILE_COLUMNS * TILE_ROWS    # tiles a page: 3 x 3, more on the next (owner, 2026-12-13: "paginated")
 SLIDE_MS = 150
 GLYPH = 20                      # tile, slider and chooser-row icons
 FOOT_ICON = 18                  # the bottom strip's icons
@@ -1372,7 +1384,8 @@ def _make_card(app):
             self.icon.set_valign(Gtk.Align.CENTER)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
             self.name = label("", "row-name", xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            self.sub = label("", "row-sub", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            self.sub = label("", "row-sub", xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2,
+                             ellipsize=Pango.EllipsizeMode.END, max_width_chars=20)
             text.pack_start(self.name, False, False, 0)
             text.pack_start(self.sub, False, False, 0)
             self.badge = image("locked-symbolic", 12)
@@ -1392,6 +1405,12 @@ def _make_card(app):
             self.revealer.add(self.body)
             self.revealer.connect("notify::child-revealed", lambda *_a: self.expanded() and page.bring(self))
             self.pack_start(self.revealer, False, False, 0)
+
+        def mark(self, chosen):
+            """The one in use, of a list to choose from."""
+            ctx = self.get_style_context()
+            (ctx.add_class if chosen else ctx.remove_class)("current")
+            self.head.get_accessible().set_description("Chosen" if chosen else "")
 
         def expanded(self):
             return self.revealer.get_reveal_child()
@@ -1495,6 +1514,17 @@ def _make_card(app):
             if opening:
                 row.shows = None
                 self.fill_body(row)
+
+        def fit_list(self):
+            """The list scrolls sooner (LIST_HEIGHT) where the whole page would
+            not fit above the bar: a small screen at 150 %, or Cast's
+            projection modes under the list."""
+            others = 20 + self.get_spacing() * 4             # the page's padding, the gaps between its parts
+            for child in self.get_children():
+                if child is not self.scroller and child.get_visible():
+                    others += child.get_preferred_height()[1]
+            others += self.card.foot.get_preferred_height()[1]
+            self.scroller.set_max_content_height(max(2 * 44, min(LIST_HEIGHT, self.card.free_room() - others)))
 
         def bring(self, row):
             """ROW, open, all in view: its buttons were below the list's edge."""
@@ -2122,11 +2152,7 @@ def _make_card(app):
                 row.name.set_text(sink["label"])
                 row.sub.set_text("In use" if sink["active"] else "")
                 row.sub.set_visible(sink["active"])
-                ctx = row.get_style_context()
-                if sink["active"]:
-                    ctx.add_class("current")
-                else:
-                    ctx.remove_class("current")
+                row.mark(sink["active"])
 
         def left(self):
             self.clear()
@@ -2164,11 +2190,7 @@ def _make_card(app):
                 row.icon.set_pixel_size(GLYPH)
                 row.name.set_text(thememode.NAMES[mode])
                 row.sub.set_text(thememode.EXPLAIN[mode])
-                ctx = row.get_style_context()
-                if mode == now:
-                    ctx.add_class("current")
-                else:
-                    ctx.remove_class("current")
+                row.mark(mode == now)
 
         def toggle_row(self, row):
             from . import thememode
@@ -2196,11 +2218,7 @@ def _make_card(app):
                 row.icon.set_pixel_size(GLYPH)
                 row.name.set_text(tabletlayout.NAMES[word])
                 row.sub.set_text(tabletlayout.EXPLAIN[word])
-                ctx = row.get_style_context()
-                if word == now:
-                    ctx.add_class("current")
-                else:
-                    ctx.remove_class("current")
+                row.mark(word == now)
 
         def toggle_row(self, row):
             from . import tabletlayout
@@ -2238,8 +2256,7 @@ def _make_card(app):
                                                     "Not connected" if link and link["on"] else "Phone link off"))
                 else:
                     row.sub.set_text("Paired")
-                ctx = row.get_style_context()
-                (ctx.add_class if ph.get("active") else ctx.remove_class)("current")
+                row.mark(ph.get("active"))
 
         def switched(self, on):
             self.card.phone.switch_link(on)
@@ -2270,11 +2287,7 @@ def _make_card(app):
                 row.icon.set_pixel_size(GLYPH)
                 row.name.set_text(stop_name(stop))
                 row.sub.set_text(stop_explain(stop))
-                ctx = row.get_style_context()
-                if stop == now:
-                    ctx.add_class("current")
-                else:
-                    ctx.remove_class("current")
+                row.mark(stop == now)
 
         def toggle_row(self, row):
             self.card.choose_power(row.key)
@@ -2318,7 +2331,7 @@ def _make_card(app):
             grid = css(Gtk.Grid(column_spacing=12, row_spacing=2), "hotspot-details")
             self.name = self.detail(grid, 0, "Network name")
             self.secret_label = self.detail(grid, 1, "Password")
-            tools = Gtk.Box(spacing=2, valign=Gtk.Align.CENTER)
+            self.tools = tools = Gtk.Box(spacing=2, valign=Gtk.Align.CENTER)
             self.eye = css(Gtk.Button(), "round", "flat-round", "hotspot-tool")
             self.eye.add(image("view-reveal-symbolic"))
             self.eye.set_tooltip_text("Show the password")
@@ -2329,6 +2342,8 @@ def _make_card(app):
             self.copy.connect("clicked", lambda _b: self.copy_secret())
             tools.pack_start(self.eye, False, False, 0)
             tools.pack_start(self.copy, False, False, 0)
+            tools.show_all()
+            tools.set_no_show_all(True)
             grid.attach(tools, 2, 1, 1, 1)
             self.band = self.detail(grid, 2, "Band")
             self.devices_key = None
@@ -2342,8 +2357,8 @@ def _make_card(app):
 
         def detail(self, grid, line, key):
             name = label(key, "hotspot-key", xalign=0)
-            value = label("", "hotspot-value", xalign=0, ellipsize=Pango.EllipsizeMode.END, hexpand=True,
-                          selectable=False)
+            value = label("", "hotspot-value", xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2,
+                          ellipsize=Pango.EllipsizeMode.END, max_width_chars=12, hexpand=True)
             tips.when_cut(value, value)
             grid.attach(name, 0, line, 1, 1)
             # the password's line has its two buttons in a third column
@@ -2397,8 +2412,7 @@ def _make_card(app):
                 self.secret_label.set_text(self.secret if self.reveal else "•" * len(self.secret))
             else:
                 self.secret_label.set_text("Made when you first turn it on" if not view["saved"] else "…")
-            for button in (self.eye, self.copy):
-                button.set_sensitive(bool(self.secret))
+            self.tools.set_visible(bool(self.secret))       # else its room is for the words
             band = hotspot.band_words(view["band"])
             if view["channel"] and (view["mode"] == "share" or view["phase"] != hotspot.OFF):
                 band += ", channel %d" % view["channel"]   # sharing Wi-Fi: that network's
@@ -2544,7 +2558,7 @@ def _make_card(app):
                 text, _error = castui.display_subtitle(display["id"], model)     # the why is in the body, in red
                 row.sub.set_text(text)
                 row.sub.set_visible(bool(text))
-                (row.get_style_context().add_class if active else row.get_style_context().remove_class)("current")
+                row.mark(active)
                 self.fill_body(row, display, active)
             self.scroller.set_visible(bool(displays) or view["searching"])
             self.fit_list()
@@ -2555,28 +2569,13 @@ def _make_card(app):
             self.modes.set_visible(view["modes"])
             shown = cast.shown_mode()
             for mode, row in self.mode_rows.items():
-                ctx = row.get_style_context()
-                (ctx.add_class if mode == shown else ctx.remove_class)("current")
+                row.mark(mode == shown)
             # The whole page drawn again, not only the labels that changed: at
             # a fractional scale (125 %) the partial redraws of a row whose
             # words and icon change in place left 1 px lines through it until
             # something redrew it whole (seen in a headless Wayfire, with and
             # without kite-damage). Only on the engine's events: no cost idle.
             self.queue_draw()
-
-        def fit_list(self):
-            """The list scrolls sooner than the other choosers' (LIST_HEIGHT)
-            when the projection modes under it would push the card past the
-            room above the bar (a 768 px screen at 125 %)."""
-            others = 20 + self.get_spacing() * 4             # the page's padding, the gaps between its parts
-            for child in self.get_children():
-                if child is not self.scroller and child.get_visible():
-                    others += child.get_preferred_height()[1]
-            foot = getattr(self.card, "foot", None)
-            if foot is not None:
-                others += foot.get_preferred_height()[1]
-            room = getattr(self.card, "room", 0) or 600
-            self.scroller.set_max_content_height(max(2 * 44, min(LIST_HEIGHT, room - others)))
 
         def fill_body(self, row, display, active):
             """The display in use: Disconnect (Cancel while connecting); one
@@ -3166,6 +3165,8 @@ def _make_card(app):
             card = css(Body(orientation=Gtk.Orientation.VERTICAL), "kite-subcard", "quick-main")
             cards.pack_start(card, False, False, 0)
             self.cards_box, self.main_card = cards, card
+            for part in (self.media, self.phone):       # they come and go: more or less room for the tiles
+                part.connect("notify::visible", lambda *_a: self.is_open and GLib.idle_add(self.refit))
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                                    transition_duration=SLIDE_MS, hhomogeneous=True, vhomogeneous=False,
                                    interpolate_size=True)
@@ -3417,6 +3418,8 @@ def _make_card(app):
                 self.cast_page.entered()
             else:
                 self.refresh()
+            if name != "main":
+                self.stack.get_visible_child().fit_list()
 
         def on_key(self, window, event):
             if event.keyval == Gdk.KEY_Escape and self.page != "main":
@@ -3496,6 +3499,7 @@ def _make_card(app):
         def refresh(self):
             self.refresh_tiles()
             self.refresh_sliders()
+            self.fit_tiles()
             battery = self.status.battery
             self.battery_button.set_visible(bool(battery))
             if battery:
@@ -3615,6 +3619,34 @@ def _make_card(app):
                 self.lay_out_pages(wanted)
             self.tiles.set_visible(bool(wanted))
             self.tiles_line.set_visible(bool(wanted))
+
+        def refit(self):
+            if self.is_open and self.page == "main":
+                self.fit_tiles()
+            elif self.is_open:
+                self.stack.get_visible_child().fit_list()
+            return False
+
+        def free_room(self):
+            """The height quick settings may fill: what the card has, less Now playing."""
+            room = (getattr(self, "shade_room", 0) if self.shade else self.room) or 600
+            if self.media.get_visible():
+                room -= self.media.get_preferred_height()[1] + self.cards_box.get_spacing()
+            return room
+
+        def fit_tiles(self):
+            """Fewer rows of tiles a page where three would push the sliders and
+            the strip under them off a small screen (720 px at 150 %)."""
+            rows = self.page_size // TILE_COLUMNS
+            pages = self.tile_pages.get_children()
+            if not rows or not pages or self.shade:
+                return
+            row = (self.tile_pages.get_preferred_height()[1] + 12) / min(rows, -(-len(self.laid_out) // TILE_COLUMNS))
+            over = self.body.get_preferred_height()[1] + self.foot.get_preferred_height()[1] + 2 - self.free_room()
+            want = tile_rows(rows, row, over)
+            if want != rows:
+                self.page_size = want * TILE_COLUMNS
+                self.lay_out_pages(self.laid_out)
 
         # ---- the tiles' pages ----
         def lay_out_pages(self, wanted):

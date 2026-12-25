@@ -79,6 +79,8 @@ if O["sound"]:
 
 # ---- the compositor
 shell_ini = ["[kite-shell]", "theme_mode = %s" % O["theme"]] + [s.replace("=", " = ", 1) for s in O["set"]]
+# the compositor reads its settings again as the shell starts: what wlr-randr says below would be forgotten
+shell_ini += ["", "[output:HEADLESS-1]", "mode = %sx%s@60000" % (W, H), "scale = %s" % O["scale"]]
 with open(HOME + "/.config/kite/shell.ini", "w") as f:
     f.write("\n".join(shell_ini) + "\n")
 env.update(WLR_HEADLESS_OUTPUTS="1")

@@ -480,6 +480,12 @@ def test_key_management():
     assert quick.key_management(0, 0, 0x1000) == "" and not quick.ap_secured(0, 0, 0x1000)
 
 
+def test_fewer_rows_of_tiles_on_a_small_screen():
+    assert quick.tile_rows(3, 77, -40) == 3 and quick.tile_rows(3, 77, 0) == 3
+    assert quick.tile_rows(3, 77, 1) == 2 and quick.tile_rows(3, 77, 100) == 1 and quick.tile_rows(3, 77, 900) == 1
+    assert quick.tile_rows(2, 77, -76) == 2 and quick.tile_rows(2, 77, -77) == 3        # room again: only when a whole row fits
+
+
 def test_a_list_pointed_at_keeps_its_order():
     nets = [{"ssid": s} for s in ("new", "b", "a")]
     assert [n["ssid"] for n in quick.keep_order(["a", "gone", "b"], nets, lambda n: n["ssid"])] == ["a", "b", "new"]

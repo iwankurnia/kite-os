@@ -17,6 +17,11 @@ Kept current at every commit. Rules: docs/AUDIT-2026-12-25.md.
 - Quick settings: tiles, sliders, page switches and the password field have names for a screen reader; the page dots can be hit (18 px) and
   reached with Tab, Page Up and Page Down turn the tiles' page (the second page could not be reached by keyboard); the search ring is as large
   as the Refresh arrow
+- Quick settings on a small screen (720 or 768 px at 150 %, large text, Now playing above): the card ran off the screen and its strip lay over the
+  list; a page now holds as many rows of tiles as fit, and every list scrolls sooner
+- Smallest words of the taskbar, Quick settings, calendar and notifications 11.3 px -> 12 px; explanations wrap instead of being cut at 125 %;
+  the hotspot's "Made when you first turn it on" was cut; the chosen one of a list is told to a screen reader
+- tests/desk: --scale was forgotten when the shell read its settings (every desk ran at 100 %)
 
 ## Left / could not check
 
