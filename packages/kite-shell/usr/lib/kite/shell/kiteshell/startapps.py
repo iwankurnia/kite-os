@@ -41,6 +41,7 @@ class Home(Gtk.Box):
         self.cards = Cells(startdata.COLUMNS, GAP, GAP)
         self.cards.set_margin_start(SIDE)
         self.cards.set_margin_end(SIDE)
+        start.target(self.cards, "cards")       # between the cards, and the empty rest of a line
         self.pack_start(self.cards, False, False, 0)
         self.none = style(Gtk.Label(label="Drag an app here to pin it"), "nothing-pinned")
         self.none.set_margin_start(SIDE)
@@ -50,7 +51,7 @@ class Home(Gtk.Box):
         self.pack_start(self.none, False, False, 0)
         self.recent_heading = self.add_heading("Recent", True)
         self.recent = self.add_columns(self)
-        self.add_heading("All Apps", True)
+        self.all_heading = self.add_heading("All Apps", True)
         self.list = self.add_columns(self)
         self.phones = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.pack_start(self.phones, False, False, 0)
@@ -118,6 +119,12 @@ class Home(Gtk.Box):
             block.fill(*[[self.row("app", i, self.start.by_id[i]["name"], "phone") for i in half]
                          for half in startdata.halves(ids)])
         self.phones.show_all()
+
+    def say(self, pinned="", apps=""):
+        """While something is dragged: what letting go here does, or why it
+        cannot, in the section's title."""
+        self.first_heading.set_text("Pinned" + pinned)
+        self.all_heading.set_text("All Apps" + apps)
 
     def headings(self):
         """The titles that are pinned at the top while their rows scroll. Not
@@ -260,6 +267,7 @@ class Pane(Gtk.Revealer):
         ground = Gtk.EventBox(visible_window=False)      # drop on empty space: the folder's end
         ground.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         ground.connect("scroll-event", self.on_scroll)
+        ground.connect("button-press-event", lambda _w, e: e.button == 3 and s.show_entries(s.folder_menu(self.name), ground, e))
         ground.add(card)
         ground.connect("draw", self.draw_card)
         s.target(ground, "pane")
@@ -370,7 +378,8 @@ class Pane(Gtk.Revealer):
             cr.line_to(middle, -tip)
             cr.line_to(middle + half, 0)
         cr.close_path()
-        for width, name in ((5, "shell_shadow_near"), (3, "shell_shadow_near"), (0, "start_tile_strong"), (1, "start_line_strong")):
+        solid = self.start.card.get_style_context().has_class("solid")
+        for width, name in ((5, "shell_shadow_near"), (3, "shell_shadow_near"), (0, "theme_base_color" if solid else "start_tile_strong"), (1, "theme_fg_color" if solid else "start_line_strong")):
             found, c = ctx.lookup_color(name)
             if not found:
                 continue
@@ -380,6 +389,14 @@ class Pane(Gtk.Revealer):
                 cr.stroke_preserve()
             else:
                 cr.fill_preserve()
+        found, c = ctx.lookup_color("start_tile_shine")
+        if found and not solid:                 # the lighter line along the top of the glass
+            cr.new_path()
+            cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+            for x1, x2 in ((RADIUS, wide - RADIUS),) if middle is None else ((RADIUS, middle - half), (middle + half, wide - RADIUS)):
+                cr.move_to(x1, 1)
+                cr.line_to(x2, 1)
+            cr.stroke()
         cr.restore()
         return False
 

@@ -120,6 +120,7 @@ def ease_out(t):
 
 
 # -------------------------------------------------------------------- UI --
+DRAG_EDGE = 30          # px at the list's top and bottom where a held app scrolls it
 ASIDE_MS = 120          # an app held over another's edge this long: the others make way
 HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
 BAR_ROOM = 8            # px the scroll bar keeps at the right (start.css: 4 px and 2 on each side)
@@ -246,6 +247,9 @@ def _make_start(app):
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
+    # Start's own: no text for a search box or a window to take in
+    DRAGGED = [Gtk.TargetEntry.new("application/x-kite-start", Gtk.TargetFlags.SAME_APP, 0)]
+
     class Start:
         def __init__(self, application):
             self.app = application
@@ -261,6 +265,7 @@ def _make_start(app):
             self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target"}
             self.hold_timer = 0
             self.aside = 0
+            self.scroll_timer, self.scroll_way = 0, 0
             self.was_active = False
             self.keyed = False           # the keyboard walks about in Start, so the focus shows
             self.tick = 0
@@ -481,7 +486,7 @@ def _make_start(app):
             self.watch_windows(False)
             self.unwatch_outside()
             self.stop_animation()
-            for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed"):
+            for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed", "scroll_timer"):
                 if getattr(self, name):
                     GLib.source_remove(getattr(self, name))
                     setattr(self, name, 0)
@@ -687,6 +692,9 @@ def _make_start(app):
             style(card, "kite-start")
             card.set_size_request(WIDTH, HEIGHT)
             self.card = card
+            settings = Gtk.Settings.get_default()
+            settings.connect("notify::gtk-theme-name", lambda *_: self.on_theme())
+            self.on_theme()
             from . import autohide
             autohide.taken_changed.append(self.fit_room)
             holder.pack_start(card, True, True, 0)       # placed by halign/valign and margins
@@ -725,6 +733,11 @@ def _make_start(app):
             holder.show_all()
             self.results.hide()
 
+        def on_theme(self):
+            """High contrast: Start is solid (start.css .solid)."""
+            name = Gtk.Settings.get_default().get_property("gtk-theme-name") or ""
+            mark(self.card, "solid", "highcontrast" in name.lower())
+
         def search_box(self):
             """The field: a glass, the words, and at its right the way to a
             command, or (with words in it) a cross and the key that closes Start."""
@@ -732,6 +745,7 @@ def _make_start(app):
             style(self.entry, "search")
             self.entry.get_accessible().set_name("Search apps and files, or type > and a command")
             self.entry.connect("changed", self.on_words)
+            self.entry.connect("populate-popup", self.on_entry_menu)
             self.typed = 0               # the wait until the words are looked for
             # GTK 3 hides an entry's placeholder while it has the focus, and
             # the search box has it whenever the drawer is open; so the hint
@@ -768,6 +782,12 @@ def _make_start(app):
             b.set_tooltip_text(name)
             b.connect("clicked", do)
             return b
+
+        def on_entry_menu(self, _entry, menu):
+            """Cut, Copy, Paste: the box's own menu does not close Start."""
+            style(menu, "kite-menu")
+            self.busy_add(1)
+            menu.connect("deactivate", lambda *_: self.busy_add(-1))
 
         def show_keys(self):
             some = bool(self.entry.get_text())
@@ -1031,9 +1051,7 @@ def _make_start(app):
             elif kind == "kill":
                 self.results.kill(item)
             elif kind == "forget":
-                self.cfg = dict(self.cfg, commands=[])
-                self.save()
-                self.results.show(self.entry.get_text())
+                self.forget_command()
             elif kind == "more-apps":
                 self.results.more = True
                 self.results.show(self.entry.get_text())
@@ -1200,28 +1218,28 @@ def _make_start(app):
             self.home.update()
 
         # ---------------------------------------------------- drag & drop --
-        # From anywhere: into the row on top, where the others move aside to
+        # From anywhere: into the cards on top, where the others move aside to
         # show where it will land (that pins it); over the middle of another
-        # app, which lights up, to make a folder of the two, or over a folder
+        # card, which lights up, to make a folder of the two, or over a folder
         # to put it in (a folder held this way opens); within an open folder
-        # to arrange it. Out of the row, or of a folder, onto the empty space
-        # or the list under it: unpinned, or out of the folder.
+        # to arrange it. Off the cards, or out of a folder, onto Recent or All
+        # Apps: unpinned, or out of the folder; the title there says so before.
+        # All Apps is by the alphabet: there an app goes only into a folder.
+        # Held at the list's upper or lower edge, it scrolls.
         def draggable(self, item):
-            item.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [], Gdk.DragAction.MOVE)
-            item.drag_source_add_text_targets()
+            item.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, DRAGGED, Gdk.DragAction.MOVE)
             app_ = self.by_id.get(item.key)
             if app_ is not None and app_["info"].get_icon():
                 item.drag_source_set_icon_gicon(appicon.of(app_["info"]))
             else:
                 item.drag_source_set_icon_name("folder")
             item.connect("drag-begin", self.on_drag_begin)
-            item.connect("drag-data-get", lambda w, _ctx, data, *_: data.set_text(w.key, -1))
+            item.connect("drag-data-get", lambda w, _ctx, data, *_: data.set(data.get_target(), 8, w.key.encode()))
             item.connect("drag-end", self.on_drag_end)
 
         def target(self, widget, role):
             widget.role = role
-            widget.drag_dest_set(Gtk.DestDefaults.DROP, [], Gdk.DragAction.MOVE)
-            widget.drag_dest_add_text_targets()
+            widget.drag_dest_set(Gtk.DestDefaults.DROP, DRAGGED, Gdk.DragAction.MOVE)
             widget.connect("drag-motion", self.on_drag_motion)
             widget.connect("drag-leave", self.on_drag_leave)
             widget.connect("drag-data-received", self.on_drop)
@@ -1229,7 +1247,7 @@ def _make_start(app):
         def on_drag_begin(self, item, _ctx):
             self.busy_add(1)
             self.drag = {"src": item.key, "from": item.where, "folder": getattr(item, "folder", None),
-                         "zone": None, "target": None, "made": None}
+                         "zone": None, "target": None, "made": None, "moved": False}
             mark(item, "dragged", True)
 
         def on_drag_end(self, item, _ctx):
@@ -1237,6 +1255,8 @@ def _make_start(app):
             self.busy_add(-1)
             self.stop_hold()
             self.stop_aside()
+            self.stop_scroll()
+            self.home.say()
             pane, d, self.drag = self.home.pane, self.drag, None
             if pane is not None:
                 pane.stop_edge()
@@ -1264,26 +1284,58 @@ def _make_start(app):
         def room_for_pin(self):
             return pin_room(self.cfg, {a["id"] for a in self.shown})
 
-        def on_drag_motion(self, widget, ctx, x, _y, time_):
+        def scroll_edge(self, y):
+            """The list scrolls while something is held at its edge (Y in it)."""
+            way = -1 if y < DRAG_EDGE else (1 if y > self.scroll.get_allocated_height() - DRAG_EDGE else 0)
+            if way != self.scroll_way:
+                self.stop_scroll()
+                self.scroll_way = way
+                if way:
+                    self.scroll_timer = GLib.timeout_add(16, self.scroll_on)
+
+        def scroll_on(self):
+            adj = self.scroll.get_vadjustment()
+            adj.set_value(adj.get_value() + 7 * self.scroll_way)
+            return True
+
+        def stop_scroll(self):
+            if self.scroll_timer:
+                GLib.source_remove(self.scroll_timer)
+            self.scroll_timer, self.scroll_way = 0, 0
+
+        def on_drag_motion(self, widget, ctx, x, y, time_):
             Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
             d, role = self.drag, widget.role
             if d is None:
                 return True
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
+            at = widget.translate_coordinates(self.scroll, x, y)
+            if at is not None:
+                self.scroll_edge(at[1])
+            into_folder = role == "row" and widget.what[0] == "folder" and not folder and widget.key != src \
+                and d["folder"] != widget.what[1]
+            out = "" if role not in ("row", "area") or into_folder else \
+                ": let go to take it out of “%s”" % d["folder"] if d["folder"] is not None else \
+                ": let go to unpin it" if d["from"] == "card" else ""
+            full = role in ("card", "cards") and src not in self.home.cards.keys and not self.room_for_pin()
+            self.home.say(": %d is the most. Unpin one first" % PINS if full else "", out)
             if pane is not None:
                 spot = widget.translate_coordinates(pane, x, 0) if role in ("cell", "pane") else None
                 pane.drag_edge(spot[0]) if spot is not None and not folder else pane.stop_edge()
-            if role not in ("card", "row", "cell") or widget.key == src:
+            if role not in ("card", "cards", "row", "cell") or getattr(widget, "key", None) == src:
                 return True
-            if role == "row":
-                zone = None if folder else "into"
+            if role == "cards":            # past the last card: it goes to the end
+                zone = "after" if self.past_cards(x, y) else None
+            elif role == "row":
+                zone = "into" if into_folder else None
             else:
                 zone = drop_zone(x, widget.get_allocated_width(), role == "card" and not folder)
             mark(widget, "drop-into", zone == "into")
-            if (d["zone"], d["target"]) != (zone, widget.key):
+            key = self.home.cards.keys[-1] if role == "cards" and zone else getattr(widget, "key", None)
+            if (d["zone"], d["target"]) != (zone, key):
                 self.stop_aside()
-            d["zone"], d["target"] = zone, widget.key
+            d["zone"], d["target"] = zone, key
             if zone == "into":
                 if widget.what[0] == "folder" and not self.hold_timer:
                     self.hold_timer = GLib.timeout_add(HOLD_OPEN_MS, self.hold_open, widget.what[1])
@@ -1293,16 +1345,23 @@ def _make_start(app):
                 self.aside = GLib.timeout_add(ASIDE_MS, self.make_way, widget)
             return True
 
+        def past_cards(self, x, y):
+            """Is this place on the row of cards after the last of them?"""
+            items = self.home.cards.shown_items()
+            spot = items[-1].translate_coordinates(self.home.cards, 0, 0) if items else None
+            return spot is not None and y >= spot[1] and x > spot[0] + items[-1].get_allocated_width()
+
         def make_way(self, widget):
             """The others move aside for the dragged one, once it has rested over
             WIDGET's edge for ASIDE_MS: what it only passes over stays, or the
             app one wants to drop it on would have moved away."""
             self.aside = 0
             d, pane = self.drag, self.home.pane
-            if d is None or d["zone"] not in ("before", "after") or d["target"] != widget.key:
+            target = d["target"] if d is not None and widget.role == "cards" else getattr(widget, "key", None)
+            if d is None or d["zone"] not in ("before", "after") or d["target"] != target or target == d["src"]:
                 return False
             src = d["src"]
-            if widget.role == "card" and self.ghost_card(src):
+            if widget.role in ("card", "cards") and self.ghost_card(src):
                 cells = self.home.cards
             elif widget.role == "cell" and not src.startswith("folder:") and pane is not None:
                 cells = pane.cells
@@ -1310,7 +1369,7 @@ def _make_start(app):
                     cells.put(pane.cell(src, ghost=True))
             else:
                 return False
-            cells.keys = move_item(cells.keys, src, widget.key, d["zone"] == "after")
+            cells.keys = move_item(cells.keys, src, target, d["zone"] == "after")
             cells.arrange()
             d["moved"] = True
             d["zone"] = None               # done: the next move of the pointer looks again
@@ -1346,7 +1405,7 @@ def _make_start(app):
                 return
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
-            if role in ("card", "cell") and widget.key == d["target"]:
+            if role == "cards" or role in ("card", "cell") and widget.key == d["target"]:
                 self.make_way(widget)      # let go before it had rested there
             if role in ("card", "row") and d["zone"] == "into" and widget.key == d["target"]:
                 kind, key = widget.what
@@ -1358,7 +1417,7 @@ def _make_start(app):
                     d["made"] = next(iter(set(cfg["folders"]) - before), None)
                 if d["from"] == "card":
                     cfg = unpin(cfg, src)
-            elif role == "card" and d.get("moved"):
+            elif role in ("card", "cards") and d["moved"] and src in self.home.cards.keys:
                 if d["folder"] is not None:
                     cfg = remove_from_folder(cfg, d["folder"], src)
                 cfg = pin(cfg, src, self.home.cards.keys)
@@ -1383,13 +1442,19 @@ def _make_start(app):
             if event is not None and event.button != 3:
                 return False
             kind, key = item.what[0], item.what[1] if len(item.what) > 1 else None
-            entries = {"file": self.file_menu, "app": self.app_menu, "folder": self.folder_menu}.get(kind)
-            entries = entries(key) if entries else []
-            if not entries:
-                return kind != "web"
+            entries = {"file": self.file_menu, "app": self.app_menu, "folder": self.folder_menu, "run": self.command_menu}.get(kind)
+            if kind == "recent":
+                entries, key = self.file_menu, Gio.File.new_for_uri(item.what[2]).get_path()
+            if entries is None or key is None:
+                return True
+            return self.show_entries(entries(key), item, event)
+
+        def show_entries(self, entries, widget, event):
             menu = style(Gtk.Menu(), "kite-menu")
             self.fill_menu(menu, entries)
-            self.pop_menu(menu, item, event)
+            mark(widget, "menu", True)     # so that it is seen whose menu it is
+            menu.connect("deactivate", lambda *_: mark(widget, "menu", False))
+            self.pop_menu(menu, widget, event)
             return True
 
         def fill_menu(self, menu, entries):
@@ -1414,6 +1479,20 @@ def _make_start(app):
         def file_menu(self, path):
             return [("Open", lambda: self.open_file(path)), ("Open file location", lambda: self.open_location(path)),
                     ("Copy path", lambda: self.copy_path(path))]
+
+        def command_menu(self, command):
+            entries = [("Run in Terminal", lambda: self.run_command(command)),
+                       ("Run without a window", lambda: self.run_command(command, quiet=True)),
+                       ("Write it in the search box", lambda: self.set_words(">" + command))]
+            if command in startcommands.history(self.cfg):
+                entries.append(("Remove from the last commands", lambda: self.forget_command(command)))
+            return entries
+
+        def forget_command(self, command=None):
+            """COMMAND out of the last ones; all of them without."""
+            self.cfg = dict(self.cfg, commands=[c for c in startcommands.history(self.cfg) if command is not None and c != command])
+            self.save()
+            self.results.show(self.entry.get_text())
 
         def pin_entry(self, key):
             if key in self.cfg["pinned"]:
@@ -1446,7 +1525,7 @@ def _make_start(app):
             if home is not None:
                 entries.append(("Move out of folder", lambda: self.do(lambda: remove_from_folder(self.cfg, home, key))))
             entries += [("Add to folder", others + ([None] if others else [])
-                         + [("New folder: drag onto another app", None)]), None,
+                         + [("New folder: drag it onto a pinned app", None)]), None,
                         ("Edit launcher…", lambda: self.edit_launcher(key))]
             if self.can_uninstall(app_):
                 entries.append(("Uninstall in App Centre…", self.uninstall))

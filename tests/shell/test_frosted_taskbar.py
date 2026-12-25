@@ -97,7 +97,7 @@ def test_start_is_frosted_too():
     tint and the glass edge; the pinned title is frosted by start.py; the
     menus stay solid."""
     start = os.path.join(SHARE, "start.css")
-    assert css_colour(start, "start_glass") == "alpha(@theme_bg_color, 0.85)"   # 80 % tried, back to 85
+    assert css_colour(start, "start_glass") == "alpha(@theme_bg_color, 0.78)"   # 85 until 2026-12-25
     for sheet in (start, os.path.join(SHARE, "shell-dark.css")):
         for name in ("start_glass_edge", "start_glass_shine"):
             assert css_colour(sheet, name).startswith("alpha(")
