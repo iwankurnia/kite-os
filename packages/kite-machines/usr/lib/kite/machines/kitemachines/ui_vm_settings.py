@@ -189,7 +189,7 @@ class SettingsView(Gtk.Box):
                 net.add_row(kiteui.Row("%s %d → %d" % (f["proto"].upper(), f["host"], f["guest"]),
                                        "localhost:%d on this computer reaches port %d in the machine"
                                        % (f["host"], f["guest"]), icon="network-wired-symbolic", control=remove))
-            add_box = Gtk.Box(spacing=6)
+            add_box = kiteui.Wrap(spacing=6)
             host_port = Gtk.SpinButton.new_with_range(1, 65535, 1)
             host_port.set_value(8080 if not any(f["host"] == 8080 for f in forwards) else 8081)
             guest_port = Gtk.SpinButton.new_with_range(1, 65535, 1)

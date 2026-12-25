@@ -565,7 +565,7 @@ class ProjectRow(Gtk.ListBoxRow):
         text.set_valign(Gtk.Align.CENTER)
         title_line = Gtk.Box(spacing=8)
         title = kiteui.label(group["project"], "kite-row-title", ellipsize=True)
-        title.set_width_chars(min(len(group["project"]), 14))
+        title.set_width_chars(min(len(group["project"]), 8))      # (beside its tag)
         title_line.pack_start(title, False, False, 0)
         title_line.pack_start(tag("Compose"), False, False, 0)
         text.pack_start(title_line, False, False, 0)
@@ -624,7 +624,7 @@ class ContainersPage(EnginePage):
         self.main.pack_start(self.view, True, True, 0)
         # build_frame packs into self.main: point it at the list view
         self.main, real_main = list_box, self.main
-        self.subtitle = kiteui.label("", "kite-subtitle")
+        self.subtitle = kiteui.label("", "kite-subtitle", wrap=True)
         self.search = kiteui.search_entry("Search containers")
         self.search.set_size_request(260, -1)
         self.search.connect("search-changed", lambda *_: self.show_rows())

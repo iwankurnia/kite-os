@@ -221,6 +221,7 @@ class Tile(Gtk.FlowBoxChild):
         line = Gtk.Box(spacing=8)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.name = kiteui.label(vm["title"], "kite-machines-tile-name", ellipsize=True)
+        self.name.set_max_width_chars(20)       # one long name would make every tile as wide as the page
         text.pack_start(self.name, False, False, 0)
         state_line = Gtk.Box(spacing=6)
         self.dot = state_dot(vm["state"])
@@ -412,7 +413,7 @@ class VmsPage(Gtk.Box):
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        titles.pack_start(kiteui.label("Virtual machines", "kite-title"), False, False, 0)
+        titles.pack_start(kiteui.label("Virtual machines", "kite-title", wrap=True), False, False, 0)
         self.subtitle = kiteui.label("", "kite-subtitle", wrap=True)
         titles.pack_start(self.subtitle, False, False, 0)
         head.pack_start(titles, False, False, 0)
@@ -450,6 +451,9 @@ class VmsPage(Gtk.Box):
             "Make one from an installer (an ISO file), or bring one over from VMware Workstation.")
         self.empty.set_no_show_all(True)
         self.body.pack_start(self.empty, False, False, 0)
+        for hidden in (self.kvm_banner, self.empty):    # (show_all() does nothing on them: their words are
+            for child in hidden.get_children():         # shown here, and they come up with them)
+                child.show_all()
         scroller = kiteui.page(self.body, width=PAGE_WIDTH)
         scroller.column.set_margin_top(4)
         main.pack_start(scroller, True, True, 0)
@@ -502,12 +506,10 @@ class VmsPage(Gtk.Box):
             self.kvm_banner.get_children()[0].set_text(
                 "This computer cannot run virtual machines at full speed, so they will be slow. %s"
                 % self.host["kvm_reason"])
-            self.kvm_banner.show_all()
+            self.kvm_banner.show()
         else:
             self.kvm_banner.hide()
         self.empty.set_visible(not vms)
-        if not vms:
-            self.empty.show_all()
         if self.stack.get_visible_child_name() in ("busy", "state"):
             self.stack.set_visible_child_name("list")
         if self.detail is not None:
@@ -1076,6 +1078,7 @@ class DetailView(Gtk.Box):
         for i, (key, value) in enumerate(rows):
             self.info.attach(kiteui.label(key, "kite-muted"), 0, i, 1, 1)
             v = kiteui.label(value, ellipsize=True)
+            v.set_max_width_chars(36)           # a long file name must not push the facts under the screen
             v.set_hexpand(True)
             self.info.attach(v, 1, i, 1, 1)
         self.info.show_all()

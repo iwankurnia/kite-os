@@ -168,6 +168,11 @@ class ConsoleWindow(kiteui.Window):
         self.start_button.set_halign(Gtk.Align.CENTER)
         self.start_button.connect("clicked", lambda _b: self.start())
         box.pack_start(self.start_button, False, False, 0)
+        self.again = None                       # what "Try again" does
+        self.again_button = kiteui.pill_button("Try again")
+        self.again_button.set_halign(Gtk.Align.CENTER)
+        self.again_button.connect("clicked", lambda _b: self.again())
+        box.pack_start(self.again_button, False, False, 0)
         box.set_margin_start(24)
         box.set_margin_end(24)
         return box
@@ -186,7 +191,7 @@ class ConsoleWindow(kiteui.Window):
             child.show_all()                  # the card itself stays hidden until paused
         return card
 
-    def show_state(self, title, text, busy=False, can_start=False):
+    def show_state(self, title, text, busy=False, can_start=False, again=None):
         self.state_title.set_text(title)
         self.state_text.set_text(text)
         self.state_text.set_visible(bool(text))
@@ -197,6 +202,8 @@ class ConsoleWindow(kiteui.Window):
             self.state_spinner.stop()
             self.state_spinner.hide()
         self.start_button.set_visible(can_start)
+        self.again = again
+        self.again_button.set_visible(again is not None)
         self.stack.set_visible_child_name("state")
 
     def note(self, text, seconds=4):
@@ -229,7 +236,7 @@ class ConsoleWindow(kiteui.Window):
             self.set_state(info["state"])
 
         def failed(error):
-            self.show_state("The screen cannot open", ui_vms.words(error))
+            self.show_state("The screen cannot open", ui_vms.words(error), again=self.start_watching)
             return False
         self.ctx.run(work, done, failed)
 
@@ -254,7 +261,7 @@ class ConsoleWindow(kiteui.Window):
             return (self.manager or self.ctx.vms()).state(self.name)
 
         def failed(error):
-            self.show_state("The screen cannot open", ui_vms.words(error))
+            self.show_state("The screen cannot open", ui_vms.words(error), again=self.refresh_state)
             return False
         self.ctx.run(work, self.set_state, failed)
 
@@ -402,14 +409,14 @@ class ConsoleWindow(kiteui.Window):
             if not session.open_fd(fd):
                 os.close(fd)
                 self.session = None
-                self.show_state("The screen cannot open", "SPICE refused the connection.")
+                self.show_state("The screen cannot open", "SPICE refused the connection.", again=self.connect_spice)
                 return
             self.set_buttons(self.state)
 
         def failed(error):
             self.connecting = False
             if not self.closing:
-                self.show_state("The screen cannot open", ui_vms.words(error), can_start=False)
+                self.show_state("The screen cannot open", ui_vms.words(error), again=self.connect_spice)
             return False
         self.ctx.run(work, done, failed)
 

@@ -82,6 +82,8 @@ class Finder:
         self.match = self.buf.create_tag("match", background_rgba=self._tint(0.30))
         self.current = self.buf.create_tag("current", background_rgba=self._tint(0.65))
         self.cursor = None
+        self.shown = None                       # the mark the view was last sent to
+        self.again = 0
         entry.connect("search-changed", lambda *_: self.highlight_all())
         entry.connect("activate", lambda *_: self.next(1))
         entry.connect("next-match", lambda *_: self.next(1))
@@ -157,7 +159,21 @@ class Finder:
             self.cursor = buf.create_mark(None, mark_at, False)
         else:
             buf.move_mark(self.cursor, mark_at)
-        self.view.scroll_to_iter(a, 0.1, True, 0.0, 0.4)
+        if self.shown is None:
+            self.shown = buf.create_mark(None, a, True)
+        else:
+            buf.move_mark(self.shown, a)
+        # (to a mark: GTK goes there once it has measured the lines before it; to
+        # an iter it went to where the line would be if none was wrapped)
+        self.view.scroll_to_mark(self.shown, 0.1, True, 0.0, 0.4)
+        if not self.again:                      # and once more when the lines around it are measured too
+            self.again = GLib.idle_add(self.settle, priority=GLib.PRIORITY_LOW)
+
+    def settle(self):
+        self.again = 0
+        if self.shown is not None and self.text():
+            self.view.scroll_to_mark(self.shown, 0.1, True, 0.0, 0.4)
+        return False
 
 
 def search_bar(placeholder):
@@ -183,10 +199,10 @@ class LogsView(Gtk.Box):
         self.generation = 0
         entry, count = search_bar("Search the log")
         self.timestamps = Gtk.ToggleButton(label="Timestamps")
-        kiteui.add_class(self.timestamps, "kite-pill")
+        kiteui.add_class(self.timestamps, "kite-pill", "kite-machines-toggle")
         self.timestamps.connect("toggled", lambda *_: self.restart())
         self.wrap = Gtk.ToggleButton(label="Wrap lines")
-        kiteui.add_class(self.wrap, "kite-pill")
+        kiteui.add_class(self.wrap, "kite-pill", "kite-machines-toggle")
         self.wrap.set_active(True)
         self.wrap.connect("toggled", self.on_wrap)
         copy = kiteui.round_button("edit-copy-symbolic", "Copy the log (or what is selected)")
@@ -792,6 +808,7 @@ class ContainerDetail(Gtk.Box):
                       "inspect": InspectView(self), "mounts": MountsView(self)}
         for key, _label in TABS:
             self.stack.add_named(self.views[key], key)
+            self.views[key].show()              # a stack shows no hidden child: "Open in terminal" came out at Logs
         body = kiteui.page(self.stack, width=PAGE_WIDTH, scroll=False)
         body.column.set_margin_top(0)
         body.column.set_child_packing(self.stack, True, True, 0, Gtk.PackType.START)

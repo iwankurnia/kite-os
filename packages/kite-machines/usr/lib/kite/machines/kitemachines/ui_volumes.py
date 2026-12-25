@@ -74,7 +74,7 @@ class VolumesPage(EnginePage):
         super().__init__(ctx)
         self.rows = []
         self.signature = None
-        self.subtitle = kiteui.label("", "kite-subtitle")
+        self.subtitle = kiteui.label("", "kite-subtitle", wrap=True)
         self.search = kiteui.search_entry("Search volumes")
         self.search.set_size_request(260, -1)
         self.search.connect("search-changed", lambda *_: self.show_rows())

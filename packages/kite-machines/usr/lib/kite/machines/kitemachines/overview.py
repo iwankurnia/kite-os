@@ -130,6 +130,7 @@ class OverviewPage(Gtk.Box):
         # two equal cards side by side; one above the other in a narrow window
         tiles = Gtk.FlowBox(homogeneous=True, min_children_per_line=1, max_children_per_line=2,
                             selection_mode=Gtk.SelectionMode.NONE, column_spacing=16, row_spacing=16)
+        kiteui.add_class(tiles, "kite-machines-summaries")
         for card in (self.containers_card(data), self.vms_card(data)):
             card.set_size_request(260, -1)
             tiles.add(card)
@@ -168,7 +169,9 @@ class OverviewPage(Gtk.Box):
         head.pack_start(kiteui.label(title, "kite-machines-card-title"), False, False, 0)
         box.pack_start(head, False, False, 0)
         for text, cls in lines:
-            box.pack_start(kiteui.label(text, cls, wrap=True), False, False, 0)
+            line = kiteui.label(text, cls, wrap=True)
+            line.set_max_width_chars(34)        # a long sentence must not put the two cards under each other
+            box.pack_start(line, False, False, 0)
         button = kiteui.pill_button(button_label)
         button.set_halign(Gtk.Align.START)
         button.set_margin_top(6)
@@ -265,6 +268,7 @@ class OverviewPage(Gtk.Box):
     def clean_up(self):
         dialog = Gtk.Dialog(title="Clean up", transient_for=self.ctx.window, modal=True)
         kiteui.dialog_look(dialog)
+        dialog.set_resizable(False)             # as tall as its words, no more
         area = dialog.get_content_area()
         area.set_spacing(10)
         for side in ("top", "bottom", "start", "end"):
