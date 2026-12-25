@@ -1470,6 +1470,8 @@ def _make_card(app):
             self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             self.scroller.set_propagate_natural_height(True)
             self.scroller.set_max_content_height(LIST_HEIGHT)
+            self.list_height = 0
+            self.scroller.connect("size-allocate", self.on_list_height)
             self.list = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), "chooser-list")
             self.scroller.add(self.list)
             self.pack_start(self.scroller, True, True, 0)
@@ -1533,6 +1535,15 @@ def _make_card(app):
             spot = row.translate_coordinates(self.list, 0, 0)
             if spot is not None:
                 self.scroller.get_vadjustment().clamp_page(spot[1], spot[1] + row.get_allocated_height())
+
+        def on_list_height(self, _scroller, alloc):
+            """The on-screen keyboard took the list's room: the open row, with
+            the password field typed in, stays in view."""
+            if alloc.height != self.list_height:
+                self.list_height = alloc.height
+                for row in self.rows.values():
+                    if row.expanded():
+                        GLib.idle_add(self.bring, row)
 
         @staticmethod
         def body_shows(row, what):

@@ -106,7 +106,7 @@ def current():
 
 def fit_open_card():
     """The on-screen keyboard came or went under an open card."""
-    if _current is not None and not _current.shade and not _current.from_top:
+    if _current is not None and not _current.dropping:
         _current.fit_room()
 
 
@@ -124,7 +124,8 @@ def on_keyboard_button(gesture):
     event = gesture.get_last_event(gesture.get_current_sequence())
     target = Gtk.get_event_widget(event) if event is not None else None
     while target is not None:
-        if target.get_style_context().has_class("hide-keyboard"):
+        context = target.get_style_context()
+        if context.has_class("hide-keyboard") or context.has_class("key-float"):
             return True
         target = target.get_parent()
     return False
@@ -512,6 +513,7 @@ class Popup:
             toasts(True)
             if self.shade:
                 shade_toasts(False)
+                autohide.hold("field", False)
         try:
             self.hidden()
         except Exception as e:
@@ -568,12 +570,18 @@ class Popup:
 
     def measure_room(self):
         """What a card may fill: the screen above the bar, less the gaps."""
-        self.room = max(200, self.screen_height - autohide.taken() - 2 * GAP)
+        if self.shade:
+            from . import statusbar                # over the dock, but not over the keyboard
+            self.shade_room = self.screen_height - statusbar.HEIGHT - autohide.KEYBOARD - 2 * GAP
+        else:
+            self.room = max(200, self.screen_height - autohide.taken() - 2 * GAP)
 
     def fit_room(self):
         """The room changed while the card is open; a card that has something
         to fold or scroll sooner does so here."""
         self.measure_room()
+        if self.shade:
+            self.shade_overlay.queue_resize()
 
     def place_card(self, overlay, widget, rect):
         """Where a sliding card lies (Gtk.Overlay's get-child-position)."""
@@ -825,6 +833,7 @@ class Popup:
         win.connect("key-press-event", self.on_key)
         win.connect("button-press-event", self.on_press)
         win.connect("delete-event", lambda *_a: True)
+        win.connect("set-focus", self.on_shade_focus)
         overlay = Gtk.Overlay()
         back = Gtk.DrawingArea()
         back.connect("draw", self.draw_backdrop)
@@ -845,8 +854,19 @@ class Popup:
         self.shade_lift = lift
         self.shade_win, self.shade_overlay, self.shade_back = win, overlay, back
 
+    def on_shade_focus(self, _win, widget):
+        """While a text field of the shade is typed in, the floating keyboard
+        button (panel.py) is over the shade."""
+        autohide.hold("field", self.is_open and isinstance(widget, Gtk.Entry))
+
     def open_shade(self, display, monitor, dragging):
         from . import motion
+        if autohide.KEYBOARD:
+            # the keyboard lies over a shade and hid its lower half: it goes, as
+            # on a phone, and comes back with its button for a password
+            from . import osk
+            if osk.hide_keyboard():
+                autohide.set_keyboard(0)
         self.shade_monitor = monitor
         if monitor is not None:
             GtkLayerShell.set_monitor(self.shade_win, monitor)
@@ -864,8 +884,8 @@ class Popup:
         self.slide = motion.slide(SLIDE)
         self.below = 0
         from . import statusbar
-        self.shade_room = (monitor.get_geometry().height if monitor is not None else 800) \
-            - statusbar.HEIGHT - 2 * GAP           # what a card may fill
+        self.screen_height = monitor.get_geometry().height if monitor is not None else 800
+        self.measure_room()
         try:
             self.arrange(True, portrait)
         except Exception as e:
@@ -913,7 +933,7 @@ class Popup:
         if widget is not self.card:
             return False
         width, height = overlay.get_allocated_width(), overlay.get_allocated_height()
-        x, w, h = self.shade_geometry(width, height)
+        x, w, h = self.shade_geometry(width, max(1, height - autohide.KEYBOARD))
         y = shade_y(h, self.level, self.slide > 0)
         rect.x, rect.y, rect.width, rect.height = x, y, w, h
         self.card_rect = (x, y, w, h)

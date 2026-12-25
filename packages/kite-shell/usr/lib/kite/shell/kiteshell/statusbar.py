@@ -499,6 +499,7 @@ class StatusBar:
         if dnd:
             tips.append("Do not disturb is on")
         self.notes_group.set_tooltip_text("\n".join(tips) or None)
+        self.notes_group.get_accessible().set_name(", ".join(["Notifications"] + tips))
 
     # ---- over a full-screen app ----
     def reveal(self):

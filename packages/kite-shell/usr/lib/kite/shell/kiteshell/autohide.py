@@ -40,9 +40,10 @@ on screen: those call hold(reason, True) and hold(reason, False).
                              pop-up) leave free at the bottom: the bar's
                              height while it has given its place up, else 0
                              (the bar's exclusive zone keeps them above it)
-    autohide.taken()         px of the screen's height that the bar and the
-                             on-screen keyboard under it take: a card fits in
-                             what is left
+    autohide.taken()         px of the screen's height that the bar, the
+                             on-screen keyboard under it and the tablet
+                             layout's status bar take: a card fits in what is
+                             left
     autohide.hold(reason, on)
     autohide.reveal_by_touch()  True when a hidden bar came up for a finger
 
@@ -117,6 +118,9 @@ def room():
 
 
 def taken():
+    if _docked:
+        from . import statusbar             # the dock's layout has a bar at the top too
+        return HEIGHT + KEYBOARD + statusbar.HEIGHT
     return HEIGHT + KEYBOARD
 
 
