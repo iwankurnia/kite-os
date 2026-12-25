@@ -86,6 +86,8 @@ if O["app"]:
     with open("/tmp/wayfire.ini", "w") as f:
         f.write("[core]\nplugins = place ipc ipc-rules stipc wm-actions grid xdg-activation\nxwayland = false\n[input]\ncursor_theme = none\n")
     env.update(XDG_CURRENT_DESKTOP="KiteOS", KITE_SESSION="wayland", _WAYFIRE_SOCKET=RUN + "/kite-wayfire.socket")
+    # icons, letters and accent of a KiteOS account (the session does this itself)
+    subprocess.run(["/usr/lib/kite/shell/kite-shell-init"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     main = start(["wayfire", "-c", "/tmp/wayfire.ini"])
 else:
     main = start(["/usr/lib/kite/shell/kite-session"])
