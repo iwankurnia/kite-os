@@ -789,6 +789,22 @@ def page(*children, width=720, margin=24, spacing=16, scroll=True):
     scroller.set_propagate_natural_width(True)
     scroller.add(holder)
     scroller.column = column
+    let_go(scroller)
+    return scroller
+
+
+def let_go(scroller):
+    """What SCROLLER holds goes when it goes. GTK 3 only takes the content out
+    of a closed window's scroller, and content whose buttons call back the
+    object that keeps it is then never freed: a page, a form with its words.
+    To use the content again, remove() it before the scroller is destroyed."""
+    def gone(_scroller):
+        child = scroller.get_child()
+        if isinstance(child, Gtk.Viewport):
+            child = child.get_child()
+        if child is not None:
+            child.destroy()
+    scroller.connect("destroy", gone)
     return scroller
 
 
