@@ -228,7 +228,9 @@ def phrase(action_id, message, details=None, name_of=None):
     if action_id == "org.freedesktop.policykit.exec":
         prog = program_of(message, details)
         if prog:
-            shown = (name_of(prog) if name_of else None) or os.path.basename(prog.split()[0])
+            shown = name_of(prog) if name_of else None
+            if not shown:                   # a file's name alone is no word: "run id as an administrator"
+                shown = "the program \u201c%s\u201d" % os.path.basename(prog.split()[0])
             return "run %s as an administrator" % shown
         return "run a program as an administrator"
     return _action_phrase(action_id) or message_phrase(message) or GENERIC
