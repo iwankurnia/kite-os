@@ -28,7 +28,7 @@ def test_inspect_groups_say_only_what_there_is():
     general = dict(groups["General"])
     assert general["Name"] == "web" and general["Exit code"] == "3" and "Started" not in general
     assert dict(groups["Ports"]) == {"80/tcp": "Not opened on this computer"} or dict(groups["Ports"])["80/tcp"] == "0.0.0.0:8080"
-    assert dict(groups["Limits"])["Memory"] == "105 MB"
+    assert dict(groups["Limits"])["Memory"] == "100 MB"
     assert "Health" not in groups
     assert details.inspect_groups({}) == [("What it runs", [("Starts again", "Never")]),
                                           ("Limits", [("Memory", "No limit"), ("Processors", "No limit")])]

@@ -10,6 +10,7 @@
     History(size)                                  the last SIZE values, for a graph
     image_rows(images, containers) -> [dict]       one row per tag
     volume_rows(volumes, containers, df=None) -> [dict]
+    network_rows(networks, containers) -> [dict]
     mount_rows(inspect) -> [dict]                  a container's mounts
     parse_ref(ref) -> (name, tag, digest)
     parse_port(spec), parse_env(text), parse_volume(spec)
@@ -252,7 +253,7 @@ def container_row(api, now=None):
 
 def _short_image(image):
     """docker.io/library/nginx:alpine -> nginx:alpine, as Docker shows it."""
-    for prefix in ("docker.io/library/", "docker.io/"):
+    for prefix in ("docker.io/library/", "docker.io/", "localhost/"):       # (localhost/: Podman's for what is built here)
         if image.startswith(prefix):
             return image[len(prefix):]
     return image
@@ -592,6 +593,27 @@ def volume_rows(volumes, containers=(), df=None):
     return rows
 
 
+def network_rows(networks, containers=()):
+    """{"name", "id", "driver", "subnet", "gateway", "internal", "created", "own" (the engine's: it
+    stays), "used_by" ([container rows]), "project"}."""
+    users = collections.defaultdict(list)
+    for c in containers or []:
+        for name in ((c.get("NetworkSettings") or {}).get("Networks") or {}):
+            users[name].append(c)
+    rows = []
+    for n in networks or []:
+        name = n.get("Name") or ""
+        config = ((n.get("IPAM") or {}).get("Config") or [{}])[0] or {}
+        labels = n.get("Labels") if isinstance(n.get("Labels"), dict) else {}
+        rows.append({"name": name, "id": n.get("Id") or name, "driver": n.get("Driver") or "", "subnet": config.get("Subnet") or "",
+                     "gateway": config.get("Gateway") or "", "internal": bool(n.get("Internal")),
+                     "created": parse_time(n.get("Created")) or 0, "own": name in ("bridge", "podman", "host", "none"),
+                     "used_by": [container_row(c) for c in users.get(name, []) + (users.get("podman", []) if name == "bridge" else [])],
+                     "project": _first(labels, PROJECT_LABELS)})
+    rows.sort(key=lambda r: (not r["own"], r["name"].lower()))
+    return rows
+
+
 def mount_rows(inspect):
     """A container's mounts from its inspect answer: {"type" ("volume",
     "bind", "tmpfs"), "name", "source", "destination", "writable",
@@ -753,6 +775,18 @@ def pull_error_words(ref, text):
     if any(w in low for w in ("no such host", "network is unreachable", "i/o timeout", "dial tcp",
                               "temporary failure in name resolution")):
         return "The registry cannot be reached. Is this computer online?"
+    return text
+
+
+def push_error_words(ref, text):
+    low = (text or "").lower()
+    registry = ref.split("/", 1)[0] if "/" in ref and ("." in ref.split("/", 1)[0] or ":" in ref.split("/", 1)[0]) else "docker.io"
+    if any(w in low for w in ("unauthorized", "denied", "authentication required", "no basic auth", "forbidden", "401", "403")):
+        return ("%s refused it. Sign in first (docker login%s in a terminal), and give the image a name of yours there, such as "
+                "%syour-name/app:1.0." % (registry, "" if registry == "docker.io" else " " + registry,
+                                          "" if registry == "docker.io" else registry + "/"))
+    if any(w in low for w in ("connection refused", "no such host", "network is unreachable", "dial tcp", "i/o timeout")):
+        return "%s cannot be reached. Is this computer online, and is the name right?" % registry
     return text
 
 

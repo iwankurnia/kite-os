@@ -2,7 +2,8 @@
 """KiteOS Machines: containers and virtual machines.
 
     kite-machines [PAGE]          open the window (on PAGE: overview,
-                                  containers, images, volumes, vms, settings)
+                                  containers, images, volumes, networks,
+                                  builds, vms, settings)
     kite-machines --console NAME  open the screen of the virtual machine NAME
 
 One application (org.kiteos.Machines): a second start raises the window, on
@@ -30,6 +31,8 @@ PAGES = (
     ("containers", "Containers", "kite-machines-container-symbolic", "ui_containers", "ContainersPage"),
     ("images", "Images", "kite-machines-image-symbolic", "ui_images", "ImagesPage"),
     ("volumes", "Volumes", "kite-machines-volume-symbolic", "ui_volumes", "VolumesPage"),
+    ("networks", "Networks", "kite-machines-network-symbolic", "ui_networks", "NetworksPage"),
+    ("builds", "Builds", "kite-machines-build-symbolic", "ui_builds", "BuildsPage"),
     ("vms", "Virtual machines", "kite-machines-vm-symbolic", "ui_vms", "VmsPage"),
     ("settings", "Settings", "preferences-system-symbolic", "settings", "SettingsPage"),
 )

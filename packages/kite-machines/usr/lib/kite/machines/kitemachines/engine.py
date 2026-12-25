@@ -56,13 +56,13 @@ without calling on_end with an error):
     client.stats(id, on_stats, on_end=None)                dicts, about 1 a second
     client.stats_all(on_stats, on_end=None, interval=2)    {container id: numbers} of every running
                                                             container, once per interval
-    client.push(ref, on_progress, on_end=None)             dicts, as a pull's
     client.logs(id, on_data, on_end=None, follow=True, tail=5000,
                 timestamps=False, since=None)               raw bytes (multiplexed
                                                             unless the container has a
                                                             TTY: containers.LogDemux)
     client.pull(ref, on_progress, on_end=None)             dicts (containers.PullProgress)
     client.pull_sync(ref, on_progress=None)               the same, waiting (in a thread)
+    client.push_sync(ref, on_progress=None)               to its registry
 
 on_end(error) gets None when the engine ended the stream, or the exception.
 
@@ -926,13 +926,6 @@ class Client:
                                      None, item, on_end)
         return _StatsRounds(self, on_stats, on_end, interval)
 
-    def push(self, ref, on_progress, on_end=None):
-        from . import containers
-        name, tag, _digest = containers.parse_ref(ref)
-        auth = registry_auth(name)
-        return self._json_stream("POST", "/images/%s/push" % urllib.parse.quote(name, safe="/:"), {"tag": tag}, None,
-                                 on_progress, on_end, headers={"X-Registry-Auth": auth})
-
     def logs(self, ident, on_data, on_end=None, follow=True, tail=5000, timestamps=False, since=None):
         query = {"stdout": True, "stderr": True, "follow": follow, "timestamps": timestamps,
                  "tail": "all" if tail is None else tail, "since": since}
@@ -957,7 +950,18 @@ class Client:
         for every message, on this thread. Raises EngineError with the
         pull's own words when it fails. STREAM_BOX (a list) gets the Stream,
         so another thread can close() it to cancel."""
-        stream = Stream(self, "POST", "/images/create", self._pull_query(ref))
+        self._transfer(Stream(self, "POST", "/images/create", self._pull_query(ref)), "The pull was cancelled.",
+                       on_progress, stream_box)
+
+    def push_sync(self, ref, on_progress=None, stream_box=None):
+        """Push REF (a tag of an image here) to its registry, waiting as pull_sync does."""
+        from . import containers
+        name, tag, _digest = containers.parse_ref(ref)
+        self._transfer(Stream(self, "POST", "/images/%s/push" % urllib.parse.quote(name, safe="/:"), {"tag": tag},
+                              headers={"X-Registry-Auth": registry_auth(name)}), "Stopped.", on_progress, stream_box)
+
+    @staticmethod
+    def _transfer(stream, stopped, on_progress, stream_box):
         if stream_box is not None:
             stream_box.append(stream)
         parser = JsonLines()
@@ -974,7 +978,7 @@ class Client:
             closed = stream.closed
             stream.close()
         if closed:
-            raise EngineError("The pull was cancelled.")
+            raise EngineError(stopped)
         if failure:
             raise EngineError(failure[:1].upper() + failure[1:])
 

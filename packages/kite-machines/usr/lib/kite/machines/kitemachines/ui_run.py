@@ -289,6 +289,8 @@ def run_dialog(ctx, client, image="", preset=None):
         for n in sorted(n.get("Name") or "" for n in found):
             if n and n not in ("host", "none", "bridge"):
                 network.append(n, n)
+        if preset.get("network"):
+            network.set_active_id(preset["network"])
     ctx.run(client.networks, fill_networks, lambda _e: False)
 
     def taken(rows):
@@ -307,7 +309,7 @@ def run_dialog(ctx, client, image="", preset=None):
         for volume in preset.get("volumes") or ():
             volumes.add_line(volume)
         tty.set_active(bool(preset.get("tty")))
-        more.set_expanded(bool(preset.get("tty")))
+        more.set_expanded(bool(preset.get("tty") or preset.get("network")))
         ctx.run(lambda: [containers.container_row(c) for c in client.containers()], taken, lambda _e: taken([]))
 
     def show_error(text, widget=None):

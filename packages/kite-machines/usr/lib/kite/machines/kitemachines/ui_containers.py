@@ -731,7 +731,7 @@ class ContainersPage(EnginePage):
         project=NAME: a compose project's; search=WORDS: the list with only these; action="run" (with
         example=ID, a details.EXAMPLES one) or "compose": that dialog."""
         if search is not None:
-            self.close_detail()
+            self.close_detail(animate=False)
             self.search.set_text(search)
             self.filter.set_active_id("all")
         if action in ("run", "compose"):
