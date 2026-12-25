@@ -86,7 +86,7 @@ Worktree `../audit-extras`, branch `claude/audit-extras`. Each fault in one line
 - A real machine's screen (SPICE), a real phone, real containers, an external disk, a real installation through pkexec, signing out during one: nothing here may touch
   them. The scope call was tried on a process of this account; keep_going, the .deb checks, fstab and the rest ran as root in a user namespace (tests/test-storage.sh).
 - The gain of not asking nmcli at start-up: only `systemd-analyze critical-chain` on a computer with the Firewall tells.
-- 128 % and 150 % text beyond 125 %; high contrast.
+- Text at 150 % (125 % was looked at); high contrast.
 
 ## Asked of the main session (shared toolkit)
 - The wheel over a number box, a drop-down or a slider in a scrolled page changes it instead of scrolling (GTK 3's way; read in the code, not provoked): a machine's memory, the
