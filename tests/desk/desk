@@ -221,6 +221,8 @@ class Desk:
         return found
 
     def wf(self, method, **data):
+        if os.path.exists(self.dir + "/used"):
+            os.utime(self.dir + "/used")        # in use: gives way to nobody (room)
         if not hasattr(self, "ipc"):
             self.ipc = socket.socket(socket.AF_UNIX)
             self.ipc.settimeout(20)
