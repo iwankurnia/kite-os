@@ -2,6 +2,7 @@
 archive (Properties: properties.py). Each fits a 1366 x 768 screen with room to
 spare."""
 import os
+import threading
 
 import gi
 
@@ -275,15 +276,23 @@ def compress(parent, paths):
     folder = os.path.dirname(os.path.abspath(paths[0]))
     d, area = _dialog(parent, "Compress", 440)
     area.pack_start(kiteui.label("Make an archive", "kite-title", "small"), False, False, 0)
-    total = 0
-    for p in paths:
-        try:
-            total += engine.count_tree(p)[0]
-        except OSError:
-            pass
-    area.pack_start(kiteui.label("%s · %s · saved in %s" % (
-        "1 item" if len(paths) == 1 else "%d items" % len(paths), names.format_size(total),
-        names.base(folder) or names.shown(folder)), "kite-muted", wrap=True), False, False, 0)
+    items = "1 item" if len(paths) == 1 else "%d items" % len(paths)
+    where = "saved in %s" % (names.base(folder) or names.shown(folder))
+    facts = kiteui.label("%s · %s" % (items, where), "kite-muted", wrap=True)
+    area.pack_start(facts, False, False, 0)
+    closed = threading.Event()
+    d.connect("destroy", lambda *_: closed.set())
+
+    def count():                # a folder can hold a hundred thousand files: the dialog does not wait
+        total = 0
+        for p in paths:
+            try:
+                total += engine.count_tree(p, closed)[0]
+            except OSError:
+                pass
+        return total
+    kiteui.run_async(count, lambda total: closed.is_set() or facts.set_text(
+        "%s · %s · %s" % (items, names.format_size(total), where)), lambda _e: None)
     area.pack_start(kiteui.section_label("Name"), False, False, 0)
     state = {"fmt": "zip"}
     entry = Gtk.Entry(text=names.shown(archive.default_archive_name(paths, "zip")), activates_default=True)
@@ -315,6 +324,9 @@ def compress(parent, paths):
     d.destroy()
     if r != Gtk.ResponseType.OK or names.valid_name(name) is not None:
         return None
+    ext = dict((f, e) for f, e, _l in archive.FORMATS)[state["fmt"]]
+    if not name.lower().endswith(ext) and names.valid_name(name + ext) is None:
+        name += ext             # without it nothing would know the file for an archive
     return os.path.join(folder, name), state["fmt"]
 
 

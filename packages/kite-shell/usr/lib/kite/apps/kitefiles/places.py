@@ -123,6 +123,18 @@ def can_be_pulled_out(path):
     return False
 
 
+def nearest(path):
+    """The nearest folder above PATH that is there; None when that is only
+    the way to a drive (/media, /run/media/NAME) or the top of the computer."""
+    while path not in ("", "/"):
+        path = os.path.dirname(path)
+        if os.path.isdir(path):
+            break
+    user = os.path.basename(os.path.expanduser("~"))
+    way = {"", "/", "/mnt"} | {b + n for b in ("/media", "/run/media") for n in ("", "/" + user)}
+    return None if path in way or path == "/run" else path
+
+
 _cache = {"pseudo": None}
 
 

@@ -70,6 +70,7 @@ def mode_from_setting(value, legacy_list="details"):
     value = LEGACY_MODES.get(value, value)
     return value if value in MODES else "icons"
 BATCH = 400
+CHANGES = 150              # changes on the disk shown in one go: more wait for the next, the window never does
 FIRST = 200                # rows shown at once while the rest of a big folder fills out of sight
 ATTRS = ",".join((
     "standard::name", "standard::display-name", "standard::type", "standard::size", "time::created",
@@ -427,6 +428,7 @@ class FolderView(Gtk.Box):
         "loaded": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "dropped": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str)),
         "failed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        "gone": (GObject.SignalFlags.RUN_FIRST, None, (str,)),          # the folder shown is no longer there
     }
 
     def __init__(self, mode="icons"):
@@ -1105,6 +1107,10 @@ class FolderView(Gtk.Box):
         if gen != self.generation:
             return
         E = Gio.FileMonitorEvent
+        if gfile.get_path() == self.folder and event in (E.DELETED, E.UNMOUNTED, E.MOVED_OUT, E.RENAMED):
+            if not os.path.isdir(self.folder):
+                GLib.idle_add(lambda: (gen == self.generation and self.emit("gone", self.folder), False)[1])
+            return
         if event in (E.MOVED_OUT, E.DELETED):
             self._monitor_changes[gfile.get_path()] = "gone"
         elif event in (E.MOVED_IN, E.CREATED, E.CHANGES_DONE_HINT, E.ATTRIBUTE_CHANGED):
@@ -1116,7 +1122,8 @@ class FolderView(Gtk.Box):
         else:
             return
         if not self._monitor_timer:
-            self._monitor_timer = GLib.timeout_add(250, self._apply_changes, gen)
+            # every change lays the whole view out again: seldom in a big folder
+            self._monitor_timer = GLib.timeout_add(250 if len(self.order) < 1000 else 1000, self._apply_changes, gen)
 
     def _apply_changes(self, gen):
         if gen != self.generation:
@@ -1125,15 +1132,20 @@ class FolderView(Gtk.Box):
         if self._fill_source:
             return True                 # a big fill is still running: changes wait for the full store
         self._monitor_timer = 0
-        changes, self._monitor_changes = self._monitor_changes, {}
-        for path, what in changes.items():
+        changes = list(self._monitor_changes.items())
+        self._monitor_changes = dict(changes[CHANGES:])
+        if self._monitor_changes:
+            self._monitor_timer = GLib.timeout_add(50, self._apply_changes, gen)
+        gone = []
+        for path, what in changes[:CHANGES]:
             if path is None or os.path.dirname(path) != self.folder:
                 continue
             name = os.path.basename(path)
             if what == "check" and os.path.lexists(path) and not (name.startswith(".") and ".kite-part-" in name):
                 self.update_entry(Entry(path))
             else:
-                self.remove_entry(path)
+                gone.append(path)
+        self.remove_entries(gone)
         self._show_page()
         self.emit("selection-changed")
         return False
@@ -1153,19 +1165,20 @@ class FolderView(Gtk.Box):
         if not self._shown(e):
             return
         # Insert at its sorted place.
-        merged = names.sort_entries(self.order + [e], self.sort_key, self.sort_desc)
-        index = merged.index(e)
-        self.order = merged
+        index = names.place_for(e, self.order, self.sort_key, self.sort_desc)
+        self.order.insert(index, e)
         self._append(e, index)
         self._queue_thumbs([e])
 
-    def remove_entry(self, path):
-        self.entries.pop(path, None)
-        it = self._iter_for(path)
-        if it is not None:
-            self.store.remove(it)
-        self.rows.pop(path, None)
-        self.order = [o for o in self.order if o.path != path]
+    def remove_entries(self, paths):
+        for path in paths:
+            self.entries.pop(path, None)
+            it = self._iter_for(path)
+            if it is not None:
+                self.store.remove(it)
+            self.rows.pop(path, None)
+        paths = set(paths)
+        self.order = [o for o in self.order if o.path not in paths]
 
     # ------------------------------------------------------- thumbnails --
     def _queue_thumbs(self, entries):

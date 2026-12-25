@@ -114,10 +114,8 @@ def natural_key(name):
 SORT_KEYS = ("name", "size", "type", "date", "created")
 
 
-def sort_entries(entries, key="name", descending=False, folders_first=True):
-    """Sort a list of objects with .name, .is_dir, .size, .mtime and
-    .type_name (or .content_type). Folders stay first whichever way the rest
-    is sorted; ties fall back to the name."""
+def sort_key(key="name"):
+    """The function that sort_entries() sorts by."""
     def k(e):
         name = natural_key(e.name)
         if key == "size":
@@ -131,8 +129,34 @@ def sort_entries(entries, key="name", descending=False, folders_first=True):
         else:
             primary = ()
         return primary + (name,)
+    return k
 
-    out = sorted(entries, key=k, reverse=descending)
+
+def place_for(entry, order, key="name", descending=False):
+    """Where ENTRY goes in ORDER, a list as sort_entries() makes it: a few
+    comparisons, where sorting thousands of files again for each one that
+    comes in holds the window up."""
+    k = sort_key(key)
+
+    def first(low, high, before):
+        while low < high:
+            mid = (low + high) // 2
+            if before(order[mid]):
+                low = mid + 1
+            else:
+                high = mid
+        return low
+    folders = first(0, len(order), lambda e: e.is_dir)
+    low, high = (0, folders) if entry.is_dir else (folders, len(order))
+    mine = k(entry)
+    return first(low, high, (lambda e: k(e) >= mine) if descending else (lambda e: k(e) <= mine))
+
+
+def sort_entries(entries, key="name", descending=False, folders_first=True):
+    """Sort a list of objects with .name, .is_dir, .size, .mtime and
+    .type_name (or .content_type). Folders stay first whichever way the rest
+    is sorted; ties fall back to the name."""
+    out = sorted(entries, key=sort_key(key), reverse=descending)
     if folders_first:
         out = [e for e in out if e.is_dir] + [e for e in out if not e.is_dir]
     return out

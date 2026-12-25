@@ -427,6 +427,7 @@ class FilesWindow(kiteui.Window):
         v.connect("loaded", mine(lambda *_: self._selection_changed()))
         v.connect("dropped", lambda _v, paths, folder, op: self._drop_transfer(op, paths, folder))
         v.connect("failed", mine(lambda _v, msg: self._load_failed(msg)))
+        v.connect("gone", lambda _v, folder: self._folder_gone(page, folder))
 
     def select_tab(self, tab):
         if tab is None or tab is self.tab:
@@ -656,6 +657,15 @@ class FilesWindow(kiteui.Window):
         if self.page is not None and not isinstance(self.get_focus(), Gtk.Entry):
             self.view.widget.grab_focus()
         return False
+
+    def _folder_gone(self, page, folder):
+        """What a tab shows was deleted, renamed or went with its drive: the
+        tab goes to what is left of the way there, or Home."""
+        if page.tab.page is not page or page.tab.location != folder:
+            return
+        up = places.nearest(folder) or HOME
+        if self._go_in(page.tab, up):
+            page.banner("“%s” is no longer there." % names.base(folder))
 
     def _load_failed(self, message):
         kiteui.message(self, "Could not open this folder", message, error=True)
@@ -1251,6 +1261,8 @@ class FilesWindow(kiteui.Window):
             mode = layouts[base]
             self.activate_action("view", GLib.Variant.new_string(mode))
             return True
+        if mods & (ctrl | alt):
+            key = Gdk.keyval_to_lower(key)          # Caps Lock makes Ctrl+L a "L"
         # Keys that always work.
         table = {
             (K.KEY_l, ctrl): self.edit_path, (K.KEY_d, alt): self.edit_path, (K.KEY_F4, 0): self.edit_path,
@@ -1606,7 +1618,7 @@ class FilesWindow(kiteui.Window):
         self.remember(undo.Record("rename", [(old, target)]), "Renamed “%s”" % names.base(old),
                       banner=False)
         if self.view.folder == os.path.dirname(old):
-            self.view.remove_entry(old)
+            self.view.remove_entries([old])
             self.view.update_entry(Entry(target))
             self.view.select_paths([target])
 
@@ -1681,9 +1693,7 @@ class FilesWindow(kiteui.Window):
         def done(res, err):
             if res is None:
                 return
-            for p in paths:
-                if not os.path.lexists(p):
-                    view.remove_entry(p)
+            view.remove_entries([p for p in paths if not os.path.lexists(p)])
             view._show_page()
             if self.page is not None:
                 self._update_header()
@@ -1731,7 +1741,8 @@ class FilesWindow(kiteui.Window):
             if failed:
                 kiteui.message(self, "Some things could not be put back",
                                "\n".join("%s: %s" % (names.base(p), m) for p, m in failed[:6]), error=True)
-            self.status.set_text("Undone: %s" % record.label()[5:])
+            if result and not failed:
+                self.status.set_text("Undone: %s" % record.label()[5:])
             if self.page is not None and self.is_folder():
                 self.reload()
                 if back:
@@ -1757,13 +1768,13 @@ class FilesWindow(kiteui.Window):
 
         def done(res, err):
             for item in items:
+                if os.path.lexists(item.path):      # stopped, or it could not go: still in the Trash,
+                    continue                        # with where it came from
                 try:
                     os.unlink(item.info)
                 except OSError:
                     pass
-            for p in paths:
-                if not os.path.lexists(p):
-                    view.remove_entry(p)
+            view.remove_entries([p for p in paths if not os.path.lexists(p)])
             view._show_page()
             if self.page is not None:
                 self._update_header()

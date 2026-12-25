@@ -105,3 +105,9 @@ def test_which_drives_can_be_pulled_out(tmp_path, monkeypatch):
         monkeypatch.setattr(places, "mount_of", lambda _p, n=name: ("/x", "ext4", "/dev/" + n))
         got[name] = places.can_be_pulled_out("/x")
     assert got == {"nvme0n1p2": False, "sdb1": True, "mmcblk0p1": False, "mmcblk1p1": True, "dm-0": True, "dm-1": False}
+
+
+def test_where_a_tab_goes_when_its_folder_is_gone(tmp_path):
+    (tmp_path / "a").mkdir()
+    assert places.nearest(str(tmp_path / "a" / "b" / "c")) == str(tmp_path / "a")
+    assert places.nearest("/nothing-like-this/deep") is None and places.nearest("/media/nobody-x/STICK/dir") is None

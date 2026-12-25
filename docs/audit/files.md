@@ -31,3 +31,14 @@ Branch `claude/audit-files`. Kept current at every commit.
 - A drive pulled out during a copy or move ends it with one sentence, not a question for each file; sources stay.
 - An undone move that failed always said "input/output error": it says the real reason.
 - Apps and terminals opened from Files get a scope of their own (kiteapps.common.launch_context, own_scope), as from Start.
+- Cancel of Extract, Compress or Empty Trash showed an error box without a reason: it just stops.
+- Files that come in or go while a big folder is shown sorted the whole folder again for each one: found by bisection, shown at most
+  150 at a time, and once a second (not four times) from 1,000 files. Deleting many was as slow; one pass now.
+- A folder that is deleted, renamed or whose drive goes while it is shown: the tab goes to what is left above it, or Home, and says so.
+- Delete for ever that was stopped or failed inside the Trash lost where the things came from. One thing that cannot be deleted no
+  longer keeps the rest of the Trash.
+- With Caps Lock on, Ctrl+L, Ctrl+C, Ctrl+V and so on did nothing.
+- "Undone" was said although nothing could be put back. "could not be restoreed".
+- Compress counted the folder's size before its dialog opened (seconds for a big one): counted off the main loop. A name typed without
+  .zip or .tar.gz gets it.
+- A drop on the side bar now heeds Shift (move) and Ctrl (copy) as a drop on a folder does.

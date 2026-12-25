@@ -81,6 +81,8 @@ class JobManager:
             try:
                 result = work()
                 error = None
+            except engine.Cancelled:                     # the person's own wish: nothing to say
+                result, error = None, None
             except Exception as e:                       # shown, never lost
                 result, error = None, e
             GLib.idle_add(self._finished, rec, result, error, done)
@@ -288,7 +290,8 @@ def _items(paths):
 
 def _past(verb):
     return {"copy": "copied", "move": "moved", "delete": "deleted",
-            "move to the Trash": "moved to the Trash"}.get(verb, verb + "ed")
+            "move to the Trash": "moved to the Trash", "restore": "put back",
+            "empty the Trash": "deleted"}.get(verb, verb + "ed")
 
 
 class ConflictDialog(Gtk.Dialog):
