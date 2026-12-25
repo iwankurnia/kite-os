@@ -287,7 +287,9 @@ cost while no preview is shown.
   past the drag threshold (4 mm, at least 16 px, as `ui/kitetouch.py`
   `drag_px()`) the app drags; lifted without that, the app's touch is
   cancelled before Wayfire hands the lift on and the right click goes out at
-  the finger (`longpress_t`, `tests/touchpad-gesture.cpp`). A touch another
+  the finger (`longpress_t`, `tests/touchpad-gesture.cpp`). The lift's own
+  time decides, not the timer alone: on a busy computer the timer ran out
+  before a short tap's lift was read, and a menu opened. A touch another
   plug-in has taken (`kite-touch-mark.hpp` `taken()`, Task view) is left
   alone.
 - Task view (`kite-overview`, `kite-taskview-touch.hpp`,

@@ -282,7 +282,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
 
-from . import autohide, oskmodel, popup, shellconf, symbolsize  # noqa: E402
+from . import appicon, autohide, oskmodel, popup, shellconf, symbolsize  # noqa: E402
 
 NAMESPACE = "kite-panel"
 HEIGHT = 40
@@ -498,6 +498,7 @@ class Panel:
         # dock's ring, a hover left as a patch: owner, 2026-12-13).
         self.window.set_app_paintable(True)
         self.window.connect("draw", clear_window)
+        self.window.connect("notify::scale-factor", lambda *_a: self.refresh_group_icons())
         visual = self.window.get_screen().get_rgba_visual()
         if visual is not None:
             self.window.set_visual(visual)
@@ -824,15 +825,17 @@ class Panel:
             self.theme_handler = theme.connect("changed", lambda *_a: self.refresh_group_icons())
         return button
 
-    @staticmethod
-    def set_group_icon(image, names):
+    def set_group_icon(self, image, names):
         size = image.get_pixel_size()           # kept: the bar's or the dock's (size_dock)
-        image.set_from_icon_name(pick_icon(Gtk.IconTheme.get_default(), names), Gtk.IconSize.LARGE_TOOLBAR)
-        image.set_pixel_size(size)
+        appicon.show(image, Gio.ThemedIcon.new(pick_icon(Gtk.IconTheme.get_default(), names)), size, self.dock)
 
     def refresh_group_icons(self):
+        """Another icon theme, or the screen's scale: the dock's icons are pictures, which GTK does not draw anew."""
+        appicon.forget()
         for image, names in self.group_icons:
             self.set_group_icon(image, names)
+        if self.dock and self.taskbar is not None:
+            self.taskbar.show_icons()
 
     def button(self, icon, tip, handler):
         button = Gtk.Button()
@@ -964,9 +967,10 @@ class Panel:
         self.settle_window(extra)                   # shrinks the surface too
         icon = dock_icon if on else bar["icon"]
         if self.taskbar is not None:
-            self.taskbar.set_icon_size(icon)
-        for image, _names in self.group_icons:
+            self.taskbar.set_icon_size(icon, evened=on)
+        for image, names in self.group_icons:
             image.set_pixel_size(icon)
+            self.set_group_icon(image, names)
         if getattr(self, "key_button", None) is not None:
             self.place_key_button()
         self.apply_zone()
@@ -1331,10 +1335,7 @@ class Panel:
         if self.app.lookup_action("task-view") is not None:
             self.app.activate_action("task-view", None)
             return
-        try:
-            wf.call("scale/toggle")
-        except wf.Error as e:
-            print("kiteshell.panel: Task view: %s" % e)
+        wf.order("scale/toggle")
 
     def on_quick(self, button):
         from . import quick
@@ -1347,10 +1348,7 @@ class Panel:
     def on_show_desktop(self, _button):
         from . import wf
         popup.close_all()
-        try:
-            wf.call("wm-actions/toggle_showdesktop")
-        except wf.Error as e:
-            print("kiteshell.panel: Show desktop: %s" % e)
+        wf.order("wm-actions/toggle_showdesktop")
 
     # ---- the bell ----
     def watch_notes(self):
@@ -1426,11 +1424,12 @@ class Panel:
         if view["next"] is None:
             spawn(["kite-settings", "keyboard"])
             return
-        try:
-            self.layout_state = wf.call("kite-keyboard/next")
-        except wf.Error as e:
-            print("kiteshell.panel: keyboard layout: %s" % e)
-        self.show_layouts()
+        wf.order("kite-keyboard/next", then=self.layout_changed)
+
+    def layout_changed(self, state):
+        if state is not None:
+            self.layout_state = state
+            self.show_layouts()
 
     def on_layout_press(self, _button, event):
         if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:

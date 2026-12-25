@@ -38,6 +38,7 @@ DESKTOP = "kite-clock"
 QUIET_HINT = "x-kite-quiet"
 WAIT_FOR_SERVER = 120      # s: a missed alarm at sign-in waits for the shell this long
 VOLUME = float(os.environ.get("KITE_CLOCK_VOLUME", "1.0"))
+SOUND_AFTER_MS = 250       # the card is asked for first: GStreamer's first start looks at all its parts (10 s, seen once)
 SHELL_DIR = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
 # feedbackd's events (kiteshell/feedback.py), where a computer has it
 EVENTS = {"alarm": "alarm-clock-elapsed", "timer": "timeout-completed"}
@@ -314,8 +315,9 @@ def ring(kind, item_id, plan, on_answer, seconds=None):
         except GLib.Error as e:
             print("kite-clock: notification: %s" % e.message, file=sys.stderr)
 
-    # The sound does not wait for the shell: an alarm rings although nobody
-    # can show its card. The card comes as soon as there is a shell, and again
+    # The sound does not wait for the shell, only a moment for the card to be
+    # on its way (making it holds everything up): an alarm rings although
+    # nobody can show its card. The card comes as soon as there is a shell, and again
     # from a shell that was started again meanwhile: it holds the buttons.
     def appeared(*_):
         if state["sent"]:
@@ -335,11 +337,16 @@ def ring(kind, item_id, plan, on_answer, seconds=None):
     def name_lost(*_):                      # this alarm already rings in another process
         loop.quit()
 
+    def sound():
+        if not state["answered"]:
+            state["sound"] = Sound(plan.get("sound"))
+        return False
+
     def name_got(*_):
-        state["sound"] = Sound(plan.get("sound"))
         buzz(fb, kind, seconds, state)
         bus.signal_subscribe(NOTIFY, NOTIFY, None, NOTIFY_PATH, None, Gio.DBusSignalFlags.NONE, on_signal)
         Gio.bus_watch_name_on_connection(bus, NOTIFY, Gio.BusNameWatcherFlags.NONE, appeared, vanished)
+        GLib.timeout_add(SOUND_AFTER_MS, sound)
         GLib.timeout_add_seconds(seconds, lambda: (finish("missed"), False)[1])
 
     name = "org.kiteos.Clock.Ring.%s_%s" % (kind, "".join(c for c in item_id if c.isalnum()))

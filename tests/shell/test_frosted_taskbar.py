@@ -120,11 +120,14 @@ def test_start_is_frosted_too():
     assert 'self.pinned.connect("draw", self.draw_pill_backdrop)' in code
     # the label is the pill: GTK 3 gives an event box no CSS padding or line
     assert 'self.pinned = style(Gtk.Label(xalign=0), "heading", "pinned-heading")' in code
-    # The open folder unfolds in place, a white card as the others (owner's
-    # pictures, 2026-12-25; it was a frosted card over the drawer before).
+    # The open folder is a frosted panel over the lists (owner, 2026-12-26, as
+    # Windows 11; for a day it was a card unfolded in place): what lies under
+    # it is blurred, and hardly seen through its tint in both modes.
     apps = read(os.path.join(SHELL, "kiteshell", "startapps.py"))
-    card = apps[apps.index("    def draw_card(self"):apps.index("    # ---- opening and closing ----")]
-    assert '"start_tile_strong"' in card and '"start_line_strong"' in card and "\nRADIUS = 8 " in apps
+    panel = apps[apps.index("    def draw_panel(self"):apps.index("    # ---- opening and closing ----")]
+    assert '"start_folder"' in panel and '"start_line_strong"' in panel and "FILTER_BILINEAR" in panel and "\nRADIUS = 8 " in apps
+    assert css_colour(start, "start_folder") == "alpha(@theme_base_color, 0.72)"
+    assert css_colour(os.path.join(SHARE, "shell-dark.css"), "start_folder").startswith("alpha(#")
 
 
 def test_frosted_backdrop_blurs_what_is_under_it():

@@ -5,6 +5,7 @@ button's choices, a network's password). Part of kite-shell.
     dialog = sysdialog.Dialog(app, "kite-power-dialog")
     dialog.set_content(widget)        # the card's inside
     dialog.on_cancel = callable       # Escape, a click on the dimmed part
+    dialog.on_outside = callable      # ... that click instead, where it is no answer
     dialog.present(focus=widget)
     dialog.close()
 
@@ -56,6 +57,7 @@ class Dialog:
         self.window = None
         self.card = None
         self.on_cancel = None
+        self.on_outside = None
         self.tick = 0
         self.started = 0
 
@@ -159,7 +161,7 @@ class Dialog:
         return False
 
     def _on_press(self, _win, _event):
-        self.cancel()                      # a press outside the card
+        (self.on_outside or self.cancel)()     # a press outside the card
         return True
 
 

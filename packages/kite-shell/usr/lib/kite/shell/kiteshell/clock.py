@@ -484,12 +484,12 @@ def note_clickable(note):
 
 
 def note_buttons(note):
-    """The buttons a note in the list shows, [(key, label)], at most three:
-    none once its sender has finished with it (they would do nothing)."""
+    """The buttons a note in the list shows, [(key, label)], at most three
+    (a Reply counts, which goes before them): none once its sender has finished with it (they would do nothing)."""
     from .notify import finished
     if finished(note):
         return []
-    return [(k, t) for k, t in (note.get("actions") or []) if k != "default" and t][:3]
+    return [(k, t) for k, t in (note.get("actions") or []) if k != "default" and t][:2 if note.get("reply") else 3]
 
 
 def _make_calendar(app):
@@ -499,7 +499,7 @@ def _make_calendar(app):
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
-    from . import appicon, popup, tips
+    from . import appicon, popup, replybox, tips
 
     def image(name, size=16):
         img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
@@ -508,7 +508,7 @@ def _make_calendar(app):
         return img
 
     def on_button(widget):
-        while widget is not None and not isinstance(widget, Gtk.Button):
+        while widget is not None and not isinstance(widget, (Gtk.Button, Gtk.Entry)):
             widget = widget.get_parent()
         return widget is not None
 
@@ -1303,7 +1303,8 @@ def _make_calendar(app):
             for position, note in enumerate(notes):
                 key = note.get("id")
                 said = {k: v for k, v in note.items() if k != "pixbuf"}, ago_text(note.get("time") or now, now, twenty_four)
-                row = old.pop(key)[1] if key in old and old[key][0] == said else None
+                # (the one an answer is typed in stays as it is, too)
+                row = old.pop(key)[1] if key in old and (old[key][0] == said or self.typed_in(old[key][1])) else None
                 if row is None:
                     row = self.row(note, now, twenty_four)
                     self.list.pack_start(row, False, False, 0)
@@ -1387,8 +1388,13 @@ def _make_calendar(app):
                 body_label = label
             # The note's own buttons, as on its pop-up (A2-7).
             actions = note_buttons(note)
-            if actions:
+            if actions or note.get("reply"):
                 row = Gtk.Box(spacing=6, margin_top=6)
+                if note.get("reply"):
+                    button = Gtk.Button(label="Reply")
+                    button.get_style_context().add_class("pill")
+                    button.connect("clicked", lambda _b, w=text, r=row: self.start_reply(note, w, r))
+                    row.pack_start(button, False, False, 0)
                 for key, title in actions:
                     button = Gtk.Button()
                     words = Gtk.Label(label=title, ellipsize=Pango.EllipsizeMode.END, max_width_chars=14)
@@ -1401,6 +1407,8 @@ def _make_calendar(app):
             if summary_label is not None:
                 tips.when_cut(summary_label, summary_label)
             box.pack_start(text, True, True, 0)
+            if note.get("reply") and self.server.drafts.get(note.get("id")):
+                self.start_reply(note, text, row, focus=False)      # begun already
             close = Gtk.Button()
             close.get_style_context().add_class("note-close")
             close.get_style_context().add_class("note-delete")
@@ -1447,6 +1455,42 @@ def _make_calendar(app):
                                (self.act(i, "default") if opens else self.mark_read([i])))
                 return self.swipeable(events, note.get("id"))
             return self.swipeable(box, note.get("id"))
+
+        def typed_in(self, row):
+            window = row.get_toplevel()
+            focus = window.get_focus() if isinstance(window, Gtk.Window) else None
+            return isinstance(focus, Gtk.Entry) and focus.is_ancestor(row)
+
+        def start_reply(self, note, text, row, focus=True):
+            """The field in the place of the note's buttons (kiteshell.replybox).
+            What is typed is kept with the note until it is sent or given up."""
+            note_id, drafts = note.get("id"), self.server.drafts
+
+            def send(said):
+                field.get_toplevel().set_focus(None)        # the row may change now
+                self.server.reply(note_id, said)
+                if self.shade:
+                    self.close()
+
+            def cancel():
+                drafts.pop(note_id, None)
+                field.destroy()
+                row.show()
+            field = replybox.make(note.get("reply"), note.get("summary"), drafts.get(note_id), send, cancel)
+            field.set_margin_top(6)
+            field.entry.connect("changed", lambda e: drafts.__setitem__(note_id, e.get_text()))
+            row.set_no_show_all(True)
+            row.hide()
+            text.pack_start(field, False, False, 0)
+            field.show_all()
+            if focus:
+                field.entry.grab_focus_without_selecting()
+
+        def on_key(self, window, event):
+            focus = window.get_focus()
+            if isinstance(focus, Gtk.Entry):
+                return False                    # Escape gives up the answer first (replybox)
+            return super().on_key(window, event)
 
         def swipeable(self, widget, note_id):
             """A finger (or the mouse) swipes a notification sideways to

@@ -1335,7 +1335,8 @@ def _make_card(app):
                 self.long_press = Gtk.GestureLongPress.new(self.main)
                 self.long_press.set_touch_only(True)       # a slow mouse click still switches it
                 self.long_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-                self.long_press.connect("pressed", self.on_long_press, on_more)
+                from . import hold
+                hold.long_press(self.long_press, lambda _x, _y: self.on_long_press(on_more))
                 self.main.connect("button-press-event", self.on_button, on_more)
             # Wrapped to the tile's width (a small natural width, so a name
             # never widens its column); "…" only past the second line.
@@ -1347,9 +1348,8 @@ def _make_card(app):
             # The name is under the tile: a tooltip only while it is cut.
             tips.when_cut(self, self.label)
 
-        @staticmethod
-        def on_long_press(gesture, _x, _y, on_more):
-            gesture.set_state(Gtk.EventSequenceState.CLAIMED)     # no click after it
+        def on_long_press(self, on_more):
+            self.long_press.set_state(Gtk.EventSequenceState.CLAIMED)     # no click after it
             on_more()
 
         @staticmethod

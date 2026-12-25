@@ -26,6 +26,8 @@
 @define-color start_tile alpha(@theme_base_color, 0.42);
 @define-color start_tile_hover alpha(@theme_base_color, 0.66);
 @define-color start_tile_strong alpha(@theme_base_color, 0.48);
+/* an open folder lies over the lists: they must not be read through it */
+@define-color start_folder alpha(@theme_base_color, 0.72);
 @define-color start_field alpha(@theme_base_color, 0.82);
 @define-color start_tile_shine alpha(white, 0.55);
 @define-color start_line alpha(@theme_fg_color, 0.11);
@@ -164,7 +166,6 @@ window.kite-start-window {
 .kite-start button.card.drop-into { background-color: alpha(@theme_selected_bg_color, 0.20); }
 .kite-start button.card label { font-size: 8.75pt; }
 .kite-start button.card box > label { margin-top: 5px; }
-.kite-start button.folder-card .chevron { margin-top: 1px; color: @start_quiet; }
 .kite-start button.folder-card.open {
     border-color: alpha(@theme_selected_bg_color, 0.55);
     background-color: alpha(@theme_selected_bg_color, 0.09);
@@ -182,7 +183,6 @@ window.kite-start-window {
 .kite-start .letter { padding: 6px 9px 4px; font-size: 9pt; font-weight: 500; color: @start_quiet; }
 .kite-start button.app-row { min-height: 34px; padding: 0 8px; }
 .kite-start button.app-row label { font-size: 10pt; }
-.kite-start button.app-row .chevron { color: @start_quiet; }
 .kite-start button.app-row.open { background-color: alpha(@theme_selected_bg_color, 0.12); }
 .kite-start .index { font-size: 7.25pt; font-weight: 500; color: alpha(@theme_fg_color, 0.80); }
 
@@ -201,11 +201,13 @@ window.kite-start-window {
     font-weight: 700;
 }
 
-/* ---- an open folder, unfolded in place (startapps.Pane) ---- */
+/* ---- an open folder, over the lists (startapps.Pane) ---- */
 .kite-start .folder {
-    padding: 9px 11px 11px;           /* its white card, line and tip: startapps.Pane.draw_card */
+    padding: 11px 13px 13px;          /* its glass, line and shadow: startapps.Pane.draw_panel */
 }
-.kite-start .folder-head { padding: 0 0 8px 2px; }
+.kite-start button.folder-name { min-height: 26px; padding: 0 6px; border: none; border-radius: 4px; box-shadow: none; background: none; }
+.kite-start button.folder-name:hover { background-color: alpha(@theme_fg_color, 0.07); }
+.kite-start .folder-head { padding: 0 0 8px 0; }
 .kite-start .folder-title { font-size: 10.5pt; font-weight: 600; color: @theme_fg_color; }
 .kite-start entry.folder-title {
     min-height: 26px;
@@ -217,8 +219,6 @@ window.kite-start-window {
     background-color: alpha(@theme_fg_color, 0.07);
     caret-color: @theme_selected_bg_color;
 }
-.kite-start .folder-count { color: @start_quiet; }
-.kite-start .folder-note { padding-top: 6px; font-size: 9pt; color: @start_quiet; }
 .kite-start button.cell { padding: 4px 2px 5px; }
 .kite-start button.cell label { font-size: 8.75pt; }
 .kite-start button.cell box > label { margin-top: 5px; }
@@ -405,7 +405,7 @@ popover.kite-start-popover button.menu-row:active { background-color: alpha(@the
 .kite-start.solid button.card.open { border-color: @theme_selected_bg_color; box-shadow: inset 0 0 0 2px @theme_selected_bg_color; }
 .kite-start.solid .list-note,
 .kite-start.solid .result-where, .kite-start.solid .result-facts, .kite-start.solid .letter,
-.kite-start.solid .hint, .kite-start.solid .folder-note, .kite-start.solid .folder-count { color: @theme_fg_color; }
+.kite-start.solid .hint { color: @theme_fg_color; }
 
 /* Right-click menus (when the shell's own menu style is not loaded). */
 menu.kite-menu {
