@@ -256,7 +256,8 @@ def install():
                     w = stack.pop()
                     if isinstance(w, Gtk.ScrolledWindow) and w.get_child_visible():
                         adj, size = w.get_vadjustment(), w.get_allocated_width() * w.get_allocated_height()
-                        if adj.get_value() + adj.get_page_size() < adj.get_upper() - 2 and adj.get_page_size() > 80 and (best is None or size > best[0]):
+                        page = w.get_allocated_width() > 0.4 * window.get_allocated_width()     # not a list at the side
+                        if page and adj.get_value() + adj.get_page_size() < adj.get_upper() - 2 and adj.get_page_size() > 80 and (best is None or size > best[0]):
                             best = (size, adj)
                     stack.extend(k for k in kids(w) if k.get_mapped())
             if best is None:
