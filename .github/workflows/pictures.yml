@@ -3,7 +3,8 @@ name: Pictures
 # Every window and pop-up of KiteOS opened from this checkout on a private desktop (tests/desk), without
 # KiteOS or a graphics chip on the computer: photographed in light, dark, with large text and as small
 # as it goes, and red for what is certainly wrong (tests/desk/pictures says what). Then random use of
-# the whole desktop for a minute, twice (tests/desk/stress). The pictures are kept for seven days.
+# the whole desktop for a minute, twice (tests/desk/stress), and the Wi-Fi code against cards made of
+# software (tests/wifi). The pictures are kept for seven days.
 on:
   workflow_dispatch:
   push:
@@ -13,6 +14,7 @@ on:
       - 'compositor/**'
       - 'patches/wayfire/**'
       - 'tests/desk/**'
+      - 'tests/wifi/**'
       - '.github/workflows/pictures.yml'
 concurrency:
   group: pictures-${{ github.ref }}
@@ -111,3 +113,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'stress-${{ matrix.seed }}', path: out, retention-days: 7, if-no-files-found: ignore}
+
+  wifi:
+    needs: prepare
+    name: Wi-Fi, hotspot, flight mode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with: {path: /tmp/image.tar.zst, key: '${{ needs.prepare.outputs.image }}', fail-on-cache-miss: true}
+      - name: The image
+        run: zstd -dc /tmp/image.tar.zst | docker load && rm /tmp/image.tar.zst
+      - name: Networks, the hotspot and flight mode
+        run: tests/wifi/run.sh

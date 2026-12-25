@@ -15,7 +15,8 @@ RUN set -eu; apt-get update -q; \
     apt-get satisfy -y -q --no-install-recommends "$wants"; \
     apt-get install -y -q --no-install-recommends bubblewrap python3-dbusmock python3-pil curl ca-certificates locales \
         pipewire pipewire-pulse wireplumber upower network-manager bluez psmisc libgl1-mesa-dri libegl1 libgles2 fonts-wqy-microhei \
-        python3-libvirt gir1.2-libvirt-glib-1.0 gir1.2-spiceclientgtk-3.0 gir1.2-libosinfo-1.0 xdg-user-dirs at-spi2-core; \
+        python3-libvirt gir1.2-libvirt-glib-1.0 gir1.2-spiceclientgtk-3.0 gir1.2-libosinfo-1.0 xdg-user-dirs at-spi2-core \
+        systemd-sysv udev polkitd wpasupplicant iproute2 iputils-ping nftables kmod; \
     sed -i 's/^# *\(en_GB.UTF-8\)/\1/' /etc/locale.gen; locale-gen >/dev/null; \
     rm -rf /var/lib/apt/lists/*
 # KiteOS as the packages bring it, unpacked: their scripts set up a real computer (greeter, udev, start-up image).
