@@ -19,3 +19,5 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
 - **image 1, buttons above the on-screen keyboard**: was there (302b936b; `Screen.fit_keyboard`, setup's `lift_corners`). Seen again: the login page with the keys up, scale changed to 1.5 and back while they show; the lock screen is the same class,
   setup's page was tested in the audit (`test_the_card_fits_every_screen`).
 - **system 14, the hotspot beside a connected modem**: done (`kiteshell/hotspot.py`, "spare"), also for a phone's internet by Bluetooth. **Only a laptop with a modem can show it.**
+- **audio 3, the charge limit is offered once**: done (`kiteshell/chargehint.py`): when the charger is plugged in, 200 charge cycles or 85 % of the design capacity, `kite-power charge-limit` says "off", never told before. No timer; the /sys
+  files are read only until it was told. **Only a laptop with such a control can show it for real.**
