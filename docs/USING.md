@@ -52,7 +52,7 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   a new window.
 - **Quick settings** (click the network, volume and battery icons): Wi-Fi,
   Bluetooth, volume, brightness and the power mode, plus Settings, Lock and
-  the power menu. **Notifications** pop up at the bottom right; the calendar
+  the power menu. **Notifications** pop up at the bottom right (messages of apps that offer it have a Reply button, there and later in the list); the calendar
   (click the clock) keeps the ones you have not read.
 - **Keys:** Super+L locks the screen, Super+E opens Files, Super+I Settings,
   Ctrl+Shift+Esc Task Manager, Print Screen takes a screenshot (Shift+Print
