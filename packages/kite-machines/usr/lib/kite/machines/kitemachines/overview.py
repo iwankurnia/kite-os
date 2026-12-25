@@ -122,13 +122,15 @@ class OverviewPage(Gtk.Box):
     # ---- the page ----
     def fill(self, data):
         self.reading = False
+        place = kiteui.focus_place(self.body) if self.body is not None else []
         if self.body is not None:
-            self.remove(self.body)
+            self.body.destroy()
         children = [kiteui.page_title("Overview", "Containers and virtual machines on this computer")]
         children.append(self.quick_actions())
         # two equal cards side by side; one above the other in a narrow window
         tiles = Gtk.FlowBox(homogeneous=True, min_children_per_line=1, max_children_per_line=2,
                             selection_mode=Gtk.SelectionMode.NONE, column_spacing=16, row_spacing=16)
+        kiteui.add_class(tiles, "kite-machines-summaries")
         for card in (self.containers_card(data), self.vms_card(data)):
             card.set_size_request(260, -1)
             tiles.add(card)
@@ -145,9 +147,10 @@ class OverviewPage(Gtk.Box):
         self.body = kiteui.page(*children, width=860)
         self.pack_start(self.body, True, True, 0)
         self.body.show_all()
+        kiteui.focus_at(self.body, place)
 
     def quick_actions(self):
-        box = Gtk.Box(spacing=8)
+        box = kiteui.Wrap(spacing=8)
         kiteui.add_class(box, "kite-machines-quick")
         for label, icon, page, kw in (
                 ("Run a container", "media-playback-start-symbolic", "containers", {"action": "run"}),
@@ -166,7 +169,9 @@ class OverviewPage(Gtk.Box):
         head.pack_start(kiteui.label(title, "kite-machines-card-title"), False, False, 0)
         box.pack_start(head, False, False, 0)
         for text, cls in lines:
-            box.pack_start(kiteui.label(text, cls, wrap=True), False, False, 0)
+            line = kiteui.label(text, cls, wrap=True)
+            line.set_max_width_chars(34)        # a long sentence must not put the two cards under each other
+            box.pack_start(line, False, False, 0)
         button = kiteui.pill_button(button_label)
         button.set_halign(Gtk.Align.START)
         button.set_margin_top(6)
@@ -263,8 +268,12 @@ class OverviewPage(Gtk.Box):
     def clean_up(self):
         dialog = Gtk.Dialog(title="Clean up", transient_for=self.ctx.window, modal=True)
         kiteui.dialog_look(dialog)
+        dialog.set_resizable(False)             # as tall as its words, no more
         area = dialog.get_content_area()
         area.set_spacing(10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(area, "set_margin_" + side)(20)
+        area.pack_start(kiteui.label("Clean up", "kite-dialog-title"), False, False, 0)
         area.pack_start(kiteui.label("Choose what to remove. Running containers and what they use are kept.",
                                      wrap=True), False, False, 0)
         choices = []
@@ -273,7 +282,8 @@ class OverviewPage(Gtk.Box):
                                ("dangling", "Untagged images (left over from builds)", True),
                                ("volumes", "Volumes no container uses, not even a stopped one (their data is deleted)", False),
                                ("cache", "Build cache", True)):
-            check = Gtk.CheckButton(label=words, active=on)
+            check = Gtk.CheckButton(active=on)
+            check.add(kiteui.label(words, wrap=True))
             check.key = key
             area.pack_start(check, False, False, 0)
             choices.append(check)

@@ -38,6 +38,10 @@ textview.kite-machines-log { font-size: 9.5pt; }
     background-color: @kite_surface;
 }
 
+/* the log's switches in its tool bar: on is seen at once */
+button.kite-machines-toggle:checked { background-color: @kite_accent_soft; color: @kite_accent_text; }
+
 /* Stats */
+.kite-machines-detail flowboxchild .kite-section { margin-left: 0; padding-left: 0; }
 .kite-machines-stat-value { font-size: 16pt; font-weight: 600; }
 .kite-machines-detail flowboxchild { padding: 0; }

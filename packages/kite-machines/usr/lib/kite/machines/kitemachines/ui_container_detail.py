@@ -33,7 +33,8 @@ except (ValueError, ImportError):
 TABS = (("logs", "Logs"), ("terminal", "Terminal"), ("stats", "Stats"), ("inspect", "Inspect"),
         ("mounts", "Mounts"))
 LOG_TAIL = 2000          # lines asked for when the log opens
-LOG_CAP = 5000           # lines kept in the view (memory stays bounded)
+LOG_CAP = 5000           # lines kept in the view (memory stays bounded) ...
+LOG_CHARS = 2000000      # ... and characters: a program may write for ever without a line end
 SEARCH_CAP = 2000        # matches highlighted at most
 # Lines coloured by what they say, whichever stream they came on (nginx and
 # many others write ordinary notices to stderr, so stderr itself is no sign)
@@ -51,8 +52,9 @@ def theme_colour(widget, name, fallback):
     return rgba
 
 
-def text_view():
+def text_view(name):
     view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+    view.get_accessible().set_name(name)
     kiteui.add_class(view, "kite-mono", "kite-machines-log")
     view.set_left_margin(12)
     view.set_right_margin(12)
@@ -80,6 +82,8 @@ class Finder:
         self.match = self.buf.create_tag("match", background_rgba=self._tint(0.30))
         self.current = self.buf.create_tag("current", background_rgba=self._tint(0.65))
         self.cursor = None
+        self.shown = None                       # the mark the view was last sent to
+        self.again = 0
         entry.connect("search-changed", lambda *_: self.highlight_all())
         entry.connect("activate", lambda *_: self.next(1))
         entry.connect("next-match", lambda *_: self.next(1))
@@ -155,7 +159,21 @@ class Finder:
             self.cursor = buf.create_mark(None, mark_at, False)
         else:
             buf.move_mark(self.cursor, mark_at)
-        self.view.scroll_to_iter(a, 0.1, True, 0.0, 0.4)
+        if self.shown is None:
+            self.shown = buf.create_mark(None, a, True)
+        else:
+            buf.move_mark(self.shown, a)
+        # (to a mark: GTK goes there once it has measured the lines before it; to
+        # an iter it went to where the line would be if none was wrapped)
+        self.view.scroll_to_mark(self.shown, 0.1, True, 0.0, 0.4)
+        if not self.again:                      # and once more when the lines around it are measured too
+            self.again = GLib.idle_add(self.settle, priority=GLib.PRIORITY_LOW)
+
+    def settle(self):
+        self.again = 0
+        if self.shown is not None and self.text():
+            self.view.scroll_to_mark(self.shown, 0.1, True, 0.0, 0.4)
+        return False
 
 
 def search_bar(placeholder):
@@ -181,10 +199,10 @@ class LogsView(Gtk.Box):
         self.generation = 0
         entry, count = search_bar("Search the log")
         self.timestamps = Gtk.ToggleButton(label="Timestamps")
-        kiteui.add_class(self.timestamps, "kite-pill")
+        kiteui.add_class(self.timestamps, "kite-pill", "kite-machines-toggle")
         self.timestamps.connect("toggled", lambda *_: self.restart())
         self.wrap = Gtk.ToggleButton(label="Wrap lines")
-        kiteui.add_class(self.wrap, "kite-pill")
+        kiteui.add_class(self.wrap, "kite-pill", "kite-machines-toggle")
         self.wrap.set_active(True)
         self.wrap.connect("toggled", self.on_wrap)
         copy = kiteui.round_button("edit-copy-symbolic", "Copy the log (or what is selected)")
@@ -199,7 +217,7 @@ class LogsView(Gtk.Box):
         buttons.pack_start(copy, False, False, 0)
         buttons.pack_start(clear, False, False, 0)
         self.pack_start(toolbar(bar, self.state, self.timestamps, self.wrap, buttons), False, False, 0)
-        self.view = text_view()
+        self.view = text_view("Log")
         self.view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         buf = self.view.get_buffer()
         # created in this order so a line with both words is red (later tags win)
@@ -313,9 +331,11 @@ class LogsView(Gtk.Box):
             for match in pattern.finditer(text):
                 buf.apply_tag(tag_, buf.get_iter_at_offset(start_offset + match.start()),
                               buf.get_iter_at_offset(start_offset + match.end()))
-        lines = buf.get_line_count()
-        if lines > LOG_CAP:
-            cut = buf.get_iter_at_line(lines - LOG_CAP)
+        lines, chars = buf.get_line_count(), buf.get_char_count()
+        if lines > LOG_CAP or chars > LOG_CHARS:
+            cut = buf.get_iter_at_line(max(0, lines - LOG_CAP))
+            if chars - cut.get_offset() > LOG_CHARS:
+                cut = buf.get_iter_at_offset(chars - LOG_CHARS * 3 // 4)
             removed = cut.get_offset()
             buf.delete(buf.get_start_iter(), cut)
             start_offset = max(0, start_offset - removed)
@@ -659,7 +679,7 @@ class InspectView(Gtk.Box):
         bar.pack_start(count, False, False, 0)
         bar.pack_end(copy, False, False, 0)
         self.pack_start(bar, False, False, 0)
-        self.view = text_view()
+        self.view = text_view("Everything the engine knows of the container")
         self.finder = Finder(self.view, entry, count)
         self.pack_start(framed(self.view), True, True, 0)
         self.shown_text = None
@@ -788,6 +808,7 @@ class ContainerDetail(Gtk.Box):
                       "inspect": InspectView(self), "mounts": MountsView(self)}
         for key, _label in TABS:
             self.stack.add_named(self.views[key], key)
+            self.views[key].show()              # a stack shows no hidden child: "Open in terminal" came out at Logs
         body = kiteui.page(self.stack, width=PAGE_WIDTH, scroll=False)
         body.column.set_margin_top(0)
         body.column.set_child_packing(self.stack, True, True, 0, Gtk.PackType.START)

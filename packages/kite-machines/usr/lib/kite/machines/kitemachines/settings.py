@@ -120,8 +120,9 @@ class SettingsPage(Gtk.Box):
 
     def fill(self, state):
         self.building = False
+        place = kiteui.focus_place(self.body) if self.body is not None else []
         if self.body is not None:
-            self.remove(self.body)
+            self.body.destroy()
         prefs = self.ctx.prefs
         children = [kiteui.page_title("Settings")]
 
@@ -177,6 +178,7 @@ class SettingsPage(Gtk.Box):
         self.body = kiteui.page(*children, width=860)
         self.pack_start(self.body, True, True, 0)
         self.body.show_all()
+        kiteui.focus_at(self.body, place)
         self.measure_storage()
 
     def measure_storage(self):
@@ -215,6 +217,7 @@ class SettingsPage(Gtk.Box):
                 dockerctx.use("default")
         except OSError as e:
             self.ctx.toast("Could not change the docker command: %s" % (e.strerror or e))
+            GLib.idle_add(lambda: (self.build(), False)[1])     # the switch goes back
             return True
         self.ctx.prefs["kite_context"] = bool(active)
         self.ctx.save_prefs()
@@ -224,21 +227,25 @@ class SettingsPage(Gtk.Box):
     def on_signin(self, switch, active):
         self.ctx.prefs["start_at_signin"] = bool(active)
         self.ctx.save_prefs()
-        self._unit(RESTART_UNIT, active, now=False)
+        self._unit(RESTART_UNIT, active, "start_at_signin", now=False)
         return False
 
     def on_saver(self, switch, active, key):
         self.ctx.prefs[key] = bool(active)
         self.ctx.save_prefs()
         wanted = bool(self.ctx.prefs.get("saver_pause_vms") or self.ctx.prefs.get("saver_stop_containers"))
-        self._unit(POWER_PATH_UNIT, wanted, now=True)
+        self._unit(POWER_PATH_UNIT, wanted, key, now=True)
         return False
 
-    def _unit(self, unit, on, now):
+    def _unit(self, unit, on, key, now):
+        """KEY: the setting that asked for it; it goes back when systemd refuses."""
         args = ["enable" if on else "disable"] + (["--now"] if now else []) + [unit]
 
         def done(result):
             ok, message = result
             if not ok:
                 self.ctx.toast("Could not %s %s: %s" % ("switch on" if on else "switch off", unit, message))
+                self.ctx.prefs[key] = not self.ctx.prefs.get(key)
+                self.ctx.save_prefs()
+                self.build()
         self.ctx.run(lambda: systemctl_user(*args), done)

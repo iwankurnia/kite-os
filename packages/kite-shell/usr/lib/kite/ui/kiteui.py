@@ -704,6 +704,16 @@ def pill_group(items, on_change=None, active=None):
 def search_entry(placeholder="Search"):
     entry = Gtk.SearchEntry(placeholder_text=placeholder)
     add_class(entry, "kite-pill")
+
+    def stop(_entry):
+        """Escape: the words go, then, in a dialog, the dialog (GTK's search
+        field keeps the key to itself, and the dialog stayed open)."""
+        top = entry.get_toplevel()
+        if entry.get_text():
+            entry.set_text("")
+        elif isinstance(top, Gtk.Dialog):
+            top.response(Gtk.ResponseType.CANCEL)
+    entry.connect("stop-search", stop)
     entry.set_valign(Gtk.Align.CENTER)
     return entry
 
@@ -830,6 +840,41 @@ def let_go(scroller):
             child.destroy()
     scroller.connect("destroy", gone)
     return scroller
+
+
+def focus_place(top):
+    """Where in TOP the keyboard is: the way down to it, child by child ([]: elsewhere). With
+    focus_at() a page that is made again keeps the keyboard's place, which would else be lost."""
+    window = top.get_toplevel()
+    widget = window.get_focus() if isinstance(window, Gtk.Window) else None
+    place = []
+    while widget is not None and widget is not top:
+        parent = widget.get_parent()
+        children = parent.get_children() if isinstance(parent, Gtk.Container) else []
+        if widget not in children:
+            return []
+        place.insert(0, children.index(widget))
+        widget = parent
+    return place if widget is top else []
+
+
+def focus_at(top, place):
+    """The keyboard goes to PLACE of TOP (from focus_place), or near it when that is gone."""
+    if not place:
+        return
+    widget = top
+    for step in place:
+        children = widget.get_children() if isinstance(widget, Gtk.Container) else []
+        if not children:
+            break
+        widget = children[min(step, len(children) - 1)]
+    while widget is not None:
+        if widget.get_can_focus() and widget.is_sensitive():
+            widget.grab_focus()
+            return
+        if widget.child_focus(Gtk.DirectionType.TAB_FORWARD) or widget is top:
+            return
+        widget = widget.get_parent()
 
 
 # ------------------------------------------------------------ cards, rows --
@@ -1170,6 +1215,36 @@ def choice_or_list(group, items):
     return squeezer
 
 
+def wheel_scrolls_page(widget):
+    """The wheel (or two fingers) over a slider, number box or drop-down in
+    WIDGET scrolls the page it is in. GTK 3 changes the value instead: a
+    setting changed unseen while somebody scrolled past it. Where nothing
+    scrolls, the wheel goes on changing the value."""
+    def wheel(control, event):
+        if event.type != Gdk.EventType.SCROLL:
+            return False
+        scroller = control.get_ancestor(Gtk.ScrolledWindow)
+        if scroller is None:
+            return False
+        adjustment = scroller.get_vadjustment()
+        if adjustment.get_upper() <= adjustment.get_page_size():
+            return False
+        scroller.event(event)
+        return True
+
+    def inside(part):                               # a drop-down's button takes the wheel
+        part.connect("event", wheel)
+        if isinstance(part, Gtk.Container):
+            part.forall(inside)
+
+    if isinstance(widget, (Gtk.Scale, Gtk.SpinButton)):
+        widget.connect("event", wheel)
+    elif isinstance(widget, Gtk.ComboBox):
+        inside(widget)
+    elif isinstance(widget, Gtk.Container):
+        widget.foreach(wheel_scrolls_page)
+
+
 class Row(Gtk.ListBoxRow):
     """A card row: icon, title and subtitle on the left, a control on the
     right. With ON_ACTIVATE the whole row is clickable."""
@@ -1207,6 +1282,8 @@ class Row(Gtk.ListBoxRow):
         if control is None and on_activate is not None:
             box.pack_end(icon_image("go-next-symbolic"), False, False, 0)
         self.control = control
+        if control is not None:
+            wheel_scrolls_page(control)
         self._name_control()
         self.add(box)
 
@@ -1270,6 +1347,30 @@ class Card(Gtk.ListBox):
     def clear(self):
         for child in self.get_children():
             self.remove(child)
+
+
+class SideList(Gtk.ListBox):
+    """The list of pages beside a window's content: one stop for Tab, the arrows go from page to page.
+    A Gtk.ListBox takes Tab through its rows, and each row it reaches opens its page: the keyboard
+    never got into any page but the last."""
+
+    def __init__(self):
+        super().__init__()
+        add_class(self, "kite-sidebar")
+        self.set_selection_mode(Gtk.SelectionMode.SINGLE)
+
+    def do_focus(self, direction):
+        if direction not in (Gtk.DirectionType.TAB_FORWARD, Gtk.DirectionType.TAB_BACKWARD):
+            return Gtk.ListBox.do_focus(self, direction)
+        if self.get_focus_child() is not None:
+            return False
+        rows = [r for r in self.get_children() if r.get_visible() and r.get_sensitive() and r.get_can_focus()]
+        row = self.get_selected_row()
+        if row not in rows:
+            row = rows[0] if rows else None
+        if row is not None:
+            row.grab_focus()
+        return row is not None
 
 
 def card_box(child, padding=14):
@@ -1535,7 +1636,10 @@ def popup_menu(widget, event, items):
     menu.attach_to_widget(widget, None)
     menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
     menu.show_all()
-    menu.popup_at_pointer(event)
+    if event is None or event.type in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
+        menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, event)     # from the keyboard
+    else:
+        menu.popup_at_pointer(event)
     return menu
 
 

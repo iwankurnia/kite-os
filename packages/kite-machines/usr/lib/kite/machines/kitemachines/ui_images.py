@@ -30,7 +30,7 @@ def _dialog_frame(ctx, title, text=None):
     box.set_margin_start(22)
     box.set_margin_end(22)
     head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    head.pack_start(kiteui.label(title, "kite-dialog-title"), False, False, 0)
+    head.pack_start(kiteui.label(title, "kite-dialog-title", wrap=True), False, False, 0)
     if text:
         head.pack_start(kiteui.label(text, "kite-muted", wrap=True), False, False, 0)
     box.pack_start(head, False, False, 0)
@@ -45,7 +45,8 @@ def pull_dialog(ctx, client, ref="", done=None):
                                 "(ghcr.io/…, quay.io/…).")
     entry = Gtk.Entry(text=ref or "", placeholder_text="nginx:alpine")
     kiteui.add_class(entry, "kite-field")
-    entry.set_width_chars(40)
+    entry.set_width_chars(20)
+    entry.set_max_width_chars(40)
     entry.connect("activate", lambda *_: dialog.response(Gtk.ResponseType.OK))
     box.pack_start(entry, False, False, 0)
     error = kiteui.label("", "kite-error-text", wrap=True)
@@ -328,7 +329,7 @@ class ImagesPage(EnginePage):
         self.rows = []
         self.signature = None
         self.want_action = None
-        self.subtitle = kiteui.label("", "kite-subtitle")
+        self.subtitle = kiteui.label("", "kite-subtitle", wrap=True)
         self.search = kiteui.search_entry("Search images")
         self.search.set_size_request(260, -1)
         self.search.connect("search-changed", lambda *_: self.show_rows())
@@ -378,9 +379,10 @@ class ImagesPage(EnginePage):
         if signature == self.signature and self.body.get_children():
             return
         self.signature = signature
+        place = self.place()
         self.clear_body()
         if not self.rows:
-            buttons = Gtk.Box(spacing=8)
+            buttons = kiteui.Wrap(spacing=8)
             buttons.set_halign(Gtk.Align.CENTER)
             pull = kiteui.pill_button("Pull an image", suggested=True)
             pull.connect("clicked", lambda *_: self.pull())
@@ -402,6 +404,7 @@ class ImagesPage(EnginePage):
                 card.add_row(ImageRow(self, row))
             self.body.pack_start(card, False, False, 0)
         self.body.show_all()
+        kiteui.focus_at(self.body, place)
 
     # ---- actions ----
     def pull(self, ref=""):

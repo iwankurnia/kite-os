@@ -221,6 +221,7 @@ class Tile(Gtk.FlowBoxChild):
         line = Gtk.Box(spacing=8)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.name = kiteui.label(vm["title"], "kite-machines-tile-name", ellipsize=True)
+        self.name.set_max_width_chars(20)       # one long name would make every tile as wide as the page
         text.pack_start(self.name, False, False, 0)
         state_line = Gtk.Box(spacing=6)
         self.dot = state_dot(vm["state"])
@@ -411,7 +412,7 @@ class VmsPage(Gtk.Box):
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        titles.pack_start(kiteui.label("Virtual machines", "kite-title"), False, False, 0)
+        titles.pack_start(kiteui.label("Virtual machines", "kite-title", wrap=True), False, False, 0)
         self.subtitle = kiteui.label("", "kite-subtitle", wrap=True)
         titles.pack_start(self.subtitle, False, False, 0)
         head.pack_start(titles, False, False, 0)
@@ -449,6 +450,9 @@ class VmsPage(Gtk.Box):
             "Make one from an installer (an ISO file), or bring one over from VMware Workstation.")
         self.empty.set_no_show_all(True)
         self.body.pack_start(self.empty, False, False, 0)
+        for hidden in (self.kvm_banner, self.empty):    # (show_all() does nothing on them: their words are
+            for child in hidden.get_children():         # shown here, and they come up with them)
+                child.show_all()
         scroller = kiteui.page(self.body, width=PAGE_WIDTH)
         scroller.column.set_margin_top(4)
         main.pack_start(scroller, True, True, 0)
@@ -501,12 +505,10 @@ class VmsPage(Gtk.Box):
             self.kvm_banner.get_children()[0].set_text(
                 "This computer cannot run virtual machines at full speed, so they will be slow. %s"
                 % self.host["kvm_reason"])
-            self.kvm_banner.show_all()
+            self.kvm_banner.show()
         else:
             self.kvm_banner.hide()
         self.empty.set_visible(not vms)
-        if not vms:
-            self.empty.show_all()
         if self.stack.get_visible_child_name() in ("busy", "state"):
             self.stack.set_visible_child_name("list")
         if self.detail is not None:
@@ -610,8 +612,15 @@ class VmsPage(Gtk.Box):
                 self.ctx.open_console(name)
         self.act(name, lambda m: m.start(name), after=after)
 
-    def act(self, name, work, done_words=None, after=None):
-        """WORK(manager) in a thread; a toast with what went wrong."""
+    def act(self, name, work, done_words=None, after=None, refused=None, anyway=False):
+        """WORK(manager) in a thread; a toast with what went wrong (then REFUSED()).
+        One thing at a time for a machine (a second click is no second start),
+        but for what must always go (ANYWAY: Force off)."""
+        if name in self.busy_names and not anyway:
+            self.ctx.toast("%s is still busy with the last request." % name)
+            if refused is not None:
+                refused()
+            return
         manager = self.manager
 
         def run():
@@ -628,6 +637,8 @@ class VmsPage(Gtk.Box):
         def failed(error):
             self.busy_names.discard(name)
             self.ctx.toast(words(error))
+            if refused is not None:
+                refused()
             self.queue_refresh(50)
             return False
         self.busy_names.add(name)
@@ -659,7 +670,7 @@ class VmsPage(Gtk.Box):
         if kiteui.confirm(self.get_toplevel(), "Force %s off?" % name,
                           "Like pulling the plug: anything not saved inside the machine is lost.",
                           ok="Force off", destructive=True):
-            self.act(name, lambda m: m.force_off(name))
+            self.act(name, lambda m: m.force_off(name), anyway=True)
 
     def delete(self, vm):
         name = vm["name"]
@@ -982,6 +993,7 @@ class DetailView(Gtk.Box):
             self.load_snapshots()
 
     def fill_buttons(self, vm):
+        place = kiteui.focus_place(self.buttons)
         for child in self.buttons.get_children():
             self.buttons.remove(child)
             child.destroy()
@@ -1020,6 +1032,7 @@ class DetailView(Gtk.Box):
             if state == "stopping":
                 button("Force off", "system-shutdown-symbolic", lambda: page.force_off(name))
         self.buttons.show_all()
+        kiteui.focus_at(self.buttons, place)
         notes = {
             "suspended": "Saved to disk: it starts where it left off.",
             "paused": "Paused: it uses memory but no processor time.",
@@ -1065,6 +1078,7 @@ class DetailView(Gtk.Box):
         for i, (key, value) in enumerate(rows):
             self.info.attach(kiteui.label(key, "kite-muted"), 0, i, 1, 1)
             v = kiteui.label(value, ellipsize=True)
+            v.set_max_width_chars(36)           # a long file name must not push the facts under the screen
             v.set_hexpand(True)
             self.info.attach(v, 1, i, 1, 1)
         self.info.show_all()
@@ -1165,9 +1179,6 @@ class TaskView(Gtk.Box):
         self.done = False
         self.last = 0.0
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_valign(Gtk.Align.CENTER)
-        box.set_halign(Gtk.Align.CENTER)
-        box.set_size_request(min(420, PAGE_WIDTH), -1)
         box.pack_start(kiteui.label(title, "kite-machines-task-title", wrap=True), False, False, 0)
         self.bar = Gtk.ProgressBar()
         box.pack_start(self.bar, False, False, 0)
@@ -1178,9 +1189,9 @@ class TaskView(Gtk.Box):
             cancel.set_halign(Gtk.Align.END)
             cancel.connect("clicked", lambda _b: self.cancel())
             box.pack_start(cancel, False, False, 0)
-        box.set_margin_start(24)
-        box.set_margin_end(24)
-        self.pack_start(box, True, True, 0)
+        holder = kiteui.page(box, width=420, scroll=False)
+        holder.set_valign(Gtk.Align.CENTER)
+        self.pack_start(holder, True, True, 0)
 
     def progress(self, fraction, text=None):
         """From any thread."""

@@ -3,10 +3,6 @@
  * 38 px dock buttons 5 px, 52 px calculator keys 6 px,
  * the floating dock and strip 8 px; the zoom label and scroll bars pills. */
 
-/* a number box has the focus as one: its + and − take the state from it, and a dialog's
- * ring for buttons was drawn round both */
-.kite-dialog spinbutton button:focus { box-shadow: none; }
-
 /* ---- Terminal ---- */
 /* Its tabs are in the title bar: kiteui.TitleTabs, styled in kite-ui.css. */
 .kite-find-bar { padding: 6px 10px; background-color: @kite_page; }     /* no line: the colour change parts it */

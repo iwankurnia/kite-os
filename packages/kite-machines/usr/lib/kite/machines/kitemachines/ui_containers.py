@@ -95,6 +95,7 @@ class EnginePage(Gtk.Box):
         self.retry_source = 0
         self.generation = 0
         self.start_problem = None
+        self.kept = []                          # the keyboard's place while an action runs (act)
         self.stack = Gtk.Stack(hhomogeneous=False)
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(100)
@@ -160,7 +161,7 @@ class EnginePage(Gtk.Box):
         button = None
         if getattr(error, "fuse", False):
             # the home folder is on overlayfs (a live session): Podman needs fuse-overlayfs
-            button = Gtk.Box(spacing=8)
+            button = kiteui.Wrap(spacing=8)
             fuse = kiteui.pill_button("Use FUSE storage", suggested=True)
             fuse.set_tooltip_text("Podman then layers images with fuse-overlayfs "
                                   "(~/.config/containers/storage.conf)")
@@ -298,11 +299,17 @@ class EnginePage(Gtk.Box):
     def act(self, work, done_words=None, widget=None, after=None):
         """WORK() in a thread; a toast with DONE_WORDS (or the error)."""
         if widget is not None:
+            self.kept = kiteui.focus_place(self.body)       # an insensitive button loses the keyboard
             widget.set_sensitive(False)
 
-        def done(result):
+        def ready():
             if widget is not None:
                 widget.set_sensitive(True)
+                if self.kept and widget.get_mapped() and self.ctx.window.get_focus() is None:
+                    widget.grab_focus()
+
+        def done(result):
+            ready()
             if done_words:
                 self.ctx.toast(done_words(result) if callable(done_words) else done_words)
             if after is not None:
@@ -310,12 +317,17 @@ class EnginePage(Gtk.Box):
             self.queue_refresh(100)
 
         def failed(error):
-            if widget is not None:
-                widget.set_sensitive(True)
+            ready()
             self.ctx.toast(words(error))
             self.queue_refresh(100)
             return False
         self.ctx.run(work, done, failed)
+
+    def place(self):
+        """Where the keyboard is in the list (or was, on a button that works now):
+        the list is about to be made again."""
+        kept, self.kept = self.kept, []
+        return kiteui.focus_place(self.body) or (kept if self.ctx.window.get_focus() is None else [])
 
     # ---- layout helpers ----
     def build_frame(self, title, subtitle_label, bar):
@@ -565,7 +577,7 @@ class ProjectRow(Gtk.ListBoxRow):
         text.set_valign(Gtk.Align.CENTER)
         title_line = Gtk.Box(spacing=8)
         title = kiteui.label(group["project"], "kite-row-title", ellipsize=True)
-        title.set_width_chars(min(len(group["project"]), 14))
+        title.set_width_chars(min(len(group["project"]), 8))      # (beside its tag)
         title_line.pack_start(title, False, False, 0)
         title_line.pack_start(tag("Compose"), False, False, 0)
         text.pack_start(title_line, False, False, 0)
@@ -624,7 +636,7 @@ class ContainersPage(EnginePage):
         self.main.pack_start(self.view, True, True, 0)
         # build_frame packs into self.main: point it at the list view
         self.main, real_main = list_box, self.main
-        self.subtitle = kiteui.label("", "kite-subtitle")
+        self.subtitle = kiteui.label("", "kite-subtitle", wrap=True)
         self.search = kiteui.search_entry("Search containers")
         self.search.set_size_request(260, -1)
         self.search.connect("search-changed", lambda *_: self.show_rows())
@@ -706,7 +718,7 @@ class ContainersPage(EnginePage):
             return
         self.signature = signature
         adj = self.scroller.get_vadjustment()
-        where = adj.get_value()
+        where, place = adj.get_value(), self.place()
         self.clear_body()
         if not self.rows:
             self.body.pack_start(self.empty(), True, True, 0)
@@ -729,10 +741,11 @@ class ContainersPage(EnginePage):
                     card.add_row(ContainerRow(self, row))
             self.body.pack_start(card, False, False, 0)
         self.body.show_all()
+        kiteui.focus_at(self.body, place)
         GLib.idle_add(lambda: (adj.set_value(min(where, adj.get_upper() - adj.get_page_size())), False)[1])
 
     def empty(self):
-        buttons = Gtk.Box(spacing=8)
+        buttons = kiteui.Wrap(spacing=8)
         buttons.set_halign(Gtk.Align.CENTER)
         try_it = kiteui.pill_button("Try nginx, a web server", suggested=True)
         try_it.connect("clicked", lambda b: self.try_nginx(b))

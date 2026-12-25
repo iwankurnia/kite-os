@@ -3569,7 +3569,7 @@ def make_app():
             info = Gio.DesktopAppInfo.new("kite-paint.desktop")
             try:
                 if info is not None:
-                    info.launch([Gio.File.new_for_path(self.path)], None)
+                    info.launch([Gio.File.new_for_path(self.path)], common.launch_context(self))
                 else:
                     subprocess.Popen(["kite-paint", self.path], start_new_session=True)
             except (GLib.Error, OSError) as e:
@@ -3587,7 +3587,7 @@ def make_app():
                 dialog.destroy()
                 if info:
                     try:
-                        info.launch([gfile], None)
+                        info.launch([gfile], common.launch_context(self))
                     except GLib.Error as e:
                         kiteui.message(self, "Could not open it", e.message, error=True)
             else:

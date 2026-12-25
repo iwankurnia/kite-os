@@ -74,7 +74,7 @@ class VolumesPage(EnginePage):
         super().__init__(ctx)
         self.rows = []
         self.signature = None
-        self.subtitle = kiteui.label("", "kite-subtitle")
+        self.subtitle = kiteui.label("", "kite-subtitle", wrap=True)
         self.search = kiteui.search_entry("Search volumes")
         self.search.set_size_request(260, -1)
         self.search.connect("search-changed", lambda *_: self.show_rows())
@@ -116,6 +116,7 @@ class VolumesPage(EnginePage):
         if signature == self.signature and self.body.get_children():
             return
         self.signature = signature
+        place = self.place()
         self.clear_body()
         if not self.rows:
             create = kiteui.pill_button("Create a volume", suggested=True)
@@ -134,6 +135,7 @@ class VolumesPage(EnginePage):
                 card.add_row(VolumeRow(self, row))
             self.body.pack_start(card, False, False, 0)
         self.body.show_all()
+        kiteui.focus_at(self.body, place)
 
     # ---- actions ----
     def folder(self, row):

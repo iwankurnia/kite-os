@@ -61,6 +61,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -928,6 +929,40 @@ def become_root(args):
         os.execvp("sudo", ["sudo", sys.executable, os.path.realpath(__file__)] + args)
 
 
+def keep_going():
+    """As root, from here on: this run ends its work whatever happens to the
+    program that started it (App Centre or Settings crashes, the person signs
+    out). apt and dpkg stop in the middle of unpacking when nobody reads what
+    they print, and signing out ends everything in the session. A scope of its
+    own in place of the session's, and somebody who goes on reading (as
+    kite-storage's keep_going)."""
+    if __name__ != "__main__" or os.geteuid() != 0 or os.environ.get("KITE_UPDATE_KEPT"):
+        return                                          # (the tests load this file)
+    os.environ["KITE_UPDATE_KEPT"] = "1"                # the run after a new kite-update (--again)
+    if os.path.isdir("/run/systemd/system"):
+        scope = "kite-update-%d.scope" % os.getpid()
+        done = run(["busctl", "--quiet", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                    "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", scope, "fail",
+                    "1", "PIDs", "au", "1", str(os.getpid()), "0"], capture=True)
+        for _ in range(10 if done.returncode == 0 else 0):     # what is started now has to start in it
+            with open("/proc/self/cgroup") as f:
+                if scope in f.read():
+                    break
+            time.sleep(0.1)
+    if stat.S_ISFIFO(os.fstat(1).st_mode) and os.path.sameopenfile(1, 2):
+        try:
+            reader = subprocess.Popen(["tee", "-p", "/dev/null"], stdin=subprocess.PIPE)
+        except OSError:
+            return
+        for fd in (1, 2):
+            os.dup2(reader.stdin.fileno(), fd)
+        reader.stdin.close()
+
+
+def status_words(rc):
+    return " (status %d)" % rc if rc else ""
+
+
 def repair(get=None):
     """--repair: finish an interrupted installation, then reinstall the
     installed kite-* packages that are damaged, at the version installed
@@ -978,7 +1013,7 @@ def repair(get=None):
             rc = install(paths, reinstall=True)
             ok = recover()
             if rc != 0 or not ok:
-                warn("Installing them again did not work (status %d)." % rc)
+                warn("Installing them again did not work%s." % status_words(rc))
                 return 1
             remember_current(paths)
     for f in failed:
@@ -1111,8 +1146,8 @@ def previous(get=None, is_newer=newer):
         rc = install(paths, downgrade=True) if paths else 0
         ok = recover()
         if rc != 0 or not ok:
-            warn("Going back did not work (status %d). %s"
-                 % (rc, "Nothing was changed." if rc == REFUSED else REPAIR_HINT))
+            warn("Going back did not work%s. %s"
+                 % (status_words(rc), "Nothing was changed." if rc == REFUSED else REPAIR_HINT))
             return 1
         remember_current(paths)
     # Debian packages that could not be kept come from Debian now, one by one
@@ -1411,8 +1446,8 @@ def extra(pkg, add, get=None):
     if (rc != 0 or not ok) and installed_version(pkg) is None:
         remove_backports(pkg)
     if rc != 0 or not ok:
-        warn("Installing %s did not finish (status %d). %s"
-             % (pkg, rc, "Nothing was changed." if rc == REFUSED else REPAIR_HINT))
+        warn("Installing %s did not finish%s. %s"
+             % (pkg, status_words(rc), "Nothing was changed." if rc == REFUSED else REPAIR_HINT))
         return 1
     say("%s is installed." % pkg)
     return 0
@@ -1514,6 +1549,7 @@ def main(args):
             print(__doc__.split("\n\n")[1], file=sys.stderr)
             return 2
         become_root(args)
+        keep_going()
         return extra(args[1], args[0] == "--add")
     modes = ("--check", "--repair", "--previous")
     if (any(a not in modes + ("--again", "--json") for a in args) or sum(a in modes for a in args) > 1
@@ -1522,6 +1558,7 @@ def main(args):
         return 2
     if "--repair" in args or "--previous" in args:
         become_root(args)
+        keep_going()
         try:
             return repair() if "--repair" in args else previous()
         except Failure as e:
@@ -1583,6 +1620,7 @@ def main(args):
     if check_only:
         return 0
     become_root(args)
+    keep_going()
 
     with tempfile.TemporaryDirectory(prefix="kite-update.") as tmp:
         files = []
@@ -1614,7 +1652,7 @@ def main(args):
         print("KiteOS was not updated to %s; nothing was changed." % tag, file=sys.stderr)
         return 1
     if rc != 0 or not ok:
-        print("The update to %s did not finish (status %d). %s" % (tag, rc, REPAIR_HINT), file=sys.stderr)
+        print("The update to %s did not finish%s. %s" % (tag, status_words(rc), REPAIR_HINT), file=sys.stderr)
         return rc or 1
     print("KiteOS updated to %s. Log out and in again to see desktop changes." % tag)
     # A new kite-update may know packages this one did not (a new kite-*
