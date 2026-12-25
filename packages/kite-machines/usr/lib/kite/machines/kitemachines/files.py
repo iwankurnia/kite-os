@@ -19,11 +19,13 @@ the first time.
 """
 import gzip
 import io
+import lzma
 import os
 import posixpath
 import stat as stat_mod
 import tarfile
 import time
+import zlib
 
 from . import containers, engine
 
@@ -549,9 +551,11 @@ def volume_export(client, name, path, say=None, box=None):
 def volume_import(client, name, path, say=None):
     """What is in the archive PATH (.tar, .tar.gz, .tar.xz) takes the place of what is in the volume."""
     try:
-        with tarfile.open(path) as tar:
-            tar.next()
-    except (tarfile.TarError, OSError, EOFError) as e:
+        # read to its end before anything is deleted: a download that was cut off begins well
+        with tarfile.open(path, mode="r|*") as tar:
+            for _info in tar:
+                tar.members = []
+    except (tarfile.TarError, OSError, EOFError, zlib.error, lzma.LZMAError) as e:
         raise engine.EngineError("%s is not an archive that can be read (%s)." % (os.path.basename(path), e)) from None
     with Paused(client, name), Helper(client, {name: "/volume"}, say) as helper:
         helper.run("find /volume -mindepth 1 -delete")

@@ -99,3 +99,24 @@ def test_put_belongs_to_root(tmp):
     folder, data = client.got[0]
     member = tarfile.open(fileobj=io.BytesIO(data)).next()
     assert folder == "/srv" and member.name == "mine.txt" and member.uid == 0 and member.uname == "root"
+
+
+def test_an_archive_that_was_cut_off_leaves_the_volume_alone(tmp):
+    """It begins well; what is in the volume was deleted before the end was read."""
+    whole = io.BytesIO()
+    with tarfile.open(fileobj=whole, mode="w:gz") as tar:
+        info = tarfile.TarInfo("big")
+        info.size = 300000
+        tar.addfile(info, io.BytesIO(os.urandom(300000)))
+    path = os.path.join(tmp, "volume.tar.gz")
+    with open(path, "wb") as out:
+        out.write(whole.getvalue()[:150000])
+
+    class Nobody:
+        def __getattr__(self, name):
+            raise AssertionError("the engine was asked: %s" % name)
+    try:
+        files.volume_import(Nobody(), "data", path)
+        raise AssertionError("it was taken for whole")
+    except engine.EngineError as e:
+        assert "not an archive" in str(e)

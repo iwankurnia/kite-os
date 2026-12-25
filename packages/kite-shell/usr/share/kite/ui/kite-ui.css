@@ -415,7 +415,8 @@ list.kite-card > row { padding: 0; background-color: transparent; border-bottom:
 list.kite-card > row:first-child { border-radius: 7px 7px 0 0; }
 list.kite-card > row:last-child { border-bottom: none; border-radius: 0 0 7px 7px; }
 list.kite-card > row:only-child { border-radius: 7px; }
-list.kite-card > row:hover.activatable { background-color: @kite_fill; }
+/* (the theme adds a shade of its own over it, which made it twice as dark) */
+list.kite-card > row:hover.activatable { background-color: @kite_fill; background-image: none; box-shadow: none; }
 list.kite-card > row:selected { background-color: @kite_accent_soft; color: @theme_fg_color; }
 .kite-row { padding: 10px 14px; min-height: 36px; }
 .kite-row .kite-row-title { font-weight: 500; }
