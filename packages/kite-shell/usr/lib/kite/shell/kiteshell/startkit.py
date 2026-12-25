@@ -149,6 +149,21 @@ def load_apps():
 
 
 # ------------------------------------------------------------ a thing to press --
+def soft_hover(widget):
+    """The class "hover" while the pointer is on WIDGET; a finger gives none."""
+    def enter(w, event):
+        if not touch(event):
+            mark(w, "hover", True)
+        return False
+
+    def leave(w, event):
+        if event.detail != Gdk.NotifyType.INFERIOR:
+            mark(w, "hover", False)
+        return False
+    widget.connect("enter-notify-event", enter)
+    widget.connect("leave-notify-event", leave)
+
+
 class Item(Gtk.Button):
     """A card, a row, a chip: WHAT it stands for (a tuple, start.py's activate)
     and WHERE it is ("card", "row", "cell", "result" ...). The keyboard, a
@@ -161,19 +176,8 @@ class Item(Gtk.Button):
         style(self, "item", *classes)
         self.get_accessible().set_name(name)
         self.connect("clicked", lambda _b: start.activate(self))
-        self.connect("enter-notify-event", self._enter)
-        self.connect("leave-notify-event", self._leave)
+        soft_hover(self)
         self.connect("button-press-event", start.on_button)
-
-    def _enter(self, _w, event):
-        if not touch(event):
-            mark(self, "hover", True)
-        return False
-
-    def _leave(self, _w, event):
-        if event.detail != Gdk.NotifyType.INFERIOR:
-            mark(self, "hover", False)
-        return False
 
     @property
     def key(self):

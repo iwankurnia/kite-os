@@ -13,7 +13,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import startdata, tips  # noqa: E402
-from .startkit import kiteui, style, symbol  # noqa: E402
+from .startkit import kiteui, soft_hover, style, symbol  # noqa: E402
 
 READ_S = 2
 FIRST_MS = 350          # the first share needs two looks this far apart
@@ -96,6 +96,8 @@ class Foot(Gtk.EventBox):
         b.get_accessible().set_name(name)
         if do is not None:
             b.connect("clicked", do)
+        if "foot-part" in classes:
+            soft_hover(b)
         return b
 
     def downloads(self):
@@ -105,7 +107,7 @@ class Foot(Gtk.EventBox):
         line.pack_start(image, False, False, 0)
         line.pack_start(Gtk.Label(label="Downloads"), False, False, 0)
         return self.plain(line, "Downloads folder", lambda _b: self.start.open_file(self.downloads_folder()),
-                          "foot-chip", "foot-part")
+                          "foot-part")
 
     @staticmethod
     def downloads_folder():
@@ -116,7 +118,7 @@ class Foot(Gtk.EventBox):
         # always as wide as with two figures each: nothing beside it moves as they change
         self.shares = Gtk.Label(width_chars=18)
         b = self.plain(self.shares, "Processor and memory", lambda _b: self.start.run_tool("kite-tasks", "Task Manager"),
-                       "foot-chip", "foot-part")
+                       "foot-part")
         b.set_tooltip_text("Task Manager")
         return b
 

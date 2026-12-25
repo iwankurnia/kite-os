@@ -17,6 +17,7 @@ stand-ins. Rule for all of it: **what is shown is true and works.** What the own
 | "make tiles and folder little bit transparent and blur" | Cards 42 % and the open folder and the best match 48 % of the light colour (72 and 86 before), the drawer's tint 78 % (85 before), so the blurred wallpaper is seen in them; a light line along their top. Dark: white at 6 and 7 % on 82 %. High contrast: solid |
 | "there is no limit for pinned apps" | As many pinned apps and folders as one likes, five in a line; Recent and All Apps follow, and the whole page scrolls. (It was two lines, ten, by the first text) |
 | "click on cpu and ram bring task manager" | It does, by mouse and keyboard |
+| "make cpu and ram blended with container, only shows background when hover" | Plain words on the foot's band; the soft fill of the Settings and Power buttons, 32 px high, only under the pointer. Downloads, when it is switched on, the same |
 | "also audit drag and drop between section, right click?" | Gone through once by the builder (below); the audit's list is docs/audit/start-audit.md |
 
 "Enter ↵" (best match), "Esc" (search box, folder) and "Ctrl+Enter" (a command) are still written where they work: they are in his pictures, say what that very
@@ -62,6 +63,7 @@ the tablet layout and touch; dark mode, high contrast, large text, reduce motion
 ## Measured (tests/desk, this laptop, 160 apps)
 Opening 8 to 27 ms on the main loop, a letter typed 5 to 20 ms, the main loop held up at most 27 ms in a session of opening, typing, unfolding and arrow keys; scrolling 5.7 ms a frame (worst 7.6), unfolding 4.3 (worst 8.8). After an app was installed the
 lists are made again while Start is closed: some 80 ms, and the first opening after that 80 ms. Closed for 6 s: no processor time at all.
+With 100 pins: opening 12 to 38 ms, scrolling 3.4 ms a frame (worst 18), an app dragged from All Apps up past twenty lines of cards to the first place; the lists are measured while Start is closed (some 110 ms once, after a change).
 
 ## Tried (tests/desk, mouse and keyboard)
 - **Drag and drop**, each with its result checked: card to another place and the other line, onto a card, onto a folder, into an open folder at a place, onto Recent and All Apps; a recent app to the empty rest of a line, onto a card, onto a folder; within an open folder,

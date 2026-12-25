@@ -510,6 +510,9 @@ def _make_start(app):
             self.refresh()
             self.home.update()
             self.scroll.get_vadjustment().set_value(0)
+            # The lists are measured now, not as Start opens (100 ms with 160 apps after a change).
+            self.card.get_preferred_height_for_width(WIDTH)
+            self.content.get_preferred_height_for_width(WIDTH)
             return False
 
         def prepare_later(self, ms=0):
@@ -892,7 +895,8 @@ def _make_start(app):
             # frosted: before GTK paints the pill's tint, the apps under it, blurred
             self.pin_blur_cache = {}
             self.pinned.connect("draw", self.draw_pill_backdrop)
-            self.pin_box = Gtk.EventBox(valign=Gtk.Align.START, visible_window=False)
+            self.pin_box = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, visible_window=False)
+            self.target(self.pin_box, "pill")       # only as large as the pill: a drag goes on beside and over it
             self.pin_box.add(pill)
             pill.show_all()
             self.pin_box.set_no_show_all(True)
@@ -1247,7 +1251,7 @@ def _make_start(app):
         def on_drag_begin(self, item, _ctx):
             self.busy_add(1)
             self.drag = {"src": item.key, "from": item.where, "folder": getattr(item, "folder", None),
-                         "zone": None, "target": None, "made": None, "moved": False}
+                         "zone": None, "target": None, "made": None, "moved": False, "over": None}
             mark(item, "dragged", True)
 
         def on_drag_end(self, item, _ctx):
@@ -1302,6 +1306,11 @@ def _make_start(app):
                 return True
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
+            if role == "area":             # beside and above the cards: not off them yet
+                cards = self.home.cards
+                spot = cards.translate_coordinates(self.area, 0, 0) if cards.get_mapped() else None
+                role = "area" if spot is None or y > spot[1] + cards.get_allocated_height() else "beside"
+            d["over"] = role
             at = widget.translate_coordinates(self.scroll, x, y)
             if at is not None:
                 self.scroll_edge(at[1])
@@ -1420,7 +1429,7 @@ def _make_start(app):
                     cfg = unpin(cfg, src)
             elif role == "none":
                 cfg = pin(cfg if d["folder"] is None else remove_from_folder(cfg, d["folder"], src), src)
-            elif role in ("row", "area"):
+            elif role == "row" or d["over"] == "area":
                 if d["folder"] is not None:
                     cfg = remove_from_folder(cfg, d["folder"], src)
                 elif d["from"] == "card":
