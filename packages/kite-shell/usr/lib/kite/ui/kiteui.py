@@ -1248,6 +1248,30 @@ class Card(Gtk.ListBox):
             self.remove(child)
 
 
+class SideList(Gtk.ListBox):
+    """The list of pages beside a window's content: one stop for Tab, the arrows go from page to page.
+    A Gtk.ListBox takes Tab through its rows, and each row it reaches opens its page: the keyboard
+    never got into any page but the last."""
+
+    def __init__(self):
+        super().__init__()
+        add_class(self, "kite-sidebar")
+        self.set_selection_mode(Gtk.SelectionMode.SINGLE)
+
+    def do_focus(self, direction):
+        if direction not in (Gtk.DirectionType.TAB_FORWARD, Gtk.DirectionType.TAB_BACKWARD):
+            return Gtk.ListBox.do_focus(self, direction)
+        if self.get_focus_child() is not None:
+            return False
+        rows = [r for r in self.get_children() if r.get_visible() and r.get_sensitive() and r.get_can_focus()]
+        row = self.get_selected_row()
+        if row not in rows:
+            row = rows[0] if rows else None
+        if row is not None:
+            row.grab_focus()
+        return row is not None
+
+
 def card_box(child, padding=14):
     """A card around any widget (not a list of rows)."""
     frame = Gtk.Box()
