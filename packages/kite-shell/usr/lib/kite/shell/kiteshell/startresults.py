@@ -99,6 +99,8 @@ class Results(Gtk.Box):
         items = self.items()
         if self.top is not None:
             self.best = self.top
+        elif startcommands.command_of(self.text) is not None:
+            self.best = None                    # ">" alone: Enter does not run the last command again
         else:
             self.best = items[0] if items and items[0].get_sensitive() else None
         for item in items:

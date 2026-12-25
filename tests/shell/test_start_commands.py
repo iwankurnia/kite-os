@@ -24,8 +24,10 @@ def test_a_command_is_taken_as_it_is_typed():
     typed = """  echo "a  b" $HOME '*' | wc -c # x"""
     assert sc.command_of(">" + typed) == typed
     argv = sc.terminal_argv(typed, "/bin/bash")
-    assert argv[0] == "kite-terminal" and "--hold" in argv and argv[-1] == typed
-    assert argv[argv.index("-e") + 1:] == ["/bin/bash", "-ic", typed]
+    assert argv[:3] == ["kite-terminal", "-e", "/bin/bash"] and argv[-1] == typed
+    assert not any(typed in part for part in argv[:-1])
+    assert sc.terminal_argv(typed, "/usr/bin/fish")[-2:] == ["-C", typed]
+    assert sc.terminal_argv(typed, "/opt/nu")[1:] == ["--hold", "-e", "/opt/nu", "-c", typed]
     assert sc.quiet_argv(typed, "/bin/sh") == ["/bin/sh", "-c", typed]
 
 
@@ -33,7 +35,14 @@ def test_the_terminal_understands_it():
     sys.path.insert(0, os.path.join(PACKAGE, "lib", "kite", "apps"))
     from kiteapps import termargs
     got = termargs.parse_args(sc.terminal_argv("ls --help -e x", "/bin/sh")[1:])
-    assert got["hold"] and got["command"] == ["/bin/sh", "-ic", "ls --help -e x"] and got["title"] == "ls --help -e x"
+    assert got["command"][0] == "/bin/sh" and got["command"][-1] == "ls --help -e x"
+
+
+def test_the_shell_runs_it_and_stays():
+    """In a shell without a terminal: the words as typed, then a prompt's shell."""
+    argv = sc.terminal_argv("""printf '%s|' "a  b" '$HOME' # not this""", "/bin/bash")[2:]
+    out = subprocess.run(argv, input="echo next\n", capture_output=True, text=True, timeout=20, start_new_session=True).stdout
+    assert out.startswith("a  b|$HOME|") and "next" in out
 
 
 def test_history():

@@ -66,9 +66,18 @@ def user_shell():
 
 
 def terminal_argv(command, shell=None):
-    """COMMAND in KiteOS's Terminal, which stays open when it has ended. The
-    person's own shell reads it, with their aliases, unchanged."""
-    return ["kite-terminal", "--hold", "--title", " ".join(command.split())[:60], "-e", shell or user_shell(), "-ic", command]
+    """COMMAND in KiteOS's Terminal, which stays open with a prompt when it has
+    ended. The person's own shell reads it, with their aliases, unchanged: it
+    is handed over as an argument, never put into a line of ours."""
+    shell = shell or user_shell()
+    name = os.path.basename(shell)
+    if name in ("bash", "zsh", "sh", "dash", "ksh", "ash"):
+        # one shell from start to end: a second one after an interactive one has ended would not
+        # get the terminal back
+        return ["kite-terminal", "-e", shell, "-ic", 'eval "$1"; exec "$0" -i', shell, command]
+    if name == "fish":
+        return ["kite-terminal", "-e", shell, "-C", command]
+    return ["kite-terminal", "--hold", "-e", shell, "-c", command]
 
 
 def quiet_argv(command, shell=None):
