@@ -9,6 +9,8 @@ The computer's Bluetooth name (the adapter's Alias) can be changed here, and
 files sent and received (btfiles.py, through BlueZ's obexd when the package
 bluez-obexd is installed; nothing of it runs until Send or Receive is used).
 """
+import re
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -77,6 +79,9 @@ class Page(BasePage):
         self.bus = None
         self.refresh_queued = 0
         self.busy = {}              # device path -> what is being done to it, in words
+        self.proxies = {}           # device path -> its Device1 proxy now, for the rows' buttons
+        self.seen_before = None     # whether others could see the computer before the page came up
+        self.asked_seen = False     # BlueZ has been asked to let them, and has not answered with it
         self.message = Gtk.Box()
         widgets.show(self.message, False)
         self.empty = Gtk.Box()
@@ -130,16 +135,16 @@ class Page(BasePage):
     def shown(self):
         Gio.DBusObjectManagerClient.new_for_bus(
             Gio.BusType.SYSTEM, Gio.DBusObjectManagerClientFlags.DO_NOT_AUTO_START, BLUEZ, "/",
-            None, None, None, self.on_manager)
+            None, None, None, self.on_manager, self.visit)
 
-    def on_manager(self, _source, result):
+    def on_manager(self, _source, result, visit):
         try:
             manager = Gio.DBusObjectManagerClient.new_for_bus_finish(result)
         except GLib.Error:
             if self.on_screen:
                 self.no_bluetooth()
             return
-        if not self.on_screen:
+        if not self.on_screen or visit != self.visit:
             return
         self.manager = manager
         self.bus = manager.get_connection()
@@ -155,8 +160,15 @@ class Page(BasePage):
         if self.refresh_queued:
             GLib.source_remove(self.refresh_queued)
             self.refresh_queued = 0
+        self.searching.stop()
         if self.manager is not None:
+            if self.seen_before is False:
+                self.set_visible(False)
             self.discover(False)
+            try:
+                self.bus.flush_sync(None)       # the program may end right after its window
+            except GLib.Error:
+                pass
             for handler in self.handlers:
                 self.manager.disconnect(handler)
         self.handlers = []
@@ -164,6 +176,8 @@ class Page(BasePage):
         self.manager = None
         self.bus = None
         self.busy = {}
+        self.proxies = {}
+        self.seen_before, self.asked_seen = None, False
 
     # ----------------------------------------------------------------- BlueZ --
     def adapter(self):
@@ -238,6 +252,18 @@ class Page(BasePage):
         elif not on:
             self.call(adapter, "StopDiscovery")
 
+    def be_seen(self, props):
+        """Others can find this computer while the page is up, as it says.
+        BlueZ ends that after three minutes, so it is asked again then; once
+        more only after it has said yes, or a refusal would be asked for ever."""
+        if self.seen_before is None:
+            self.seen_before = bool(props.get("Discoverable"))
+        if props.get("Discoverable"):
+            self.asked_seen = False
+        elif props.get("Powered") and not self.asked_seen:
+            self.asked_seen = True
+            self.set_visible(True)
+
     # ----------------------------------------------------------------- showing --
     def queue_refresh(self, *_):
         if not self.refresh_queued and self.on_screen:
@@ -276,31 +302,30 @@ class Page(BasePage):
         props = self.props(adapter)
         powered = bool(props.get("Powered"))
         self.power.set_quietly(powered)
-        self.power_row.set_subtitle(("On. This computer is seen as “%s” while this page is open."
-                                     % (props.get("Alias") or props.get("Name") or "KiteOS"))
-                                    if powered else "Off")
+        self.be_seen(props)
+        name = props.get("Alias") or props.get("Name") or "KiteOS"
+        self.power_row.set_subtitle("Off" if not powered else
+                                    "On. This computer is seen as “%s” while this page is open." % name
+                                    if props.get("Discoverable") else "On")
         if powered and not props.get("Discovering"):
             self.discover(True)
         self.alias.set_text(props.get("Alias") or props.get("Name") or "")
-        if props.get("Discovering"):
-            self.searching.start()
-        else:
-            self.searching.stop()
+        if bool(props.get("Discovering")) != self.searching.get_property("active"):
+            (self.searching.start if props.get("Discovering") else self.searching.stop)()
 
-        self.paired.clear()
-        self.nearby.clear()
         devices = self.devices(adapter_path)
-        proxies = {path: proxy for path, _props, proxy in devices}
+        self.proxies = {path: proxy for path, _props, proxy in devices}
         ordered = net.sort_bluetooth([(path, p) for path, p, _proxy in devices])
         mine = [(path, p) for path, p in ordered if p.get("Paired")]
         others = [(path, p) for path, p in ordered if not p.get("Paired") and (p.get("Name") or p.get("Alias"))
                   and p.get("Alias") != p.get("Address", "").replace(":", "-")]
-        for path, p in mine:
-            self.paired.add_row(self.device_row(adapter, path, p, proxies[path]))
-        for path, p in others:
-            self.nearby.add_row(self.device_row(adapter, path, p, proxies[path]))
+        # BlueZ tells each device's signal strength again and again while the
+        # page searches: a row is made again only when it would look different
+        widgets.sync_rows(self.paired, [self.wanted_row(adapter, path, p) for path, p in mine])
+        nearby = [self.wanted_row(adapter, path, p) for path, p in others]
         if powered and not others:
-            self.nearby.add_row(kiteui.Row("Looking for devices…", icon="bluetooth-acquiring-symbolic"))
+            nearby = [("", None, lambda: kiteui.Row("Looking for devices…", icon="bluetooth-acquiring-symbolic"))]
+        widgets.sync_rows(self.nearby, nearby)
         widgets.show(self.paired_section, bool(mine))
         widgets.show(self.nearby_section, powered)
         self.paired_devices = [(p.get("Address", ""), net.bluetooth_name(p)) for _path, p in mine if p.get("Address")]
@@ -310,8 +335,14 @@ class Page(BasePage):
                                    "Pair a device first")
         return False
 
-    def device_row(self, adapter, path, props, proxy):
-        name = net.bluetooth_name(props)
+    def wanted_row(self, adapter, path, props):
+        """(key, looks, make) for widgets.sync_rows."""
+        looks = (net.bluetooth_name(props), net.bluetooth_state(props, self.busy.get(path)), props.get("Icon"),
+                 bool(props.get("Paired")), bool(props.get("Connected")), self.busy.get(path))
+        return path, looks, lambda: self.device_row(adapter, path, props)
+
+    def device_row(self, adapter, path, props):
+        name, proxy = net.bluetooth_name(props), self.proxies[path]
         controls = Gtk.Box(spacing=8)
         busy = self.busy.get(path)
         if busy:
@@ -456,7 +487,9 @@ class Page(BasePage):
         _path, adapter = self.adapter()
         name = self.props(adapter).get("Alias", "this computer") if adapter is not None else "this computer"
         try:
-            btfiles.Receiver(self.window, name, self.device_by_address, self.set_visible).run()
+            # (the page itself lets others find the computer already, and still does afterwards)
+            btfiles.Receiver(self.window, name, self.device_by_address,
+                             lambda on: self.set_visible(on or self.on_screen)).run()
         except GLib.Error as e:
             self.say("Receiving could not start: %s" % e.message, "error")
 
@@ -525,7 +558,7 @@ class Page(BasePage):
         elif method == "RequestPasskey":
             code = kiteui.ask_text(self.window, "Code for “%s”" % name, "Type the number the device shows.",
                                    ok="Pair")
-            if code and code.strip().isdigit():
+            if re.fullmatch(r"[0-9]{1,6}", (code or "").strip()):
                 invocation.return_value(GLib.Variant("(u)", (int(code.strip()),)))
             else:
                 reject()

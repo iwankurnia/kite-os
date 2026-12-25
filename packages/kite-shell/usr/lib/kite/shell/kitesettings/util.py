@@ -5,6 +5,7 @@ loaded, so tests can point them elsewhere through the environment.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -144,6 +145,35 @@ def wf_get(section, key, default=None):
     return out.strip() if rc == 0 else default
 
 
+def wf_read(*pairs):
+    """{(section, key): value in force, or None} for several settings at once:
+    each question to kite-shell-config starts a program (a page of fourteen
+    settings took over a second to fill in)."""
+    if len(pairs) == 1:
+        return {pairs[0]: wf_get(*pairs[0])}
+    rc, out = run([shell_config(), "get"] + [word for pair in pairs for word in pair])
+    try:
+        values = json.loads(out) if rc == 0 else []
+    except ValueError:
+        values = []
+    if not isinstance(values, list) or len(values) != len(pairs):
+        values = [None] * len(pairs)
+    return dict(zip(pairs, values))
+
+
+def truthy(value, default=False):
+    """A setting's words as on or off; DEFAULT when it is not set."""
+    if value is None:
+        return default
+    return value.strip().lower() in ("true", "1", "yes", "on")
+
+
+def bus_error(error):
+    """What a service answered, without D-Bus's own prefix."""
+    text = getattr(error, "message", None) or str(error)
+    return re.sub(r"^GDBus\.Error:[^\s:]+:\s*", "", text).strip().rstrip(".")
+
+
 def wf_set(section, key, value):
     """Choose a compositor setting; Wayfire applies it at once."""
     return run([shell_config(), "set", section, key, str(value)])[0] == 0
@@ -154,10 +184,7 @@ def wf_unset(section, key):
 
 
 def wf_bool(section, key, default=False):
-    value = wf_get(section, key)
-    if value is None:
-        return default
-    return value.strip().lower() in ("true", "1", "yes", "on")
+    return truthy(wf_get(section, key), default)
 
 
 def wf_keys(style=None):

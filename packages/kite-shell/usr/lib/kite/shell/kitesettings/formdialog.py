@@ -101,6 +101,7 @@ class FormDialog(Gtk.Dialog):
         self.max_height = max(240, screen_height(parent) - CHROME)
         scroller.set_max_content_height(self.max_height)
         scroller.add(self.box)
+        kiteui.let_go(scroller)             # a form's words and passwords go with it
         self.scroller = scroller
         area.pack_start(scroller, True, True, 0)
         self.error = kiteui.label("", "kite-error-text", wrap=True)
@@ -112,15 +113,18 @@ class FormDialog(Gtk.Dialog):
         kiteui.dialog_look(self)
 
     # ----------------------------------------------------------------- fields --
-    def _label(self, text):
-        label = kiteui.label(text, "kite-field-label")
+    def _label(self, text, field=None):
+        """The words over FIELD, which a screen reader calls it by."""
+        label = kiteui.label(text, "kite-field-label", wrap=True)
         label.set_margin_top(10)
         self.box.pack_start(label, False, False, 0)
+        if field is not None:
+            label.set_mnemonic_widget(field)
         return label
 
     def entry(self, key, title, value="", placeholder=None, password=False, show_when=None, hint=None):
-        label = self._label(title)
         entry = Gtk.Entry(text=value or "", visibility=not password, activates_default=True)
+        label = self._label(title, entry)
         kiteui.add_class(entry, "kite-field")
         if placeholder:
             entry.set_placeholder_text(placeholder)
@@ -141,9 +145,10 @@ class FormDialog(Gtk.Dialog):
         return entry
 
     def drop(self, key, title, items, active=None, show_when=None):
-        label = self._label(title)
         combo = widgets.dropdown(items, active if active is not None else items[0][0],
                                  lambda _v: self.refresh())
+        label = self._label(title)
+        widgets.speak(combo, title)
         combo.set_halign(Gtk.Align.START)
         self.box.pack_start(combo, False, False, 0)
         self.fields[key] = (combo.get_active_id, combo.set_quietly, [label, combo])
@@ -176,11 +181,9 @@ class FormDialog(Gtk.Dialog):
         button.set_halign(Gtk.Align.START)
 
         def show_name():
-            child = button.get_child()
-            text = os.path.basename(state["path"]) if state["path"] else "Choose a file…"
-            for widget in child.get_children() if isinstance(child, Gtk.Box) else []:
-                if isinstance(widget, Gtk.Label):
-                    widget.set_text(text)
+            widgets.button_words(button, os.path.basename(state["path"]) if state["path"] else "Choose a file…")
+            widgets.speak(button, "%s: %s" % (title, os.path.basename(state["path"]) or "none chosen"))
+        show_name()
 
         def choose(_button):
             chooser = Gtk.FileChooserNative(title=title, transient_for=self, action=Gtk.FileChooserAction.OPEN,

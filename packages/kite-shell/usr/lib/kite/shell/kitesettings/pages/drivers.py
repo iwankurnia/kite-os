@@ -48,7 +48,7 @@ class Page(BasePage):
 
     def build(self):
         self.working = False
-        self.head = kiteui.label("", "kite-mode-title")
+        self.head = kiteui.label("", "kite-mode-title", wrap=True)
         self.line = kiteui.label("", "kite-muted", wrap=True)
         self.button = kiteui.pill_button("Install what is missing", suggested=True)
         self.button.connect("clicked", self.on_install)
@@ -163,7 +163,9 @@ class Page(BasePage):
         def failed(error):
             self.working = False
             self.refresh_button.set_sensitive(True)
+            self.button.set_sensitive(True)
             self.spinner.stop()
-            self.line.set_text("Installing did not start: %s" % error)
+            self.head.set_text("Installing did not start")
+            self.line.set_text(str(error))
 
         kiteui.run_async(work, done, failed)

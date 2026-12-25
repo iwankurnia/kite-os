@@ -20,7 +20,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import sysinfo, widgets  # noqa: E402
+from .. import sysinfo, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 BUS = "org.freedesktop.timedate1"
@@ -33,6 +33,14 @@ def interface_settings():
     if source is None or source.lookup(SCHEMA, True) is None:
         return None
     return Gio.Settings.new(SCHEMA)
+
+
+def two_digits(spin):
+    """9:05, not 9:5."""
+    text = "%02d" % spin.get_value_as_int()
+    if spin.get_text() != text:
+        spin.set_text(text)
+    return True
 
 
 class Page(BasePage):
@@ -85,7 +93,7 @@ class Page(BasePage):
             self.hours.set_sensitive(False)
         self.tick()
         self.timer = GLib.timeout_add_seconds(60 - int(time.time()) % 60, self.on_minute)
-        self.later(sysinfo.timezones, self.on_zones)
+        self.later(sysinfo.timezones, self.on_zones, extra=True)
         self.known = getattr(self, "known", {})
         # No DO_NOT_AUTO_START: the bus starts timedated for us (A1-1).
         Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None, BUS, PATH,
@@ -118,7 +126,7 @@ class Page(BasePage):
             proxy = Gio.DBusProxy.new_for_bus_finish(result)
         except GLib.Error:
             proxy = None
-        if not self.on_screen:
+        if not self.on_screen or self.proxy is not None:
             return
         if proxy is None or (not proxy.get_name_owner() and not proxy.get_cached_property_names()):
             self.say("This computer has no time service (systemd-timedated), so the time zone and the "
@@ -171,7 +179,7 @@ class Page(BasePage):
                 proxy.call_finish(result)
             except GLib.Error as e:
                 if self.on_screen:
-                    self.say("%s could not be changed: %s" % (what, e.message.split(":", 1)[-1].strip()))
+                    self.say("%s could not be changed: %s." % (what, util.bus_error(e)))
             self.show_state()
 
         self.proxy.call(method, args, Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 60000, None, done)
@@ -203,10 +211,12 @@ class Page(BasePage):
         now = time.localtime()
         hour = Gtk.SpinButton.new_with_range(0, 23, 1)
         minute = Gtk.SpinButton.new_with_range(0, 59, 1)
-        for spin, value in ((hour, now.tm_hour), (minute, now.tm_min)):
+        for spin, value, name in ((hour, now.tm_hour, "Hour"), (minute, now.tm_min, "Minute")):
+            spin.connect("output", two_digits)
             spin.set_value(value)
             spin.set_wrap(True)
             spin.set_numeric(True)
+            widgets.speak(spin, name)
             kiteui.add_class(spin, "kite-field")
         row.pack_start(kiteui.label("Time"), False, False, 0)
         row.pack_start(hour, False, False, 0)

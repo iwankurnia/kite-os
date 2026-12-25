@@ -180,7 +180,7 @@ class Page(BasePage):
         self.remove.connect("clicked", self.on_remove_picture)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         text.set_valign(Gtk.Align.CENTER)
-        text.pack_start(kiteui.label(name, "kite-big-value"), False, False, 0)
+        text.pack_start(kiteui.label(name, "kite-big-value", lines=2), False, False, 0)
         self.my_type = kiteui.label("", "kite-muted")
         self.my_type.set_no_show_all(True)
         text.pack_start(self.my_type, False, False, 0)
@@ -230,7 +230,7 @@ class Page(BasePage):
         own.set_halign(Gtk.Align.START)
         own.set_margin_start(14)
         own.set_margin_bottom(14)
-        self.own_note = kiteui.label("", "kite-muted")
+        self.own_note = kiteui.label("", "kite-muted", wrap=True)
         self.own_note.set_margin_start(14)
         self.own_note.set_margin_bottom(10)
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -268,6 +268,9 @@ class Page(BasePage):
     def shown(self):
         self.later(self.gather, self.fill)
         self.load_people()
+
+    def reread(self):
+        self.shown()
 
     def gather(self):
         pictures, backgrounds = [], []
@@ -307,13 +310,15 @@ class Page(BasePage):
                 picture.set_pixbuf(widgets.square(pixbuf, 104))
                 child = kiteui.round_choice(picture, 52)
                 child.path = path
+                widgets.speak(child, os.path.splitext(os.path.basename(path))[0].replace("-", " ").capitalize())
                 self.avatars.add(child)
-            for key, _label, pixbuf in info["backgrounds"]:
+            for key, label, pixbuf in info["backgrounds"]:
                 picture = widgets.Picture(THUMB[0], THUMB[1], radius=6)
                 picture.set_pixbuf(pixbuf)
                 child = Gtk.FlowBoxChild()
                 child.add(picture)
                 child.key = key
+                widgets.speak(child, label)
                 self.backgrounds[key] = child
                 self.flow.add(child)
             self.avatars.show_all()
@@ -430,7 +435,7 @@ class Page(BasePage):
                 return accounts.list_accounts()
             except GLib.Error:
                 return None
-        self.later(work, self.fill_people)
+        self.later(work, self.fill_people, extra=True)
 
     def say_people(self, text):
         self.others_message.set_text(text or "")
@@ -445,19 +450,23 @@ class Page(BasePage):
         if me is not None:
             self.my_type.set_text(accounts.type_words(me["admin"]))
             self.my_type.set_visible(True)
+        widgets.keep_focus(self.others, self.fill_others)
+        widgets.show(self.others_section)
+
+    def fill_others(self):
         self.others.clear()
-        for person in [p for p in people if not p["me"]]:
+        for person in [p for p in self.people if not p["me"]]:
             self.others.add_row(self.person_row(person))
         add = kiteui.pill_button("Add account", icon="list-add-symbolic", compact=True)
         add.connect("clicked", self.on_add_account)
         self.others.add_row(kiteui.Row("Add someone", "A new account with its own files and settings",
                                        icon="system-users-symbolic", control=add))
-        widgets.show(self.others_section)
 
     def person_row(self, person):
         avatar = kiteui.Avatar(32, person["icon"] or None)
         kind = widgets.dropdown(accounts.TYPES, "admin" if person["admin"] else "standard",
                                 lambda value, p=person: self.on_type(p, value == "admin"))
+        widgets.speak(kind, "Account type of %s" % person["real_name"])
         remove = kiteui.round_button("user-trash-symbolic", "Remove this account", compact=True)
         remove.connect("clicked", lambda *_: self.on_remove(person))
         subtitle = person["name"] + (" · locked" if person["locked"] else "")
@@ -472,13 +481,12 @@ class Page(BasePage):
                 bus.call_finish(result)
             except GLib.Error as e:
                 error = e
-            if error is not None and self.on_screen:
-                reason = error.message.split(":", 2)[-1].strip()
-                reason = auth_words(reason)
-                self.say_people("%s: %s." % (what, reason))
+            if error is not None:
+                self.say_people("%s: %s." % (what, auth_words(util.bus_error(error))))
             if done is not None:
                 done(error)
-            self.load_people()
+            if self.on_screen:
+                self.load_people()
 
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         interface = accounts.USER if path != accounts.ACCOUNTS_PATH else accounts.ACCOUNTS
@@ -542,20 +550,19 @@ class Page(BasePage):
         if values is None:
             return
         self.say_people("Adding %s…" % values["full_name"].strip())
+        # (hashing takes a moment on purpose: off the main loop)
+        kiteui.run_async(lambda: accounts.hash_password(values["password"]),
+                         lambda hashed: self.add_account(values, hashed),
+                         lambda e: self.say_people("The account was not added: %s." % e))
+
+    def add_account(self, values, hashed):
         admin = values["type"] == "admin"
-        try:
-            hashed = accounts.hash_password(values["password"])
-        except (OSError, RuntimeError) as e:
-            self.say_people("The account was not added: %s." % e)
-            return
 
         def created(bus, result):
             try:
                 path = bus.call_finish(result).unpack()[0]
             except GLib.Error as e:
-                reason = e.message.split(":", 2)[-1].strip()
-                reason = auth_words(reason)
-                self.say_people("The account was not added: %s." % reason)
+                self.say_people("The account was not added: %s." % auth_words(util.bus_error(e)))
                 return
             self.call_user(path, "SetPassword", GLib.Variant("(ss)", (hashed, "")),
                            "The account was added, but its password was not set",
@@ -593,7 +600,7 @@ class PasswordDialog(Gtk.Dialog):
         box.set_margin_start(24)
         box.set_margin_end(24)
         area.pack_start(box, True, True, 0)
-        box.pack_start(kiteui.label("Change your password", "kite-dialog-title"), False, False, 0)
+        box.pack_start(kiteui.label("Change your password", "kite-dialog-title", wrap=True), False, False, 0)
         box.pack_start(kiteui.label("You will use the new password the next time you sign in or unlock "
                                     "the screen.", "kite-muted", wrap=True), False, False, 4)
         self.current = self.field(box, "Current password")
@@ -603,7 +610,7 @@ class PasswordDialog(Gtk.Dialog):
         for name, value in (("low", 1.0), ("high", 2.0), ("full", 4.0)):     # weak in the warning colour
             self.meter.add_offset_value(name, value)
         self.meter.set_no_show_all(True)
-        self.hint = kiteui.label("", "kite-muted", "kite-small")
+        self.hint = kiteui.label("", "kite-muted", "kite-small", wrap=True)
         box.pack_start(self.meter, False, False, 2)
         box.pack_start(self.hint, False, False, 0)
         self.again = self.field(box, "New password again")
@@ -624,6 +631,7 @@ class PasswordDialog(Gtk.Dialog):
         head.set_margin_top(8)
         box.pack_start(head, False, False, 0)
         entry = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD)
+        head.set_mnemonic_widget(entry)
         kiteui.add_class(entry, "kite-field")
         entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-reveal-symbolic")
         entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show the password")

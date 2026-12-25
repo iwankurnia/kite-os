@@ -20,7 +20,8 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import obex  # noqa: E402
+from . import obex, widgets  # noqa: E402
+from .formdialog import screen_height  # noqa: E402
 
 OBEX = "org.bluez.obex"
 OBEX_PATH = "/org/bluez/obex"
@@ -107,6 +108,16 @@ def file_row(name, detail, icon="text-x-generic-symbolic"):
     return row
 
 
+def list_scroller(parent, card):
+    """CARD in a scroller as tall as its rows, up to what the screen leaves:
+    fifty files made the dialog taller than the screen."""
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroller.set_propagate_natural_height(True)
+    scroller.set_max_content_height(max(120, screen_height(parent) - 440))
+    scroller.add(card)
+    return kiteui.let_go(scroller)
+
+
 def base_dialog(parent, title, intro, close_label="Close"):
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     dialog.set_default_size(460, -1)
@@ -119,7 +130,7 @@ def base_dialog(parent, title, intro, close_label="Close"):
         getattr(box, "set_margin_" + side)(20 if side == "top" else 24)
     box.set_margin_bottom(16)
     area.pack_start(box, True, True, 0)
-    box.pack_start(kiteui.label(title, "kite-dialog-title"), False, False, 0)
+    box.pack_start(kiteui.label(title, "kite-dialog-title", wrap=True), False, False, 0)
     dialog.intro = kiteui.label(intro, "kite-muted", wrap=True)
     dialog.intro.set_max_width_chars(52)
     box.pack_start(dialog.intro, False, False, 0)
@@ -150,12 +161,13 @@ class Receiver:
         self.spinner = Gtk.Spinner()
         self.spinner.start()
         waiting.pack_start(self.spinner, False, False, 0)
-        self.status = kiteui.label("Waiting for files…", "kite-row-title")
-        waiting.pack_start(self.status, False, False, 0)
+        self.status = kiteui.label("Waiting for files…", "kite-row-title", wrap=True)
+        waiting.pack_start(self.status, True, True, 0)
         self.dialog.box.pack_start(waiting, False, False, 6)
         self.list = kiteui.Card()
-        self.list.set_no_show_all(True)
-        self.dialog.box.pack_start(self.list, False, False, 0)
+        self.scroller = list_scroller(parent, self.list)
+        self.scroller.set_no_show_all(True)
+        self.dialog.box.pack_start(self.scroller, False, False, 0)
         self.dialog.connect("response", lambda *_: self.close())
 
     def run(self):
@@ -233,12 +245,14 @@ class Receiver:
                                              ok="Accept"):
             invocation.return_dbus_error("org.bluez.obex.Error.Rejected", "Declined")
             return
+        if self.dialog is None:                     # closed while the question was up
+            invocation.return_dbus_error("org.bluez.obex.Error.Rejected", "Not now")
+            return
         self.count += 1
         temp = "kite-%d-%d-%s" % (os.getpid(), self.count, name)
         row = file_row(name, "From %s · waiting" % sender, icon="document-save-symbolic")
         self.list.add_row(row)
-        self.list.set_no_show_all(False)
-        self.list.show_all()
+        widgets.show(self.scroller)
         item = {"name": name, "row": row, "temp": temp, "from": sender, "size": size, "status": "queued",
                 "file": None}
         item["sid"] = self.service.watch_transfer(path, lambda changed: self.on_progress(path, changed))
@@ -322,11 +336,8 @@ class Sender:
                                   "device may ask whether to accept them.", close_label="Cancel")
         self.send_button = self.dialog.add_button("Send", Gtk.ResponseType.OK)
         kiteui.add_class(self.send_button, "suggested-action")
-        self.devices = Gtk.ComboBoxText()
-        kiteui.add_class(self.devices, "kite-drop")
-        for address, name in devices:
-            self.devices.append(address, name)
-        self.devices.set_active(0)
+        # (a long name is cut in the button, not wider than the window)
+        self.devices = widgets.speak(widgets.dropdown(devices, devices[0][0] if devices else None), "Send to")
         head = kiteui.label("Send to", "kite-field-label")
         head.set_margin_top(6)
         self.dialog.box.pack_start(head, False, False, 0)
@@ -337,7 +348,8 @@ class Sender:
         self.choose = choose
         self.dialog.box.pack_start(choose, False, False, 6)
         self.list = kiteui.Card()
-        self.dialog.box.pack_start(self.list, False, False, 0)
+        self.scroller = list_scroller(parent, self.list)
+        self.dialog.box.pack_start(self.scroller, False, False, 0)
         self.message = kiteui.label("", "kite-muted", wrap=True)
         self.message.set_no_show_all(True)
         self.dialog.box.pack_start(self.message, False, False, 0)
@@ -360,12 +372,7 @@ class Sender:
             row.size = size
             self.rows[path] = row
             self.list.add_row(row)
-        if self.files:
-            self.list.set_no_show_all(False)
-            self.list.show_all()
-        else:                                       # no empty frame before files are chosen
-            self.list.hide()
-            self.list.set_no_show_all(True)
+        widgets.show(self.scroller, bool(self.files))   # no empty frame before files are chosen
         self.send_button.set_sensitive(bool(self.files) and self.devices.get_active_id() is not None
                                        and not self.sending)
 
