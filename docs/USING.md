@@ -9,9 +9,9 @@ view and your apps in the middle; the tray, the quick settings (network,
 volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
 - **Start:** tap the **Search** key (Super + Space) or click Start. On top are your **Pinned** apps, under them the four
-  you used last and **All Apps** by the alphabet (the letters at the right edge jump). Drag an app up to pin it, along
-  the cards to arrange them, onto another app to make a folder of the two; a click on a folder unfolds it right there:
-  rename it with the pencil, **Launch All** opens everything in it. A right click has the rest (pin to Start or the
+  you used last and **All Apps** by the alphabet (the letters beside it jump). Drag an app up to pin it, along
+  the cards to arrange them, onto another app to make a folder of the two; a click on a folder opens it over Start:
+  click its name to change it, click beside it to close it, **Launch All** opens everything in it. A right click has the rest (pin to Start or the
   taskbar, move into or out of a folder). Red numbers count an app's notifications. At the bottom: you (Your account),
   processor and memory (Task Manager), Settings and Power (lock, sleep, restart, shut down, sign out); a right click
   there chooses what is shown.
