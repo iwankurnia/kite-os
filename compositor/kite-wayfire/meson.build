@@ -14,11 +14,6 @@ add_project_arguments(['-DWLR_USE_UNSTABLE', '-DWAYFIRE_PLUGIN'], language: 'cpp
 plugin_dir = wayfire.get_variable(pkgconfig: 'plugindir')
 metadata_dir = wayfire.get_variable(pkgconfig: 'metadatadir')
 
-shared_module('kite-animate', 'src/kite-animate.cpp',
-    dependencies: [wayfire, wlroots, wfconfig],
-    install: true,
-    install_dir: plugin_dir)
-
 cairo = dependency('cairo')
 pango = dependency('pangocairo')
 
@@ -39,7 +34,8 @@ shared_module('kite-decor', 'src/kite-decor.cpp', xdg_shell_header,
     install_dir: plugin_dir)
 
 # kite-place tells a watcher over IPC where a dragged window is drawn (KiteOS
-# Phone's frosted wallpaper) when nlohmann-json3-dev is there.
+# Phone's frosted wallpaper), and kite-animate how even its movements were, when
+# nlohmann-json3-dev is there.
 json = dependency('nlohmann_json', required: false)
 place_deps = [wayfire, wlroots, wfconfig]
 place_args = []
@@ -48,6 +44,12 @@ if json.found()
     place_args += ['-DKITE_HAVE_IPC']
 endif
 shared_module('kite-place', 'src/kite-place.cpp', xdg_shell_header,
+    dependencies: place_deps,
+    cpp_args: place_args,
+    install: true,
+    install_dir: plugin_dir)
+
+shared_module('kite-animate', 'src/kite-animate.cpp',
     dependencies: place_deps,
     cpp_args: place_args,
     install: true,

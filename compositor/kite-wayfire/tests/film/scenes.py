@@ -31,7 +31,7 @@ class Stage:
         self.path = os.environ["WAYFIRE_SOCKET"]
         self.ipc = F.Ipc(self.path)
         self.ipc.ask("film/start", dir="")
-        self.ipc.ask("stipc/move_cursor", x=W - 2, y=2)         # (makes stipc's devices known)
+        self.park()                             # (and stipc's devices are known)
         self.c = P.Client(out)
         self.checks, self.bad, self.scene = 0, [], ""
         self.paper = P.Layer(self.c, "wallpaper", "background")
@@ -39,6 +39,10 @@ class Stage:
         self.bar = P.Layer(self.c, "kite-panel-stand-in", "top", size=(0, BAR), anchor=2 | 4 | 8, zone=BAR)
         self.bar.draw(P.plain(W, BAR, GREY))
         self.windows = {}
+
+    def park(self):
+        """The pointer into the corner that the camera leaves out."""
+        self.ipc.ask("stipc/move_cursor", x=W - 1, y=H - 1)
 
     def film(self, name):
         return F.Film(self.ipc, self.out, name)
@@ -117,6 +121,99 @@ def beside(a, b, by=CLOSE):
 
 # ------------------------------------------------------------------ scenes --
 
+def windows_move(s):
+    """A window grows as it opens, shrinks as it closes and flies to the taskbar and back: evenly, and it ends exactly."""
+    desktop = s.picture()
+    w = P.Window(s.c, "red", RED, size=(480, 320))
+    s.windows["red"] = w
+    f = s.film("open")
+    f.step(1)
+    n = f.until_still()
+    whole = bounds(f.frames[-1], (100, 20, 20), 3)            # its dark bar at the top
+    s.ok("open within a quarter of a second", 9 <= n <= 14, f"{n} frames")
+    s.ok("at full size in the end", whole and abs(whole[2] - whole[0] - 480) <= CLOSE, str(whole))
+    after = f.frames[-1]
+    f.sheet()
+    w.id = s.view("red")["id"]
+
+    s.ipc.ask("kite-animate/frames", clear=True)
+    f = s.film("minimise")
+    f.step(1)
+    s.ipc.ask("wm-actions/set-minimized", view_id=w.id, state=True)
+    n = f.until_still()
+    s.ok("minimised within a quarter of a second", 11 <= n <= 17, f"{n} frames")
+    s.ok("nothing is left of it", differs(f.frames[-1], desktop)[0] <= 2, str(differs(f.frames[-1], desktop)))
+    s.ok("its frames are counted", [r["name"] for r in s.ipc.ask("kite-animate/frames")["runs"]] == ["minimise"],
+         str(s.ipc.ask("kite-animate/frames")))
+    f.mark("back")
+    s.ipc.ask("wm-actions/set-minimized", view_id=w.id, state=False)
+    f.until_still()
+    s.ok("back exactly where it was", differs(f.frames[-1], after)[0] <= 2, str(differs(f.frames[-1], after)))
+    f.sheet()
+
+    f = s.film("turned-back")           # taken back half way: from where it is, without a jump
+    f.step(1)
+    s.ipc.ask("wm-actions/set-minimized", view_id=w.id, state=True)
+    f.step(5)
+    f.mark("turned back")
+    s.ipc.ask("wm-actions/set-minimized", view_id=w.id, state=False)
+    f.until_still()
+    here = f.marks["turned back"]
+    a, b = (bounds(f.frames[i], RED, 60, 20) for i in (here - 1, here))
+    s.ok("no jump where it turns", a is None or b is None or max(abs(p - q) for p, q in zip(a, b)) < 160, f"{a} {b}")
+    s.ok("and it is back", differs(f.frames[-1], after)[0] <= 2, str(differs(f.frames[-1], after)))
+    f.sheet()
+
+    f = s.film("close")
+    f.step(1)
+    s.windows.pop("red").gone()
+    n = f.until_still()
+    s.ok("closed within a quarter of a second", 7 <= n <= 13, f"{n} frames")
+    s.ok("the desktop as it was", differs(f.frames[-1], desktop)[0] <= 2, str(differs(f.frames[-1], desktop)))
+    f.sheet()
+
+
+def task_view(s):
+    """Task view begins and ends as the desktop is, pixel for pixel, and what is in it moves evenly."""
+    s.window("red", RED, (60, 60, 480, 320))
+    s.window("green", GREEN, (400, 200, 500, 360))
+    s.window("blue", BLUE, (700, 80, 300, 240))
+    desktop = s.picture()
+    s.ipc.ask("kite-overview/frames", clear=True)
+    f = s.film("task-view")
+    f.step(2)
+    f.mark("open")
+    s.ipc.ask("kite-overview/open")
+    f.step(1)
+    first = differs(f.frames[-1], desktop)
+    n = f.until_still()
+    s.ok("open within 0.4 s", 8 <= n <= 24, f"{n} frames")
+    open_ = f.frames[-1]
+    begin, end = f.marks["open"], len(f.frames)
+    s.ok("it does not jump away from the desktop", first[1] < 0.2 * F.PW * F.PH, str(first))
+    boxes = [[bounds(p, c, 6, 90) for p in f.frames[begin:end]] for c in (RED, GREEN, BLUE)]
+    s.ok("every window is seen in every frame", all(all(b) for b in boxes))
+    for name, one in zip(("red", "green", "blue"), boxes):
+        for side in range(4):
+            s.even(f"{name}'s side {side}", [b[side] for b in one if b], 45)
+    last = [one[-1] for one in boxes]
+    apart = all(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1] for i, a in enumerate(last) for b in last[i + 1:])
+    s.ok("side by side in the end", apart, str(last))
+    s.ok("smaller than they are", all(b[2] - b[0] < w for b, w in zip(last, (480, 500, 300.5))), str(last))
+    f.sheet()
+    f = s.film("task-view-close")
+    f.step(1)
+    s.ipc.ask("kite-overview/close")
+    f.until_still()
+    s.ok("shut, the desktop is as it was", differs(f.frames[-1], desktop)[0] <= 2, str(differs(f.frames[-1], desktop)))
+    before = next(i for i in reversed(range(len(f.frames))) if differs(f.frames[i], desktop)[0] > 2)
+    s.ok("its last step is a small one", differs(f.frames[before], desktop)[1] < 0.1 * F.PW * F.PH, str(differs(f.frames[before], desktop)))
+    s.ok("and so is the first", differs(f.frames[1], open_)[1] < 0.35 * F.PW * F.PH, str(differs(f.frames[1], open_)))
+    runs = [r["name"] for r in s.ipc.ask("kite-overview/frames")["runs"]]
+    s.ok("its frames are counted", runs == ["open", "close"], str(runs))
+    f.sheet()
+
+
 def locked(s):
     """The lock screen's one picture is there at once, and nothing of the desktop before, between or after."""
     s.window("red", RED, (100, 100, 480, 320))
@@ -172,7 +269,7 @@ def lock_page_dies(s):
     f.sheet()
     s.c.unlock()
     s.settle()
-    s.ipc.ask("stipc/move_cursor", x=W - 2, y=2)
+    s.park()
     s.settle()
     s.ok("unlocked, the desktop is as it was", differs(s.picture(), before)[0] <= 2, str(differs(s.picture(), before)))
     s.ok("the window has the keyboard again", s.c.focus == w.name, str(s.c.focus))
@@ -424,7 +521,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
+SCENES = [windows_move, task_view, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
 
 
 def quiet(e):

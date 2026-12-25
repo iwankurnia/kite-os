@@ -55,7 +55,7 @@ struct run_t
     std::string name;
     int frames = 0;
     int late   = 0;      // refreshes missed
-    double worst_ms = 0; // the longest from one frame to the next
+    double worst_ms = 0; // the longest wait for a frame
 };
 
 /** A frame is late when it is on the screen more than half a refresh after the
@@ -66,12 +66,14 @@ class trace_t
   public:
     static constexpr size_t KEEP = 64;
 
-    void begin(const std::string& name)
+    /** NOW, here and below: the screen's clock, in ms. */
+    void begin(const std::string& name, double now)
     {
-        end(); // one movement may go over into the next without standing still
+        end(now, 0); // one movement may go over into the next without standing still
         on  = true;
-        now = {};
-        now.name = name;
+        run = {};
+        run.name = name;
+        began    = now;
         last     = -1;
     }
 
@@ -83,23 +85,16 @@ class trace_t
     /** A frame reached the screen at AT; the screen shows one every REFRESH. */
     void shown(double at, double refresh)
     {
-        if (!on)
+        if (on)
         {
-            return;
+            run.frames++;
+            // the first may take two: one to be painted, one to be shown
+            wait((last < 0) ? at - began - refresh : at - last, refresh);
+            last = at;
         }
-
-        now.frames++;
-        if ((last >= 0) && (refresh > 0))
-        {
-            const double gap = at - last;
-            now.worst_ms = std::max(now.worst_ms, gap);
-            now.late    += std::max(0, (int)std::floor(gap / refresh + 0.5) - 1);
-        }
-
-        last = at;
     }
 
-    void end()
+    void end(double now, double refresh)
     {
         if (!on)
         {
@@ -107,10 +102,11 @@ class trace_t
         }
 
         on = false;
+        wait((last < 0) ? now - began - refresh : now - last, refresh); // (it hung over its last frames)
         total_runs++;
-        total_frames += now.frames;
-        total_late   += now.late;
-        runs.push_back(now);
+        total_frames += run.frames;
+        total_late   += run.late;
+        runs.push_back(run);
         if (runs.size() > KEEP)
         {
             runs.pop_front();
@@ -127,9 +123,18 @@ class trace_t
     int64_t total_runs = 0, total_frames = 0, total_late = 0;
 
   private:
-    run_t now;
+    run_t run;
     bool on = false;
-    double last = -1;
+    double began = 0, last = -1;
+
+    void wait(double gap, double refresh)
+    {
+        if (refresh > 0)
+        {
+            run.worst_ms = std::max(run.worst_ms, gap);
+            run.late    += std::max(0, (int)std::floor(gap / refresh + 0.5) - 1);
+        }
+    }
 };
 
 // What the test plug-in (tests/film) says on core, and nothing else does: the

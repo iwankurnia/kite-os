@@ -65,11 +65,13 @@ class Film:
             if r["between"] and self.last is not None and not r["painted"]:
                 a = np.fromfile(os.path.join(self.raw, "between.rgba"), np.uint8).reshape(PH, PW, 4)
                 self.last = a[..., :3].copy()
+                self.last[-3:, -3:] = 0
             if r["painted"]:
                 path = os.path.join(self.raw, f"{r['frame']:05d}.rgba")
                 a = np.fromfile(path, np.uint8).reshape(PH, PW, 4)
                 os.unlink(path)
                 self.last = a[..., :3].copy()
+                self.last[-3:, -3:] = 0         # the pointer stands there (Stage.park)
             self.frames.append(self.last)
         return self.frames[-1] if self.frames else None
 
@@ -131,6 +133,7 @@ def share(frame, rgb, by=6):
 
 
 def differs(a, b):
-    """The largest difference of any pixel, and how many differ by more than 8."""
+    """The largest difference of any pixel, how many differ by more than 8, and where."""
     d = np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=2)
-    return int(d.max()), int((d > 8).sum())
+    at = np.argwhere(d > 8)
+    return int(d.max()), len(at), [int(v) for v in (*at.min(axis=0)[::-1], *at.max(axis=0)[::-1])] if len(at) else []

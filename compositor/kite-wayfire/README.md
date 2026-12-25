@@ -18,6 +18,18 @@ What the phone project (kite-os-phone) learnt about the compositor, brought here
   Wayfire draws no frame, and Intel's driver kept every copy of what drew behind it. 400 pictures of a maximised window drawn in the
   dark: 818 MB before, 190 now (tests/film, `copies_wait`). The lock screen is copied in parts too, not whole for every blink.
 
+- **Movements go by whole refreshes** (`kite-beat.hpp`, `kite-frame-clock.hpp`; kite-animate and kite-overview): a frame stands for a
+  whole number of refreshes after the one before, not for the moment its painting happened to begin.
+- **Late frames are counted**: `kite-wf call kite-overview/frames` and `kite-animate/frames` (`'{"clear": true}'` starts anew) say
+  for each of the last 64 movements how many frames it had, how many refreshes were missed and the longest wait. A
+  listener on the screen's own news while something moves; nothing otherwise. The first use of it: the first Task view of a session
+  showed 5 of its 15 frames (a shader compiled, fonts and the apps' index read in the middle of the movement). That is done once now,
+  4 s after the desktop has come up: 12 to 14 frames, 0 or 1 late, on the same computer with an empty shader cache.
+- **The previews over the taskbar leave out the app's own name** (`kite-window-title.hpp`), and an app's id with a `/` in it is no icon.
+- **Films** (`tests/film`): Wayfire runs headless with an account's settings and these plug-ins, a client in plain colours does what a
+  scene says, time goes on by one refresh for each frame, and every frame is checked by number. `.github/workflows/films.yml`; by hand
+  `docker build -t kite-films tests/film`, then `container.sh OUT [SCENE ...]` in it (see the workflow).
+
 ## Task view like GNOME's overview (0.5.40, owner 2026-12-22)
 
 Owner: "please do research how gnome task viewer look and behave, please implement the same to our task viewer". What GNOME
