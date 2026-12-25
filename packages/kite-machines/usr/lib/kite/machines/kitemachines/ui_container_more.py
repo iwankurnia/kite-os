@@ -102,7 +102,8 @@ def commit_dialog(page, row):
         page.ctx.toast(str(e))
         return
 
-    def work(_say, _box):
+    def work(_say, box):
+        box.hold()                              # (the engine cannot be stopped in it)
         return client.commit(row["id"], name, version)
     ui_dialog.job(page.ctx, "Saving %s as an image" % row["name"], work,
                   lambda ident: page.ctx.toast("Saved the image %s:%s" % (name, version), "Show",

@@ -706,16 +706,27 @@ class VmsPage(Gtk.Box):
 
         def work():
             m = self.manager or self.ctx.vms()
-            return m.owned_files(name), len(m.snapshots(name).list())
+            files = m.owned_files(name)
+            kept = [d["path"] for d in m.spec(name)["disks"] if d.get("path") and not d.get("readonly") and os.path.isfile(d["path"])
+                    and d["path"] not in files]
+            return files, len(m.snapshots(name).list()), kept, os.path.realpath(m.images_dir)
 
         def ask(result):
-            files, snaps = result
+            files, snaps, kept, own = result
             total = sum(virt.file_allocation(p) for p in files)
             text = "The machine and everything in it are deleted: %s%s%s. This cannot be undone." % (
                 util.plural(len(files), "disk"), " (%s)" % size(total) if total else "",
                 ", %s" % util.plural(snaps, "snapshot") if snaps else "")
+            # disks somewhere else (made by another program, or chosen by the person) are named
+            away = [p for p in files if not os.path.realpath(p).startswith(own + "/")]
+            if away:
+                text += " %s deleted too: %s." % ("This file is" if len(away) == 1 else "These files are", ", ".join(away))
+            if kept:
+                text += " Another machine uses %s, which stays." % ", ".join(os.path.basename(p) for p in kept)
             if vm["state"] in ("running", "paused"):
                 text = "It is running and will be switched off first. " + text
+            elif vm["state"] == "suspended":
+                text = "What it was doing when it was suspended goes too. " + text
             if not kiteui.confirm(self.get_toplevel(), "Delete %s?" % name, text, ok="Delete", destructive=True):
                 return
             try:
@@ -1175,10 +1186,11 @@ class DetailView(Gtk.Box):
     def revert(self, snap):
         state = self.vm["state"]
         lost = ("What it is doing now, and every change since, is lost." if state in ("running", "paused")
+                else "What it was doing when it was suspended, and every change since, is lost." if state == "suspended"
                 else "Every change since is lost.")
         after = "It carries on from that moment." if snap.get("has_state") else "It is then off."
         if not kiteui.confirm(self.get_toplevel(), "Revert to “%s”?" % snap["name"],
-                              "%s goes back to how it was %s. %s %s" % (self.name, util.ago(snap.get("created")), lost, after),
+                              "%s goes back to how it was %s, its settings too. %s %s" % (self.name, util.ago(snap.get("created")), lost, after),
                               ok="Revert", destructive=True):
             return
         name = self.name

@@ -69,6 +69,11 @@ class Context:
             from . import engine
             client = engine.connect(self.prefs.get("engine", "podman"))
             client.about = client.version()
+            from . import files
+            try:
+                files.clear_helpers(client)     # left over by a run that was killed: they hold their volumes
+            except engine.EngineError:
+                pass
             self._containers = client
         return self._containers
 

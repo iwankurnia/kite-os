@@ -117,7 +117,7 @@ class ProjectDetail(Gtk.Box):
         self.subtitle.set_text(words + (" · " + short_path(group["working_dir"]) if group["working_dir"] else ""))
         self.start.set_sensitive(running < group["total"] and not any(busy))
         self.stop.set_sensitive(running > 0 and not any(busy))
-        self.restart.set_sensitive(not any(busy))
+        self.restart.set_sensitive(any(m["running"] or m["paused"] for m in members) and not any(busy))
         sig = [(m["id"], m["state"], m["status"], self.page.busy.get(m["id"])) for m in members]
         if sig == self.sig:
             return

@@ -341,7 +341,17 @@ class LogsView(Gtk.Box):
         client, sources, stamps = self.detail.client, self.detail.log_sources(), self.timestamps.get_active()
 
         def work(_say, box):
-            with open(path, "w", encoding="utf-8") as f:
+            part = path + ".part"               # what was there stays until the new one is whole
+            try:
+                write(part, box)
+                box.check()
+                os.replace(part, path)
+            finally:
+                if os.path.exists(part):
+                    os.unlink(part)
+
+        def write(part, box):
+            with open(part, "w", encoding="utf-8") as f:
                 for ident, name, tty in sources:
                     if len(sources) > 1:
                         f.write("==> %s\n" % name)

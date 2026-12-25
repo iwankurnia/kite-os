@@ -13,7 +13,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import containers, details, live, util  # noqa: E402
-from .ui_containers import PAGE_WIDTH, QUIET_ACTIONS, load_css, ports_cell, state_dot, words as in_words  # noqa: E402
+from .ui_containers import PAGE_WIDTH, QUIET_ACTIONS, confirm_stop, load_css, ports_cell, state_dot, words as in_words  # noqa: E402
 from .ui_examples import examples  # noqa: E402
 from .ui_table import Column, Item, Line, Table, name_cell, set_sub, text_cell  # noqa: E402
 
@@ -355,6 +355,8 @@ class OverviewPage(Gtk.Box):
 
     def stop(self, button, row):
         client = self.client
+        if not confirm_stop(self.ctx, [row]):
+            return
         button.set_sensitive(False)
         self.ctx.run(lambda: client.stop(row["id"]), lambda _r: self.ctx.toast("Stopped %s" % row["name"]),
                      lambda e: (button.set_sensitive(True), self.ctx.toast(in_words(e))))

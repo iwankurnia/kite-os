@@ -7,7 +7,7 @@
     save_as(ctx, title, name, pattern=None) -> path     where to save on this computer
     choose(ctx, title, folders=False, many=False, pattern=None) -> [paths]
     job(ctx, title, work, done)                         WORK(say, box) in a thread under a dialog with
-                                                        a spinner, its words and Cancel
+                                                        a spinner, its words and a Cancel that is true
 """
 import os
 
@@ -106,8 +106,12 @@ def choose(ctx, title, folders=False, many=False, pattern=None, ok="Choose"):
 
 
 def job(ctx, title, work, done=None, words="Working…"):
-    """WORK(say, box): SAY(words) shows how far it is; a stream put in the list BOX is closed by Cancel.
-    DONE(result) after it; what goes wrong is said in the dialog, which stays."""
+    """WORK(say, box) in a thread: SAY(words) shows how far it is; BOX is an engine.Stopper, which Cancel stops: the
+    dialog then waits until the work has really ended. After box.hold() it cannot be stopped any more: the button
+    then leaves it to go on by itself, and its end is told in the window. DONE(result) after it; what goes wrong is
+    said in the dialog, which stays."""
+    from . import engine
+    from .ui_containers import words as in_words
     dialog, box = frame(ctx, title)
     line = Gtk.Box(spacing=10)
     spinner = Gtk.Spinner()
@@ -119,39 +123,59 @@ def job(ctx, title, work, done=None, words="Working…"):
     button = dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
     kiteui.dialog_look(dialog)
     dialog.set_size_request(min(420, kiteui.fit_to_screen(420, 200, ctx.window)[0]), -1)
-    streams, state = [], {"over": False}
+    state = {"open": True, "over": False, "held": False}
 
     def say(text):
-        GLib.idle_add(lambda: (not state["over"] and status.set_text(text), False)[1])
+        GLib.idle_add(lambda: (state["open"] and not state["over"] and not stopper.stopped and status.set_text(text), False)[1])
+
+    def held():
+        state["held"] = True
+        if state["open"] and not state["over"]:
+            button.set_label("Go on without this")
+            button.set_sensitive(True)
+        return False
+    stopper = engine.Stopper(lambda: GLib.idle_add(held))
+
+    def close():
+        if state["open"]:
+            state["open"] = False
+            dialog.destroy()
 
     def finished(result):
-        if state["over"]:
-            return
         state["over"] = True
-        dialog.destroy()
+        close()
         if done is not None:
             done(result)
 
     def failed(error):
-        from .ui_containers import words as in_words
-        if state["over"]:
-            return
         state["over"] = True
-        spinner.stop()
-        spinner.hide()
-        status.get_style_context().remove_class("kite-muted")
-        kiteui.add_class(status, "kite-error-text")
-        status.set_text(in_words(error))
-        button.set_label("Close")
+        if stopper.stopped and not state["held"]:
+            close()
+            # (what else went wrong while it stopped must be known: a container that does not run again)
+            ctx.toast(str(error) if isinstance(error, engine.Stopped) or hasattr(error, "done") else "Stopped")
+        elif not state["open"]:
+            ctx.toast("%s: %s" % (title, in_words(error)))
+        else:
+            spinner.stop()
+            spinner.hide()
+            status.get_style_context().remove_class("kite-muted")
+            kiteui.add_class(status, "kite-error-text")
+            status.set_text(in_words(error))
+            button.set_label("Close")
+            button.set_sensitive(True)
 
     def response(_d, _r):
-        if not state["over"]:
-            state["over"] = True
-            for stream in streams:
-                stream.close()
-            ctx.toast("Stopped")
-        dialog.destroy()
+        if state["over"] or state["held"]:
+            if not state["over"]:
+                ctx.toast("%s goes on. You are told when it is done." % title)
+            close()
+        else:
+            status.set_text("Stopping…")
+            button.set_sensitive(False)
+            stopper.stop()
     dialog.connect("response", response)
+    dialog.connect("delete-event", lambda *_: True)      # (the response decides)
+    dialog.connect("destroy", lambda _d: state.update(open=False))
     dialog.show_all()
-    ctx.run(lambda: work(say, streams), finished, failed)
+    ctx.run(lambda: work(say, stopper), finished, failed)
     return dialog

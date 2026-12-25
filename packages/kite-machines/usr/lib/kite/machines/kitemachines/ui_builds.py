@@ -75,6 +75,7 @@ class BuildsPage(EnginePage):
 
     def __init__(self, ctx):
         super().__init__(ctx)
+        self.summaries = {}                     # of the builds that have ended
         self.rows, self.detail, self.ticker, self.processes, self.want_new = [], None, 0, {}, None
         self.view = Gtk.Stack(hhomogeneous=False)
         self.view.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -121,8 +122,14 @@ class BuildsPage(EnginePage):
             if not build.running():             # (and it is reaped)
                 del self.processes[ident]
         rows = builds.records()
-        for r in rows:
-            r["summary"] = builds.summary(builds.read_log(r["id"])[0])
+        for r in rows:                          # (twice a second while something builds: a log that has ended is read once)
+            if r["id"] not in self.summaries or r["state"] == "running":
+                self.summaries[r["id"]] = builds.summary(builds.read_log(r["id"])[0])
+                if r["state"] == "running":
+                    r["summary"] = self.summaries.pop(r["id"])
+                    continue
+            r["summary"] = self.summaries[r["id"]]
+        self.summaries = {r["id"]: self.summaries[r["id"]] for r in rows if r["id"] in self.summaries}
         return rows
 
     def show_data(self, rows):
