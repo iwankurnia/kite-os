@@ -8,6 +8,15 @@ Kept current at every commit. Rules: docs/AUDIT-2026-12-25.md.
 - Clipboard card (Super+V): a switch in the head, as in Quick settings' pages, instead of a "Turn on" button (the hotspot's "Turn on" answers a
   question with Cancel beside it, and "Turn on Wi-Fi" in Cast is the remedy for an error: both stay buttons); a small picture is no longer blown
   up and blurred; the chosen row no longer goes wholly blue for a moment (the theme's shadow fade)
+- Quick settings, Wi-Fi: the password being typed was wiped at every change of the list during a search (each refresh built the row's inside anew);
+  rows no longer move from under the pointer or while one is open (new networks come last until the pointer leaves); a row opened at the list's
+  end comes wholly into view (Connect was below the edge); WPA3-only, WEP and open-but-encrypted networks connect with the right kind of key, a
+  work network (802.1X) says that Settings asks for the user name; the switch goes back when it is refused (Wi-Fi, Bluetooth)
+- Quick settings, Bluetooth and VPN: the button under the pointer was made anew every 300 ms during a search, so presses were lost; a device that
+  would not disconnect said "Could not connect"
+- Quick settings: tiles, sliders, page switches and the password field have names for a screen reader; the page dots can be hit (18 px) and
+  reached with Tab, Page Up and Page Down turn the tiles' page (the second page could not be reached by keyboard); the search ring is as large
+  as the Refresh arrow
 
 ## Left / could not check
 

@@ -436,10 +436,24 @@ def agent_reply(kind, accepted, text=""):
 
 # ---- the Wi-Fi and Bluetooth choosers (data only) ----
 
+def key_management(flags=0, wpa_flags=0, rsn_flags=0):
+    """What a new connection to an access point needs, from NetworkManager's
+    NM80211ApFlags / ApSecurityFlags: "" (open, or its encrypted twin is
+    beside it: OWE transition), "owe" (encrypted, no password), "wpa-psk",
+    "sae" (WPA3 only), "none" (WEP) or "802.1x" (a name and a password: work
+    and school)."""
+    both = (wpa_flags or 0) | (rsn_flags or 0)
+    for bits, key in ((0x200 | 0x2000, "802.1x"), (0x100, "wpa-psk"), (0x400, "sae"), (0x800, "owe"), (0x1000, "")):
+        if both & bits:
+            return key
+    if both:
+        return "wpa-psk"
+    return "none" if (flags or 0) & 0x1 else ""
+
+
 def ap_secured(flags=0, wpa_flags=0, rsn_flags=0):
-    """An access point asks for a key when it has the privacy flag or any
-    WPA/RSN flags (NetworkManager's NM80211ApFlags / ApSecurityFlags)."""
-    return bool((flags or 0) & 0x1 or wpa_flags or rsn_flags)
+    """An access point that asks for a key."""
+    return key_management(flags, wpa_flags, rsn_flags) not in ("", "owe")
 
 
 def tile_pages(tiles, size=None):
@@ -495,9 +509,9 @@ def page_step(dy, least=28):
 
 
 def merge_networks(aps, active_ssid=None):
-    """APS: [{"ssid", "strength", "secured", "path"}], one per access point
+    """APS: [{"ssid", "strength", "secured", "path", "key"}], one per access point
     (several per network for meshes and 2.4/5 GHz pairs). One entry per
-    network name, with the strongest access point's path and strength,
+    network name, with the strongest access point's path, key and strength,
     secured when any of its access points is. Hidden networks (no name) are
     left out. The network in use first, then by strength, then by name."""
     best = {}
@@ -509,11 +523,12 @@ def merge_networks(aps, active_ssid=None):
         net = best.get(ssid)
         if net is None:
             net = best[ssid] = {"ssid": ssid, "strength": strength, "secured": bool(ap.get("secured")),
-                                "path": ap.get("path"), "active": False}
+                                "path": ap.get("path"), "key": ap.get("key"), "active": False}
         else:
             net["secured"] = net["secured"] or bool(ap.get("secured"))
             if strength > net["strength"]:
-                net["strength"], net["path"] = strength, ap.get("path")
+                net["strength"], net["path"], net["key"] = strength, ap.get("path"), ap.get("key") or net["key"]
+            net["key"] = net["key"] or ap.get("key")
     for net in best.values():
         net["active"] = active_ssid is not None and net["ssid"] == active_ssid
         net["icon"] = wifi_icon(net["strength"])
@@ -560,11 +575,22 @@ def wifi_failure_text(reason):
     return "Could not connect"
 
 
-def password_ok(text, secured):
-    """WPA keys are 8 to 63 characters (or 64 hexadecimal digits)."""
+def keep_order(shown, items, key):
+    """ITEMS in the order their rows stand in (SHOWN: the rows' keys), new
+    ones last: a list that changes while it is pointed at does not move a
+    row away from under the pointer."""
+    at = {k: n for n, k in enumerate(shown)}
+    return sorted(items, key=lambda item: at.get(key(item), len(at)))
+
+
+def password_ok(text, secured, key="wpa-psk"):
+    """WPA keys are 8 to 63 characters (or 64 hexadecimal digits); WEP's
+    (KEY "none") 5 or more, WPA3's own ("sae") any."""
     if not secured:
         return True
     text = text or ""
+    if key in ("none", "sae"):
+        return len(text) >= (5 if key == "none" else 1)
     return 8 <= len(text) <= 63 or (len(text) == 64 and all(c in "0123456789abcdefABCDEF" for c in text))
 
 
@@ -778,9 +804,17 @@ class Status:
             return
         try:
             self.client.dbus_set_property(NM.DBUS_PATH, NM.DBUS_INTERFACE, "WirelessEnabled",
-                                          GLib.Variant("b", bool(on)), -1, None, None, None)
+                                          GLib.Variant("b", bool(on)), -1, None, self.on_wifi_set)
         except (AttributeError, TypeError):
             self.client.wireless_set_enabled(bool(on))
+
+    def on_wifi_set(self, client, result):
+        from gi.repository import GLib
+        try:
+            client.dbus_set_property_finish(result)
+        except GLib.Error as e:
+            print("kiteshell.quick: Wi-Fi: %s" % e.message)
+            self.tell()                 # refused: the switch goes back
 
     # ---- battery ----
     def start_battery(self):
@@ -996,6 +1030,8 @@ class Bluetooth:
                 GLib.timeout_add(500, self.retry_on)
                 return
             print("kiteshell.quick: Bluetooth: %s" % e.message)
+            if self.active:
+                self.on_change()                # refused: the switch goes back
         self.read()
 
     def retry_on(self):
@@ -1266,6 +1302,7 @@ def _make_card(app):
         def __init__(self, title, on_toggle, on_more=None, more_tip=None):
             super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             css(self, "tile")
+            self.title = title
             self.face = css(Gtk.Box(), "tile-face")
             self.main = css(Gtk.Button(), "tile-main")
             self.icon = image("image-missing", GLYPH)
@@ -1312,6 +1349,8 @@ def _make_card(app):
             self.icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
             self.icon.set_pixel_size(GLYPH)
             self.label.set_text(text)
+            self.main.get_accessible().set_name("%s, %s" % (
+                self.title if text == self.title else "%s: %s" % (self.title, text), "on" if on else "off"))
             ctx = self.face.get_style_context()
             if on:
                 ctx.add_class("on")
@@ -1351,6 +1390,7 @@ def _make_card(app):
                                          transition_duration=SLIDE_MS)
             self.body = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "row-body")
             self.revealer.add(self.body)
+            self.revealer.connect("notify::child-revealed", lambda *_a: self.expanded() and page.bring(self))
             self.pack_start(self.revealer, False, False, 0)
 
         def expanded(self):
@@ -1383,6 +1423,7 @@ def _make_card(app):
             head.pack_start(back, False, False, 0)
             head.pack_start(label(title, "chooser-title", xalign=0), True, True, 0)
             self.switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+            self.switch.get_accessible().set_name(title)
             self.switch_busy = False
             self.switch.connect("notify::active", self.on_switch)
             if switch:
@@ -1394,7 +1435,7 @@ def _make_card(app):
                 self.refresher = css(Gtk.Button(valign=Gtk.Align.CENTER), "round", "flat-round", "refresh")
                 self.refresher.set_tooltip_text("Refresh")
                 self.refresh_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
-                self.refresh_spin = Gtk.Spinner()
+                self.refresh_spin = Gtk.Spinner(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
                 self.refresh_spin.set_size_request(16, 16)
                 self.refresh_stack.add_named(image("view-refresh-symbolic"), "icon")
                 self.refresh_stack.add_named(self.refresh_spin, "spin")
@@ -1452,7 +1493,44 @@ def _make_card(app):
                     other.expand(False)
             row.expand(opening)
             if opening:
+                row.shows = None
                 self.fill_body(row)
+
+        def bring(self, row):
+            """ROW, open, all in view: its buttons were below the list's edge."""
+            spot = row.translate_coordinates(self.list, 0, 0)
+            if spot is not None:
+                self.scroller.get_vadjustment().clamp_page(spot[1], spot[1] + row.get_allocated_height())
+
+        @staticmethod
+        def body_shows(row, what):
+            """Whether ROW's body was built for WHAT already. Each refresh asks
+            (every few hundred ms during a search): one built again took the
+            password being typed, or the button under the pointer, with it."""
+            if getattr(row, "shows", None) == what:
+                return True
+            row.shows = what
+            return False
+
+        def hold(self, items, key):
+            """ITEMS for show_rows, in their own order; in the rows' while the
+            list is pointed at or a row is open (keep_order)."""
+            if any(row.expanded() for row in self.rows.values()) or self.pointed_at():
+                shown = sorted(self.rows, key=lambda k: self.list.child_get_property(self.rows[k], "position"))
+                return keep_order(shown, items, key)
+            return items
+
+        def pointed_at(self):
+            top = self.get_toplevel()
+            spot = self.scroller.translate_coordinates(top, 0, 0)
+            if spot is None or top.get_window() is None:
+                return False
+            pointer = top.get_display().get_default_seat().get_pointer()
+            if pointer is None:
+                return False
+            _window, x, y, _mask = top.get_window().get_device_position(pointer)
+            return (0 <= x - spot[0] < self.scroller.get_allocated_width() and
+                    0 <= y - spot[1] < self.scroller.get_allocated_height())
 
         def show_rows(self, keys):
             """Keep one Row per key, in this order; drop the others."""
@@ -1594,10 +1672,10 @@ def _make_card(app):
             active_ssid = self.ssid_of(active) if active is not None else None
             aps = []
             for ap in self.device.get_access_points() or []:
+                flags = int(ap.get_flags()), int(ap.get_wpa_flags()), int(ap.get_rsn_flags())
                 aps.append({"ssid": self.ssid_of(ap), "strength": ap.get_strength(), "path": ap.get_path(),
-                            "secured": ap_secured(int(ap.get_flags()), int(ap.get_wpa_flags()),
-                                                  int(ap.get_rsn_flags()))})
-            nets = merge_networks(aps, active_ssid)
+                            "secured": ap_secured(*flags), "key": key_management(*flags)})
+            nets = self.hold(merge_networks(aps, active_ssid), lambda n: n["ssid"])
             self.nets = {n["ssid"]: n for n in nets}
             for ssid in [s for s in self.busy if self.nets.get(s, {}).get("active")]:
                 del self.busy[ssid]
@@ -1631,6 +1709,11 @@ def _make_card(app):
         def fill_body(self, row):
             net = self.nets.get(row.key)
             body = row.body
+            known = net is not None and not net["active"] and bool(self.saved(net["ssid"]))
+            what = net and (net["active"], net["secured"], net["key"], known, net["ssid"] in self.ask_again,
+                            self.errors.get(net["ssid"]), bool(self.busy.get(net["ssid"])))
+            if self.body_shows(row, what):
+                return
             for child in body.get_children():
                 child.destroy()
             if net is None:
@@ -1640,12 +1723,18 @@ def _make_card(app):
                 disconnect = css(Gtk.Button(label="Disconnect"), "action")
                 disconnect.connect("clicked", lambda _b: self.disconnect())
                 buttons.pack_end(disconnect, False, False, 0)
+            elif net["key"] == "802.1x" and not known:
+                body.pack_start(label("This network asks for a user name too. Connect to it in Settings.",
+                                      xalign=0, wrap=True, max_width_chars=30), False, False, 0)
+                settings = css(Gtk.Button(label="Open Settings"), "action", "suggested")
+                settings.connect("clicked", lambda _b: self.card.launch(["kite-settings", "network"]))
+                buttons.pack_end(settings, False, False, 0)
             else:
-                known = bool(self.saved(net["ssid"]))
                 entry = None
                 if net["secured"] and (not known or net["ssid"] in self.ask_again):
                     entry = css(Gtk.Entry(visibility=False, placeholder_text="Network password"), "field")
                     entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+                    entry.get_accessible().set_name("Network password")
                     body.pack_start(entry, False, False, 0)
                 auto = css(Gtk.CheckButton(label="Connect automatically", active=True), "check")
                 if not known:
@@ -1656,9 +1745,9 @@ def _make_card(app):
                                     False, False, 0)
                 go = css(Gtk.Button(label="Connect"), "action", "suggested")
                 go.connect("clicked", lambda _b: self.connect_to(net, entry, auto))
+                go.set_sensitive(entry is None and not self.busy.get(net["ssid"]))
                 if entry is not None:
-                    go.set_sensitive(False)
-                    entry.connect("changed", lambda e: go.set_sensitive(password_ok(e.get_text(), True)))
+                    entry.connect("changed", lambda e: go.set_sensitive(password_ok(e.get_text(), True, net["key"])))
                     entry.connect("activate", lambda e: go.get_sensitive() and self.connect_to(net, e, auto))
                 buttons.pack_end(go, False, False, 0)
                 if entry is not None:
@@ -1672,6 +1761,7 @@ def _make_card(app):
             if client is None or self.device is None:
                 return
             ssid = net["ssid"]
+            net = self.nets.get(ssid, net)              # its strongest access point now
             self.busy[ssid] = "Connecting…"
             self.errors.pop(ssid, None)
             known = self.saved(ssid)
@@ -1698,10 +1788,12 @@ def _make_card(app):
                     s_wifi = NM.SettingWireless.new()
                     s_wifi.set_property(NM.SETTING_WIRELESS_SSID, GLib.Bytes.new(ssid.encode("utf-8")))
                     conn.add_setting(s_wifi)
-                    if net["secured"] and entry is not None:
+                    if net["key"]:
                         s_sec = NM.SettingWirelessSecurity.new()
-                        s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_KEY_MGMT, "wpa-psk")
-                        s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_PSK, entry.get_text())
+                        s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_KEY_MGMT, net["key"])
+                        if entry is not None:
+                            s_sec.set_property(NM.SETTING_WIRELESS_SECURITY_WEP_KEY0 if net["key"] == "none" else
+                                               NM.SETTING_WIRELESS_SECURITY_PSK, entry.get_text())
                         conn.add_setting(s_sec)
                     client.add_and_activate_connection_async(conn, self.device, net["path"], None,
                                                              self.on_added, ssid)
@@ -1872,7 +1964,7 @@ def _make_card(app):
                 return
             devices = bt.devices
             self.devs = {d["path"]: d for d in devices}
-            mine, nearby = bluetooth_groups(devices)
+            mine, nearby = (self.hold(group, lambda d: d["path"]) for group in bluetooth_groups(devices))
             self.message(bluetooth_hint(nearby, self.scan.busy))
             rows = self.show_grouped([("Your devices", [d["path"] for d in mine], bool(mine)),
                                       ("Devices nearby", [d["path"] for d in nearby], True)])
@@ -1885,6 +1977,8 @@ def _make_card(app):
 
         def fill_body(self, row):
             dev = self.devs.get(row.key)
+            if self.body_shows(row, dev and (device_action(dev), bool(self.busy.get(dev["path"])))):
+                return
             for child in row.body.get_children():
                 child.destroy()
             if dev is None:
@@ -1914,7 +2008,7 @@ def _make_card(app):
             self.hide_prompt()
             if error:
                 print("kiteshell.quick: Bluetooth: %s" % error)
-                self.errors[path] = "Could not pair" if self.busy_word == "Pair" else "Could not connect"
+                self.errors[path] = "Could not %s" % self.busy_word.lower()
             if self.card.is_open:
                 self.refresh()
 
@@ -1944,6 +2038,7 @@ def _make_card(app):
             for uuid in [u for u in self.busy if self.vpns.get(u, {}).get("state") == VPN_ON]:
                 del self.busy[uuid]
             self.message("" if vpns else "There is no VPN connection.")
+            vpns = self.hold(vpns, lambda v: v["uuid"])
             for row, vpn in zip(self.show_rows([v["uuid"] for v in vpns]), vpns):
                 row.icon.set_from_icon_name("network-vpn-acquiring-symbolic" if vpn["state"] == VPN_BUSY
                                             else "network-vpn-symbolic", Gtk.IconSize.MENU)
@@ -1954,6 +2049,8 @@ def _make_card(app):
 
         def fill_body(self, row):
             vpn = self.vpns.get(row.key)
+            if self.body_shows(row, vpn and (vpn["state"], bool(self.busy.get(vpn["uuid"])))):
+                return
             for child in row.body.get_children():
                 child.destroy()
             if vpn is None:
@@ -3098,7 +3195,7 @@ def _make_card(app):
             pages_events.add(self.tile_pages)
             self.tile_pages_events = pages_events
             tiles_box.pack_start(pages_events, False, False, 0)
-            self.tile_dots = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+            self.tile_dots = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                          halign=Gtk.Align.END, valign=Gtk.Align.CENTER), "quick-dots")
             self.tile_dots.set_no_show_all(True)
             self.tiles.add_overlay(self.tile_dots)
@@ -3166,7 +3263,7 @@ def _make_card(app):
             sun = css(Gtk.Box(), "slider-icon")
             sun.pack_start(image("display-brightness-symbolic", GLYPH), True, True, 0)
             sun.set_tooltip_text("Brightness")
-            self.bright = self.scale(1, 100, 2)
+            self.bright = self.scale("Brightness", 1, 100, 2)
             self.bright.connect("value-changed", self.on_brightness)
             self.bright_row = SliderRow(self.sliders, 0, sun, self.bright, Gtk.Box())
             self.mute = css(Gtk.Button(), "slider-icon", "slider-button")
@@ -3174,7 +3271,7 @@ def _make_card(app):
             self.mute.add(self.mute_icon)
             self.mute.set_tooltip_text("Mute")
             self.mute.connect("clicked", self.on_mute)
-            self.volume = self.scale(0, 100, 2)
+            self.volume = self.scale("Volume", 0, 100, 2)
             self.volume.connect("value-changed", self.on_volume)
             # The sound output chooser, as Windows has it at the volume's end.
             self.output = css(Gtk.Button(), "slider-button", "output-button")
@@ -3260,11 +3357,12 @@ def _make_card(app):
             return cards
 
         @staticmethod
-        def scale(low, high, step):
+        def scale(name, low, high, step):
             scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, 1)
             scale.set_draw_value(False)
             scale.set_increments(step, step * 2)
             scale.set_hexpand(True)
+            scale.get_accessible().set_name(name)
             return scale
 
         # ---- pages ----
@@ -3323,6 +3421,9 @@ def _make_card(app):
         def on_key(self, window, event):
             if event.keyval == Gdk.KEY_Escape and self.page != "main":
                 self.show_page("main")
+                return True
+            if event.keyval in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down) and self.page == "main":
+                self.show_tile_page(self.tile_page + (1 if event.keyval == Gdk.KEY_Page_Down else -1))
                 return True
             return popup.Popup.on_key(self, window, event)
 
@@ -3541,11 +3642,11 @@ def _make_card(app):
                 grid.show()
                 self.tile_pages.add_named(grid, "page%d" % n)
                 dot = css(Gtk.Button(), "quick-dot")
-                dot.set_can_focus(False)
+                dot.add(css(Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER), "mark"))
                 dot.set_tooltip_text("Page %d" % (n + 1))
                 dot.connect("clicked", lambda _b, k=n: self.show_tile_page(k))
                 self.tile_dots.pack_start(dot, False, False, 0)
-                dot.show()
+                dot.show_all()
             self.tile_dots.set_visible(len(chunks) > 1)
             self.show_tile_page(min(self.tile_page, max(0, len(chunks) - 1)), animate=False)
 

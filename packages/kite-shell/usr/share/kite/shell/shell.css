@@ -836,20 +836,24 @@ window.kite-statusbar .status-badge {
 /* Quick settings' tiles in pages of 3 x 3 turning up and down (owner,
  * 2026-12-13): a column of dots in the tiles' 20 px right margin, the page
  * shown a longer accent dot, as Windows 11's. */
-.kite-quick .quick-dots { margin-right: 7px; }
+.kite-quick .quick-dots { margin-right: 1px; }
 .kite-quick button.quick-dot {
-    min-width: 6px;
-    min-height: 6px;
-    padding: 0;
+    min-width: 18px;                 /* the dot is 6 px; what can be hit is more */
+    min-height: 0;
+    padding: 5px 0;
     margin: 0;
     border: none;
-    border-radius: 999px;
     box-shadow: none;
-    background-image: none;
+    background: none;
+}
+.kite-quick button.quick-dot .mark {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 999px;
     background-color: alpha(@theme_fg_color, 0.25);
 }
-.kite-quick button.quick-dot:hover { background-color: alpha(@theme_fg_color, 0.4); }
-.kite-quick button.quick-dot.current { min-height: 16px; background-color: @shell_accent; }
+.kite-quick button.quick-dot:hover .mark { background-color: alpha(@theme_fg_color, 0.4); }
+.kite-quick button.quick-dot.current .mark { min-height: 16px; background-color: @shell_accent; }
 eventbox.quick-pages-events { background: none; border: none; box-shadow: none; }
 
 /* The notification shade's clock (owner: "put time on top of notification
