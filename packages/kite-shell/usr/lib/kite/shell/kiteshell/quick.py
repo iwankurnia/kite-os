@@ -1470,6 +1470,8 @@ def _make_card(app):
             self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             self.scroller.set_propagate_natural_height(True)
             self.scroller.set_max_content_height(LIST_HEIGHT)
+            self.list_height = 0
+            self.scroller.connect("size-allocate", self.on_list_height)
             self.list = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), "chooser-list")
             self.scroller.add(self.list)
             self.pack_start(self.scroller, True, True, 0)
@@ -1483,6 +1485,7 @@ def _make_card(app):
             else:
                 more.connect("clicked", lambda _b: card.launch(settings_argv or ["kite-settings", settings_page]))
             self.pack_end(more, False, False, 0)
+            self.more = more
 
         def searching(self, on):
             """The Refresh button while a search runs: spinner, not pressable."""
@@ -1520,12 +1523,17 @@ def _make_card(app):
         def fit_list(self):
             """The list scrolls sooner (LIST_HEIGHT) where the whole page would
             not fit above the bar: a small screen at 150 %, or Cast's
-            projection modes under the list."""
+            projection modes under the list. With the on-screen keyboard on such
+            a screen the way to Settings gives its place to the list as well."""
+            self.more.show()
             others = 20 + self.get_spacing() * 4             # the page's padding, the gaps between its parts
             for child in self.get_children():
                 if child is not self.scroller and child.get_visible():
                     others += child.get_preferred_height()[1]
             others += self.card.foot.get_preferred_height()[1]
+            if self.card.free_room() - others < 2 * 44:
+                others -= self.more.get_preferred_height()[1] + self.get_spacing()
+                self.more.hide()
             self.scroller.set_max_content_height(max(2 * 44, min(LIST_HEIGHT, self.card.free_room() - others)))
 
         def bring(self, row):
@@ -1533,6 +1541,15 @@ def _make_card(app):
             spot = row.translate_coordinates(self.list, 0, 0)
             if spot is not None:
                 self.scroller.get_vadjustment().clamp_page(spot[1], spot[1] + row.get_allocated_height())
+
+        def on_list_height(self, _scroller, alloc):
+            """The on-screen keyboard took the list's room: the open row, with
+            the password field typed in, stays in view."""
+            if alloc.height != self.list_height:
+                self.list_height = alloc.height
+                for row in self.rows.values():
+                    if row.expanded():
+                        GLib.idle_add(self.bring, row)
 
         @staticmethod
         def body_shows(row, what):
@@ -3621,6 +3638,10 @@ def _make_card(app):
                 self.lay_out_pages(wanted)
             self.tiles.set_visible(bool(wanted))
             self.tiles_line.set_visible(bool(wanted))
+
+        def fit_room(self):
+            super().fit_room()
+            self.refit()
 
         def refit(self):
             if self.is_open and self.page == "main":

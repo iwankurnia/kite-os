@@ -1589,7 +1589,7 @@ def _make_server(app):
             the screen, whose top cut them off."""
             from . import autohide, screens
             monitor = screens.main_monitor()
-            room = monitor.get_geometry().height - autohide.HEIGHT if monitor is not None else 600
+            room = monitor.get_geometry().height - autohide.taken() if monitor is not None else 600
             while sum(c.card.get_preferred_height()[1] + GAP for c in self.cards.values()) > room:
                 note = self.store.first_to_go()
                 if note is None:

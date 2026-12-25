@@ -909,14 +909,18 @@ class Desktop:
             # White text with one crisp shadow, as Windows draws it (the old
             # ring of five shadows smeared the letters). On a light part of
             # the wallpaper a soft dark plate goes behind the name, as dark
-            # as it takes to read it (A2-10); a selected or hovered icon has its own fill.
-            if not fill and not grab and bottom <= y + h - 1:
-                pw = logical.width + 8
+            # as it takes to read it (A2-10); on a selected icon it is the
+            # accent's, as a long name's: the pale fill alone hid the name.
+            if bottom <= y + h - 1:
+                pw = min(logical.width + 8, bw) if selected else logical.width + 8
                 px_ = x + (w - pw) / 2.0
                 plate = self.light_under(int(px_), int(text_y - 1), int(pw), int(logical.height + 2))
                 if plate:
                     rounded(cr, px_, text_y - 1, pw, logical.height + 2, 4)
-                    cr.set_source_rgba(0, 0, 0, plate * alpha)
+                    if selected:
+                        cr.set_source_rgba(*[c * 0.82 for c in accent], 0.96)
+                    else:
+                        cr.set_source_rgba(0, 0, 0, plate * alpha)
                     cr.fill()
             cr.move_to(tx, text_y + 1)
             cr.set_source_rgba(0, 0, 0, 0.62 * alpha)
@@ -1084,6 +1088,22 @@ class Desktop:
     def take_keyboard(self):
         if not self.area.has_focus():
             self.area.grab_focus()
+
+    def ask_keyboard(self):
+        """The compositor gives the desktop the keys at a click, but not when a
+        menu that the first click opened closes: a new folder's name could not
+        be typed. The surface asks for them, and lets go once it has them."""
+        window = self.host_window
+        if window is None or window.is_active() or not GtkLayerShell.is_layer_window(window):
+            return
+        GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+
+        def over(*_a):
+            window.disconnect(got)
+            GLib.source_remove(late)
+            GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.ON_DEMAND)
+        got = window.connect("notify::is-active", over)
+        late = GLib.timeout_add(1000, over)
 
     def on_press(self, _area, event):
         from .wallpaper import close_popups
@@ -1728,6 +1748,7 @@ class Desktop:
         self.entry.set_text(names.shown(item.entry.name))
         self.place_entry()
         self.entry.show()
+        self.ask_keyboard()
         self.entry.grab_focus()
         self.entry.select_region(0, data.stem_length(item.entry.name, item.is_dir))
         self.queue_item(ident)
@@ -2005,6 +2026,7 @@ class Desktop:
         if menu.get_attach_widget() is None:
             menu.attach_to_widget(self.area, None)
         menu.connect("hide", lambda m: GLib.idle_add(self.drop_menu, m))
+        menu.connect("cancel", lambda _m: self.ask_keyboard())      # closed without a choice: the arrow keys move on
         # Where it opens. The compositor keeps pop-ups inside the screen but
         # not out of the taskbar's zone, so the menu is turned upwards (or to
         # the left) here when it would run under the bar or off the edge.

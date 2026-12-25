@@ -407,7 +407,8 @@ def dock_css(m):
     """The style sheet for the dock at metrics M (dock_metrics)."""
     return ("window.kite-panel .panel-bar.dock { border-radius: %(radius)dpx; }\n"
             "window.kite-panel .panel-bar.dock .panel-group button,\n"
-            "window.kite-panel .panel-bar.dock .panel-group button.task "
+            "window.kite-panel .panel-bar.dock .panel-group button.task,\n"
+            ".kite-taskbar-more button.task "
             "{ min-width: %(tile)dpx; min-height: %(tile)dpx; border-radius: %(pill)dpx; }\n" % m)
 
 
@@ -778,6 +779,8 @@ class Panel:
         print("kiteshell.panel: %s left out (%s: %s)" % (name, type(error).__name__, error), flush=True)
 
     def on_bar_press(self, gesture, _n, _x, _y):
+        if popup.on_keyboard_button(gesture):
+            return                              # for typing into the card that is open
         popup.pressed_on_bar()
         if self.touch_due:
             self.touch_soon()                   # a bar up for a finger stays while it is used
@@ -1035,7 +1038,21 @@ class Panel:
         if self.key_button is None:
             self.key_button = self.make_key_button()
         self.place_key_button()
+        self.raise_key_button()
         self.key_button.show_all()
+
+    def raise_key_button(self):
+        """Start and the cards lie over the whole screen: the button goes over
+        them, or a press on it would close what is to be typed in. Not over a
+        shade, unless one of its text fields has the focus."""
+        if self.key_button is None:
+            return
+        held = autohide.held()
+        card = popup.current()
+        over = "start" in held or "field" in held or (card is not None and not card.shade)
+        layer = GtkLayerShell.Layer.OVERLAY if over else GtkLayerShell.Layer.TOP
+        if GtkLayerShell.get_layer(self.key_button) != layer:
+            GtkLayerShell.set_layer(self.key_button, layer)
 
     def bar_hidden(self):
         """The auto-hiding bar is out of sight, or on its way out."""
@@ -1515,6 +1532,7 @@ class Panel:
         self.show_key_button()
         self.show_keyboard_words(up)
         self.apply_zone()
+        autohide.set_keyboard(int(line.h) if line.state == oskmodel.SHOWN else 0)
         self.move_lift(line)
 
     def move_lift(self, line):
@@ -1725,6 +1743,7 @@ class Panel:
 
     def update_shown(self):
         """Up or down, from the pointer, the holds and the windows."""
+        self.raise_key_button()
         want = autohide.should_show(self.hide_mode, self.pointer_in, autohide.held(), self.covered)
         if want:
             if self.hide_due:

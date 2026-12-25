@@ -806,6 +806,9 @@ window.kite-statusbar button.tray-item { min-width: 26px; }
 .kite-popup-card.shade.kite-stack { border-radius: 0; }
 .kite-popup-card.shade .kite-subcard { border-radius: 16px; }
 .kite-popup-card.shade .notes-list .note { min-height: 48px; }
+.kite-popup-card.shade .kite-notes button.note-close { min-width: 32px; min-height: 32px; margin-right: -4px; }   /* for a finger */
+.kite-popup-card.shade .kite-notes button.note-delete { margin-top: -9px; }
+.kite-popup-card.shade .kite-notes button.note-tick { margin: -9px 0; }
 .kite-popup-card.shade .month-day { min-width: 40px; min-height: 40px; }
 /* A shade's cards lie flat on its darkened Mica, as Android's: no soft drop
  * shadow, only the glass edge's shine (owner: the shadow "looks weird"; it
@@ -865,13 +868,13 @@ eventbox.quick-pages-events { background: none; border: none; box-shadow: none; 
     font-size: 40pt;
     font-weight: 300;
     color: white;
-    text-shadow: 0 1px 3px alpha(black, 0.45), 0 0 14px alpha(black, 0.35);     /* read on a light wallpaper too */
+    text-shadow: 0 1px 3px alpha(black, 0.60), 0 0 16px alpha(black, 0.55);     /* read on a light wallpaper too */
 }
 .kite-popup-card.shade .shade-date {
     font-size: 12pt;
     font-weight: 500;
-    color: alpha(white, 0.92);
-    text-shadow: 0 1px 2px alpha(black, 0.50), 0 0 10px alpha(black, 0.40);
+    color: white;
+    text-shadow: 0 0 2px alpha(black, 0.60), 0 1px 3px alpha(black, 0.60), 0 0 12px alpha(black, 0.60);
 }
 
 /* The tablet layout's dock (panel.py, owner 2026-12-13: "make the taskbar into
