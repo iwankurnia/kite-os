@@ -282,6 +282,52 @@ def main():
     code, said = run()
     check("a newer release that is not signed yet: the newest signed one is taken", code == 0 and kites() == TWO and release() == "v2026.12.20", said)
 
+    print("== scripts/sign-release.sh, with a throw-away key and a gh that only copies")
+    fresh()
+    shutil.rmtree(W + "/bin", ignore_errors=True)
+    os.makedirs(W + "/bin")
+    with open(W + "/bin/gh", "w", encoding="ascii") as f:
+        f.write("""#!/bin/sh
+case $2 in
+    download) cp "%s/releases/$3"/* "$7" ;;
+    upload) cp "$4" "%s/releases/$3/" ;;
+esac
+""" % (HUB, HUB))
+    os.chmod(W + "/bin/gh", 0o755)
+    env = dict(os.environ, PATH=W + "/bin:" + os.environ["PATH"], KITE_KEY_PASS="pass:only a test", KEYS=KEYS)
+    tool, key, here = TOP + "/scripts/sign-release.sh", W + "/release.pem", HUB + "/releases/v2026.12.20"
+    os.path.exists(key) and os.unlink(key)
+
+    def signs(*args):
+        done = sh(tool, *args, env=env)
+        return done.returncode, done.stdout + done.stderr
+    code, said = signs("new-key", key)
+    check("a key: the private half is locked and only the owner's, the public half in the package",
+          code == 0 and "ENCRYPTED" in open(key, encoding="ascii").read() and os.stat(key).st_mode & 0o77 == 0 and
+          len(os.listdir(KEYS)) == 1 and "PUBLIC KEY" in open(KEYS + "/" + os.listdir(KEYS)[0], encoding="ascii").read(), said)
+    code, said = signs("new-key", key)
+    check("  never over another one", code == 1 and "exists" in said, said)
+    code, said = signs("check", here, "v2026.12.20")
+    check("not signed yet", code == 1 and "is not signed" in said, said)
+    code, said = signs("sign", here, "v2026.12.20", W + "/other")
+    check("a key that computers do not know signs nothing", code == 1 and not os.path.exists(here + "/" + hub.SUMS + ".sig"), said)
+    code, said = signs("sign", here, "v2026.12.21", key)
+    check("nor does the right key the list of another release", code == 1 and "not that of" in said, said)
+    code, said = signs("release", "v2026.12.20", key)
+    check("a release is fetched, looked at and signed", code == 0 and "kite-shell_2.1.2_all.deb" in said, said)
+    code, said = signs("check", here, "v2026.12.20")
+    check("  and is good", code == 0, said)
+    code, said = run()
+    check("  a computer with the public half takes it", code == 0 and kites() == TWO, said)
+    deb(here, "kite-more", "1")
+    code, said = signs("check", here, "v2026.12.20")
+    check("a package that the list does not name is noticed", code == 1 and "kite-more" in said, said)
+    os.unlink(here + "/kite-more_1_all.deb")
+    with open(here + "/kite-system_1.5.2_all.deb", "ab") as f:
+        f.write(b"x")
+    code, said = signs("sign", here, "v2026.12.20", key)
+    check("a file that was changed is not signed for", code == 1 and "not what the checksum list says" in said, said)
+
     print("== a power cut")
     fresh()
     began = time.monotonic()
