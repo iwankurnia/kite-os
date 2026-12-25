@@ -14,6 +14,9 @@ What the phone project (kite-os-phone) learnt about the compositor, brought here
 - **A press of the power button lights a dark screen here and now** (`kite-power-key`, `light()`), whoever darkened it and whatever else
   is wrong: Wayfire's idle plug-in heard no input while a program kept the screen awake (kite-wayfire's patch 17 mends that too).
   `kite-power-key/screen-on` does the same on request.
+- **Copies to the graphics chip do not pile up** (`kite-damage`): while a window has the screen to itself, or the screen is dark,
+  Wayfire draws no frame, and Intel's driver kept every copy of what drew behind it. 400 pictures of a maximised window drawn in the
+  dark: 818 MB before, 190 now (tests/film, `copies_wait`). The lock screen is copied in parts too, not whole for every blink.
 
 ## Task view like GNOME's overview (0.5.40, owner 2026-12-22)
 

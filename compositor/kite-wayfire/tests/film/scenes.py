@@ -291,7 +291,43 @@ def x_draws_once(s):
     s.ok("seen each time", seen == n, f"{seen} of {n}")
 
 
-SCENES = [locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
+def copies_wait(s):
+    """A window that goes on drawing while the screen is dark: the driver does not collect its pictures."""
+    pid = subprocess.run(["pgrep", "-x", "wayfire"], capture_output=True, text=True).stdout.split()[0]
+
+    def memory():
+        """MB of the compositor's own and, where the driver says so, the graphics chip's for it."""
+        total, seen = 0, set()
+        with open(f"/proc/{pid}/statm") as f:
+            total += int(f.read().split()[1]) * 4096
+        for fd in os.listdir(f"/proc/{pid}/fdinfo"):
+            try:
+                with open(f"/proc/{pid}/fdinfo/{fd}") as f:
+                    info = dict(line.split(":", 1) for line in f.read().splitlines() if ":" in line)
+            except OSError:
+                continue
+            if info.get("drm-client-id") not in seen | {None}:
+                seen.add(info["drm-client-id"])
+                total += sum(int(v.split()[0]) * 1024 for k, v in info.items() if k.startswith("drm-total") and v.strip().endswith("KiB"))
+        return total / 1e6
+    w = s.window("red", RED, (0, 0, W, H - BAR))
+    pictures = [P.app(*w.drawn, (r, 40, 40)) for r in (200, 210)]
+    for i in range(20):
+        w.draw(pictures[i % 2])
+    s.settle()
+    s.ipc.ask("kite-power-key/screen-off")
+    try:
+        before, most = memory(), 0
+        for i in range(400):
+            w.draw(pictures[i % 2])
+            most = max(most, memory()) if i % 20 == 0 else most
+        print(f"     {before:.0f} MB, at most {most:.0f} while it drew 400 pictures in the dark")
+        s.ok("the memory stays", most - before < 120, f"{before:.0f} MB, then {most:.0f}")
+    finally:
+        s.ipc.ask("kite-power-key/screen-on")
+
+
+SCENES = [copies_wait, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
 
 
 def quiet(e):
