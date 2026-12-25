@@ -48,3 +48,8 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
   - Seen in the desk, light and dark, desktop and tablet layout, with the keyboard and with the on-screen keyboard's keys, with a made-up chat app. **Not tried: Telegram, a web app in Brave** (no network and no accounts in the desk). WhatsApp's web page asks for no answer
     field, so its notifications do not get one; that is the page's choice.
   - **Found on the way**: a click on any button of a card also counted as a click on the card: "Mute" also opened the app (seen with the old code: ActionInvoked "mute", then "default"). Mended, test_a_buttons_click_is_not_a_click_on_the_card_too.
+
+## Run at the end
+`tests/local/run.sh`: lint, package build, tests/test-shell.sh (4,135 passed, 2 failed), setup, howdy, password guard. The two: `test_a_guard_started_from_an_app_becomes_part_of_the_desktop` (known without real root) and
+`test_start_is_frosted_too` (it looks for a comment in start.py that went with the new Start on claude/interrupted-copies; nothing of this branch).
+For the next kite-wayfire-plugins' changelog: `kite-touchpad: a short tap is no right click because the compositor was busy`.
