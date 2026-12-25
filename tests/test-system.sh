@@ -1539,6 +1539,22 @@ for a in "--seconds 0" "--seconds abc" "--seconds=-3" "--seconds" "--bogus"; do
     check "rejects '$a' with usage and status 2" bash -c "bash '$RR' $a >/dev/null 2>'$T/rr.err'; [ \$? = 2 ] && grep -q 'kite-resource-report \\[--seconds N\\]' '$T/rr.err'"
 done
 check "--help prints only the comment block" bash -c "bash '$RR' --help | grep -q 'sudo kite-resource-report' && ! bash '$RR' --help | grep -q 'set -'"
+cat > "$T/irq" <<'IRQ'
+           CPU0       CPU1
+  9:         14          0  IR-IO-APIC    9-fasteoi   acpi
+145:        100          7  IR-PCI-MSIX-0000:01:00.0    1-edge      nvme0q1
+146:          0         50  IR-PCI-MSIX-0000:01:00.0    2-edge      nvme0q2
+169:          0        600  IR-PCI-MSI-0000:00:02.0    0-edge      i915
+LOC:       1000       2000   Local timer interrupts
+ERR:          0
+IRQ
+mkdir -p "$T/irqbin"
+printf '#!/bin/sh\nsed -i "s/ 600 / 1200/; s/ 100 / 120/; s/1000 /1300 /" "%s"\n' "$T/irq" > "$T/irqbin/sleep"; chmod +x "$T/irqbin/sleep"
+out=$(PATH="$T/irqbin:$PATH" KITE_INTERRUPTS=$T/irq bash "$RR" --seconds 2 2>/dev/null | sed -n '/^Wake-ups/,/^$/p' || true)
+check "wake-ups: what each device did in between, a second, busiest first, the queues of a disk together" bash -c \
+    "[ \"\$(printf '%s' \"\$1\" | sed 1d | tr -s ' ')\" = ' i915 300.0
+ Local timer interrupts 150.0
+ nvme0 10.0' ] || { printf '%s\n' \"\$1\"; exit 1; }" _ "$out"
 check "no rofi or light-locker left (KiteOS 1.3 has neither)" bash -c "! grep -qE 'rofi|light-locker' '$RR'"
 
 echo "== maintainer scripts (kite-system, kite-chromebook)"
