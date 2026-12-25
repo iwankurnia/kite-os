@@ -21,6 +21,7 @@ The desk is a sandbox (bwrap): the packages' files lie over /usr, HOME, /tmp, /r
 buses are its own, there is no network, and NetworkManager, UPower, BlueZ and logind are
 stand-ins (python3-dbusmock: KITE_DESK_TOOLS names a folder where it is unpacked)."""
 import argparse
+import fcntl
 import glob
 import json
 import os
@@ -37,6 +38,48 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 BASE = os.environ.get("KITE_DESK_DIR", "/tmp/kite-desk-%d" % os.getuid())
 TOOLS = os.environ.get("KITE_DESK_TOOLS", "")
+SLOTS = int(os.environ.get("KITE_DESK_SLOTS", "2"))     # desks at a time, whoever starts them
+WATCHERS = 25                   # inotify instances to leave free: an account has 128, one desk takes 15
+IDLE = 150                      # s: a desk nobody used that long gives way to one that waits
+
+
+def watchers():
+    """inotify instances this account may still open. Without any, GTK programs die at their start
+    ("Unable to find default local file monitor type"), the owner's too."""
+    used = 0
+    for fd in glob.glob("/proc/[0-9]*/fd/*"):
+        try:
+            used += os.readlink(fd) == "anon_inode:inotify"
+        except OSError:
+            pass
+    with open("/proc/sys/fs/inotify/max_user_instances") as f:
+        return int(f.read()) - used
+
+
+def room(name):
+    """Wait for one of the SLOTS (a desk that is starting counts), and for file watchers."""
+    os.makedirs(BASE, exist_ok=True)
+    end, told = time.monotonic() + 540, False
+    while True:
+        with open(BASE + "/.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            others = [Desk(os.path.basename(os.path.dirname(d))) for d in glob.glob(BASE + "/*/used") if os.path.dirname(d) != os.path.join(BASE, name)]
+            if len(others) >= SLOTS or watchers() < WATCHERS:
+                for other in others:
+                    if time.time() - os.path.getmtime(other.dir + "/used") > IDLE:
+                        print("desk: %s was not used for %d s and gives way" % (other.name, IDLE), flush=True)
+                        other.down()
+                        break
+            elif len(others) < SLOTS:
+                os.makedirs(os.path.join(BASE, name), exist_ok=True)
+                open(os.path.join(BASE, name, "used"), "w").close()
+                return
+        if time.monotonic() > end:
+            fail("no room after 9 minutes: %s are in use. Do something else first, then try again" % ", ".join(o.name for o in others))
+        if not told:
+            told = True
+            print("desk: waiting for room (%s in use, %d file watchers free)" % (", ".join(o.name for o in others), watchers()), flush=True)
+        time.sleep(3)
 
 
 def fail(words):
@@ -51,6 +94,7 @@ class Desk:
     # ---- start and stop
     def up(self, o):
         self.down()
+        room(self.name)
         for n in range(90):                     # several desks at once on a small computer: wait for room
             with open("/proc/meminfo") as f:
                 free = int(re.search(r"MemAvailable:\s+(\d+)", f.read()).group(1)) // 1024
@@ -177,6 +221,8 @@ class Desk:
         return found
 
     def wf(self, method, **data):
+        if os.path.exists(self.dir + "/used"):
+            os.utime(self.dir + "/used")        # in use: gives way to nobody (room)
         if not hasattr(self, "ipc"):
             self.ipc = socket.socket(socket.AF_UNIX)
             self.ipc.settimeout(20)
@@ -422,6 +468,10 @@ def main():
     if not rest:
         fail("which desk?")
     desk, rest = Desk(rest[0]), rest[1:]
+    if verb not in ("up", "down"):
+        if not os.path.exists(desk.dir + "/pid"):
+            fail("%s is not up (one that is not used for %d s gives way to others): desk up %s" % (desk.name, IDLE, desk.name))
+        open(desk.dir + "/used", "w").close()
     if verb == "up":
         p = argparse.ArgumentParser(prog="desk up")
         p.add_argument("--size", default="1366x768")
