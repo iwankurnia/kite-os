@@ -14,6 +14,7 @@ Grammar (lowest binding first):
 A percentage after a plus or minus is a share of the left side: 200 + 10% is
 220. On its own, 50% is 0.5.
 """
+import locale
 import re
 from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN
 
@@ -33,7 +34,9 @@ _OPS = {"+": "+", "-": "-", "−": "-", "*": "*", "×": "*", "x": "*", "X": "*",
 def tokenize(text):
     """Return a list of (kind, value): ("num", Decimal), ("op", str), ("name", str)."""
     tokens = []
-    text = re.sub(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])", lambda m: m.group().replace(",", ""), text)   # 1,234.50, pasted
+    # 1,234.50, pasted; not 0,125, and nothing where the comma is the decimal mark
+    if locale.localeconv()["decimal_point"] != ",":
+        text = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])", lambda m: m.group().replace(",", ""), text)
     i, n = 0, len(text)
     while i < n:
         c = text[i]

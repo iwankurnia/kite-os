@@ -429,6 +429,7 @@ def make_app():
             elif event == Gio.FileMonitorEvent.DELETED and not os.path.exists(self.path):
                 self.tell("“%s” was deleted from the disk. Saving will write it again." % self.name())
                 self.buffer.set_modified(True)  # what is here is all there is: Save works, closing asks
+                self.keep_later()
 
     class Editor(kiteui.Window):
         def __init__(self, app):
@@ -638,6 +639,8 @@ def make_app():
 
         def replace_one(self):
             doc = self.current()
+            if doc.loading:                     # half of it is there
+                return
             buf = doc.buffer
             if buf.get_has_selection():
                 a, b = buf.get_selection_bounds()
@@ -649,6 +652,8 @@ def make_app():
 
         def replace_all(self):
             doc = self.current()
+            if doc.loading:
+                return
             try:
                 n = doc.search.replace_all(self.replace_entry.get_text(), -1)
             except GLib.Error:

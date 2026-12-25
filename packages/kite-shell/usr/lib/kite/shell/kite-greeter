@@ -45,6 +45,7 @@ COVER_SETTLE = 700              # ms after a person is chosen, their pictures ar
 COVER_LIMIT = 900               # ms kite-cage gets to turn the page into its picture
 READY_LIMIT = 1200              # ms: the page is shown then, whatever has not answered
 FROST_LIMIT = 4000              # ms, where its background has to be made first (once per picture and screen)
+PEOPLE_WIDTH, PEOPLE_GAP = 200, 20      # px: the list of people, and what is free round it
 # What the Power button offers (each only where logind allows it).
 POWER = (("sleep", "weather-clear-night-symbolic", "Sleep"),
          ("restart", "view-refresh-symbolic", "Restart"),
@@ -192,17 +193,23 @@ def run(windowed):
             if len(self.people) > 1:
                 # The people at the bottom left, one under the other, as on
                 # Windows 11: reached with Tab, a long name cut short with an
-                # ellipsis (the whole name shows while it is cut).
-                column = ui.add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                                              valign=Gtk.Align.END), "kl-people", "kl-tray")
-                same = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
-                for person in self.people[:9]:
-                    button = self.person_button(person)
-                    same.add_widget(button)
-                    column.pack_start(button, False, False, 0)
-                self.view.left.pack_start(column, False, False, 0)
+                # ellipsis (the whole name shows while it is cut). They scroll
+                # where the screen is too low for all of them (fit_people).
+                column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                for person in self.people:
+                    column.pack_start(self.person_button(person), False, False, 0)
+                self.people_list = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+                self.people_list.add(column)
+                column.set_focus_vadjustment(self.people_list.get_vadjustment())
+                self.people_tray = ui.add_class(Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.END), "kl-people", "kl-tray")
+                self.people_tray.pack_start(self.people_list, False, False, 0)
+                self.view.left.pack_start(self.people_tray, False, False, 0)
+                self.view.connect("size-allocate", lambda *_a: GLib.idle_add(self.fit_people))
             self.build_accessibility()
             self.build_session_chooser()
+            keymap = Gdk.Keymap.get_for_display(Gdk.Display.get_default())
+            keymap.connect("state-changed", lambda k: card.set_caps(k.get_caps_lock_state()))
+            card.set_caps(keymap.get_caps_lock_state())
             # The on-screen keyboard (kitelock/keyboard.py), owner 2026-12-10: shown
             # by itself when the device is in tablet mode or a touch screen has no
             # keyboard (no person yet: the device alone decides), and it follows
@@ -327,6 +334,38 @@ def run(windowed):
             button.connect("toggled", self.on_person_toggled, person.name)
             self.toggles[person.name] = button
             return button
+
+        def fit_people(self):
+            """The list of people as high as they need, but never over the sign-in or the clock: a list that would
+            reach the card has the room under it when that is enough for a few, else a narrower one beside it."""
+            view, card = self.view, self.view.card
+            if self.people_list.get_mapped() and card.get_mapped():
+                wide = self.people_list.get_child().get_preferred_width()[1]
+                high = self.people_list.get_child().get_preferred_height()[1]
+                x, y = card.translate_coordinates(view, 0, 0)
+                tray = self.people_tray.get_allocated_height() - self.people_list.get_allocated_height()
+                bottom = self.people_tray.translate_coordinates(view, 0, self.people_tray.get_allocated_height())[1] - tray
+                row = high // len(self.people)
+                wide, room = max(wide, PEOPLE_WIDTH), bottom - PEOPLE_GAP
+                under, beside = room - (y + card.get_allocated_height()), x - 2 * PEOPLE_GAP - tray
+                if wide > beside:
+                    if under >= min(high, 3 * row):
+                        room = under
+                    else:
+                        wide = max(beside, PEOPLE_WIDTH // 2)
+                size = (wide, max(row, min(high, room)))
+                if size != tuple(self.people_list.get_size_request()):
+                    self.people_list.set_size_request(*size)
+                    GLib.idle_add(self.see_person)
+            return GLib.SOURCE_REMOVE
+
+        def see_person(self):
+            """The chosen person is in the part of the list that shows."""
+            button = self.toggles.get(self.person)
+            if button is not None:
+                spot, across = button.get_allocation(), self.people_list.get_vadjustment()
+                across.clamp_page(spot.y, spot.y + spot.height)
+            return GLib.SOURCE_REMOVE
 
         def build_accessibility(self):
             """Bottom left, what first-start setup has there, too: a tray of its own in the bottom row; the people

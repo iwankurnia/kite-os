@@ -37,7 +37,7 @@ def test_what_was_saved_meanwhile_does_not_come_back():
 def test_a_broken_draft_is_left_out(sandbox):
     os.makedirs(drafts.folder())
     open(os.path.join(drafts.folder(), "x.json"), "w").write("{half")
-    assert drafts.left() == [] and os.listdir(drafts.folder()) == []
+    assert drafts.left() == [] and os.listdir(drafts.folder()) == ["x.json.bad"]     # it may be the only copy
 
 
 def test_saving_says_which_encoding_it_took(sandbox):

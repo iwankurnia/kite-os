@@ -100,8 +100,8 @@ def layout(page, split=False):
     if page == SYMBOLS:
         return [
             _chars("[]{}#%^*+="),
-            _chars("_\\|~<>€£¥•"),
-            [Key(PAGE, label="123", width=1.5, page=NUMBERS)] + _chars(".,?!'", 1.4) + [Key(BACKSPACE, width=1.5)],
+            _chars("_\\|~<>€£¥•"),       # the full stop is in the bottom row: its place here has the backtick
+            [Key(PAGE, label="123", width=1.5, page=NUMBERS)] + _chars("`,?!'", 1.4) + [Key(BACKSPACE, width=1.5)],
             _bottom("ABC", LETTERS, split),
         ]
     return [

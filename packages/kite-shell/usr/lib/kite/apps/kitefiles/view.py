@@ -981,7 +981,9 @@ class FolderView(Gtk.Box):
         self.order = names.sort_entries([e for e in self.entries.values() if self._shown(e)],
                                         self.sort_key, self.sort_desc)
         order = list(self.order)
+        kept, top = (self.selected_paths(), self._scrolled()) if quiet else ([], 0)
         quiet = quiet and len(order) > FIRST
+        self._late_thumbs = {}                # pictures that come while the new list fills
         old, old_rows, fresh = self.store, self.rows, {e.path for e in entries}
         if not quiet:
             store = self._new_store()
@@ -1001,6 +1003,10 @@ class FolderView(Gtk.Box):
             if self._select_after:
                 self.select_paths(self._select_after)
                 self._select_after = []
+            elif kept and not quiet:          # the folder shrank to one that is shown at once
+                self.select_paths(kept, scroll=False)
+            if top and not quiet:
+                GLib.idle_add(lambda: (self._scroll_to(top), False)[1])
             self.emit("loaded")
             return False
 
@@ -1024,21 +1030,31 @@ class FolderView(Gtk.Box):
                 full_rows[e.path] = full.append(values)
             if todo:
                 return True
+            for path, pictures in self._late_thumbs.items():
+                if path in full_rows and path not in fresh:
+                    full[full_rows[path]][COL_PIX], full[full_rows[path]][COL_SMALL] = pictures
             # Swap the full store in, keeping what the person did meanwhile.
             keep = [] if self._select_after else self.selected_paths()   # finish() selects _select_after
-            shown = self.stack.get_visible_child()
-            adj = shown.get_vadjustment() if isinstance(shown, Gtk.ScrolledWindow) else None
-            top = adj.get_value() if adj is not None else 0
+            at = self._scrolled()
             self.store, self.rows = full, full_rows
             self.filter = self._model_for(full)
             self._set_models()
             if keep:
                 self.select_paths(keep, scroll=False)
-            if adj is not None and top:
-                GLib.idle_add(lambda: (adj.set_value(top), False)[1])
+            if at:
+                GLib.idle_add(lambda: (self._scroll_to(at), False)[1])
             return finish()
 
         self._fill_source = GLib.idle_add(fill, priority=GLib.PRIORITY_DEFAULT_IDLE)
+
+    def _scrolled(self):
+        shown = self.stack.get_visible_child()
+        return shown.get_vadjustment().get_value() if isinstance(shown, Gtk.ScrolledWindow) else 0
+
+    def _scroll_to(self, top):
+        shown = self.stack.get_visible_child()
+        if isinstance(shown, Gtk.ScrolledWindow) and shown.get_vadjustment() is not None:
+            shown.get_vadjustment().set_value(top)
 
     def _shown(self, e):
         return self.show_hidden or not e.hidden
@@ -1266,6 +1282,8 @@ class FolderView(Gtk.Box):
             s = LIST_ICON * self._scale / float(max(w, h))
             small = pix.scale_simple(max(1, int(w * s)), max(1, int(h * s)), GdkPixbuf.InterpType.BILINEAR)
             self.store[it][COL_SMALL] = kitepic.surface(small, LIST_ICON)
+            if self._fill_source:
+                self._late_thumbs[path] = (self.store[it][COL_PIX], self.store[it][COL_SMALL])
         return False
 
     # ------------------------------------------------------------- search --

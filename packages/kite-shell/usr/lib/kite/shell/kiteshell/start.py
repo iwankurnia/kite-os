@@ -864,19 +864,19 @@ def _make_start(app):
             if monitor is not None:
                 GtkLayerShell.set_monitor(self.window, monitor)
                 geometry = monitor.get_geometry()
-                height = drawer_height(geometry.height, autohide.HEIGHT)
+                self.screen_height = geometry.height
                 # the tablet layout's dock is always centred: Start opens over
                 # its middle, whatever the taskbar's alignment (owner, 2026-12-13)
                 self.card.set_margin_start(drawer_x(start_align(), geometry.width))
             else:
-                height = HEIGHT
+                self.screen_height = 0
             from . import motion
             self.slide = motion.slide(SLIDE)
             # With auto-hide the bar has no exclusive zone: the drawer keeps
             # its place free itself (the same height fits either way).
             self.below = autohide.room()
-            self.card.set_size_request(WIDTH, height)
             self.is_open = True
+            self.fit_room()
             autohide.hold("start", True)
             self.was_active = False
             self.busy = 0
@@ -893,6 +893,12 @@ def _make_start(app):
             self.animate(1.0, OPEN_MS)
             self.watch_windows(True)
             self.watch_outside(display, monitor)
+
+        def fit_room(self):
+            """As tall as what the bar, and the on-screen keyboard under it, leave."""
+            if self.is_open:
+                from . import autohide
+                self.card.set_size_request(WIDTH, drawer_height(self.screen_height, autohide.taken()) if self.screen_height else HEIGHT)
 
         def search_for(self, words):
             """Open with WORDS in the search box (Task view found no window
@@ -950,13 +956,14 @@ def _make_start(app):
                 win.destroy()
             self.catchers = []
 
-        def on_bar_press(self, *_):
+        def on_bar_press(self, gesture, *_):
             """A press anywhere on the taskbar while Start is open closes
             it. On the Start button the same click then asks for Start
             again (on release), which must not open it straight back: see
             on_bar_release and toggle."""
             self.bar_closed = False
-            if self.is_open and self.busy == 0:
+            from . import popup
+            if self.is_open and self.busy == 0 and not popup.on_keyboard_button(gesture):
                 self.bar_closed = True
                 self.close(by_focus=True)
 
@@ -1209,6 +1216,8 @@ def _make_start(app):
             style(card, "kite-start")
             card.set_size_request(WIDTH, HEIGHT)
             self.card = card
+            from . import autohide
+            autohide.taken_changed.append(self.fit_room)
             holder.pack_start(card, True, True, 0)       # placed by halign/valign and margins
             win.add(holder)
 

@@ -91,8 +91,9 @@ def load_json(path, default=None):
         return {} if default is None else default
 
 
-def save_json(path, data):
-    """Write DATA to PATH by writing a temporary file next to it and renaming."""
+def save_json(path, data, sync=False):
+    """Write DATA to PATH by writing a temporary file next to it and renaming.
+    SYNC: on the disk before the old one goes (a power cut leaves one of them)."""
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".kite-", dir=folder)
@@ -100,6 +101,9 @@ def save_json(path, data):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, sort_keys=True)
             f.write("\n")
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:

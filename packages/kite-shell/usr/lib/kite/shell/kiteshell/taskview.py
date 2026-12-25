@@ -70,7 +70,6 @@ HAND_OVER_MS = 60        # Task view has closed and the window behind has the ke
 OSD_WAIT_MS = 40         # a desktop that came or went renumbers the others: that is no switch
 SEARCH_WIDTH = 400       # the search field's width (it never grows with the text)
 SEARCH_TOP = 12          # px over it (kite-overview-layout.hpp, SEARCH_TOP)
-QUERY_CHARS = 28
 RENAME_WIDTH = 140         # no wider than leaves the names beside it in sight
 EVENTS = ["wset-workspace-changed"]
 PLUGIN = "kite-overview/"
@@ -890,10 +889,9 @@ class TaskView:
         pill = Gtk.Box(spacing=10, margin=SHADOW)
         pill.get_style_context().add_class("tv-search")
         icon = Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.MENU)
-        # A fixed width; a long query is cut at its start, so what was just
-        # typed stays in sight (A3-5).
-        self.query = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.START,
-                               width_chars=QUERY_CHARS, max_width_chars=QUERY_CHARS)
+        # The field's width stays (the query takes what the note leaves); a long
+        # query is cut at its start, so what was just typed stays in sight (A3-5).
+        self.query = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.START, width_chars=1, max_width_chars=1)
         self.query.get_style_context().add_class("query")
         self.query.set_hexpand(True)
         self.note = Gtk.Label()

@@ -5510,3 +5510,33 @@ different here:
   its peak); Screenshot with a recording that was cut off; Music's scan; two photos in one second from Camera's test picture. Each new test fails on the code before.
 - **Battery:** nothing new runs. Music saves its library every 15 s while a long scan lasts.
 - **Not tried:** a real old card, a real camera, a recording cut off by a real crash, the desktop itself with such a name.
+
+## An audit of the whole desktop (2026-12-25, for KiteOS 2026.12.19: kite-shell 2.1.88, kite-system 1.5.23, kite-storage 1.3.19, kite-notes 1.1.5, kite-machines 1.1.0, kite-phone 1.3.26, kite-firewall 1.0.2)
+
+Owner: "do UI/UX audit, functional audit on all part of kite os desktop including the kite apps ... make sure everything functional, run fluidly. also do stress test on UI ... long text makes the
+container grow bigger, please do wrap. some toggle appear as state button, use toggle where it fits"; "fix everything you found, commit in every step"; then "why task manager not shows the docker process?",
+"make the process under machine process", "check closely the machine app functional and ui and all button. also the ui not close enough to docker desktop (i mean the option it offer) and feel empty",
+"for testing use 1st choice in docker this laptop, then github", "do until everything done". What was found and mended, part by part, with what is left: **docs/audit/*.md**; the rules it was
+judged by and how it went: **docs/AUDIT-2026-12-25.md**. Only what the next session needs is here.
+
+- **The rig, `tests/desk`** (read the docstring of `desk`): the whole desktop of a checkout, on a computer that runs KiteOS, in six seconds, with the graphics chip, without installing anything or reaching the
+  desktop in use: bwrap with the packages laid over /usr, buses, home, sound and D-Bus stand-ins of its own, no network. It clicks and types by the words on the screen, says what is cut, pale, nameless or
+  too wide (`check`), what grows with a long text (`long`), late frames and hold-ups (`frames`), runs Python in any program (`eval`). `stress` uses the desktop at random and says what broke.
+  Two or three desks at a time on 8 GB; `KITE_DESK_SLOTS`. A second monitor, real devices and PAM are not in it.
+- **`tests/local/run.sh`** runs the tests as GitHub does, in Docker or Podman here, on what is in the checkout. First here, then GitHub (owner).
+- **Shared toolkit** (`kiteui.py`): `label(lines=)`, `wrap_words()` (no hyphens in names), `short_words()` for buttons and menus, `let_go()` for what a scroller holds (GTK 3 never freed it), `SideList`,
+  `focus_place()`/`focus_at()`, `wheel_scrolls_page()` in every `Row`; `kitespoken.py` names a button by its tooltip for a screen reader, in the shell too. CSS `kite_accent_text`; muted words are 70 %.
+  High contrast makes an app light (`Follower.high_contrast`), as dark mode's names on that theme were black on black.
+- **Settings' pages:** `BasePage.later()` shows an error card with "Try again", `save()` puts a refused change back and says why, `widgets.sync_rows()` leaves rows alone that look the same.
+- **Task Manager's Machines row:** by cgroup and conmon's or the shim's own words (only 64 hex digits are believed). `endable_pids()`: never a process of a machine that cannot be ended here. On this computer
+  `docker` is Podman; the row was "conmon" nine times.
+- **Apps in scopes** have `OOMPolicy=continue`; an account has 512 inotify instances (kite-system's sysctl): six test desktops used up Debian's 128, and an ordinary desktop has 70.
+- **GitHub keeps** a run's ISO and packages for 2 days, the VM's pictures and the plug-ins for 14.
+- **Independent review** of the finished difference: 15 faults in the audit's own work, all mended with tests. Do that again for anything of this size.
+- **Changed on purpose, may be noticed:** see "Changed" in docs/release-notes/2026.12.19.md.
+- **Battery:** nothing new runs. Less than before: no microphone level before Test, Music's and Task Manager's timers rest while unseen, closed windows no longer listen to the compositor, no program for each
+  setting read, a question from Files does not hold the computer awake.
+- **Known:** four tests fail on this laptop before the audit too and pass on GitHub (`test_report_name_and_folder`, `test_driver_window_data`, two of Cast), and one of test-system.sh needs real root.
+- **Not tried on real hardware:** the lists at the end of each docs/audit file. First to look at on a real computer: the lock with a finger or face, a real access point (WPA3), a stick with a large copy, App Centre
+  installing while it is closed, an external disk's new fstab line, the on-screen keyboard over Start and Quick settings.
+- **Proposals nobody has answered yet** (owner's taste): the last lines of each docs/audit file.

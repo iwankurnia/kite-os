@@ -66,6 +66,7 @@ class JobManager:
         self.jobs = []
         self.timer = 0
         self.awake = None
+        self.asking = 0             # jobs that wait for an answer
 
     # ------------------------------------------------------------ helpers --
     def _start(self, title, icon, work, progress, cancel, done, verb):
@@ -94,13 +95,34 @@ class JobManager:
     def _show_card(self, rec):
         if rec in self.jobs and not rec["shown"]:
             rec["shown"] = True
-            if self.awake is None:          # one that takes time: no sleep for being idle meanwhile
-                self.awake = awake.Work("Files", rec["card"].title.get_text())
+            self._stay_awake()
             self.dock.pack_start(rec["card"], False, False, 0)
             rec["card"].show_all()
             self.dock.show()
             self._update(rec)
         return False
+
+    def _stay_awake(self):
+        """No sleep for being idle while a job that takes time goes on; one
+        that waits for an answer does not hold the computer awake."""
+        shown = [rec for rec in self.jobs if rec["shown"]]
+        if len(shown) > self.asking:
+            if self.awake is None:
+                self.awake = awake.Work("Files", shown[0]["card"].title.get_text())
+        elif self.awake is not None:
+            self.awake.done()
+            self.awake = None
+
+    def _asked(self, reply):
+        """A question is up until the returned reply is called."""
+        self.asking += 1
+        self._stay_awake()
+
+        def answered(value):
+            self.asking -= 1
+            self._stay_awake()
+            reply(value)
+        return answered
 
     def _tick(self):
         for rec in self.jobs:
@@ -157,9 +179,7 @@ class JobManager:
     def _finished(self, rec, result, error, done):
         if rec in self.jobs:
             self.jobs.remove(rec)
-        if not self.jobs and self.awake is not None:
-            self.awake.done()
-            self.awake = None
+        self._stay_awake()
         card = rec["card"]
         if card.get_parent() is not None:
             self.dock.remove(card)
@@ -259,9 +279,10 @@ class JobManager:
 
     # ---------------------------------------------------------- questions --
     def _ask_conflict(self, c, reply):
-        ConflictDialog(self.window, c, reply).present()
+        ConflictDialog(self.window, c, self._asked(reply)).present()
 
     def _ask_error(self, op, path, message, reply):
+        reply = self._asked(reply)
         verb = {"copy": "copy", "move": "move", "delete": "delete"}.get(op, op)
         dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
                                    message_type=Gtk.MessageType.ERROR,

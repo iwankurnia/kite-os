@@ -6,6 +6,8 @@ without logind, without UPower or without a battery simply gets "no" or
 nothing, and the screens hide the matching button or label. NetworkManager
 works the same way (Network: its state, pushed).
 """
+import re
+
 from gi.repository import Gio, GLib
 
 LOGIND = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")

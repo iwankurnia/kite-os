@@ -46,6 +46,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -949,6 +950,7 @@ MACHINE_HELPERS = {"conmon", "crun", "runc", "containerd-shim", "containerd-shim
 # libpod-ID.scope, libpod-conmon-ID.scope, docker-ID.scope, /docker/ID ...; a container in a container
 # belongs to the outer one, which stands first in the path
 _CONTAINER_CGROUP = re.compile(r"(?:libpod|libpod-conmon|docker|nerdctl|crio|cri-containerd)[-/]([0-9a-f]{64})")
+_CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 _images = {}                        # container id -> its image
 
 
@@ -965,6 +967,24 @@ def tool_name(p):
     return program_name(p).split(".avx", 1)[0]
 
 
+def read_file(path, most=8 << 20):
+    """The words of the ordinary file PATH, at most MOST bytes, else "": the
+    path comes from a process's own command line, and a pipe there would
+    hold the window for ever."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
+        return ""
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > most:
+            return ""
+        try:
+            return f.read(most).decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+
 def container_image(cid, bundle):
     """The image of a Podman container, short ("nginx:latest"), from the list
     Podman keeps beside its BUNDLE folder; "" when that cannot be read."""
@@ -973,7 +993,7 @@ def container_image(cid, bundle):
         base = bundle.split("/" + cid, 1)[0]
         for file in ("containers.json", "volatile-containers.json"):
             try:
-                for c in json.loads(read(os.path.join(base, file)) or "[]"):
+                for c in json.loads(read_file(os.path.join(base, file)) or "[]"):
                     if c.get("id") == cid:
                         name = json.loads(c.get("metadata") or "{}").get("image-name") or ""
             except (ValueError, AttributeError, TypeError):
@@ -1010,6 +1030,8 @@ def find_machines(procs):
             cid = argument(p.argv, "-c", "--cid")
         elif not cid and tool.startswith("containerd-shim"):
             cid = argument(p.argv, "-id")
+        if not _CONTAINER_ID.fullmatch(cid):        # any program can call itself conmon, with "--all" as its container
+            cid = ""
         if cid:
             of[pid] = key = "container:" + cid
             if tool == "conmon" or tool.startswith("containerd-shim"):
@@ -1030,11 +1052,19 @@ def find_machines(procs):
     return of, about
 
 
+def account(uid):
+    """The name of account UID, "" when there is none (any more)."""
+    import pwd
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return ""
+
+
 def container_stop(cid, watcher):
     """The command that ends container CID as its engine does (so that a
     container that restarts by itself stays ended): the main process is asked,
     and killed after 3 s. As its owner when Task Manager is the administrator's."""
-    import pwd
     stop = ["stop", "-t", "3", cid]
     if tool_name(watcher) != "conmon":
         sock = "/run/docker.sock" if watcher.uid == 0 else "/run/user/%d/docker.sock" % watcher.uid
@@ -1042,7 +1072,7 @@ def container_stop(cid, watcher):
     if os.geteuid() != 0 or watcher.uid == 0:
         return ["podman"] + stop
     run = "/run/user/%d" % watcher.uid
-    return ["runuser", "-u", pwd.getpwuid(watcher.uid).pw_name, "--", "env", "XDG_RUNTIME_DIR=" + run,
+    return ["runuser", "-u", account(watcher.uid), "--", "env", "XDG_RUNTIME_DIR=" + run,
             "DBUS_SESSION_BUS_ADDRESS=unix:path=%s/bus" % run, "podman"] + stop
 
 
@@ -1051,6 +1081,10 @@ def may_stop(watcher, uid, admin):
     that lets this account in."""
     if watcher is None:
         return False
+    if os.geteuid() == 0 and watcher.uid != 0 and tool_name(watcher) != "conmon":
+        return False            # somebody else's word for which socket the administrator should ask
+    if os.geteuid() == 0 and watcher.uid != 0 and not account(watcher.uid):
+        return False            # nobody to ask its engine as
     return admin or watcher.uid == uid or (tool_name(watcher) != "conmon" and os.access("/run/docker.sock", os.W_OK))
 
 
@@ -1083,6 +1117,15 @@ def machines_group(procs, uid, index, of, about, window_pids=None, admin=False):
             "machines": sorted(machines, key=lambda m: m["name"].lower()), "restart": None,
             "endable": any(m["endable"] for m in machines) or any(
                 admin or procs[c].uid == uid for c in pids.get(None, []))}
+
+
+def endable_pids(group):
+    """The processes "End task" on GROUP may signal: of the Machines row the
+    engines' own and those of the machines that can be ended here. A process
+    in root's container may run under this account's number and is not ours."""
+    if "machines" not in group:
+        return group["pids"]
+    return sorted(group["loose"] + [pid for m in group["machines"] if m["endable"] for pid in m["pids"]])
 
 
 def machines_question(group):
@@ -2257,7 +2300,7 @@ def main_ui(gtk_settings=None):
             if stops:
                 self.stop_containers(stops, then=key == MACHINES_KEY)
             else:
-                self.end_processes(g["pids"])
+                self.end_processes(endable_pids(g))
 
         def stop_containers(self, containers, then=False):
             """End CONTAINERS through their engine; THEN also the rest of the
@@ -2282,7 +2325,7 @@ def main_ui(gtk_settings=None):
                 self.refresh_processes()
                 g = self.groups.get(MACHINES_KEY)
                 if then and g and not failed:
-                    self.end_processes(g["pids"])
+                    self.end_processes(endable_pids(g))
 
             def not_started(e):
                 self.say("%s could not be ended: %s" % (containers[0]["name"], e))
