@@ -30,5 +30,4 @@ fi
 sudo modprobe vkms
 sudo chmod a+rw /dev/dri/* && chmod 777 "$OUT"
 # --privileged: the desk is a sandbox of its own (bwrap: namespaces, an overlay), which needs all that
-layers=(); [ ! -d plugins/usr ] || layers=(-e KITE_DESK_LAYERS=/repo/plugins)
-exec docker run --rm --privileged --shm-size=1g "${layers[@]}" -v "$PWD:/repo:ro" -v "$OUT:/out" "$IMAGE" bash /repo/tests/desk/ci/inside.sh "$@"
+exec docker run --rm --privileged --shm-size=1g -v "$PWD:/repo:ro" -v "$OUT:/out" "$IMAGE" bash /repo/tests/desk/ci/inside.sh "$@"

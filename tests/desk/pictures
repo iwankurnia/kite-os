@@ -129,7 +129,7 @@ class Round:
 
     def up(self):
         choices = VARIANTS[self.o.variant] + (["--soft"] if self.o.soft else []) + (["--app", "python3 /desk/ci/fault.py"] if self.o.fault else [])
-        self.desk.up(desk_module.up_choices().parse_args(choices + ["--home", HOME]))
+        self.desk.up(desk_module.up_choices().parse_args(choices + ["--home", HOME] + [w for d in self.o.over for w in ("--over", d)]))
 
     # ---- one screen
     def views(self):
@@ -348,6 +348,7 @@ def main():
     p.add_argument("--variant", choices=VARIANTS, default="light")
     p.add_argument("--only", nargs="+")
     p.add_argument("--soft", action="store_true")
+    p.add_argument("--over", action="append", default=[], help="as desk up: a compositor just built")
     p.add_argument("--fault", action="store_true")
     o = p.parse_args()
     out, began = os.path.join(o.out, "fault" if o.fault else o.variant), time.monotonic()

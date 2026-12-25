@@ -3,7 +3,9 @@
 itself. Nothing is installed and nothing reaches the desktop in use.
 
     desk up NAME [--size 1366x768] [--scale 1] [--theme light|dark] [--text 1.25]
-                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE] [--bind DIR[:WHERE]] [--home-mb 30] [--home DIR]
+                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE] [--bind DIR[:WHERE]] [--home-mb 30]
+                 [--over DIR]           (--over: packages unpacked with dpkg -x, laid over /usr: a compositor just built)
+                 [--home DIR]           (--home: files that are in the home before anything starts)
                  [--damage junk|nuls|empty]     (--app: a bare compositor with one program)
     desk down NAME | desk list | desk log NAME [WORDS]
     desk run NAME COMMAND ...           a program inside, in the background
@@ -21,9 +23,8 @@ itself. Nothing is installed and nothing reaches the desktop in use.
 
 The desk is a sandbox (bwrap): the packages' files lie over /usr, HOME, /tmp, /run and the
 buses are its own, there is no network, and NetworkManager, UPower, BlueZ and logind are
-stand-ins (python3-dbusmock: KITE_DESK_TOOLS names a folder where it is unpacked). KITE_DESK_LAYERS names
-folders (with a usr in them, ":" between) that lie over it too: plug-ins just built. On a computer
-without KiteOS and without a graphics chip: tests/desk/ci."""
+stand-ins (python3-dbusmock: KITE_DESK_TOOLS names a folder where it is unpacked). On a
+computer without KiteOS and without a graphics chip: tests/desk/ci."""
 import argparse
 import fcntl
 import glob
@@ -120,10 +121,9 @@ class Desk:
         with open(self.dir + "/over/usr/share/kite/shell/wayfire.ini", "w", encoding="utf-8") as f:
             f.write(text)
         layers = [d for d in sorted(glob.glob(REPO + "/packages/*/usr")) if "/kite-chromebook/" not in d and "/kite-quirks" not in d]
+        layers += [os.path.join(os.path.abspath(d), "usr") for d in o.over or ()]
         cmd = ["bwrap", "--unshare-pid", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--hostname", "kite-desk",
                "--overlay-src", "/usr"]
-        # built from this checkout, or from elsewhere: folders with a usr in them (a plug-in that is not installed yet)
-        layers += [d + "/usr" for d in os.environ.get("KITE_DESK_LAYERS", "").split(":") if d]
         for d in layers + [self.dir + "/over/usr"]:
             cmd += ["--overlay-src", d]
         cmd += ["--ro-overlay", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/sbin", "/sbin",
@@ -514,6 +514,7 @@ def up_choices():
     p.add_argument("--set", action="append", help="KEY=VALUE for kite-shell-config set kite-shell")
     p.add_argument("--env", action="append")
     p.add_argument("--bind", action="append", help="DIR[:WHERE], a folder of this computer in the desk (a test's engine socket)")
+    p.add_argument("--over", action="append", help="a folder with a usr/ of its own that lies over this computer's (scripts/build-patched.sh, unpacked)")
     p.add_argument("--home", help="a folder whose files are in the home before anything starts")
     p.add_argument("--home-mb", type=int, help="the home on a disk of so many MB")
     p.add_argument("--damage", choices=("junk", "nuls", "empty"), help="every settings file is damaged like that")
