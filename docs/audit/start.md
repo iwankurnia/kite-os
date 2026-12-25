@@ -78,3 +78,7 @@ With 100 pins: opening 12 to 38 ms, scrolling 3.4 ms a frame (worst 18), an app 
 - Not looked at: 1920x1080 at 125 %, 1024x600, text 150 %, folders of 40 apps, 300 apps, a damaged start.json in the running shell, Launch All and each app's own actions one by one, "Uninstall in App Centre…".
 - On the device only: a finger's long press and drag, the on-screen keyboard under the search box (the rig has no touch screen that brings it up), a real indexer, the Chromebook's speed.
 - `can_uninstall` opens App Centre's Installed page, not the app itself: App Centre has no option for that.
+
+## Sizes after the release (owner, 26 December: "recent and all apps need slightly bigger icon, also little bit mor space between app in pinned folder tiles", "please refer to windows about this")
+Microsoft's icon guide (learn.microsoft.com, "Construct your Windows app's icon") names 24 px for the list of all apps, search results and the taskbar. So: Recent, All Apps 24 px (20 before) in rows of 34 px and more, search results 24 (22).
+A folder's card: 8 px between its four icons (4 before), the icons 18 (19); Microsoft gives no number for that. The cards' own icons stay 42, larger than Windows' 32.

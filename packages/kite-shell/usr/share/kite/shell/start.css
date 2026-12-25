@@ -164,7 +164,7 @@ window.kite-start-window {
 .kite-start button.card.drop-into { background-color: alpha(@theme_selected_bg_color, 0.20); }
 .kite-start button.card label { font-size: 8.75pt; }
 .kite-start button.card box > label { margin-top: 5px; }
-.kite-start button.folder-card .chevron { margin-top: 3px; color: @start_quiet; }
+.kite-start button.folder-card .chevron { margin-top: 1px; color: @start_quiet; }
 .kite-start button.folder-card.open {
     border-color: alpha(@theme_selected_bg_color, 0.55);
     background-color: alpha(@theme_selected_bg_color, 0.09);
@@ -180,7 +180,7 @@ window.kite-start-window {
 
 /* All Apps. */
 .kite-start .letter { padding: 6px 9px 4px; font-size: 9pt; font-weight: 500; color: @start_quiet; }
-.kite-start button.app-row { min-height: 31px; padding: 0 8px; }
+.kite-start button.app-row { min-height: 34px; padding: 0 8px; }
 .kite-start button.app-row label { font-size: 10pt; }
 .kite-start button.app-row .chevron { color: @start_quiet; }
 .kite-start button.app-row.open { background-color: alpha(@theme_selected_bg_color, 0.12); }
