@@ -1185,7 +1185,7 @@ class Panel:
             fake.button.time = event.time
             fake.button.device = event.get_device()
             self.drop_keys()
-            focus.emit("button-press-event", fake.button)
+            focus.emit("button-press-event", fake)      # (fake.button is refused: no menu came)
             return True
         return False
 

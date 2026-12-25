@@ -34,7 +34,24 @@ Kept current at every commit. Rules: docs/AUDIT-2026-12-25.md.
 - Taskbar: a program without an icon has the same one as in Task view, not an outline of a window; long app names are cut in the menu
 - Emoji: a long name made the card wider; Start, emoji, dialogs: no dashed line at a field's edge when the text goes on; pale words (Start's and
   Task view's hint, "No apps match", a file's folder, the calendar's day names) are dark enough to read
+- Taskbar by keyboard (Super+T): the Menu key and Shift+F10 opened nothing (the made-up press was refused), now the app's or tray icon's menu
+- A bar button (tray arrow, clock, Quick settings) lost its only words while its card was open; kept for a screen reader
+
+## Looked at and left as it is
+- The taskbar's "568 px at least" is only what it holds at that moment: with less room fewer apps stay on it (tried at 853 and 533 px, text 125 %)
+- Show desktop's 8 px sliver, cards in front of Quick settings and the calendar, Power menu without a question: the owner's decisions
+- Switch or button: hotspot's question, "Turn on Wi-Fi" in Cast, "Turn on Battery saver" on the battery card are commands
+- Random use of the shell for 90 s (tests/desk/stress, seed 7): nothing broke, no growth; opening Start and Quick settings holds the loop up 74 ms at most
 
 ## Left / could not check
+- Real hardware and services: hotspot turned on, casting, KiteOS Phone, fingerprint and face in the permission dialog, two screens, a real polkit
+  or keyring request (the permission card was drawn with made-up words), a real Wi-Fi with WPA3 only, OWE, WEP or 802.1X, a compositor that cuts
+  the connection by itself (tested on a socket)
+- The on-screen keyboard: opened and looked at in the tablet layout; its other pages and the split keyboard were not
+- tests/shell/test_cast_media.py::test_remux_to_rtp_with_the_wfd_pids_and_continuity fails here; nothing of Cast's engine was changed
 
 ## Proposals
+- A critical card (battery low) stays until it is closed and lies over Quick settings' sliders and Start's foot on a small screen: let it go into
+  the list when Quick settings, the calendar or Start opens under it
+- With the calendar's list open, new cards say the same twice and cover the list: straight into the list, as the tablet layout's shade does
+- Shared (kite-ui.css): the theme's dashed line at a field's edge (undershoot) shows in every app's entries; the shell's are clean now

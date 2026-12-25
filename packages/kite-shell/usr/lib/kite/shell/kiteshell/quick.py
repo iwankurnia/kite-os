@@ -3201,6 +3201,7 @@ def _make_card(app):
                                          halign=Gtk.Align.END, valign=Gtk.Align.CENTER), "quick-dots")
             self.tile_dots.set_no_show_all(True)
             self.tiles.add_overlay(self.tile_dots)
+            self.tiles.set_focus_chain([tiles_box, self.tile_dots])     # Tab: the tiles first
             self.tile_page = 0
             self.tile_scroll = 0.0
             self.page_size = TILE_PAGE              # landscape; every tile on one page in portrait (arrange)
