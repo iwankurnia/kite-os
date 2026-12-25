@@ -129,7 +129,7 @@ def test_cards_too_tall_for_the_screen_leave_oldest_first():
 
 
 def test_few_lines():
-    assert notify.few_lines("a word") == ("a word", 1)
+    assert notify.few_lines("a word") == ("a word", 4)
     assert notify.few_lines("x" * 90) == ("x" * 90, 4)
     assert notify.few_lines("Iwan\n" + "x" * 90) == ("Iwan\n" + "x" * 90, 3)
     assert notify.few_lines("a\n\nb\nc\nd\ne\nf") == ("a\nb\nc\nd e f", 1)

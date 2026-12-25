@@ -237,7 +237,7 @@ def few_lines(text, most=4, wide=48):
     parts = parts[:most - 1] + [" ".join(parts[most - 1:])] if len(parts) > most else parts
     long_ = sum(len(plain_text(p)) > wide for p in parts)
     spare = most - len(parts)
-    return "\n".join(parts), 1 + (spare // long_ if long_ else 0)
+    return "\n".join(parts), 1 + spare // max(1, long_)       # (short ones wrap too beside a picture, or in large text)
 
 
 def text_xalign(text):

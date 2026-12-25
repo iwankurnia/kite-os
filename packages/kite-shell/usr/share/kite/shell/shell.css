@@ -637,7 +637,7 @@ eventbox.kite-month-events { background: none; border: none; box-shadow: none; }
     font-feature-settings: "tnum";
 }
 .kite-month button.month-day:hover { background-color: @shell_fill_hover; }
-.kite-month button.month-day.other-month { color: alpha(@theme_fg_color, 0.32); }
+.kite-month button.month-day.other-month { color: @shell_quiet; }
 .kite-month button.month-day.picked { box-shadow: inset 0 0 0 1px alpha(@theme_fg_color, 0.45); }
 .kite-month button.month-day.today {
     background-color: @shell_accent;
@@ -865,13 +865,13 @@ eventbox.quick-pages-events { background: none; border: none; box-shadow: none; 
     font-size: 40pt;
     font-weight: 300;
     color: white;
-    text-shadow: 0 1px 3px alpha(black, 0.35);
+    text-shadow: 0 1px 3px alpha(black, 0.45), 0 0 14px alpha(black, 0.35);     /* read on a light wallpaper too */
 }
 .kite-popup-card.shade .shade-date {
     font-size: 12pt;
     font-weight: 500;
     color: alpha(white, 0.92);
-    text-shadow: 0 1px 2px alpha(black, 0.35);
+    text-shadow: 0 1px 2px alpha(black, 0.50), 0 0 10px alpha(black, 0.40);
 }
 
 /* The tablet layout's dock (panel.py, owner 2026-12-13: "make the taskbar into

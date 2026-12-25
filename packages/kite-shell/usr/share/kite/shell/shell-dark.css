@@ -53,6 +53,6 @@
 
 /* The calendar's other months' days and the muted footers: the palette's
  * secondary text (alpha(white, 0.32) would read under 4.5:1). */
-.kite-month button.month-day.other-month { color: @kite_dark_text_disabled; }
+.kite-month button.month-day.other-month { color: @shell_quiet; }
 /* the quick-settings footer: the faint line of the other dividers */
 .kite-quick .quick-foot { border-top-color: @kite_dark_stroke; }
