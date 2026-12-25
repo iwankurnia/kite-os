@@ -60,7 +60,7 @@ fi
 dir=${pictures:-$HOME/Pictures}/Screenshots
 not_saved() {                       # a full disk, or a folder that may not be written: no half a picture stays
     rm -f "$file"
-    say "Screenshot failed" "The picture could not be saved in $dir. Is the disk full?"
+    say "Screenshot failed" "The picture could not be saved in ${dir#"$HOME"/}. Is the disk full?"
     exit 1
 }
 file=

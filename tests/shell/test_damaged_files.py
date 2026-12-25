@@ -60,3 +60,15 @@ def test_damaged_choices_do_not_stop_idle_locking(tmp_path, monkeypatch):
     for junk in JUNK:
         path.write_bytes(junk)
         assert idlepolicy.settings(str(path))["SLEEP_ON_BATTERY"] == idlepolicy.DEFAULTS["SLEEP_ON_BATTERY"]
+
+
+def test_a_full_disk_under_the_log_changes_nothing():
+    code = ("import sys; sys.path.insert(0, %r)\nfrom kiteshell import quietlog\nquietlog.install()\n"
+            "print('a'); print('b', file=sys.stderr, flush=True); sys.stdout.write('no line end')")
+    code %= os.path.join(USR, "lib", "kite", "shell")
+    with open("/dev/full", "w") as full:
+        assert subprocess.run([sys.executable, "-c", code], stdout=full, stderr=full).returncode == 0
+    said = subprocess.run([sys.executable, "-c", code + "; sys.stdout.flush()"], capture_output=True, text=True)
+    assert said.stdout == "a\nno line end" and said.stderr == "b\n"
+    lock = open(os.path.join(USR, "lib", "kite", "shell", "kite-lock"), encoding="utf-8").read()
+    assert lock.index("quietlog.install()") < lock.index("return watch(fd)")

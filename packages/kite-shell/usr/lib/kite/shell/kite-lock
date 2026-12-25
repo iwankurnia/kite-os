@@ -947,7 +947,9 @@ def main(args):
     # Its own process name, not python3: earlyoom's --avoid list, Task Manager and pgrep -x match it.
     # The wallpaper picture made in the background (--prepare) is no part of the desktop.
     try:
-        from kiteshell import procname
+        from kiteshell import procname, quietlog
+        if args and args[0] in ("--watch", "--screen"):
+            quietlog.install()                  # a full disk under lock.log must not get in the way of the lock
         procname.set_name("kite-lock-prep" if args and args[0] == "--prepare" else "kite-lock")
     except Exception:                           # noqa: BLE001 - called python3 then
         pass

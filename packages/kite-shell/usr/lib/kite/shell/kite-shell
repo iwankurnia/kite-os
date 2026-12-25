@@ -55,7 +55,8 @@ def main(argv):
         sys.path.insert(0, path)
     # Its own process name, not python3: earlyoom's --avoid list, Task Manager and pgrep -x match it.
     try:
-        from kiteshell import procname
+        from kiteshell import procname, quietlog
+        quietlog.install()                      # shell.log on a full disk: a message is lost, nothing else
         procname.set_name("kite-shell")
     except Exception:                           # noqa: BLE001 - called python3 then
         pass

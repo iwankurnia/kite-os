@@ -137,7 +137,8 @@ pipe="${XDG_RUNTIME_DIR:-/tmp}/kite-session-log.$$"
 session_log="$log/session.log"
 (: >"$session_log") 2>/dev/null || session_log=/dev/null
 if mkfifo -m 600 "$pipe" 2>/dev/null && command -v grep >/dev/null 2>&1; then
-    grep --line-buffered -v -E "$noise" <"$pipe" >"$session_log" &
+    # (cat: a grep that ends, on a full disk, must leave a reader, else SIGPIPE ends every program that prints)
+    { grep --line-buffered -v -E "$noise" >"$session_log"; cat >/dev/null; } <"$pipe" &
     exec >"$pipe" 2>&1
     rm -f "$pipe"
 else

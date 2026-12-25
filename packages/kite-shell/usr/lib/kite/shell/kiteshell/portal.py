@@ -84,7 +84,7 @@ def parse(text):
 
 def read_colour(path=None):
     try:
-        with open(path or colour_path(), encoding="utf-8") as f:
+        with open(path or colour_path(), encoding="utf-8", errors="replace") as f:
             return parse(f.read(64))
     except OSError:
         return None

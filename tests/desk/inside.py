@@ -83,7 +83,9 @@ with open(HOME + "/.config/kite/shell.ini", "w") as f:
     f.write("\n".join(shell_ini) + "\n")
 if O.get("damage"):
     for name in ("shell.ini", "wayfire.ini", "look.ini", "desktop.json", "start.json", "accent", "accent-colour", "scale", "scale-wayland",
-                 "idle.conf", "nightlight.conf", "shortcuts.json", "keys", "locale.conf", "notify.json", "headphones.conf", "taskbar.json"):
+                 "idle.conf", "nightlight.conf", "shortcuts.json", "keys", "locale.conf", "taskbar.json", "notifications.conf",
+                 "display.conf", "buttons.conf", "autobrightness.json", "backup.json", "cast.json", "screen-places.json", "lid-output.json",
+                 "display-off.json", "only-screen.json", "rotate.json", "phones.json", "bluetooth-used.json", "headphones.conf"):
         with open(HOME + "/.config/kite/" + name, "wb") as f:
             f.write({"junk": b"\xff\xfe{[kite\n= \x80\n[]\n]", "nuls": b"\0" * 200, "empty": b""}[O["damage"]])
 env.update(WLR_HEADLESS_OUTPUTS="1")

@@ -23,3 +23,12 @@
   - "Ticked ones suit this computer" beside switches: "The ones switched on ...".
 - Installer (new installations only: it is on the ISO): on a low or narrow screen the card covered Restart and Shut down or left the screen; it keeps
   its place, the side scrolls, words follow the text size. `KITE_WALK_SIZE=853x480` for tests/installer-app/walk.py.
+- Full disk: `kite-lock` locked but its message could not be printed, so it reported "could not be locked" after 20 s and sleep waited for it; an
+  unlock could end with status 120, which the watcher takes for a crash. Printing in the lock, its watcher and the shell cannot fail now
+  (`kiteshell/quietlog.py`). The session's log reader ended on a full disk, after which printing ends programs (SIGPIPE); it keeps reading.
+- A home that cannot be written to: `exec >>log` ended kite-shell-guard and kite-session (no taskbar, no session).
+- Damaged settings (every file in ~/.config/kite junk, NULs or empty: `desk up --damage junk`): a damaged wayfire.ini was never rebuilt, so the
+  desktop had nothing in it; idle, sound, brightness and sign-in choices ended their programs. Now KiteOS's own values.
+- Screenshot on a full disk: said nothing, or left half a picture.
+- Night light: two quick changes in Settings left two programs, the older one in force.
+- Screen-share picker: three or more screens made the card wider than the screen; tiles have names for a screen reader.
