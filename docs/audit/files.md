@@ -13,3 +13,10 @@ Branch `claude/audit-files`. Kept current at every commit.
   asked about (it is like pulling the plug); the whole row asks and names what stops. Helpers (conmon, pasta ...) cannot be ended alone.
 - After a search every row stayed open: the rows are now open and closed as before it, and a search opens only the rows with a match.
 - Reading /proc at each refresh takes half the time (no Python file objects; kernel threads are left after their first file).
+- The list was empty for the first 2 s after opening. It is read at once now.
+- Reading the processes held the window up for 0.1 s and more, every 2 s: it is done off the main loop, and rests while the window is
+  minimised or covered (it is not drawn then).
+- In a window made narrower, the last figure column took the room and the names were cut to a letter. Fixed; a cut name has a tooltip.
+- Typing on Performance or Start-up apps searched a list that was not shown: it goes to Processes. Down goes from the search to the list.
+- A start-up switch that could not be saved stayed as pressed, without a word: it goes back and says why. Switches and the drop-down
+  have names for a screen reader.

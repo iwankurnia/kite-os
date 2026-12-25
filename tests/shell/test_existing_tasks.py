@@ -521,8 +521,10 @@ def test_ending_a_container_goes_through_its_engine(machines, monkeypatch):
         assert m["web"]["stop"] == ["podman", "stop", "-t", "3", WEB]
     assert m["web"]["endable"] and m["Windows 11, work"]["endable"] and m["Windows 11, work"]["stop"] is None
     assert not m[DOCK[:12]]["endable"]              # the system's Docker, which does not let this account in
+    assert kt.machines_question(g)[0] == "End 2 containers and 1 virtual machine?"
     monkeypatch.setattr(kt.os, "access", lambda *_: True)
-    m = {x["name"]: x for x in groups(kt)["Containers and virtual machines"]["machines"]}
+    g = groups(kt)["Containers and virtual machines"]
+    m = {x["name"]: x for x in g["machines"]}
     assert m[DOCK[:12]]["stop"] == ["docker", "-H", "unix:///run/docker.sock", "stop", "-t", "3", DOCK]
     title, text = kt.machines_question(g)
     assert title == "End 3 containers and 1 virtual machine?" and "web" in text and "is lost" in text

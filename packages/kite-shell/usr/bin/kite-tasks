@@ -823,7 +823,7 @@ def display_name(p):
     """A name for a process row: panel plugins by their own name."""
     if p.comm == "wrapper-2.0" and len(p.argv) > 5:
         return "Panel: " + p.argv[5]
-    return program_name(p)
+    return tool_name(p)
 
 
 def bare(name):
@@ -1087,13 +1087,14 @@ def machines_group(procs, uid, index, of, about, window_pids=None, admin=False):
 
 def machines_question(group):
     """(title, text) that asks before the whole Machines row is ended; None
-    when no container or virtual machine runs."""
-    counts = [sum(1 for m in group["machines"] if m["kind"] == kind) for kind in ("container", "vm")]
+    when no container or virtual machine runs that can be ended here."""
+    machines = [m for m in group["machines"] if m["endable"]]
+    counts = [sum(1 for m in machines if m["kind"] == kind) for kind in ("container", "vm")]
     words = ["%d %s%s" % (n, word, "" if n == 1 else "s") for n, word in zip(counts, ("container", "virtual machine"))
              if n]
     if not words:
         return None
-    names = [m["name"] for m in group["machines"]]
+    names = [m["name"] for m in machines]
     return ("End %s?" % " and ".join(words),
             "This stops everything in %s: %s. What they have not saved is lost.\n\n"
             "To end only one, open the row and choose it there." % (
@@ -1734,6 +1735,11 @@ def main_ui(gtk_settings=None):
             self.groups = {}
             self.procs = {}
             self.filter_text = ""
+            self.looking = False
+            # A window that is minimised or covered is not drawn (the compositor asks for no frame), and
+            # then the process list rests: UNSEEN from a refresh until its picture, MISSED: one was skipped.
+            self.unseen = self.missed = False
+            self.connect("draw", self.on_drawn)
             self.opened = None              # the rows that were open before a search
             self.base_rgb = (1.0, 1.0, 1.0)
             self.connect("style-updated", lambda *_: self.on_style())
@@ -1817,15 +1823,15 @@ def main_ui(gtk_settings=None):
                     ("performance", "Performance", self.page("Performance", self.build_performance())),
                     ("startup", "Start-up apps", self.page("Start-up apps", self.build_startup()))):
                 self.stack.add_titled(widget, name, label)
-            self.stack.connect("notify::visible-child-name", lambda *_: self.on_page())
+            self.stack.connect("notify::visible-child-name", lambda *_: (self.on_page(), self.look()))
             self.stack.set_visible_child_name("processes")
             self.connect("key-press-event", self.on_key)
 
             self.tick()
-            self.refresh_processes()
+            self.connect("map", lambda *_: self.look())     # the list at once, not after the timer's 2 s
             # While the window is open only: it reads /proc once a second
             # (graphs) and the process list every 2 s (Processes shown).
-            self.timers = [GLib.timeout_add(1000, self.tick), GLib.timeout_add(2000, self.refresh_processes)]
+            self.timers = [GLib.timeout_add(1000, self.tick), GLib.timeout_add(2000, self.look)]
             self.connect("destroy", lambda *_: [GLib.source_remove(t) for t in self.timers])
 
         def build_rail(self):
@@ -1936,6 +1942,9 @@ def main_ui(gtk_settings=None):
                 self.on_end_task()
                 return True
             if self.search.has_focus():
+                if ev.keyval == Gdk.KEY_Down and on_proc:       # from the search to what it found
+                    self.tree.grab_focus()
+                    return True
                 return False
             if self.search.handle_event(ev):              # typing starts a search
                 self.search.grab_focus_without_selecting()
@@ -2058,6 +2067,8 @@ def main_ui(gtk_settings=None):
                 self.engine_col = c
             tv.get_selection().connect("changed", self.on_select)
             tv.connect("button-press-event", self.on_tree_click)
+            tv.set_has_tooltip(True)
+            tv.connect("query-tooltip", self.on_name_tooltip, name_col, txt)
             # The list's width does not hold the window wide: the columns
             # that do not fit go (on_list_width), the names are cut with "…"
             sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
@@ -2070,15 +2081,40 @@ def main_ui(gtk_settings=None):
             card.set_margin_top(10)
             return card
 
+        def on_name_tooltip(self, tv, x, y, keyboard, tip, col, cell):
+            """The whole name of a row that is too narrow for it."""
+            ok, _x, _y, model, path, it = tv.get_tooltip_context(x, y, keyboard)
+            if not ok:
+                return False
+            if not keyboard:
+                hit = tv.get_path_at_pos(*tv.convert_widget_to_bin_window_coords(x, y))
+                if hit is None or hit[1] is not col:
+                    return False
+            text = model[it][C_NAME] or ""
+            col.cell_set_cell_data(model, it, model.iter_has_child(it), False)
+            room = tv.get_cell_area(path, col).width - (col.cell_get_position(cell) or (0, 0))[0]
+            layout = tv.create_pango_layout(text)
+            if layout.get_pixel_size()[0] + 2 * cell.get_padding()[0] <= room:
+                return False
+            tip.set_text(text)
+            tv.set_tooltip_cell(tip, path, col, None)
+            return True
+
         def on_list_width(self, _sw, alloc):
             """Show the figure columns that fit beside NAME_ROOM px of names,
             CPU and Memory always, then Disk, Network and GPU; the GPU engine
             only from GPU_ENGINE_MIN_WIDTH. The list's width does not depend
             on which are shown."""
-            want = visible_columns(alloc.width, len(self.figure_cols), self.engine_col is not None)
+            want = visible_columns(alloc.width / kiteui.text_scale(), len(self.figure_cols), self.engine_col is not None)
             cols = self.figure_cols + ([self.engine_col] if self.engine_col is not None else [])
             if [c.get_visible() for c in cols] != want:
-                GLib.idle_add(lambda: ([c.set_visible(v) for c, v in zip(cols, want)], False)[1])
+                def change():
+                    for c, v in zip(cols, want):
+                        c.set_visible(v)
+                    # or the last figure takes the room of those that went, not the names
+                    self.tree.columns_autosize()
+                    return False
+                GLib.idle_add(change)
 
         def sort_func(self, model, a, b, col):
             # One list, no Apps / Background / System sections (owner's
@@ -2116,12 +2152,14 @@ def main_ui(gtk_settings=None):
             """Show what matches, opening the rows it is in; the rows are open
             and closed as before once the search is over."""
             before, self.filter_text = self.filter_text, entry.get_text().strip().lower()
+            if self.filter_text:
+                self.stack.set_visible_child_name("processes")
             if self.filter_text and not before:
                 self.opened = set()
                 self.tree.map_expanded_rows(lambda _t, path: self.opened.add(self.sorted[path][C_KEY]))
             self.filter.refilter()
             if self.filter_text:
-                self.open_rows(lambda it: self.holds_match(self.sorted, it))
+                self.open_rows(lambda it: self.holds_match(self.sorted, it) or self.sorted[it][C_KEY] == MACHINES_KEY)
             elif self.opened is not None:
                 opened, self.opened = self.opened, None
                 self.tree.collapse_all()
@@ -2196,7 +2234,7 @@ def main_ui(gtk_settings=None):
                                  stderr=subprocess.DEVNULL, start_new_session=True)
             except OSError as e:
                 print("kite-tasks: %s: %s" % (cmd[0], e), file=sys.stderr)
-            GLib.timeout_add(1500, lambda: (self.refresh_processes(), False)[1])
+            GLib.timeout_add(1500, lambda: (self.look(), False)[1])
 
         def on_end_task(self, *_):
             key = self.selected_key()
@@ -2272,13 +2310,54 @@ def main_ui(gtk_settings=None):
                             pass
                 return False
             GLib.timeout_add(3000, force)
-            GLib.timeout_add(400, lambda: (self.refresh_processes(), False)[1])
+            GLib.timeout_add(400, lambda: (self.look(), False)[1])
 
-        def refresh_processes(self):
+        def look_at_processes(self, page):
+            """What a refresh shows, read from /proc and the compositor
+            (nothing here touches the window)."""
+            seen = {"procs": list_procs(), "ticks": cpu_ticks()}
+            if page == "processes":
+                seen["time"] = time.monotonic()
+                seen["io"] = {pid: io_bytes(pid) for pid in seen["procs"]}
+                seen["windows"] = window_list()
+                seen["hung"] = hung_pids() if seen["windows"] else set()
+            return seen
+
+        def on_drawn(self, _w, _cr):
+            self.unseen = False
+            if self.missed:
+                self.missed = False
+                GLib.idle_add(lambda: (self.look(), False)[1])
+            return False
+
+        def look(self):
+            """Refresh off the main loop: some hundred processes take 0.1 s to
+            read, on a slow computer more, and scrolling would wait for it."""
+            if self.unseen:
+                self.missed = True
+            elif self.get_visible() and not self.looking:
+                self.looking = True
+                page = self.stack.get_visible_child_name()
+
+                def done(seen):
+                    self.looking = False
+                    if self.get_visible():
+                        self.refresh_processes(seen)
+                        self.unseen = True
+                        self.queue_draw_area(0, 0, 1, 1)
+
+                def failed(e):
+                    self.looking = False
+                    print("kite-tasks: %s" % e, file=sys.stderr)
+                kiteui.run_async(lambda: self.look_at_processes(page), done, failed)
+            return True
+
+        def refresh_processes(self, seen=None):
             if not self.get_visible():
                 return True
-            procs = list_procs()
-            busy, total = cpu_ticks()
+            seen = seen or self.look_at_processes(self.stack.get_visible_child_name())
+            procs = seen["procs"]
+            busy, total = seen["ticks"]
             dt = max(total - self.prev_proc_cpu[1], 1)
             self.prev_proc_cpu = (busy, total)
             cpu = {}
@@ -2289,15 +2368,15 @@ def main_ui(gtk_settings=None):
                 cpu[pid] = 100.0 * (p.ticks - prev[0]) / dt if prev and prev[1] == p.start else 0.0
             self.prev_ticks = ticks
             self.procs = procs
-            if self.stack.get_visible_child_name() != "processes":
+            if "io" not in seen or self.stack.get_visible_child_name() != "processes":
                 return True
             # Disk and network: per second since the last look at this page
-            now = time.monotonic()
+            now = seen["time"]
             el = max(now - getattr(self, "prev_io_t", now - 2), 0.5)
             self.prev_io_t = now
             disk, io_now = {}, {}
             for pid, p in procs.items():
-                b = io_bytes(pid)
+                b = seen["io"][pid]
                 if b is None:
                     continue
                 io_now[pid] = (b, p.start)
@@ -2306,16 +2385,15 @@ def main_ui(gtk_settings=None):
             self.prev_io = io_now
             net = getattr(self, "net_rate", {})
             self.sample_network()
-            windows = window_list()
+            windows, hung = seen["windows"], seen["hung"]
             groups = group_processes(procs, self.uid, self.index, None if windows is None else set(windows),
                                      self.admin, windows)
             self.groups = {g["key"]: g for g in groups}
             for g in groups:
                 self.groups.update((m["key"], m) for m in g.get("machines", ()))
-            hung = hung_pids() if windows else set()
             total_mem = meminfo().get("MemTotal", 1)
             gpu = self.gpu_since_refresh()
-            seen = set()
+            shown = set()
 
             def show(g, parent=None):
                 """G's row, and under it its containers and virtual machines
@@ -2330,7 +2408,7 @@ def main_ui(gtk_settings=None):
                 it = self.upsert(g["key"], parent, icon, name, sum(cpu.get(p, 0.0) for p in pids),
                                  sum(procs[p].mem for p in pids), total_mem, sum(known) if known else None,
                                  sum(net.get(p, 0.0) for p in pids), g["kind"] == "app", self.gpu_use(gpu, pids))
-                seen.add(g["key"])
+                shown.add(g["key"])
                 for m in g.get("machines", ()):
                     show(m, it)
                 for pid in g.get("loose", pids if len(pids) > 1 else ()):
@@ -2338,7 +2416,7 @@ def main_ui(gtk_settings=None):
                     k = "pid:%d" % pid
                     self.upsert(k, it, None, display_name(p) + "  ·  %d" % pid, cpu.get(pid, 0.0), p.mem,
                                 total_mem, disk.get(pid), net.get(pid, 0.0), gpu=self.gpu_use(gpu, [pid]))
-                    seen.add(k)
+                    shown.add(k)
             for g in groups:
                 show(g)
             # Traffic Linux cannot credit to an app (QUIC/UDP, e.g. Brave on
@@ -2347,9 +2425,9 @@ def main_ui(gtk_settings=None):
                              0.0, 0, total_mem, None, getattr(self, "net_other", 0.0))
             for col in (C_CPU_T, C_MEM_T, C_DISK_T, C_GPU_T):
                 self.store.set_value(it, col, "")
-            seen.add("net:other")
+            shown.add("net:other")
             for k in list(self.rows):
-                if k not in seen:
+                if k not in shown:
                     ref = self.rows.pop(k)
                     if ref.valid():
                         self.store.remove(self.store.get_iter(ref.get_path()))
@@ -2458,6 +2536,7 @@ def main_ui(gtk_settings=None):
             # resources above the card (perf_width)
             self.picker = Gtk.ComboBoxText(halign=Gtk.Align.START, no_show_all=True, visible=True)
             kiteui.add_class(self.picker, "kite-drop")
+            self.picker.get_accessible().set_name("Resource")
             self.picker.connect("changed", self.on_picker)
             right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
             right.pack_start(self.picker, False, False, 0)
@@ -2572,6 +2651,7 @@ def main_ui(gtk_settings=None):
             head.pack_start(kiteui.label(label, "kite-tasks-res-title"), False, False, 0)
             st = kiteui.label(subtitle, "kite-muted", xalign=1.0, ellipsize=True)
             st.set_valign(Gtk.Align.BASELINE)
+            kiteui.tooltip_when_cut(st)
             head.pack_end(st, True, True, 0)
             page.pack_start(head, False, False, 0)
             cap = Gtk.Box(spacing=8)
@@ -2853,6 +2933,18 @@ def main_ui(gtk_settings=None):
             sw.add(column)
             return sw
 
+        def on_startup(self, switch, _prop, entry):
+            wanted = switch.get_active()
+            if wanted == entry["enabled"]:
+                return
+            try:
+                set_startup(entry["file"], wanted)
+            except OSError as e:
+                self.say("%s could not be changed: %s" % (entry["name"], e.strerror or e))
+                switch.set_active(not wanted)
+            else:
+                entry["enabled"] = wanted
+
         def load_startup(self):
             self.startup.clear()
             entries = startup_entries()
@@ -2867,7 +2959,8 @@ def main_ui(gtk_settings=None):
                                 sensitive=not self.admin and not e["essential"])
                 if e["essential"]:
                     sw.set_tooltip_text("KiteOS needs this (password prompts or the keyring)")
-                sw.connect("notify::active", lambda s, _p, f=e["file"]: set_startup(f, s.get_active()))
+                sw.get_accessible().set_name(e["name"])
+                sw.connect("notify::active", self.on_startup, e)
                 control.pack_start(sw, False, False, 0)
                 row = kiteui.Row(e["name"], e["comment"] or None, icon=e["icon"], control=control, icon_size=24)
                 row.subtitle.set_line_wrap(False)
