@@ -742,6 +742,7 @@ spec = importlib.util.spec_from_loader("ku", loader); ku = importlib.util.module
 import tempfile; ku.RELEASE_FILE = tempfile.mkdtemp() + "/release"     # never the real /var/lib/kite/release
 _t = tempfile.mkdtemp(); ku.ADDED_DIR = _t + "/extras"; ku.APT_SOURCES = _t + "/sources.list.d"; ku.APT_PREFERENCES = _t + "/preferences.d"
 ku.CACHE = _t + "/cache"; ku.LEFTOVER_ROOT = _t + "/root"     # never the real cache or /
+ku.LOCK = _t + "/lock"; ku.DPKG_NOTES = _t + "/updates"; ku.KEYS = _t + "/keys"; ku.RETRY = (0, 0)
 ku.OS_RELEASE = _t + "/os-release"; open(ku.OS_RELEASE, "w").write("VERSION_CODENAME=trixie\n")
 ku.installed_packages = lambda: set()           # never the real dpkg database
 from itertools import zip_longest
@@ -938,7 +939,7 @@ ku.plan = lambda r: [("kite-system", "1.0.0", "1.1.0", r["assets"][2])]
 ku.os.geteuid = lambda: 0
 ku.fetch = lambda url, binary=False: __import__("json").dumps([release]) if url.startswith("https://api.") else ("a" * 64 + "  kite-system_1.1.0_all.deb" if url.endswith(".sha256") else b"deb")
 ku.hashlib.sha256 = lambda d: type("H", (), {"hexdigest": lambda self: "a" * 64})()
-ku.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0})()
+ku.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})()
 ku.recover = lambda: True; ku.keep_previous = lambda *a: None; ku.remember_current = lambda *a: None
 calls = []
 ku.os.execv = lambda prog, argv: calls.append(argv)
@@ -1060,6 +1061,26 @@ assert rc == 0 and "still being built" in out.getvalue() and "up to date" not in
 check "dropped connection on the checksum list: one plain line, exit 1" ku_py "$ku_drop"'run(".sha256")'
 check "dropped connection on a package: one plain line, exit 1" ku_py "$ku_drop"'run(".deb")'
 
+check "a wrong clock is said to be one, not a bad certificate" ku_py '
+import ssl, time, urllib.error
+for code, words in ((9, True), (10, True), (20, False)):
+    e = ssl.SSLCertVerificationError("certificate verify failed"); e.verify_code = code
+    said = ku.unreachable(urllib.error.URLError(e))
+    assert ("clock says %s" % time.strftime("%-d %B %Y") in said) == words and said.startswith("Could not reach"), said'
+check "a download that breaks off is tried again twice; what GitHub refuses is not" ku_py '
+import urllib.error
+tries = []
+def get(url, binary=False):
+    if url == "sums": return "a" * 64 + "  kite-x_1_all.deb"
+    tries.append(url)
+    raise urllib.error.HTTPError(url, 404, "Not Found", {}, None) if url == "gone" else ku.http.client.IncompleteRead(b"half")
+for url, n in (("cut", 3), ("gone", 1)):
+    tries[:] = []
+    try: ku.Downloads(get).deb({"tag_name": "v1", "assets": [{"name": "kite-packages.sha256", "browser_download_url": "sums"}]}, {"name": "kite-x_1_all.deb", "browser_download_url": url}); assert 0
+    except ku.Failure as e: assert "Could not reach" in str(e)
+    assert len(tries) == n, tries'
+check "no public key in the package: signatures are not asked for (docs/SIGNED-RELEASES.md)" bash -c "! ls '$REPO'/packages/kite-system/usr/share/kite/keys/releases/*.pem 2>/dev/null || grep -q 'kite-packages.sha256.sig' '$REPO/.github/workflows/build-iso.yml'"
+
 echo "== kite-update --repair / --previous and recovery"
 mkdir -p "$T/ku"
 ku_rec='
@@ -1127,6 +1148,14 @@ check "recover: never lets apt-get -f install remove packages (says which, stops
 ku.run = fake_run({"apt-get -s": (0, "Remv kite-shell [2.0.15]\nInst libfoo")})
 rc, out, err = out_err(ku.recover)
 assert rc is False and "kite-shell" in err and not any(c[:3] == ["apt-get", "-f", "install"] for c in calls), (calls, err)'
+check "recover: dpkg was cut off and only its own notes say so (apt refuses to work then): finished too" ku_py "$ku_rec"'
+os.makedirs(ku.DPKG_NOTES); open(ku.DPKG_NOTES + "/0001", "w").close()
+def run(cmd, capture=False):
+    calls.append(cmd)
+    if "--configure" in cmd: os.unlink(ku.DPKG_NOTES + "/0001")
+    return ku.subprocess.CompletedProcess(cmd, 0, stdout="")
+ku.run = run
+assert out_err(ku.recover)[0] is True and any("--configure" in c for c in calls), calls'
 check "recover: dpkg that cannot finish is a failure" ku_py "$ku_rec"'
 ku.run = fake_run({"dpkg --audit": (0, "half-installed"), "dpkg --force-confdef": (1, "")})
 assert out_err(ku.recover)[0] is False'

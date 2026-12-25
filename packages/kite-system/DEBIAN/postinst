@@ -111,6 +111,8 @@ case "$1" in
         systemctl enable kite-power.service >/dev/null 2>&1 || true
         # Settings a few computers need before their drivers load
         systemctl enable kite-hardware.service >/dev/null 2>&1 || true
+        # Finishes an update that a power cut has broken off, before the sign-in
+        systemctl enable kite-update-finish.service >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
             udevadm control --reload-rules >/dev/null 2>&1 || true   # (90-kite-pstore.rules: from the next start)
             systemctl restart tlp.service >/dev/null 2>&1 || true
