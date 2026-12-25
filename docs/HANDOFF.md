@@ -5524,6 +5524,11 @@ judged by and how it went: **docs/AUDIT-2026-12-25.md**. Only what the next sess
   too wide (`check`), what grows with a long text (`long`), late frames and hold-ups (`frames`), runs Python in any program (`eval`). `stress` uses the desktop at random and says what broke.
   Two or three desks at a time on 8 GB; `KITE_DESK_SLOTS`. A second monitor, real devices and PAM are not in it.
 - **`tests/local/run.sh`** runs the tests as GitHub does, in Docker or Podman here, on what is in the checkout. First here, then GitHub (owner).
+- **The new Start** (owner's pictures and words, all quoted in docs/audit/start.md; "include that in this release"): `start.py` keeps the drawer, `starthome.py` the cards, rows and folders, `startresults.py`
+  the search, `startcommands.py` the ">" lines and `>kill`, `startfoot.py` the foot, `startdata.py` all that needs no GTK. All Apps is by the alphabet now; the person's own order lives on in Pinned. An older
+  shell can still read `start.json`. Audited by two agents who had not built it: docs/audit/start-audit.md.
+- **Machines** (docs/audit/machines.md): Docker Desktop's options for a local engine, page by page. A reviewer proved 25 faults in it against a real Podman before it was released, six of which lost data; all are mended.
+  With another engine than Podman 5.4 try volumes, `--rm` containers and images in use first.
 - **Shared toolkit** (`kiteui.py`): `label(lines=)`, `wrap_words()` (no hyphens in names), `short_words()` for buttons and menus, `let_go()` for what a scroller holds (GTK 3 never freed it), `SideList`,
   `focus_place()`/`focus_at()`, `wheel_scrolls_page()` in every `Row`; `kitespoken.py` names a button by its tooltip for a screen reader, in the shell too. CSS `kite_accent_text`; muted words are 70 %.
   High contrast makes an app light (`Follower.high_contrast`), as dark mode's names on that theme were black on black.
