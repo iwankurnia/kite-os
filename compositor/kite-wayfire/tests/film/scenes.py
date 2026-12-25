@@ -367,6 +367,27 @@ def minimised_video(s):
     s.ipc.ask("kite-overview/desktops", names=["One"])
 
 
+def slow_answer(s):
+    """A program that needs 0.3 s to draw the size it was asked for gets that size, and is not asked for the old one again."""
+    w = s.window("red", RED, (100, 100, 600, 500))
+    s.ok("it has its place", w.drawn == (600, 500), str(w.drawn))
+    s.windows.pop("red")                    # nobody answers for it
+    w.asked.clear()
+    s.ipc.ask("window-rules/configure-view", id=w.id, geometry=dict(x=100, y=100, width=600, height=300))
+    for i in range(6):
+        s.wait(lambda: False, 0.05)
+        s.c.sync()
+        if i == 2:
+            w.surface.damage_buffer(0, 0, 10, 10)       # a frame that was on its way, at the old size
+            w.surface.commit()
+    w.answer()
+    s.windows["red"] = w
+    s.settle()
+    s.ok("asked for the new size alone", {a[1] for a in w.asked} == {300}, str(w.asked))
+    g = s.view("red")["geometry"]
+    s.ok("and it has it", (g["width"], g["height"]) == (600, 300), str(g))
+
+
 def copies_wait(s):
     """A window that goes on drawing while the screen is dark: the driver does not collect its pictures."""
     pid = subprocess.run(["pgrep", "-x", "wayfire"], capture_output=True, text=True).stdout.split()[0]
@@ -403,7 +424,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
+SCENES = [slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
 
 
 def quiet(e):
