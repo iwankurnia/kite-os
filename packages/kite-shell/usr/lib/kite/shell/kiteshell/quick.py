@@ -1301,6 +1301,8 @@ def _make_card(app):
 
     def label(text="", *classes, **props):
         lab = Gtk.Label(label=text, **props)
+        if props.get("wrap"):
+            tips.long_words(lab)
         css(lab, *classes)
         return lab
 
@@ -1337,7 +1339,7 @@ def _make_card(app):
                 self.main.connect("button-press-event", self.on_button, on_more)
             # Wrapped to the tile's width (a small natural width, so a name
             # never widens its column); "…" only past the second line.
-            self.label = label(title, "tile-title", wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+            self.label = label(title, "tile-title", wrap=True,
                                lines=2, ellipsize=Pango.EllipsizeMode.END, max_width_chars=8,
                                justify=Gtk.Justification.CENTER)
             self.pack_start(self.face, False, False, 0)
@@ -1384,7 +1386,7 @@ def _make_card(app):
             self.icon.set_valign(Gtk.Align.CENTER)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
             self.name = label("", "row-name", xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            self.sub = label("", "row-sub", xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2,
+            self.sub = label("", "row-sub", xalign=0, wrap=True, lines=2,
                              ellipsize=Pango.EllipsizeMode.END, max_width_chars=20)
             text.pack_start(self.name, False, False, 0)
             text.pack_start(self.sub, False, False, 0)
@@ -2357,7 +2359,7 @@ def _make_card(app):
 
         def detail(self, grid, line, key):
             name = label(key, "hotspot-key", xalign=0)
-            value = label("", "hotspot-value", xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2,
+            value = label("", "hotspot-value", xalign=0, wrap=True, lines=2,
                           ellipsize=Pango.EllipsizeMode.END, max_width_chars=12, hexpand=True)
             tips.when_cut(value, value)
             grid.attach(name, 0, line, 1, 1)
@@ -2679,8 +2681,7 @@ def _make_card(app):
                                    max_width_chars=1)
             # the link, its delay and the frame rate: on two lines when one is
             # too short (owner, 2026-12-08: it was cut)
-            self.link_line.set_line_wrap(True)
-            self.link_line.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            tips.long_words(self.link_line)
             self.link_line.set_lines(2)
             text.pack_start(self.name, False, False, 0)
             text.pack_start(self.link_line, False, False, 0)

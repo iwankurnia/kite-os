@@ -1441,7 +1441,7 @@ class AppButton:
             menu.append(Gtk.SeparatorMenuItem())
         if self.info is not None:
             # First the app itself (its own icon): a new window, or open it.
-            item = self.menu_row("New window" if windows else "Open %s" % self.name(),
+            item = self.menu_row("New window" if windows else "Open %s" % short(self.name()),
                                  gicon=appicon.of(self.info))
             item.connect("activate", lambda _i: self.launch(new_window=True))
             menu.append(item)

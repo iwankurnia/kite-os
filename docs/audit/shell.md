@@ -22,6 +22,12 @@ Kept current at every commit. Rules: docs/AUDIT-2026-12-25.md.
 - Smallest words of the taskbar, Quick settings, calendar and notifications 11.3 px -> 12 px; explanations wrap instead of being cut at 125 %;
   the hotspot's "Made when you first turn it on" was cut; the chosen one of a list is told to a screen reader
 - tests/desk: --scale was forgotten when the shell read its settings (every desk ran at 100 %)
+- Notification cards: a body of many short lines made a card taller than the screen; cards that together do not fit leave oldest first (into the
+  list); three long buttons no longer make the card wider; cut buttons have tooltips; no hyphens put into long words
+- Notification list: "Show all" and an action button also counted as a click on the note (it was opened or marked read), and any new notification
+  folded a text shown in full; rows that did not change stay, so a press is not lost
+- Start: long words without hyphens; Menu and Shift+F10 open a tile's or a file's menu; a long search or file name does not widen Start; a folder
+  name that cannot be used goes back to what it was
 
 ## Left / could not check
 

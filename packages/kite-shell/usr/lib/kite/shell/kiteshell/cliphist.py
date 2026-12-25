@@ -296,7 +296,7 @@ def _make_card(app):
     gi.require_version("Gtk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
-    from . import appicon, popup
+    from . import appicon, popup, tips
 
     class History(popup.Popup):
         name = "clipboard"
@@ -401,8 +401,7 @@ def _make_card(app):
             else:
                 text = preview(item["path"])
                 body = Gtk.Label(label=text or "(spaces only)", xalign=0)
-                body.set_line_wrap(True)
-                body.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)     # long words wrap too
+                tips.long_words(body)
                 body.set_lines(PREVIEW_LINES)
                 body.set_ellipsize(Pango.EllipsizeMode.END)
                 body.set_max_width_chars(40)

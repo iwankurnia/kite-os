@@ -628,7 +628,7 @@ eventbox.kite-month-events { background: none; border: none; box-shadow: none; }
 }
 .kite-month button.month-step { min-width: 28px; min-height: 28px; padding: 0; border-radius: 4px; color: @shell_quiet; }
 .kite-month button.month-step:hover { background-color: @shell_fill_hover; color: @theme_fg_color; }
-.kite-month .month-dayname { font-size: 9pt; color: @shell_quiet; padding: 2px 0 6px; }
+.kite-month .month-dayname { font-size: 9pt; color: @shell_muted; padding: 2px 0 6px; }
 .kite-month button.month-day {
     min-width: 36px;
     min-height: 36px;

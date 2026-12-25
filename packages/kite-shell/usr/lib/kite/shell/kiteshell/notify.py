@@ -228,6 +228,18 @@ def plain_text(body):
         return body or ""
 
 
+def few_lines(text, most=4, wide=48):
+    """(TEXT, lines a paragraph) for a label of at most MOST lines in all:
+    Pango counts the lines of each paragraph by itself, so a text of a
+    hundred short lines made a card taller than the screen. Paragraphs past
+    MOST go on in the last one's line."""
+    parts = [p for p in (text or "").split("\n") if p.strip()]
+    parts = parts[:most - 1] + [" ".join(parts[most - 1:])] if len(parts) > most else parts
+    long_ = sum(len(plain_text(p)) > wide for p in parts)
+    spare = most - len(parts)
+    return "\n".join(parts), 1 + (spare // long_ if long_ else 0)
+
+
 def text_xalign(text):
     """0 for text that reads left to right, 1 for Arabic or Hebrew (the
     first letter with a direction decides), so it starts at its own edge
@@ -441,6 +453,7 @@ class Store:
         self.waiting = []
         self.past = deque(maxlen=keep)        # records, newest first
         self.dnd = False
+        self.full = False                     # cards are leaving for want of room: none comes up from the queue
         self.last_id = 0
         self.absorbed = []                    # ids the last add() folded into a summary
         self.summary = None                   # the summary card the last add() changed
@@ -538,6 +551,15 @@ class Store:
         self.summary = summary
         return "summarised" if summary in self.shown else "queued"
 
+    def first_to_go(self):
+        """The note that leaves the screen (it stays in the list) while they
+        are too tall together: the oldest ordinary one, else the oldest;
+        never the newest (None: there is only that)."""
+        if len(self.shown) < 2:
+            return None
+        older = self.shown[:-1]
+        return next((n for n in older if n.urgency < CRITICAL), older[0])
+
     def close(self, note_id):
         """Take a notification off the screen (or out of the queue):
         (the note or None, the notes that now move from the queue to the screen)."""
@@ -549,7 +571,7 @@ class Store:
             return note, []
         self.shown.remove(note)
         promoted = []
-        while self.waiting and len(self.shown) < self.show_max:
+        while self.waiting and len(self.shown) < self.show_max and not self.full:
             nxt = self.waiting.pop(0)
             self.shown.append(nxt)
             promoted.append(nxt)
@@ -959,6 +981,14 @@ def _make_server(app):
         except GLib.Error:
             return None
 
+    class Buttons(Gtk.Box):
+        """A card's buttons: their words end in "…" rather than make the card
+        wider than CARD_WIDTH."""
+
+        def do_get_preferred_width(self):
+            least, natural = Gtk.Box.do_get_preferred_width(self)
+            return least, max(least, min(natural, CARD_WIDTH - 2 * 14))
+
     class Card:
         """One notification on screen."""
 
@@ -1075,8 +1105,8 @@ def _make_server(app):
                 summary.get_style_context().add_class("summary")
                 text.pack_start(summary, False, False, 0)
             if note.body:
-                words = self.label("", 4, width)
-                markup = clean_markup(note.body)
+                markup, lines = few_lines(clean_markup(note.body))
+                words = self.label("", lines, width)
                 try:
                     # Pango checks it; links are the label's own, unknown to Pango.
                     Pango.parse_markup(LINK_TAG.sub("", markup), -1, "\0")
@@ -1096,12 +1126,13 @@ def _make_server(app):
 
             _default, others = parse_actions(note.actions)
             if others:
-                row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+                row = Buttons(spacing=8, halign=Gtk.Align.END)
                 row.get_style_context().add_class("actions")
                 for key, text_ in others:
                     button = Gtk.Button(can_focus=False)
                     lab = Gtk.Label(label=text_, ellipsize=Pango.EllipsizeMode.END, max_width_chars=16)
                     button.add(lab)
+                    tips.when_cut(button, lab)
                     button.get_style_context().add_class("pill")
                     button.get_style_context().add_class("action")
                     button.connect("clicked", lambda _b, k=key: self.owner.invoke(note.id, k))
@@ -1113,8 +1144,8 @@ def _make_server(app):
 
         @staticmethod
         def label(text, lines, width):
-            lab = Gtk.Label(label=text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                            ellipsize=Pango.EllipsizeMode.END, lines=lines)
+            from . import tips
+            lab = tips.long_words(Gtk.Label(label=text, xalign=0, ellipsize=Pango.EllipsizeMode.END, lines=lines))
             # A wrapping label asks for the width of its whole text unless it
             # is told how wide it will be.
             lab.set_size_request(width, -1)
@@ -1551,6 +1582,21 @@ def _make_server(app):
             self.show_window()
             card.revealer.set_reveal_child(True)
             card.start_timer()
+            self.make_room()
+
+        def make_room(self):
+            """The oldest cards go (into the list) while the stack is taller than
+            the screen, whose top cut them off."""
+            from . import autohide, screens
+            monitor = screens.main_monitor()
+            room = monitor.get_geometry().height - autohide.HEIGHT if monitor is not None else 600
+            while sum(c.card.get_preferred_height()[1] + GAP for c in self.cards.values()) > room:
+                note = self.store.first_to_go()
+                if note is None:
+                    return
+                self.store.full = True
+                self.close(note.id, EXPIRED)
+                self.store.full = False
 
         def place_window(self):
             """Bottom right above the taskbar, or the top centre under the
