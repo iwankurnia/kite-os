@@ -386,6 +386,8 @@ class ContainerFiles:
         import tempfile
 
         def plain(info):
+            if box is not None:
+                box.check()
             info.uid = info.gid = 0
             info.uname = info.gname = "root"
             return info
@@ -419,14 +421,18 @@ def free_name(folder, name):
 # --------------------------------------------------------------- volumes --
 _LOCK = threading.RLock()       # helpers come and go one at a time: a volume can go when its helper is gone
 _LIVE = set()                   # the ids of this app's helpers in use
+_WORKING = set()                # ... and of those that empty, fill or copy a volume just now
 
 
 def clear_helpers(client, live=False):
     """Remove the helpers that were left over (they ended by themselves, or the app was killed): one that has
-    stopped still holds its volume. LIVE: those in use too, before volumes are deleted. Volumes stay."""
+    stopped still holds its volume. LIVE: those that only look into a volume too, before volumes are deleted;
+    one that works is left (its volume cannot go meanwhile, and the engine says so). Volumes stay."""
     with _LOCK:
         for c in client.containers(helpers=True):
             ident = c.get("Id")
+            if (c.get("Labels") or {}).get(containers.HELPER_LABEL) != str(os.getuid()) or ident in _WORKING:
+                continue                        # another account's, on the system's Docker
             if live or ident not in _LIVE:
                 try:
                     client.remove(ident, force=True)
@@ -443,9 +449,11 @@ class Helper:
     Podman's AutoRemove would take a volume without a name along when it ends, although it was there before:
     there the container stays, stopped, until clear_helpers()."""
 
-    def __init__(self, client, volumes, say=None):
+    def __init__(self, client, volumes, say=None, box=None, looks=False):
+        """LOOKS: only for looking (a page of files); such a one gives way when volumes are deleted."""
         self.client = client
         self.ident = None
+        self.looks = looks
         problem = None
         clear_helpers(client)
         for image in self._images():
@@ -459,7 +467,9 @@ class Helper:
         if say is not None:
             say("Getting busybox (4 MB), which reads the volume…")
         try:
-            client.pull_sync(HELPER_IMAGE)
+            client.pull_sync(HELPER_IMAGE, stream_box=box)
+            if box is not None:
+                box.check()
             self.ident = self._start(HELPER_IMAGE, volumes)
         except engine.EngineError as e:
             raise engine.EngineError("The volume's files need a small image with a shell (busybox), and it could "
@@ -493,10 +503,12 @@ class Helper:
         if self.client.name != "podman":
             host["AutoRemove"] = True
         body = {"Image": image, "Entrypoint": ["sh", "-c", "sleep %d" % HELPER_LIFE], "Cmd": [], "User": "0",
-                "Labels": {containers.HELPER_LABEL: "1"}, "StopSignal": "SIGKILL", "HostConfig": host}
+                "Labels": {containers.HELPER_LABEL: str(os.getuid())}, "StopSignal": "SIGKILL", "HostConfig": host}
         with _LOCK:
             ident = self.client.create(body)
             _LIVE.add(ident)
+            if not self.looks:
+                _WORKING.add(ident)
         try:
             self.client.start(ident)
         except engine.EngineError:
@@ -511,6 +523,7 @@ class Helper:
             except engine.EngineError:
                 pass
             _LIVE.discard(ident)
+            _WORKING.discard(ident)
 
     def run(self, script, timeout=3600, box=None):
         code, _out, err = self.client.exec_run(self.ident, ["sh", "-c", script], user="0", timeout=timeout, box=box)
@@ -551,7 +564,8 @@ class VolumeFiles(ContainerFiles):
                 except engine.EngineError:
                     pass
                 self.helper.close()
-            self.helper = Helper(self.client, {self.volume: "/volume"}, self.say)
+            self.client.volume(self.volume)     # (deleted elsewhere: a helper would make it anew, empty)
+            self.helper = Helper(self.client, {self.volume: "/volume"}, self.say, looks=True)
             self.ident, self.running = self.helper.ident, True
 
     def list(self, path):
@@ -662,10 +676,11 @@ def _checked(box):
 
 def volume_clone(client, source, name, say=None, box=None):
     box = _checked(box)
-    with_paused = Paused(client, source)        # (refuses before anything is made)
+    Paused(client, source)                      # (refuses before anything is made)
     client.create_volume(name)
     try:
-        with with_paused, Helper(client, {source: "/from", name: "/to"}, say) as helper:
+        # the helper first: getting its image may take a while, and nothing has to wait for that
+        with Helper(client, {source: "/from", name: "/to"}, say, box) as helper, Paused(client, source):
             box.check()
             helper.run("cp -a /from/. /to/", box=box)
             box.check()
@@ -683,7 +698,8 @@ def volume_clone(client, source, name, say=None, box=None):
 
 def volume_empty(client, name, say=None, box=None):
     box = _checked(box)
-    with Paused(client, name), Helper(client, {name: "/volume"}, say) as helper:
+    Paused(client, name)                        # (refuses before anything is made)
+    with Helper(client, {name: "/volume"}, say, box) as helper, Paused(client, name):
         box.hold()
         helper.run("find /volume -mindepth 1 -delete")
 
@@ -709,8 +725,9 @@ def volume_export(client, name, path, say=None, box=None):
                 info.pax_headers = {k: v for k, v in info.pax_headers.items() if k not in ("path", "linkpath")}
                 out.addfile(info, tar.extractfile(info) if info.isreg() else None)
                 tar.members, out.members = [], []
+    Paused(client, name)                        # (refuses before anything is made)
     try:
-        with Paused(client, name), Helper(client, {name: "/volume"}, say) as helper:
+        with Helper(client, {name: "/volume"}, say, box) as helper, Paused(client, name):
             box.check()
             client.archive_get(helper.ident, "/volume", take, box)
             box.check()                         # stopped: the end of the data is not the end of the volume
@@ -731,7 +748,8 @@ def volume_import(client, name, path, say=None, box=None):
                 tar.members = []
     except (tarfile.TarError, OSError, EOFError, zlib.error, lzma.LZMAError) as e:
         raise engine.EngineError("%s is not an archive that can be read (%s)." % (os.path.basename(path), e)) from None
-    with Paused(client, name), Helper(client, {name: "/volume"}, say) as helper:
+    Paused(client, name)                        # (refuses before anything is made)
+    with Helper(client, {name: "/volume"}, say, box) as helper, Paused(client, name):
         box.hold()
         helper.run("find /volume -mindepth 1 -delete")
         with open(path, "rb") as f:

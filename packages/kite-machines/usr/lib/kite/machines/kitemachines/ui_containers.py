@@ -677,6 +677,13 @@ def short_path(path):
 
 def confirm_stop(ctx, rows):
     """A container that was run to be deleted when it stops: stopping it deletes it. True to go on."""
+    client = ctx.containers()
+    if client is not None and client.name != "podman":      # Docker's list does not say so: each is asked (the engine is on this computer)
+        for r in rows:
+            try:
+                r["auto_remove"] = bool((client.container(r["id"]).get("HostConfig") or {}).get("AutoRemove"))
+            except engine.EngineError:
+                pass
     gone = [r["name"] for r in rows if r.get("auto_remove")]
     return not gone or kiteui.confirm(
         ctx.window, "Stop and delete %s?" % (gone[0] if len(gone) == 1 else "%d containers" % len(gone)),

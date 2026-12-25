@@ -20,6 +20,8 @@ def row(name, state, project=None, **more):
 
 
 class Client:
+    name = "podman"
+
     def __init__(self):
         self.asked = []
 
@@ -33,7 +35,7 @@ def page(rows):
         done(work())
     self = types.SimpleNamespace(rows=rows, client=Client(), busy={}, detail=None, collapsed=set(), said=[], show_rows=lambda: None,
                                  queue_refresh=lambda _d: None)
-    self.ctx = types.SimpleNamespace(run=run, toast=self.said.append, window=None)
+    self.ctx = types.SimpleNamespace(run=run, toast=self.said.append, window=None, containers=lambda: self.client)
     self.whole_project = types.MethodType(ui_containers.ContainersPage.whole_project, self)
     return self
 
@@ -58,6 +60,22 @@ def test_stopping_one_that_is_deleted_then_asks():
         assert p.client.asked == [] and "Stop and delete job?" in asked[0]
         ui_containers.ContainersPage.do(p, "stop", p.rows[1:])
         assert p.client.asked == [("stop", "web")] and len(asked) == 1
+    finally:
+        ui_containers.kiteui.confirm = before
+
+
+def test_docker_is_asked_which_containers_go_when_they_stop():
+    """Its list does not say so: a container run with --rm went without a word."""
+    if ui_containers is None:
+        return
+    asked, before = [], ui_containers.kiteui.confirm
+    ui_containers.kiteui.confirm = lambda _w, title, text, **_kw: asked.append(title)       # (No)
+    try:
+        p = page([row("job", "running"), row("web", "running")])
+        p.client.name = "docker"
+        p.client.container = lambda ident: {"HostConfig": {"AutoRemove": ident.startswith("job")}}
+        ui_containers.ContainersPage.do(p, "stop", p.rows)
+        assert p.client.asked == [] and asked == ["Stop and delete job?"]
     finally:
         ui_containers.kiteui.confirm = before
 

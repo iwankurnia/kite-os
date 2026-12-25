@@ -100,6 +100,7 @@ class Engine:
         self.log, self.refuse, self.tar, self.made = [], (), b"", 0
         self.library = [{"Id": "sha256:b", "RepoTags": ["docker.io/library/busybox:latest"], "Size": 1}]
         self.volumes_of = {}
+        self.no_volumes, self.on_pull = (), lambda _box: None
         self.on_exec = lambda _argv: (0, b"", b"")
 
     def _say(self, *what):
@@ -109,7 +110,7 @@ class Engine:
 
     def containers(self, all=True, helpers=False):                      # noqa: A002
         # as Podman: a paused one is only in the list of all
-        return [{"Id": i, "Names": ["/" + i], "State": "paused" if c["State"].get("Paused") else "running", "Mounts": c["Mounts"]}
+        return [{"Id": i, "Names": ["/" + i], "Labels": c["Config"].get("Labels", {}), "State": "paused" if c["State"].get("Paused") else "running", "Mounts": c["Mounts"]}
                 for i, c in self.there.items() if (all or not c["State"].get("Paused")) and helpers == (files.containers.HELPER_LABEL in c["Config"].get("Labels", {}))]
 
     def container(self, ident):
@@ -147,8 +148,14 @@ class Engine:
     def image(self, ident):
         return {"Config": {"Volumes": self.volumes_of.get(ident)}}
 
-    def pull_sync(self, ref, *_):
+    def volume(self, name):
+        if name in self.no_volumes:
+            raise engine.EngineError("no such volume", 404)
+        return {"Name": name}
+
+    def pull_sync(self, ref, on_progress=None, stream_box=None):
         self._say("pull", ref)
+        self.on_pull(stream_box)
         self.library = self.library + [{"Id": "sha256:p", "RepoTags": [ref], "Size": 1}]
 
     def exec_run(self, _ident, argv, user=None, timeout=0, box=None):
@@ -192,7 +199,7 @@ def test_who_waits_for_a_volume_is_as_before_after_it():
     e = Engine(a={}, b={}, c={})
     e.refuse = ("stop b",)
     refused(lambda: files.volume_empty(e, "data"), "Nothing was done: b")
-    assert e.log == ["stop a", "stop b", "start b", "start a"]          # c was never touched, the volume neither
+    assert [x for x in e.log if "helper" not in x] == ["stop a", "stop b", "start b", "start a"]          # c was never touched, the volume neither
 
 
 def test_export_is_kept_when_a_container_does_not_come_back(tmp):
@@ -243,7 +250,7 @@ def test_what_cannot_be_stopped_says_so_before_it_deletes():
     e, box = Engine(web={}), engine.Stopper()
     box.stop()
     refused(lambda: files.volume_empty(e, "data", box=box), "Stopped", engine.Stopped)
-    assert not any("-delete" in x for x in e.log) and e.log[-1] == "start web"
+    assert not any("-delete" in x for x in e.log) and [x for x in e.log if "helper" not in x][-1] == "start web"
 
 
 def test_helpers_never_take_a_volume_along_and_none_is_left():
@@ -252,10 +259,11 @@ def test_helpers_never_take_a_volume_along_and_none_is_left():
     assert e.made == 1 and not e.containers(helpers=True)
     left = files.Helper(e, {"data": "/volume"})
     assert "AutoRemove" not in e.there[left.ident]["HostConfig"]
-    files._LIVE.clear()                         # the app was killed: nobody knows it any more
+    files._LIVE.clear()
+    files._WORKING.clear()                      # the app was killed: nobody knows it any more
     files.clear_helpers(e)
     assert not e.containers(helpers=True)
-    here = files.Helper(e, {"data": "/volume"})
+    here = files.Helper(e, {"data": "/volume"}, looks=True)
     files.clear_helpers(e)
     assert len(e.containers(helpers=True)) == 1
     files.clear_helpers(e, live=True)
@@ -335,3 +343,37 @@ def test_an_archive_that_was_cut_off_leaves_the_volume_alone(tmp):
         raise AssertionError("it was taken for whole")
     except engine.EngineError as e:
         assert "not an archive" in str(e)
+
+
+def test_a_volume_that_is_emptied_keeps_its_helper_when_another_is_deleted():
+    """Deleting another volume, or freeing up space, took the helper from under a job that goes on by itself."""
+    e = Engine()
+    seen = []
+
+    def meanwhile(_argv):
+        files.clear_helpers(e, live=True)
+        seen.append(len(e.containers(helpers=True)))
+        return 0, b"", b""
+    e.on_exec = meanwhile
+    files.volume_empty(e, "data")
+    assert seen == [1] and not e.containers(helpers=True)
+
+
+def test_cancel_reaches_the_image_that_is_fetched_and_nothing_waits_for_it():
+    e = Engine(web={})
+    e.library = []
+    box = engine.Stopper()
+
+    def slow(stream_box):
+        assert stream_box is box
+        box.stop()
+    e.on_pull = slow
+    refused(lambda: files.volume_empty(e, "data", None, box), "Stopped", engine.Stopped)
+    assert not any(x.startswith("stop ") for x in e.log)
+
+
+def test_a_volume_deleted_elsewhere_is_not_made_anew_by_looking():
+    e = Engine()
+    e.no_volumes = ("data",)
+    refused(lambda: files.VolumeFiles(e, "data").list("/"), "no such volume")
+    assert e.made == 0

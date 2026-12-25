@@ -249,6 +249,7 @@ class FileBrowser(Gtk.Box):
         files = self.files
 
         def ask(place):
+            self.asking = False
             what = "The folder and everything in it" if e["kind"] == "folder" else "The file"
             if place is None:
                 text = "%s is deleted for good, in %s." % (what, self.title)
@@ -263,7 +264,10 @@ class FileBrowser(Gtk.Box):
         def look():
             files._guard(e["path"])             # refused before it is asked
             return files.where(e["path"])
-        self.ctx.run(look, ask, lambda x: self.ctx.toast(words(x)))
+        if getattr(self, "asking", False):      # pressed twice: asked once
+            return
+        self.asking = True
+        self.ctx.run(look, ask, lambda x: (setattr(self, "asking", False), self.ctx.toast(words(x))))
 
     # ---- into it ----
     def on_add(self, button):
