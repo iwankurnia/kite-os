@@ -105,3 +105,40 @@ def test_ended_builds_are_read_once():
         assert read == ["old", "new", "new", "new"] and rows[0]["summary"]["of"] == rows[1]["summary"]["of"] == 2
     finally:
         ui_builds.builds.records, ui_builds.builds.read_log = before
+
+
+def test_a_log_that_could_not_be_saved_leaves_the_old_one(tmp):
+    if ui_containers is None:
+        return
+    from kitemachines import engine, ui_container_detail as detail
+    path, before = os.path.join(tmp, "web.log"), (detail.ui_dialog.save_as, detail.ui_dialog.job)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("old")
+    box = engine.Stopper()
+    detail.ui_dialog.save_as = lambda *_a: path
+    detail.ui_dialog.job = lambda _ctx, _title, work, _done: work(None, box)
+
+    class Response:
+        def __init__(self, stop):
+            self.pieces, self.stop = [b"new line\n", b""], stop
+
+        def read1(self, _n):
+            if self.stop:
+                box.stop()                                              # Cancel: the stream then simply ends
+            return self.pieces.pop(0)
+    try:
+        for stop, wanted in ((True, "old"), (False, "new line\n")):
+            box.stopped = False
+            client = types.SimpleNamespace(log_whole=lambda _i, take, _t, _b, stop=stop: take(Response(stop)))
+            view = types.SimpleNamespace(timestamps=types.SimpleNamespace(get_active=lambda: False), detail=types.SimpleNamespace(
+                ctx=None, client=client, name=lambda: "web", log_sources=lambda: [("web", "web", True)]))
+            try:
+                detail.LogsView.on_save(view, None)
+                assert not stop
+            except engine.Stopped:
+                assert stop
+            with open(path, encoding="utf-8") as f:
+                assert f.read() == wanted
+            assert os.listdir(tmp) == ["web.log"]
+    finally:
+        detail.ui_dialog.save_as, detail.ui_dialog.job = before
