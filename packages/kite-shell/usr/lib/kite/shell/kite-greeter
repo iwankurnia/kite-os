@@ -115,7 +115,7 @@ def run(windowed):
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk, Pango
-    from kitelock import clock, cover, dark, greetd, keyboard, loginconf, people, sessions, signin, system, ui
+    from kitelock import clock, cover, dark, greetd, keyboard, loginconf, people, sessions, signin, system, tries, ui
     from kitelock import wallpaper
 
     if not Gtk.init_check(sys.argv)[0]:
@@ -148,6 +148,7 @@ def run(windowed):
             self.client = greetd.Client()
             self.login = greetd.Login(self.client,
                                       on_note=lambda text, error: GLib.idle_add(self.note, text, error))
+            self.methods = []           # a finger, a face: what is switched on for the login screen
             self.signin_kind = None     # a finger or a face is being tried in this attempt
             self.people = people.people()
             self.sessions = sessions.load()
@@ -166,6 +167,9 @@ def run(windowed):
             self.waiting = set()        # what the page still waits for before it is shown
             self.shown = False
             self.leave_timer = 0
+            # After wrong passwords in a row the login stack lets nobody in for a while (kite-password-guard).
+            self.wait = tries.Wait(lambda: tries.left(self.person or "", "greetd"),
+                                   lambda words: self.view.card.say(words, error=True), self.wait_over)
 
         def pick_session(self, ident):
             for s in self.sessions:
@@ -185,7 +189,8 @@ def run(windowed):
             self.window.connect("key-press-event", self.on_key)
             self.window.connect("delete-event", lambda *_a: True)   # nothing closes the login screen
             card = self.view.card
-            card.expect_signin(signin.lock_methods(service="greetd"))
+            self.methods = signin.lock_methods(service="greetd")
+            card.expect_signin(self.methods)
             card.go.set_tooltip_text("Sign in")
             card.go.get_accessible().set_name("Sign in")
             card.on_retry = self.retry_signin
@@ -488,6 +493,7 @@ def run(windowed):
                 button.set_active(False)
 
         def choose(self, name):
+            self.wait.stop()
             self.person = name
             self.asking_name = False
             for other, button in self.toggles.items():
@@ -500,9 +506,33 @@ def run(windowed):
                 self.view.card.set_person(name, None)
             self.view.card.say("")
             self.cover_soon()
+            if not self.methods and self.has_to_wait():     # (a finger or a face may still sign in)
+                return
             self.work(lambda: self.login.begin(name))
 
+        def has_to_wait(self):
+            """True while the next password has to wait: the card says how long, and nothing is asked of greetd,
+            which would only say no, again and again. Another person can be chosen meanwhile."""
+            if not self.person or not self.wait.start():
+                return False
+            card = self.view.card
+            card.set_signin(None, text=None)
+            card.ask("Password")
+            card.set_busy(True)
+            self.answered("who")
+            return True
+
+        def wait_over(self):
+            if self.person and not self.busy:
+                self.choose(self.person)
+
+        def begin_again(self, name):
+            if self.person == name and not self.busy:
+                self.work(lambda: self.login.begin(name))
+            return GLib.SOURCE_REMOVE
+
         def ask_name(self):
+            self.wait.stop()
             self.person = None
             self.asking_name = True
             self.waiting.discard("who")
@@ -579,7 +609,13 @@ def run(windowed):
             elif step.kind == "failed":
                 # A fresh attempt straight away, with the reason shown.
                 text = step.text if not notes else "%s\n%s" % (notes, step.text)
-                if self.person:
+                if self.has_to_wait():
+                    pass
+                elif self.person and not self.login.asked and not tried:
+                    # Refused before anything was asked: not again and again as fast as the computer can.
+                    card.say(text, error=True)
+                    GLib.timeout_add_seconds(3, self.begin_again, self.person)
+                elif self.person:
                     self.work(lambda name=self.person: self.login.begin(name), message=text)
                 else:
                     self.ask_name()

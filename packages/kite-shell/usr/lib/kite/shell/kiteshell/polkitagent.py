@@ -45,6 +45,8 @@ import sys
 
 from gi.repository import Gio, GLib
 
+from kitelock import tries
+
 POLKIT = "org.freedesktop.PolicyKit1"
 AGENT_PATH = "/org/kiteos/PolicyKit1/AuthenticationAgent"
 AGENT_IFACE = "org.freedesktop.PolicyKit1.AuthenticationAgent"
@@ -787,6 +789,11 @@ class Prompt:
         uid = os.getuid()
         self.people = people_from(req.identities, uid)
         self.person = self.people[0] if self.people else None
+        try:
+            me = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            me = None
+        self.wait = tries.Wait(lambda: tries.left(self.person["name"], "polkit-1", me), self.say_error, self.wait_over)
         pid = req.details.get("polkit.subject-pid")
         self.index = desktop_index(data_dirs())
         self.app = app_from_chain(read_chain(pid), self.index, focused_app)
@@ -1025,6 +1032,13 @@ class Prompt:
         # Which methods PAM tries this time, and what the card shows first.
         skip = skip_for(self.choice, self.methods) if self.skippable else []
         tried = [m for m in self.methods if m not in skip]
+        if (not tried or self.choice == "password") and self.wait.start():
+            # PAM would say no at once, again and again (kite-password-guard)
+            self.bio_state = None
+            self.set_mode("password")
+            self.entry.set_sensitive(False)
+            return
+        self.entry.set_sensitive(True)
         write_skip(skip if self.methods else [])
         if tried and self.choice != "password":
             self.bio_kind = self.choice if self.choice in tried else tried[0]
@@ -1040,7 +1054,12 @@ class Prompt:
         self.session.connect("completed", self.on_completed)
         self.session.initiate()
 
+    def wait_over(self):
+        self.error.hide()
+        self.begin()
+
     def end_session(self):
+        self.wait.stop()
         if self.session is not None:
             session, self.session = self.session, None
             try:
@@ -1065,7 +1084,7 @@ class Prompt:
         self.set_checking(False)
 
     def on_info(self, session, text):
-        if session is not self.session:
+        if session is not self.session or tries.is_wait(text):
             return
         if not self.on_bio(text):
             self.show_method(text)
@@ -1204,7 +1223,7 @@ class Prompt:
         if self.methods:
             self.choice = "password"
         self.set_checking(False)
-        self.say_error(WRONG)
+        self.say_error(WRONG)       # (begin() says so when the next one has to wait)
         self.entry.set_text("")
         self.entry.get_style_context().add_class("error")
         self.entry.grab_focus()
