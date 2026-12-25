@@ -585,6 +585,86 @@ def test_write_out_reaches_the_folder_itself(tmp_path, monkeypatch):
         engine.write_out(str(tmp_path))
 
 
+@pytest.fixture
+def stick(apart, monkeypatch):
+    """The card is a FAT32 stick that can be pulled out."""
+    src, card = apart
+    monkeypatch.setattr(engine.places, "mount_of", lambda path, *_: (
+        (str(card), "vfat", "/dev/sdb1") if str(path).startswith(str(card)) else ("/", "ext4", "/dev/sda1")))
+    monkeypatch.setattr(engine.places, "can_be_pulled_out", lambda path: str(path).startswith(str(card)))
+    return src, card
+
+
+def test_a_stick_has_everything_before_the_copy_is_done(stick, monkeypatch):
+    src, card = stick
+    j = job("copy", [write(str(src / "a"))], card)
+    there = []
+    monkeypatch.setattr(engine, "write_out", lambda folder: there.append((folder, j.progress.phase, os.listdir(folder))))
+    assert j.run().ok and there == [(str(card), "writing", ["a"])] and j.progress.phase == "done"
+    assert job("copy", [str(card / "a")], src).run().ok and len(there) == 1       # to the computer's own disk: no wait
+
+
+def test_a_stick_that_cannot_take_the_last_of_it_is_said(stick, monkeypatch):
+    src, card = stick
+
+    def broken(_folder):
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(engine, "write_out", broken)
+    res = job("copy", [write(str(src / "a"))], card).run()
+    assert not res.ok and "do not rely on this copy" in res.trouble
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_what_does_not_fit_is_not_begun(stick, monkeypatch, op):
+    src, card = stick
+    files = [write(str(src / n), b"0123456789" * 1000) for n in "ab"]
+
+    class Full:
+        f_bavail, f_frsize, f_blocks = 15, 1000, 100
+    monkeypatch.setattr(engine.os, "statvfs", lambda _p: Full)
+    monkeypatch.setattr(engine, "write_out", lambda _f: None)
+    res = job(op, files, card, error=lambda *_: pytest.fail("asked")).run()
+    assert "There is not enough room" in res.trouble and not res.ok and not res.pairs
+    assert os.listdir(str(card)) == [] and len(os.listdir(str(src))) == 2
+    # one of them is there: it may be replaced or skipped, so nobody knows yet
+    write(str(card / "a"))
+    assert job(op, files, card).run().trouble == ""
+
+
+def test_a_file_over_4_gb_does_not_go_to_a_fat_stick(stick, monkeypatch):
+    src, card = stick
+    big = str(src / "film.mkv")
+    with open(big, "wb") as f:
+        f.truncate(4 * 1024 ** 3)
+    write(str(src / "small"))
+    monkeypatch.setattr(engine, "write_out", lambda _f: None)
+    monkeypatch.setattr(engine.Job, "_room", lambda *_: None)
+    asked = []
+    res = job("copy", [big, src / "small"], card, error=lambda p, m: (asked.append(m), engine.SKIP)[1]).run()
+    assert asked == [engine.TOO_LARGE] and res.failed == [(big, engine.TOO_LARGE)] and "exFAT" in engine.TOO_LARGE
+    assert os.listdir(str(card)) == ["small"]
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_a_stick_that_is_pulled_out_ends_the_job(stick, monkeypatch, op):
+    src, card = stick
+    files = [write(str(src / n)) for n in "abc"]
+    real, card_dev = os.stat, os.stat(str(card)).st_dev
+    out = []
+
+    class Other:
+        st_dev = card_dev + 1
+
+    def finish(*_a):
+        out.append(1)
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(engine.os, "stat", lambda p, *a, **k: Other if out and p == str(card) else real(p, *a, **k))
+    monkeypatch.setattr(engine.Job, "_finish", finish)
+    res = job(op, files, card, error=lambda *_: pytest.fail("asked")).run()
+    assert "“card” is no longer connected" in res.trouble and not res.pairs and len(out) == 1
+    assert sorted(os.listdir(str(src))) == ["a", "b", "c"]
+
+
 def test_unfinished_parts_are_never_carried(tree):
     write(str(tree / "src" / (".x.txt" + engine.PART + "abcdef")), b"half")
     res = job("copy", [tree / "src"], tree / "dst").run()

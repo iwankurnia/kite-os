@@ -7,6 +7,7 @@ change on every look. Files lists such a folder by name only (no content
 sniffing, no thumbnails, no watch) and never walks into one when searching.
 """
 import os
+import re
 
 COMPUTER, TRASH, RECENT = "computer:", "trash:", "recent:"
 SPECIAL = (COMPUTER, TRASH, RECENT)
@@ -60,6 +61,65 @@ def is_pseudo(path, pseudo):
             continue
         if path == point or path.startswith(point.rstrip("/") + "/"):
             return True
+    return False
+
+
+SYS = os.environ.get("KITE_SYS", "/sys")
+
+
+def mount_of(path, mounts_file="/proc/self/mountinfo"):
+    """(mount point, fs type, device) of the drive PATH is on; ("/", "", "")
+    when that is not known."""
+    path = os.path.realpath(path)
+    best = ("/", "", "")
+    try:
+        with open(mounts_file, encoding="utf-8", errors="surrogateescape") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return best
+    for line in lines:
+        left, _, right = line.partition(" - ")
+        left, right = left.split(), right.split()
+        if len(left) < 5 or len(right) < 2:
+            continue
+        point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), left[4])
+        # of two on one folder, the later one is what is seen
+        if (path == point or path.startswith(point.rstrip("/") + "/")) and len(point) >= len(best[0]):
+            best = (point, right[0], right[1])
+    return best
+
+
+def can_be_pulled_out(path):
+    """Whether PATH is on a stick, a card or a drive on a cable."""
+    source = mount_of(path)[2]
+    if not source.startswith("/dev/"):
+        return False
+    todo, seen = [os.path.basename(os.path.realpath(source))], set()
+    while todo:                             # an encrypted stick is a drive on a drive
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        device = os.path.realpath(os.path.join(SYS, "class/block", name))
+        if "/usb" in device:
+            return True
+        for folder in (device, os.path.dirname(device)):        # a partition's disk is the folder above
+            try:
+                with open(os.path.join(folder, "removable"), encoding="ascii") as f:
+                    if f.read().strip() == "1":
+                        return True
+            except OSError:
+                pass
+            try:
+                with open(os.path.join(folder, "device/type"), encoding="ascii") as f:
+                    if f.read().strip() == "SD":
+                        return True
+            except OSError:
+                pass
+        try:
+            todo += os.listdir(os.path.join(device, "slaves"))
+        except OSError:
+            pass
     return False
 
 

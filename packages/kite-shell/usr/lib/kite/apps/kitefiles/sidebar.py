@@ -193,7 +193,7 @@ class Sidebar(Gtk.Box):
         self.list.connect("drag-leave", lambda *_: self._drag_off())
         self._pin_row = None
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(self.list)
+        kiteui.let_go(scroller).add(self.list)
         self.pack_start(scroller, True, True, 0)
         self.set_size_request(210, -1)
         self._current = None
@@ -226,6 +226,7 @@ class Sidebar(Gtk.Box):
         self.rebuild()
 
     def _destroyed(self, *_):
+        self.list.set_header_func(None)         # or GTK keeps this side bar, and with it its window
         if self._udisks is not None:
             self._udisks.unlisten(self._queue_rebuild)
             self._udisks = None

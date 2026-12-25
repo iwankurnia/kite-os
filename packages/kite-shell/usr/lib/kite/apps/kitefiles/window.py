@@ -28,6 +28,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
+from kiteapps import common  # noqa: E402
 
 from . import archive, dialogs, drivetools, engine, jobs, names, openwith, places, properties, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
 from .computer import ComputerView, home_and_folders  # noqa: E402
@@ -341,7 +342,8 @@ class FilesWindow(kiteui.Window):
             "wallpaper": self.set_wallpaper, "extract-here": self.extract_here, "extract-to": self.extract_to,
             "compress": self.compress, "bookmark": self.bookmark, "search": self.start_search,
             "location": self.edit_path, "show-contents": self.archive_contents,
-            "open-folder": self.open_containing_folder, "close": self.close,
+            "open-folder": self.open_containing_folder,
+            "close": lambda: self.close(),      # not the method itself: PyGObject hides it from the collector, for good
             "start-selecting": lambda: self.set_select_mode(True),
             "done-selecting": lambda: self.set_select_mode(False),
         }
@@ -1516,7 +1518,7 @@ class FilesWindow(kiteui.Window):
 
     def _launch(self, app, paths):
         files = [Gio.File.new_for_path(p) for p in paths]
-        ctx = self.get_display().get_app_launch_context()
+        ctx = common.launch_context(self)
         try:
             if app.supports_files() or not app.supports_uris():
                 app.launch(files, ctx)
@@ -1647,7 +1649,7 @@ class FilesWindow(kiteui.Window):
             self.paste(into=entries[0].path)
 
     def _after_transfer(self, result, error, clear_cut=False, op="copy"):
-        if clear_cut and result is not None and not result.cancelled:
+        if clear_cut and result is not None and not result.cancelled and not result.trouble:
             self.app.clipboard.clear()
         if result is not None and (result.pairs or result.replaced or result.emptied):
             self.remember(undo.Record(op, result.pairs, result.emptied), undo.transfer_words(op, result),
@@ -1847,9 +1849,10 @@ class FilesWindow(kiteui.Window):
         full = exe or openwith.pick_terminal(shutil.which)
         if full:
             try:
-                subprocess.Popen(openwith.terminal_argv(full, folder), cwd=folder, start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
+                proc = subprocess.Popen(openwith.terminal_argv(full, folder), cwd=folder, start_new_session=True,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+                common.own_scope(proc.pid, os.path.basename(full))
                 return
             except OSError:
                 pass

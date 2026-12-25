@@ -20,3 +20,14 @@ Branch `claude/audit-files`. Kept current at every commit.
 - Typing on Performance or Start-up apps searched a list that was not shown: it goes to Processes. Down goes from the search to the list.
 - A start-up switch that could not be saved stayed as pressed, without a word: it goes back and says why. Switches and the drop-down
   have names for a screen reader.
+
+## Files
+
+- A long copy no longer ends in sleep: from 0.4 s on it holds kite-powerd's StayAwake ("Files", what it does; Settings > Battery shows it).
+- "Copied" (and moved, extracted, compressed) is said of a stick, card or drive on a cable when the drive has everything; until then
+  the card says "Writing the last of it to the drive. Leave it in until this is gone."
+- What does not fit is not begun, with what it needs and what is free. Not when something there may be replaced or skipped.
+- A file over 4 GB to a FAT32 drive is refused before the first byte, and says what helps (exFAT).
+- A drive pulled out during a copy or move ends it with one sentence, not a question for each file; sources stay.
+- An undone move that failed always said "input/output error": it says the real reason.
+- Apps and terminals opened from Files get a scope of their own (kiteapps.common.launch_context, own_scope), as from Start.

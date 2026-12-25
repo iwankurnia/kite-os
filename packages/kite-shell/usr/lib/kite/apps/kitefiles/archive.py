@@ -13,7 +13,7 @@ import os
 import shutil
 import subprocess
 
-from . import engine, names
+from . import engine, names, places
 
 BSDTAR = "bsdtar"
 SPARE = 200 * 1024 * 1024       # bytes that unpacking leaves free at most, and a twentieth of what is free: _spare()
@@ -208,6 +208,12 @@ def run_cancellable(cmd, cancel=None, poll=0.2, words=None, room=None):
                 raise OSError("What is in it does not fit on this drive. Nothing was unpacked.")
 
 
+def _hand_over(folder):
+    """A stick or card gets all of it before the job is said to be done."""
+    if places.can_be_pulled_out(folder):
+        engine.write_out(folder)
+
+
 def _free(folder):
     """The bytes free on FOLDER's drive, or 0 when it does not say (a network folder)."""
     try:
@@ -243,6 +249,7 @@ def extract(path, folder, wrap=None, cancel=None):
             os.chmod(stage, 0o755)
             engine.rename_noreplace(stage, target)
             stage = None
+            _hand_over(folder)
             return target
         first = None
         for item in inside:
@@ -251,6 +258,7 @@ def extract(path, folder, wrap=None, cancel=None):
             target = os.path.join(folder, name)
             engine.rename_noreplace(os.path.join(stage, item), target)
             first = first or target
+        _hand_over(folder)
         return first
     finally:
         if stage is not None and os.path.lexists(stage):
@@ -286,12 +294,14 @@ def compress(paths, out_path, fmt="zip", cancel=None):
             raise OSError(err or "The archive could not be made.")
         try:
             engine.place_noreplace(tmp, out_path)
+            _hand_over(out_dir)
             return out_path
         except FileExistsError:
             name = names.free_name(os.path.basename(out_path),
                                    lambda n: os.path.lexists(os.path.join(out_dir, n)))
             target = os.path.join(out_dir, name)
             engine.place_noreplace(tmp, target)
+            _hand_over(out_dir)
             return target
     finally:
         if os.path.lexists(tmp):

@@ -132,7 +132,7 @@ def choose_folder_app(parent, folder_name, choices):
     kiteui.add_class(listbox, "kite-sidebar", "kite-files-apps")
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
     scroller.set_size_request(-1, 300)
-    scroller.add(listbox)
+    kiteui.let_go(scroller).add(listbox)
     frame = Gtk.Box()
     kiteui.add_class(frame, "kite-card", "kite-files-chooser")
     frame.pack_start(scroller, True, True, 0)

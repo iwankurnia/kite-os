@@ -152,7 +152,7 @@ class PreviewRow(Gtk.Box):
         self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
                                            vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
         self.scroller.set_propagate_natural_height(True)
-        self.scroller.add(pane)
+        kiteui.let_go(self.scroller).add(pane)
         # the pane's own visibility (View > Preview pane) shows or hides its scroller
         pane.bind_property("visible", self.scroller, "visible", 0)
         self.scroller.set_visible(pane.get_visible())
