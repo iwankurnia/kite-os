@@ -1,0 +1,364 @@
+"""What the parts of KiteOS Start (start.py, startapps.py, startresults.py,
+startfoot.py) are made of: icons, key chips, one kind of thing to press, and
+the two layouts."""
+import hashlib
+import os
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
+
+from . import appicon, startdata, tips  # noqa: E402
+
+# App icons drawn once at each size and kept as PNGs: drawing ~40 SVG icons
+# took half a second of every opening on the N4020.
+ICON_CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                          "kite-start", "icons")
+
+
+def touch(event):
+    """An enter made from a finger: no hover look on Start's tiles (owner,
+    2026-12-07: no hover from touch)."""
+    from .taskbar import from_touch
+    return from_touch(event)
+
+
+def kiteui():
+    """KiteOS's shared toolkit."""
+    lib = os.environ.get("KITE_UI_LIB", "/usr/lib/kite/ui")
+    if os.path.isdir(lib) and lib not in sys.path:
+        sys.path.append(lib)
+    import kiteui as toolkit
+    return toolkit
+
+
+def style(widget, *names):
+    ctx = widget.get_style_context()
+    for name in names:
+        ctx.add_class(name)
+    return widget
+
+
+def mark(widget, name, on):
+    ctx = widget.get_style_context()
+    (ctx.add_class if on else ctx.remove_class)(name)
+
+
+def clear(box):
+    for child in box.get_children():
+        box.remove(child)
+        child.destroy()
+
+
+def label(text, *classes, end=Pango.EllipsizeMode.END, xalign=0.0):
+    """One line of words that never makes Start wider: cut with "…"."""
+    return style(Gtk.Label(label=text, xalign=xalign, ellipsize=end, max_width_chars=1), *classes)
+
+
+def chip(text):
+    """A key's name in its small box."""
+    return style(Gtk.Label(label=text, valign=Gtk.Align.CENTER), "key")
+
+
+def symbol(name, size=16):
+    image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
+    image.set_pixel_size(size)
+    return image
+
+
+# -------------------------------------------------------------------- icons --
+def cached_icon(theme, gicon, size, scale):
+    """GICON drawn at SIZE (x SCALE), from ICON_CACHE when the icon file
+    is no newer than the cached copy; None if the theme has no such icon.
+    A package's files carry the time they were built, so the time the file
+    was put there (ctime) counts too: an update's new drawing shows at once."""
+    info = theme.lookup_by_gicon_for_scale(gicon, size, scale, Gtk.IconLookupFlags.FORCE_SIZE)
+    if info is None:
+        return None
+    src = info.get_filename()
+    path = None
+    if src:
+        key = hashlib.sha1(("%s|%d|%d" % (src, size, scale)).encode()).hexdigest()
+        path = os.path.join(ICON_CACHE, key + ".png")
+        try:
+            put = os.stat(src)
+            if os.path.getmtime(path) >= max(put.st_mtime, put.st_ctime):
+                return GdkPixbuf.Pixbuf.new_from_file(path)
+        except (OSError, GLib.Error):
+            pass
+    try:
+        pb = info.load_icon()
+    except GLib.Error:
+        return None
+    if path is not None:
+        try:
+            os.makedirs(ICON_CACHE, exist_ok=True)
+            pb.savev(path + ".tmp", "png", [], [])
+            os.replace(path + ".tmp", path)
+        except (OSError, GLib.Error):
+            pass
+    return pb
+
+
+class Icons:
+    """The apps' icons as pictures, kept: the same app stands in the row of
+    cards, in All Apps and in a search. Forgotten with the icon theme."""
+
+    def __init__(self):
+        self.kept = {}
+
+    def clear(self):
+        self.kept = {}
+
+    def image(self, app, size, scale):
+        key = (app["id"], size, scale)
+        if key not in self.kept:
+            gicon = appicon.of(app["info"]) or Gio.ThemedIcon.new("application-x-executable")
+            pb = cached_icon(Gtk.IconTheme.get_default(), gicon, size, scale)
+            self.kept[key] = Gdk.cairo_surface_create_from_pixbuf(pb, scale, None) if pb is not None else gicon
+        found = self.kept[key]
+        if isinstance(found, Gio.Icon):
+            image = Gtk.Image.new_from_gicon(found, Gtk.IconSize.DIALOG)
+            image.set_pixel_size(size)
+            return image
+        return Gtk.Image.new_from_surface(found)
+
+
+def load_apps():
+    apps, seen = [], set()
+    for info in Gio.AppInfo.get_all():
+        if not info.should_show() or not isinstance(info, Gio.DesktopAppInfo):
+            continue
+        aid = info.get_id()
+        if aid in seen:
+            continue
+        seen.add(aid)
+        apps.append({"id": aid, "name": info.get_display_name() or info.get_name(),
+                     "generic": info.get_generic_name() or "",
+                     "keywords": list(info.get_keywords() or []),
+                     "categories": [c for c in (info.get_categories() or "").split(";") if c],
+                     "exec": info.get_executable() or "", "info": info,
+                     "command": info.get_commandline() or "",
+                     "wmclass": info.get_startup_wm_class() or "",
+                     "phone": info.get_string(startdata.PHONE_CATEGORY) or "",
+                     "phone_name": info.get_string(startdata.PHONE_CATEGORY + "-Name") or ""})
+    return apps
+
+
+# ------------------------------------------------------------ a thing to press --
+def soft_hover(widget):
+    """The class "hover" while the pointer is on WIDGET; a finger gives none."""
+    def enter(w, event):
+        if not touch(event):
+            mark(w, "hover", True)
+        return False
+
+    def leave(w, event):
+        if event.detail != Gdk.NotifyType.INFERIOR:
+            mark(w, "hover", False)
+        return False
+    widget.connect("enter-notify-event", enter)
+    widget.connect("leave-notify-event", leave)
+
+
+class Item(Gtk.Button):
+    """A card, a row, a chip: WHAT it stands for (a tuple, start.py's activate)
+    and WHERE it is ("card", "row", "cell", "result" ...). The keyboard, a
+    finger and a screen reader have it as a button; the soft fill under the
+    pointer is a class of its own, which a finger does not give."""
+
+    def __init__(self, start, what, where, name, *classes):
+        super().__init__(relief=Gtk.ReliefStyle.NONE, focus_on_click=False)
+        self.start, self.what, self.where = start, what, where
+        style(self, "item", *classes)
+        self.get_accessible().set_name(name)
+        self.connect("clicked", lambda _b: start.activate(self))
+        soft_hover(self)
+        self.connect("button-press-event", start.on_button)
+
+    @property
+    def key(self):
+        """What start.json calls it: a desktop id or "folder:NAME"."""
+        return startdata.fkey(self.what[1]) if self.what[0] == "folder" else self.what[1]
+
+
+# ------------------------------------------------------------------- layouts --
+class Cells(Gtk.Grid):
+    """Items in COLUMNS equal columns, in the order of `keys`, all as high as
+    the highest; an open folder's pane between two of its lines."""
+
+    def __init__(self, columns, gap, line_gap):
+        super().__init__(column_homogeneous=True, column_spacing=gap)
+        self.columns, self.line_gap = columns, line_gap
+        self.sizes = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+        self.keys = []
+        self.items = {}
+        self.first = 0          # the first one shown, and how many (a folder's page)
+        self.most = None
+        self.pane, self.line = None, 0
+
+    def fill(self, items):
+        for child in list(self.items.values()):
+            self.remove(child)
+            child.destroy()
+        self.items = {i.key: i for i in items}
+        self.keys = list(self.items)
+        self.arrange()
+
+    def put(self, item):
+        """One more, at the end."""
+        self.items[item.key] = item
+        self.keys.append(item.key)
+        self.arrange()
+
+    def unfold(self, pane, item):
+        """PANE right under the line ITEM stands in; the lines under it go down."""
+        self.pane, self.line = pane, self.keys.index(item.key) // self.columns
+        self.arrange()
+
+    def fold(self, pane):
+        if pane is self.pane:
+            self.pane = None
+            self.remove(pane)
+            self.arrange()
+
+    def arrange(self):
+        """Three rows of the grid for a line: its items, the pane when it is
+        open there, and the gap to the next line."""
+        shown = self.keys[self.first:None if self.most is None else self.first + self.most]
+        for child in self.get_children():
+            if child is not self.pane and getattr(child, "key", None) not in shown:
+                self.remove(child)
+        if self.pane is not None and self.pane.get_parent() is None:
+            self.attach(self.pane, 0, 3 * self.line + 1, self.columns, 1)
+        for n, key in reversed(list(enumerate(shown))):     # a Gtk.Grid counts its children from the last one put in
+            item, (line, column) = self.items[key], divmod(n, self.columns)
+            if item.get_parent() is self:
+                self.child_set_property(item, "left-attach", column)
+                self.child_set_property(item, "top-attach", 3 * line)
+            else:
+                self.sizes.add_widget(item)
+                self.attach(item, column, 3 * line, 1, 1)
+        for n in range(len(shown), self.columns):           # an empty place keeps the columns' width
+            self.attach(_Blank(), n, 0, 1, 1)
+        for line in range((len(shown) - 1) // self.columns):
+            self.attach(_Blank(height_request=self.line_gap), 0, 3 * line + 2, 1, 1)
+        self.show_all()
+
+    def shown_items(self):
+        return [self.items[k] for k in self.keys if self.items[k].get_parent() is self and self.items[k].get_visible()]
+
+
+class _Blank(Gtk.Box):
+    key = None
+
+
+class Columns(Gtk.Container):
+    """All Apps: lines in two columns, and a folder's pane unfolded under its
+    row over both of them (startdata.unfolded)."""
+    __gtype_name__ = "KiteStartColumns"
+    sides = ((), ())            # GTK may walk the children before __init__ ends
+    pane = anchor = None
+
+    def __init__(self, gap):
+        super().__init__()
+        self.set_has_window(False)
+        self.gap = gap
+        self.sides = ([], [])
+
+    def fill(self, left, right):
+        self.fold(None)
+        for side in self.sides:
+            for child in list(side):
+                self.remove(child)
+                child.destroy()
+        for side, children in zip(self.sides, (left, right)):
+            for child in children:
+                child.set_parent(self)
+                side.append(child)
+        self.show_all()
+        self.queue_resize()
+
+    def unfold(self, pane, row):
+        """PANE under ROW (one of the lines)."""
+        self.fold(None)
+        self.anchor = next((c, s.index(row)) for c, s in enumerate(self.sides) if row in s)
+        self.pane = pane
+        pane.set_parent(self)
+        self.queue_resize()
+
+    def fold(self, pane):
+        if self.pane is not None and pane in (None, self.pane):
+            old, self.pane, self.anchor = self.pane, None, None
+            old.unparent()
+            self.queue_resize()
+
+    def children(self):
+        return [c for side in self.sides for c in side] + ([self.pane] if self.pane is not None else [])
+
+    def do_add(self, child):
+        child.set_parent(self)
+        self.sides[0].append(child)
+
+    def do_remove(self, child):
+        if child is self.pane:
+            self.fold(child)
+            return
+        for side in self.sides:
+            if child in side:
+                side.remove(child)
+                child.unparent()
+                self.queue_resize()
+
+    def do_forall(self, _internals, callback, *data):
+        for child in self.children():
+            callback(child, *data)
+
+    def do_child_type(self):
+        return Gtk.Widget.__gtype__
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_get_preferred_width(self):
+        return 200, 200
+
+    def do_get_preferred_height(self):
+        return self.do_get_preferred_height_for_width(max(200, self.get_allocated_width()))
+
+    def _places(self, width):
+        heights = [[c.get_preferred_height()[1] for c in side] for side in self.sides]
+        heads = [[n for n, c in enumerate(side) if isinstance(c, Gtk.Label)] for side in self.sides]
+        pane = self.pane.get_preferred_height_for_width(width)[1] if self.pane is not None else 0
+        return heights, pane, startdata.unfolded(heights, self.anchor, pane, heads)
+
+    def do_get_preferred_height_for_width(self, width):
+        height = self._places(width)[2][3]
+        return height, height
+
+    def do_size_allocate(self, area):
+        self.set_allocation(area)
+        heights, pane, (left, right, top, _all) = self._places(area.width)
+        wide = (area.width - self.gap) // 2
+        for col, (side, tops) in enumerate(zip(self.sides, (left, right))):
+            for child, y, h in zip(side, tops, heights[col]):
+                child.size_allocate(_rect(area.x + col * (wide + self.gap), area.y + y, wide, h))
+        if self.pane is not None:
+            self.pane.size_allocate(_rect(area.x, area.y + top, area.width, pane))
+
+
+def _rect(x, y, width, height):
+    r = Gdk.Rectangle()
+    r.x, r.y, r.width, r.height = x, y, max(1, width), max(1, height)
+    return r
+
+
+def two_lines(text):
+    """A name under an icon: up to two lines, then "…"."""
+    words = Gtk.Label(label=text, justify=Gtk.Justification.CENTER, max_width_chars=11, lines=2,
+                      ellipsize=Pango.EllipsizeMode.END, valign=Gtk.Align.START)
+    tips.long_words(words)
+    return words

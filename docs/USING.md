@@ -8,10 +8,19 @@ X11 still run (through XWayland). A taskbar at the bottom has **Start**, Task
 view and your apps in the middle; the tray, the quick settings (network,
 volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
-- **Start:** tap the **Search** key (Super + Space) or click Start. Type to
-  search apps and settings (Enter opens the first), Esc closes it. Your name,
-  the Settings button and the power button (lock, sleep, restart, shut down,
-  sign out) are at the bottom.
+- **Start:** tap the **Search** key (Super + Space) or click Start. On top are your **Pinned** apps, under them the four
+  you used last and **All Apps** by the alphabet (the letters at the right edge jump). Drag an app up to pin it, along
+  the cards to arrange them, onto another app to make a folder of the two; a click on a folder unfolds it right there:
+  rename it with the pencil, **Launch All** opens everything in it. A right click has the rest (pin to Start or the
+  taskbar, move into or out of a folder). Red numbers count an app's notifications. At the bottom: you (Your account),
+  processor and memory (Task Manager), Settings and Power (lock, sleep, restart, shut down, sign out); a right click
+  there chooses what is shown.
+- **Search in Start:** just type. Enter opens the best match; under it are its own actions (New Window, files opened with
+  it last), other apps, pages of Settings, your files and the web. While the app runs, `>kill …` ends it (asked once
+  more). The arrow keys walk through everything, Tab from part to part, Esc closes a folder, then Start.
+- **Commands in Start:** type `>` and a command: Enter runs it in Terminal, exactly as typed, Ctrl+Enter without a
+  window; Tab writes out a program's name. The last 20 are kept on this computer (Clear the last commands empties the
+  list); one that begins with a space is not kept.
 - **Change an app's launcher:** right-click the app in Start, **Edit
   launcher…**: its name, icon, description, command, the folder it starts in,
   search words, and whether it runs in a terminal. **Text** shows the whole

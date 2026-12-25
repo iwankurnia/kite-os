@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SHELL = os.path.join(HERE, "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "shell")
 sys.path.insert(0, os.path.abspath(SHELL))
 
-from kiteshell import start  # noqa: E402
+from kiteshell import start, startdata as data  # noqa: E402
 from kiteshell.start import fkey  # noqa: E402
 
 
@@ -55,12 +55,12 @@ def test_connection_editor_lives_in_settings():
                  ["GTK", "Settings", "X-GNOME-NetworkSettings"])
     assert start.classify(editor) == "hidden"
     apps = APPS + [app("pavucontrol2", "Sound", ["Settings"]), app("printers", "Print Settings", ["Settings"])]
-    cfg = {"order": [fkey(start.SETTINGS_FOLDER)],
-           "folders": {start.SETTINGS_FOLDER: ids("nm-connection-editor", "pavucontrol2", "printers")},
+    cfg = {"order": [fkey(data.SETTINGS_FOLDER)],
+           "folders": {data.SETTINGS_FOLDER: ids("nm-connection-editor", "pavucontrol2", "printers")},
            "known": ids("nm-connection-editor", "pavucontrol2", "printers"),
            "recent": ids("nm-connection-editor")}
     out = start.sync_config(cfg, apps + [editor])
-    assert "nm-connection-editor.desktop" not in out["folders"][start.SETTINGS_FOLDER]
+    assert "nm-connection-editor.desktop" not in out["folders"][data.SETTINGS_FOLDER]
     assert "nm-connection-editor.desktop" not in out["recent"] + out["order"]
 
 
@@ -74,7 +74,7 @@ def test_old_editor_words_find_settings():
     words = [w for w in line.strip()[len("Keywords="):].split(";") if w]
     settings = app("kite-settings", "Settings", ["Settings"], keywords=words)
     for query in ("advanced network", "Advanced Network Configuration", "connection editor", "vpn"):
-        assert start.search([settings], query, {settings["id"]}) == ([], [settings["id"]]), query
+        assert data.search([settings], query, {settings["id"]}) == ([], [settings["id"]]), query
 
 
 def test_utility_apps_stay_loose():
@@ -99,9 +99,9 @@ def test_old_settings_folder_renamed():
 
 def test_default_favourites_take_ours_first():
     installed = set(ids("kite-files", "thunar", "kite-terminal", "brave-browser", "kite-settings"))
-    assert start.default_favourites(installed) == ids("brave-browser", "kite-files", "kite-terminal",
+    assert data.default_favourites(installed) == ids("brave-browser", "kite-files", "kite-terminal",
                                                       "kite-settings")
-    assert start.default_favourites(set(ids("thunar"))) == ids("thunar")
+    assert data.default_favourites(set(ids("thunar"))) == ids("thunar")
 
 
 # -------------------------------------------------------------- first run --
@@ -161,11 +161,6 @@ def test_tidy():
     assert start.tidy(dup)["order"] == ["b"]                              # never a second copy
 
 
-def test_grid():
-    cfg = {"order": ["a", fkey("F"), "gone", fkey("Missing")], "folders": {"F": ["b", "c"]}}
-    assert start.grid([{"id": "a"}, {"id": "b"}], cfg) == [("app", "a"), ("folder", "F")]
-
-
 # ---------------------------------------------------------------- folders --
 def test_make_and_fill_folder():
     cfg = {"order": ["a", "b", "c"], "folders": {}}
@@ -180,10 +175,10 @@ def test_make_and_fill_folder():
 
 def test_rename_and_unfold():
     cfg = {"order": ["x", fkey("Folder")], "folders": {"Folder": ["a", "b"], "Games": ["c", "d"]}}
-    renamed = start.rename_folder(cfg, "Folder", "  Work ")
+    renamed = data.rename_folder(cfg, "Folder", "  Work ")
     assert renamed["order"] == ["x", fkey("Work")] and "Work" in renamed["folders"]
-    assert start.rename_folder(cfg, "Folder", "Games") is cfg                # taken
-    assert start.rename_folder(cfg, "Folder", "   ") is cfg                  # empty
+    assert data.rename_folder(cfg, "Folder", "Games") is cfg                # taken
+    assert data.rename_folder(cfg, "Folder", "   ") is cfg                  # empty
     unfolded = start.unfold(renamed, "Work")
     assert unfolded["order"] == ["x", "a", "b"] and "Work" not in unfolded["folders"]
 
@@ -194,17 +189,15 @@ def test_remove_from_folder_goes_after_it():
     assert out["order"] == ["x", fkey("F"), "b", "y"] and out["folders"]["F"] == ["a", "c"]
 
 
-def test_commit_drop():
-    cfg = {"order": ["a", fkey("F"), "b"], "folders": {"F": ["c", "d", "e"]}}
-    # within All apps: the live order wins
-    out = start.commit_drop(cfg, "b", None, None, ["b", "a", fkey("F")])
-    assert out["order"] == ["b", "a", fkey("F")]
-    # out of the folder into All apps
-    out = start.commit_drop(cfg, "d", "F", None, ["a", "d", fkey("F"), "b"])
-    assert out["order"] == ["a", "d", fkey("F"), "b"] and out["folders"]["F"] == ["c", "e"]
-    # from All apps into a folder, at a place
-    out = start.commit_drop(cfg, "a", None, "F", ["c", "a", "d", "e"])
+def test_place_in_folder():
+    cfg = {"order": ["a", fkey("F"), "b"], "folders": {"F": ["c", "d", "e"], "G": ["g", "h", "i"]}}
+    # from All Apps into a folder, at a place
+    out = data.place_in_folder(cfg, "a", "F", ["c", "a", "d", "e"])
     assert out["folders"]["F"] == ["c", "a", "d", "e"] and "a" not in out["order"]
+    # within the folder, and out of another one
+    assert data.place_in_folder(cfg, "e", "F", ["e", "c", "d"])["folders"]["F"] == ["e", "c", "d"]
+    out = data.place_in_folder(cfg, "g", "F", ["c", "d", "e", "g"])
+    assert out["folders"] == {"F": ["c", "d", "e", "g"], "G": ["h", "i"]}
 
 
 def test_move_item_and_drop_zone():
@@ -220,52 +213,25 @@ def test_move_item_and_drop_zone():
 
 # ------------------------------------------------------------- open folder --
 def test_folder_size_follows_its_apps():
-    """An open folder fits its apps: one row of up to 4, then rows of 4, up
-    to 3 rows; past 12 it stays 3 x 4 and turns pages (owner, 2026-12-03)."""
-    assert (start.FOLDER_COLUMNS, start.FOLDER_ROWS) == (4, 3)
-    expect = {0: (1, 1, False), 1: (1, 1, False), 2: (2, 1, False), 3: (3, 1, False),
-              4: (4, 1, False), 5: (4, 2, False), 8: (4, 2, False), 9: (4, 3, False),
-              12: (4, 3, False), 13: (4, 3, True), 25: (4, 3, True), 200: (4, 3, True)}
-    for count, size in expect.items():
-        assert start.folder_grid(count) == size, count
-    # the two limits are the only numbers: 4 rows of 3 would be one change
-    assert start.folder_grid(4, columns=3, rows=4) == (3, 2, False)
-    assert start.folder_grid(12, columns=3, rows=4) == (3, 4, False)
-    assert start.folder_grid(13, columns=3, rows=4) == (3, 4, True)
-
-
-def test_folder_pages():
-    # (pages, blank rows at the end so the last page starts on a whole page)
-    assert start.folder_pages(13) == (2, 2)              # rows 4: page 2 is 1 row + 2 blank
-    assert start.folder_pages(24) == (2, 0)
-    assert start.folder_pages(25) == (3, 2)
-    assert start.folder_pages(36) == (3, 0)
-    assert start.folder_pages(1) == (1, 2)
-    # a drawer too short for 3 rows (large text, a small screen): pages of 2 rows, or 1
-    assert start.folder_pages(25, rows_per_page=2) == (4, 1)
-    assert start.folder_pages(25, rows_per_page=1) == (7, 0)
-    assert start.folder_pages(25, columns=0, rows_per_page=0) == (25, 0)   # never divides by 0
-
-
-def test_page_of():
-    assert [start.page_of(i) for i in (0, 11, 12, 23, 24)] == [0, 0, 1, 1, 2]
-    assert start.page_of(-1) == 0
-    assert start.page_of(8, rows_per_page=2) == 1                  # pages of 8
+    """An open folder fits its apps: one row of up to 4, then two; past 8 it
+    turns pages (owner's picture, 2026-12-25)."""
+    expect = {0: (1, 1), 1: (1, 1), 4: (1, 1), 5: (1, 2), 8: (1, 2), 9: (2, 2), 16: (2, 2), 17: (3, 2)}
+    assert {count: data.folder_size(count) for count in expect} == expect
 
 
 def test_wheel_flip_one_page_a_gesture():
     # a mouse wheel notch (1.0) turns at once
-    assert start.wheel_flip(0.0, 1.0, False) == (0.0, 1, True)
-    assert start.wheel_flip(0.0, -1.0, False) == (0.0, -1, True)
+    assert data.wheel_flip(0.0, 1.0, False) == (0.0, 1, True)
+    assert data.wheel_flip(0.0, -1.0, False) == (0.0, -1, True)
     # a touchpad's small steps add up, then turn once; the rest is ignored
     total, flip, locked = 0.0, 0, False
     turns = []
     for delta in (0.4, 0.5, 0.4, 0.6, 2.0, 3.0):
-        total, flip, locked = start.wheel_flip(total, delta, locked, 1.5)
+        total, flip, locked = data.wheel_flip(total, delta, locked, 1.5)
         turns.append(flip)
     assert turns == [0, 0, 0, 1, 0, 0] and locked
     # back and forth that never reaches a step turns nothing
-    assert start.wheel_flip(0.7, -0.7, False, 1.5) == (0.0, 0, False)
+    assert data.wheel_flip(0.7, -0.7, False, 1.5) == (0.0, 0, False)
 
 
 # ------------------------------------------------------------ recent, search --
@@ -274,23 +240,22 @@ def test_recent():
     for i in range(12):
         cfg = start.record_use(cfg, "app%d" % i)
     cfg = start.record_use(cfg, "app5")
-    assert cfg["recent"][0] == "app5" and len(cfg["recent"]) == start.RECENT_KEEP
+    assert cfg["recent"][0] == "app5" and len(cfg["recent"]) == data.RECENT_KEEP
     assert cfg["recent"].count("app5") == 1
     assert "app0" not in cfg["recent"]                          # the oldest fell off
-    assert start.recent_row(cfg, {"app5", "app11", "app0"}) == ["app5", "app11"]
 
 
 def test_search_ranking():
     shown = start.visible(APPS)
     settings = {a["id"] for a in shown if start.classify(a) == "settings"}
-    best, sett = start.search(shown, "ter", settings)
+    best, sett = data.search(shown, "ter", settings)
     assert best[0] == "kite-terminal.desktop"
-    best, sett = start.search(shown, "ed", settings)
+    best, sett = data.search(shown, "ed", settings)
     assert best == ["zed.desktop"]                              # a word of the name starts with it
-    best, sett = start.search(shown, "pair", settings)
+    best, sett = data.search(shown, "pair", settings)
     assert best == [] and sett == ["kite-bluetooth.desktop"]    # keywords, and it is a setting
-    assert start.search(shown, "   ", settings) == ([], [])
-    assert start.search(shown, "start", settings) == ([], [])   # hidden apps are not found
+    assert data.search(shown, "   ", settings) == ([], [])
+    assert data.search(shown, "start", settings) == ([], [])   # hidden apps are not found
 
 
 # ------------------------------------------------------------ config, place --
@@ -324,5 +289,5 @@ def test_placement(tmp_path):
 def test_search_natural_order():
     """A2-22: numbers in names sort as numbers."""
     apps = [app("b%d" % n, "Brave %d" % n) for n in (108, 18, 8, 188, 1)]
-    best, _ = start.search(apps, "brave", set())
+    best, _ = data.search(apps, "brave", set())
     assert best == ids("b1", "b8", "b18", "b108", "b188")
