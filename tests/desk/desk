@@ -9,6 +9,7 @@ itself. Nothing is installed and nothing reaches the desktop in use.
     desk sh NAME 'COMMAND'              the same, waited for, with what it prints
     desk shot NAME FILE.png             a picture of the screen
     desk tree NAME [WORDS]              what is on the screen, in words (only lines with WORDS)
+    desk wait NAME 'WORDS' [SECONDS]    until something on the screen says so (10 s)
     desk click NAME 'WORDS' | X Y [--right] [--double]      by the words, name or tooltip on a control
     desk move NAME X Y | desk drag NAME X Y X2 Y2 | desk tap NAME X Y | desk key NAME ctrl+shift+a | desk type NAME 'text'
     desk check NAME                     what is wrong with what is shown: cut, clipped, nameless, small, pale, too wide
@@ -108,7 +109,7 @@ class Desk:
                    "set": o.set or [], "tools": bool(TOOLS)}
         cmd += ["/usr/bin/python3", "/desk/inside.py", json.dumps(choices)]
         log = open(self.dir + "/log", "w")
-        child = subprocess.Popen(["setsid", "--"] + cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+        child = subprocess.Popen(["setsid", "--", "nice", "-n", "12"] + cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         with open(self.dir + "/pid", "w") as f:
             f.write(str(child.pid))
         end = time.monotonic() + 30
@@ -459,6 +460,13 @@ def main():
                                        "" if e["on"] else " (disabled)", " …" if e.get("cut") else "")
                 if not rest or rest[0].lower() in line.lower():
                     print(line)
+    elif verb == "wait":
+        end = time.monotonic() + (float(rest[1]) if len(rest) > 1 else 10)
+        while desk.find(rest[0]) is None:
+            if time.monotonic() > end:
+                fail("nothing on the screen says %r" % rest[0])
+            time.sleep(0.15)
+        time.sleep(0.3)                         # its first frames, and what slides in
     elif verb == "click":
         flags = {"right": "--right" in rest, "double": "--double" in rest}
         rest = [r for r in rest if not r.startswith("--")]
