@@ -1625,6 +1625,40 @@ check "who enables it by hand keeps it" test "$(modem)" = ""
 rm -rf "$M/kite"; touch "$M/dev/cdc-wdm0"
 check "with a modem it goes on running" test "$(modem)" = "disable ModemManager.service;"
 
+echo "== kite-small-start (a start-up image with this computer's drivers only: a choice, off)"
+SS=$REPO/packages/kite-system/usr/sbin/kite-small-start
+Z=$T/small; mkdir -p "$Z/bin" "$Z/boot/grub" "$Z/conf/conf.d" "$Z/dmi"; echo Test > "$Z/dmi/product_name"
+echo '# kite-failed-boot 1: mark this boot' > "$Z/boot/grub/grub.cfg"; head -c 90000 /dev/zero > "$Z/boot/initrd.img-6.1"; echo quiet > "$Z/cmdline"
+printf '#!/bin/sh\necho 0\n' > "$Z/bin/id"; printf '#!/bin/sh\nexit ${ON_BATTERY:-0}\n' > "$Z/bin/systemd-ac-power"
+printf '#!/bin/sh\necho x >> "%s/grub-calls"\n' "$Z" > "$Z/bin/update-grub"; printf '#!/bin/sh\nprintf "Avail\\n99999999\\n"\n' > "$Z/bin/df"
+cat > "$Z/bin/mkinitramfs" <<'MK'
+#!/bin/sh
+grep -qx MODULES=dep "$2/conf.d/zz-kite-small" && head -c 30000 /dev/zero > "$4"
+MK
+chmod +x "$Z/bin/"*
+small() { env PATH="$Z/bin:$PATH" KITE_BOOT="$Z/boot" KITE_SMALL_CHOICE="$Z/etc/small-start" KITE_SMALL_STATE="$Z/state" KITE_INITRAMFS_CONF="$Z/conf" \
+    KITE_CMDLINE="$Z/cmdline" KITE_DMI="$Z/dmi" KITE_KERNEL="${K:-6.1}" sh "$SS" "$@"; }
+IMG=$Z/boot/kite-small-6.1.img
+small after-start
+check "off: a start makes nothing, and GRUB gets no entry" bash -c "[ ! -e '$IMG' ] && [ -z \"\$(KITE_SMALL_CHOICE='$Z/etc/small-start' sh '$REPO/packages/kite-system/etc/grub.d/00_kite_small')\" ]"
+small on >/dev/null; ON_BATTERY=1 small after-start >/dev/null
+check "on: nothing before the next start on mains power" bash -c "[ -e '$Z/etc/small-start' ] && [ ! -e '$IMG' ] && [ -s '$Z/grub-calls' ]"
+small after-start >/dev/null
+check "after a start that succeeded: made with MODULES=dep, the computer's own settings untouched" bash -c "[ -s '$IMG' ] && [ ! -e '$Z/conf/conf.d/zz-kite-small' ] && [ ! -e '$IMG.new' ]"
+echo 'quiet kite.small' > "$Z/cmdline"; small after-start
+check "started from it: kept" bash -c "[ -s '$IMG' ] && [ ! -e '$Z/state/failed' ]"
+echo quiet > "$Z/cmdline"; small after-start >/dev/null
+check "GRUB went back to the large one: the small one failed, is gone, and is not made again for this kernel" bash -c "[ ! -e '$IMG' ] && grep -qx 6.1 '$Z/state/failed'"
+small after-start; [ ! -e "$IMG" ] || touch "$Z/again"
+K=6.2; head -c 90000 /dev/zero > "$Z/boot/initrd.img-6.2"; small after-start >/dev/null; K=
+check "  but for the next kernel it is" bash -c "[ ! -e '$Z/again' ] && [ -s '$Z/boot/kite-small-6.2.img' ]"
+echo Other > "$Z/dmi/product_name"; small after-start >/dev/null
+check "the disk in another computer: made anew there" bash -c "[ -s '$IMG' ] && [ ! -e '$Z/state/failed' ]"
+echo '# kite-failed-boot 1: grubenv is not writable by GRUB here' > "$Z/boot/grub/grub.cfg"
+check "refused where the boot loader cannot note a failed start (an encrypted disk)" bash -c "[ 1 = \"\$(env PATH='$Z/bin':\$PATH KITE_BOOT='$Z/boot' KITE_SMALL_CHOICE='$Z/etc/x' KITE_SMALL_STATE='$Z/state' sh '$SS' on >/dev/null 2>&1; echo \$?)\" ]"
+small off >/dev/null
+check "off again: nothing is left" bash -c "[ -z \"\$(ls '$Z/boot' | grep small)\" ] && [ ! -e '$Z/state' ] && [ ! -e '$Z/etc/small-start' ]"
+
 echo "== kite-app-centre (App Centre helpers; no GTK or display needed)"
 AC=$REPO/packages/kite-storage/usr/bin/kite-app-centre
 ac_py() { KITE_NO_GTK=1 python3 - "$AC" <<PYEOF

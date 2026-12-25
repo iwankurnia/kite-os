@@ -147,6 +147,8 @@ case "$1" in
         # Brave's settings on a computer with little memory (kite-low-memory.service)
         systemctl enable kite-low-memory.service >/dev/null 2>&1 || true
         mkdir -p /etc/brave/policies/managed && ln -sfn /run/kite/brave-memory.json /etc/brave/policies/managed/kite-memory.json || true
+        # The start-up image with this computer's drivers only: a choice, off (kite-small-start)
+        systemctl enable kite-small-start.service >/dev/null 2>&1 || true
         # Finishes an update that a power cut has broken off, before the sign-in
         systemctl enable kite-update-finish.service >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
