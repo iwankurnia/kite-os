@@ -578,6 +578,7 @@ def icon_image(name, size=16):
 
 
 BUTTON_CHARS = 32               # a button's words are cut with "…" beyond about this many
+MENU_CHARS = 56                 # ... and a menu entry's
 
 
 def short_words(widget, chars=BUTTON_CHARS):
@@ -699,6 +700,18 @@ def search_entry(placeholder="Search"):
 
 
 # ------------------------------------------------------------------ text --
+def wrap_words(widget):
+    """The label WIDGET goes on in the next line, within a word too when it has
+    no space; no hyphen is put there, as it would look like part of a file's
+    or a network's name."""
+    widget.set_line_wrap(True)
+    widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    attributes = widget.get_attributes() or Pango.AttrList()
+    attributes.insert(Pango.attr_insert_hyphens_new(False))
+    widget.set_attributes(attributes)
+    return widget
+
+
 def label(text="", *classes, wrap=False, selectable=False, xalign=0.0, ellipsize=False, lines=0):
     """A label. Words that somebody else chose (a file, a network, an app, an
     error) must never make a window wider: WRAP goes on in a new line, within a
@@ -707,12 +720,10 @@ def label(text="", *classes, wrap=False, selectable=False, xalign=0.0, ellipsize
     widget = Gtk.Label(label=text, xalign=xalign)
     widget.set_halign(Gtk.Align.START if xalign == 0.0 else Gtk.Align.FILL)
     if wrap:
-        widget.set_line_wrap(True)
-        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        wrap_words(widget)
         widget.set_max_width_chars(60)
     if lines:
-        widget.set_line_wrap(True)
-        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        wrap_words(widget)
         widget.set_lines(lines)
         ellipsize = True
     if ellipsize:
@@ -1321,8 +1332,7 @@ def dialog_look(dialog):
                 child.set_justify(Gtk.Justification.LEFT)
                 child.set_max_width_chars(56)
                 # a file's name without a space goes on in the next line too
-                child.set_line_wrap(True)
-                child.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                wrap_words(child)
     area = dialog.get_action_area() if hasattr(dialog, "get_action_area") else None
     if isinstance(area, Gtk.ButtonBox):
         area.set_layout(Gtk.ButtonBoxStyle.END)
@@ -1499,7 +1509,7 @@ def popup_menu(widget, event, items):
             image = icon_image(icon) if icon else Gtk.Box()
             image.set_size_request(16, 16)
             row.pack_start(image, False, False, 0)
-        row.pack_start(label(text), True, True, 0)
+        row.pack_start(short_words(label(text), MENU_CHARS), True, True, 0)
         if hint:
             row.pack_end(label(hint, "kite-muted", "kite-menu-key"), False, False, 0)
         entry.add(row)
@@ -1643,8 +1653,8 @@ def run_async(work, done=None, failed=None):
         try:
             result = work()
         except Exception as e:                         # handed to the caller, never lost
-            if failed is not None:
-                GLib.idle_add(failed, e)
+            if failed is not None:              # once, whatever it returns
+                GLib.idle_add(lambda error: (failed(error), False)[1], e)
             else:
                 print("kiteui.run_async: %s" % e)
             return
