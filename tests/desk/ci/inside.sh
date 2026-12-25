@@ -11,12 +11,12 @@ mkdir -p /run/kite /var/lib/kite
 as_kite() { setpriv --reuid=kite --regid=kite --init-groups env HOME=/home/kite USER=kite PYTHONDONTWRITEBYTECODE=1 KITE_DESK_TOOLS=/ KITE_DESK_DIR=/tmp/desks "$@"; }
 program=$1
 shift
-if [ "$program" = stress ]; then
-    as_kite python3 /repo/tests/desk/desk up stress --soft
+if [ "$program" = stress ] || [ "$program" = memory ]; then       # these want a desk that is up
+    as_kite python3 /repo/tests/desk/desk up "$program" --soft --home /repo/tests/desk/home
     status=0
-    as_kite python3 /repo/tests/desk/stress stress "$@" || status=$?
-    as_kite python3 /repo/tests/desk/desk log stress > "/out/log-stress-$(date +%s).txt" || true
-    as_kite python3 /repo/tests/desk/desk down stress
+    as_kite python3 "/repo/tests/desk/$program" "$program" "$@" || status=$?
+    as_kite python3 /repo/tests/desk/desk log "$program" > "/out/log-$program-$(date +%s).txt" || true
+    as_kite python3 /repo/tests/desk/desk down "$program"
     exit "$status"
 fi
 as_kite python3 "/repo/tests/desk/$program" /out --soft "$@"

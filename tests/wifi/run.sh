@@ -13,15 +13,15 @@ fi
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d --name "$NAME" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v "$PWD:/repo:ro" "$IMAGE" /usr/sbin/init >/dev/null
 trap 'docker rm -f "$NAME" >/dev/null; sudo modprobe -r mac80211_hwsim || true' EXIT
-in() { docker exec "$NAME" "$@"; }
-in mkdir -p /etc/NetworkManager/conf.d
-in sh -c 'printf "[keyfile]\nunmanaged-devices=interface-name:eth0\n" > /etc/NetworkManager/conf.d/90-test.conf'
-for _ in $(seq 30); do in systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
-in systemctl start dbus polkit NetworkManager wpa_supplicant
+inner() { docker exec "$NAME" "$@"; }
+inner mkdir -p /etc/NetworkManager/conf.d
+inner sh -c 'printf "[keyfile]\nunmanaged-devices=interface-name:eth0\n" > /etc/NetworkManager/conf.d/90-test.conf'
+for _ in $(seq 30); do inner systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
+inner systemctl start dbus polkit NetworkManager wpa_supplicant
 pid=$(docker inspect -f '{{.State.Pid}}' "$NAME")
 for phy in /sys/class/ieee80211/*; do docker run --rm --privileged --net=host --pid=host "$IMAGE" iw phy "$(basename "$phy")" set netns "$pid"; done
 sleep 2
-in iw dev | grep -E "phy|Interface"
-in python3 /repo/tests/wifi/wifi.py --lib /repo/packages/kite-shell/usr/lib/kite/shell && status=0 || status=$?
-if [ "$status" != 0 ]; then in journalctl -b --no-pager -o short-monotonic -u NetworkManager -u wpa_supplicant | tail -n 150; fi
+inner iw dev | grep -E "phy|Interface"
+inner python3 /repo/tests/wifi/wifi.py --lib /repo/packages/kite-shell/usr/lib/kite/shell && status=0 || status=$?
+if [ "$status" != 0 ]; then inner journalctl -b --no-pager -o short-monotonic -u NetworkManager -u wpa_supplicant | tail -n 150; fi
 exit "$status"

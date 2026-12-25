@@ -221,8 +221,31 @@ def install():
         return None
     space["find"] = find
 
+    def memory():
+        """What the program holds once everything free has gone back: KB of its own, KB malloc has given
+        out, Python's objects (all, and how many of each kind), files, windows shown or not."""
+        import collections
+        import ctypes
+        import gc
+
+        class Heap(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_size_t) for n in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")]
+        gc.collect()
+        gc.collect()
+        libc = ctypes.CDLL(None)
+        libc.mallinfo2.restype = Heap
+        libc.malloc_trim(0)
+        heap = libc.mallinfo2()
+        with open("/proc/self/smaps_rollup", encoding="ascii") as f:
+            private = sum(int(line.split()[1]) for line in f if line.startswith(("Private_Dirty", "Private_Clean")))
+        kinds = collections.Counter("%s.%s" % (type(o).__module__, type(o).__name__) for o in gc.get_objects())
+        return {"private_kb": private, "given_kb": (heap.uordblks + heap.hblkhd) // 1024, "objects": sys.getallocatedblocks(),
+                "files": len(os.listdir("/proc/self/fd")), "windows": len(Gtk.Window.list_toplevels()), "kinds": dict(kinds)}
+
     def answer(q):
         do = q["do"]
+        if do == "memory":
+            return memory()
         if do == "tree":
             return tree()
         if do == "long":

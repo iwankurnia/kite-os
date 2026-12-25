@@ -3,7 +3,8 @@ name: Pictures
 # Every window and pop-up of KiteOS opened from this checkout on a private desktop (tests/desk), without
 # KiteOS or a graphics chip on the computer: photographed in light, dark, with large text and as small
 # as it goes, and red for what is certainly wrong (tests/desk/pictures says what). Then random use of
-# the whole desktop for a minute, twice (tests/desk/stress), and the Wi-Fi code against cards made of
+# the whole desktop for a minute, twice (tests/desk/stress), windows opened and closed until it is certain
+# that they leave the memory (tests/desk/memory), and the Wi-Fi code against cards made of
 # software (tests/wifi). The pictures are kept for seven days.
 on:
   workflow_dispatch:
@@ -113,6 +114,27 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'stress-${{ matrix.seed }}', path: out, retention-days: 7, if-no-files-found: ignore}
+
+  memory:
+    needs: prepare
+    name: what stays in the memory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        with: {path: /tmp/image.tar.zst, key: '${{ needs.prepare.outputs.image }}', fail-on-cache-miss: true}
+      - uses: actions/cache/restore@v5
+        with: {path: plugins, key: '${{ needs.prepare.outputs.plugins }}', fail-on-cache-miss: true}
+      - name: The image
+        run: zstd -dc /tmp/image.tar.zst | docker load && rm /tmp/image.tar.zst
+      - name: A loss made on purpose is found
+        run: tests/desk/ci/run.sh out memory --leak 32
+      - name: Windows and pop-ups opened and closed many times
+        run: tests/desk/ci/run.sh out memory
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: memory, path: out, retention-days: 7, if-no-files-found: ignore}
 
   wifi:
     needs: prepare

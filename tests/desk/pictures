@@ -21,11 +21,9 @@ import fnmatch
 import html
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import sys
-import tempfile
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -111,10 +109,7 @@ SCREENS = [
     shell("lock", ("run", "kite-lock"), ("sleep", 2)),
     shell("lock-password", ("run", "kite-lock"), ("sleep", 2), ("key", "a"), ("sleep", 0.5)),
 ]
-START = {"order": [], "known": [], "pins_made": True, "recent": ["kite-calc.desktop", "kite-text.desktop", "org.kiteos.Notes.desktop"],
-         "folders": {"Work": ["kite-calc.desktop", "kite-text.desktop", "org.kiteos.Notes.desktop", "kite-preview.desktop", "kite-clock.desktop"],
-                     "Sound and pictures": ["kite-music.desktop", "kite-video.desktop", "kite-paint.desktop", "kite-camera.desktop"]},
-         "pinned": ["folder:Work", "kite-files.desktop", "kite-settings.desktop", "kite-terminal.desktop", "kite-apps.desktop", "kite-tasks.desktop"]}
+HOME = os.path.join(HERE, "home")           # a Start with pins and folders in it
 
 
 class Round:
@@ -129,11 +124,7 @@ class Round:
 
     def up(self):
         choices = VARIANTS[self.o.variant] + (["--soft"] if self.o.soft else []) + (["--app", "python3 /desk/ci/fault.py"] if self.o.fault else [])
-        with tempfile.TemporaryDirectory() as home:
-            os.makedirs(home + "/.config/kite")
-            with open(home + "/.config/kite/start.json", "w", encoding="utf-8") as f:
-                json.dump(START, f)
-            self.desk.up(desk_module.up_choices().parse_args(choices + ["--home", home]))
+        self.desk.up(desk_module.up_choices().parse_args(choices + ["--home", HOME]))
 
     # ---- one screen
     def views(self):
