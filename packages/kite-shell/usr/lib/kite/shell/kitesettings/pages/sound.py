@@ -154,11 +154,13 @@ class Side:
                                                  width=160, marks=(0,))
             self.balance_text = kiteui.label("Centre", "kite-muted", xalign=1.0)
             self.balance_text.set_width_chars(9)
-            balance = Gtk.Box(spacing=8)
-            balance.pack_start(kiteui.label("Left", "kite-muted", "kite-small"), False, False, 0)
-            balance.pack_start(self.balance_slider, False, False, 0)
-            balance.pack_start(kiteui.label("Right", "kite-muted", "kite-small"), False, False, 0)
-            balance.pack_start(self.balance_text, False, False, 0)
+            knob = Gtk.Box(spacing=8)
+            knob.pack_start(kiteui.label("Left", "kite-muted", "kite-small"), False, False, 0)
+            knob.pack_start(self.balance_slider, False, False, 0)
+            knob.pack_start(kiteui.label("Right", "kite-muted", "kite-small"), False, False, 0)
+            balance = kiteui.Wrap()                 # the words go under the slider in a narrow window
+            balance.pack_start(knob)
+            balance.pack_start(self.balance_text)
             self.balance_row = self.card.add_row(page.row("output-balance", control=balance))
             self.enhance = widgets.switch(True, self.on_enhance)
             self.enhance_row = self.card.add_row(page.row(

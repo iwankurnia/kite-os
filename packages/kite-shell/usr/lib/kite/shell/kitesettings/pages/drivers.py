@@ -81,11 +81,16 @@ class Page(BasePage):
         self.head.set_text("Looking at this computer…")
         self.line.set_text("")
         self.spinner.start()
+        self.refresh_button.set_sensitive(False)
+        if not self.card.get_children():        # nothing known yet: no empty card, no dead button
+            for part in (self.card_section, self.notes, self.how, self.button):
+                widgets.show(part, False)
         self.later(survey, self.fill)
 
     # ----------------------------------------------------------------- showing --
     def fill(self, data, after=""):
         self.spinner.stop()
+        self.refresh_button.set_sensitive(True)
         for child in self.empty.get_children():
             self.empty.remove(child)
         if data is None:
@@ -112,7 +117,7 @@ class Page(BasePage):
             self.head.set_text("This computer has the firmware it needs")
             self.line.set_text(after)
         self.line.set_visible(bool(self.line.get_text()))
-        self.button.set_visible(data["missing"])
+        widgets.show(self.button, bool(data["missing"]))
         self.button.set_sensitive(True)
         self.card.clear()
         for row in data["rows"]:

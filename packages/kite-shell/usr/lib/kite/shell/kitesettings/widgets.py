@@ -68,6 +68,20 @@ class Clamp(Gtk.Bin):
         child.size_allocate(rect)
 
 
+class DialogColumn(Gtk.Box):
+    """What a dialog holds, WIDTH px wide at the normal text size and wider
+    with larger text. A label's own wish (60 characters) made a dialog of
+    440 px 690 wide at 125 %, with room under it for lines it did not have."""
+
+    def __init__(self, width, spacing=0):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+        self.kite_width = round(width * max(1.0, kiteui.text_scale()))
+
+    def do_get_preferred_width(self):
+        minimum = Gtk.Box.do_get_preferred_width(self)[0]
+        return min(minimum, self.kite_width), max(minimum, self.kite_width)
+
+
 def column(*children, spacing=18):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
     for child in children:
@@ -195,7 +209,16 @@ def sync_rows(card, wanted):
             row.kite_key, row.kite_looks = key, looks
             card.insert(row, place)
             row.show_all()
+        measure_rows(card)
     keep_focus(card, work)
+
+
+def measure_rows(card):
+    """After rows of CARD came, went or moved: which one is last (it has no
+    line under it) changed, and GTK 3 may keep the old height of one, whose
+    line is then not drawn."""
+    for row in card.get_children():
+        row.queue_resize()
 
 
 # ---------------------------------------------------------------- controls --
@@ -218,15 +241,35 @@ def speak_inside(widget, name):
         widget.foreach(speak_inside, name)
 
 
+def words_of(button):
+    """The label in BUTTON, beside its icon or alone."""
+    inside = button.get_child()
+    parts = inside.get_children() if isinstance(inside, Gtk.Box) else [inside]
+    return next((part for part in parts if isinstance(part, Gtk.Label)), None)
+
+
 def button_words(button, text):
     """Change a button's words. Gtk.Button.set_label() puts a new label in
     place of all it holds: the icon and the limit on long words go with it."""
-    inside = button.get_child()
-    for part in inside.get_children() if isinstance(inside, Gtk.Box) else [inside]:
-        if isinstance(part, Gtk.Label):
-            part.set_text(text)
-            return
-    button.set_label(text)
+    label = words_of(button)
+    if label is not None:
+        label.set_text(text)
+    else:
+        button.set_label(text)
+
+
+def shrinkable(button, chars=12):
+    """BUTTON shows its words whole where there is room, and ends them in "…"
+    in a narrow window, down to CHARS characters (a language's or a font's
+    name). Change the words with button_words()."""
+    label = words_of(button)
+
+    def allow(*_):
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        label.set_width_chars(min(chars, len(label.get_text())))
+    allow()
+    label.connect("notify::label", allow)       # after kiteui.short_words's own
+    return button
 
 
 def set_quietly(widget, change):

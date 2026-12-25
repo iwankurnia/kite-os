@@ -382,6 +382,7 @@ class Page(BasePage):
             for row in shown:
                 self.cat_card.add_row(row)
             self.cat_card.show_all()
+            widgets.measure_rows(self.cat_card)
         widgets.keep_focus(self.cat_card, arrange)
 
     def toggle_more(self):

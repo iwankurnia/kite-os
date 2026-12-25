@@ -174,10 +174,11 @@ class Page(BasePage):
         name = name if name and name != "Unknown" else GLib.get_user_name()
         self.name = name
         self.avatar = kiteui.Avatar(AVATAR)
-        self.choose = kiteui.pill_button("Choose a picture…", icon="folder-pictures-symbolic")
+        self.choose = widgets.shrinkable(kiteui.pill_button("Choose a picture…", icon="folder-pictures-symbolic"), 9)
         self.choose.connect("clicked", self.on_choose_picture)
         self.remove = kiteui.pill_button("Remove", flat=True)
         self.remove.connect("clicked", self.on_remove_picture)
+        widgets.show(self.remove, False)            # until there is one to remove
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         text.set_valign(Gtk.Align.CENTER)
         text.pack_start(kiteui.label(name, "kite-big-value", lines=2), False, False, 0)
@@ -216,7 +217,7 @@ class Page(BasePage):
         self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.flow.set_activate_on_single_click(True)
         self.flow.set_homogeneous(True)
-        self.flow.set_min_children_per_line(2)
+        self.flow.set_min_children_per_line(1)
         self.flow.set_max_children_per_line(4)
         self.flow.set_column_spacing(4)
         self.flow.set_row_spacing(4)
@@ -586,7 +587,6 @@ class PasswordDialog(Gtk.Dialog):
         super().__init__(title="Change your password", transient_for=parent, modal=True)
         self.name, self.say_done = name, say
         self.busy = False
-        self.set_default_size(420, -1)
         self.set_resizable(False)
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         self.ok = self.add_button("Change password", Gtk.ResponseType.OK)
@@ -594,7 +594,7 @@ class PasswordDialog(Gtk.Dialog):
         self.set_default_response(Gtk.ResponseType.OK)
         area = self.get_content_area()
         area.set_border_width(0)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box = widgets.DialogColumn(372, spacing=4)
         box.set_margin_top(20)
         box.set_margin_bottom(16)
         box.set_margin_start(24)

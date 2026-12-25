@@ -97,7 +97,8 @@ class Page(BasePage):
 
         self.chips.clear()
         for chip in gpu["chips"]:
-            self.chips.add_row(kiteui.Row(chip.get("name", ""), graphics.chip_line(chip), icon="cpu-symbolic"))
+            line = graphics.chip_line(chip)
+            self.chips.add_row(kiteui.Row(chip.get("name", ""), line[:1].upper() + line[1:], icon="cpu-symbolic"))
         widgets.show(self.chip_section, bool(gpu["chips"]))
 
         self.apps.clear()

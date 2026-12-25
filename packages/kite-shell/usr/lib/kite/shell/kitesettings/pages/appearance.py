@@ -303,7 +303,7 @@ class Page(BasePage):
 
     def font_control(self, key, title):
         # a button that opens a searchable list, as Date and time's time zone
-        button = kiteui.pill_button("Inter")
+        button = widgets.shrinkable(kiteui.pill_button("Inter"))
         button.connect("clicked", lambda _b: self.on_font(key, title))
         return button
 
@@ -356,7 +356,7 @@ class Page(BasePage):
             self.motion.set_quietly(not self.settings.get_boolean("enable-animations"))
             for key, button in (("font-name", self.font_button), ("document-font-name", self.document_button)):
                 family, size = looks.split_font(self.settings.get_string(key))
-                button.set_label(family)
+                widgets.button_words(button, family)
             self.later(lambda: (looks.icon_themes(), looks.cursor_themes()), self.fill_themes, extra=True)
 
     @staticmethod
@@ -653,7 +653,7 @@ class Page(BasePage):
         if chosen:
             self.settings.set_string(key, looks.join_font(chosen, size))
             button = self.font_button if key == "font-name" else self.document_button
-            button.set_label(chosen)
+            widgets.button_words(button, chosen)
 
     def on_cursor_theme(self, value):
         self.settings.set_string("cursor-theme", value)

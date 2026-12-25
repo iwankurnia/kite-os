@@ -65,3 +65,11 @@ def test_the_choice_in_use_is_near_the_top():
     assert widgets.choices_first(items, None) == items
     far = widgets.choices_first(items, "3000")
     assert far[0] == ("3000", "Item 3000") and far[1:3000] == items[:2999] and len(far) == 4000
+
+
+def test_firmware_error_in_words():
+    from kitesettings import firmware
+    text = '{\n "Error" : {\n "Domain" : "g-dbus-error-quark", "Code" : 2, "Message" : "Failed to connect to daemon: ' \
+           'GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name is not there"\n }\n}'
+    assert firmware.said(text) == "Failed to connect to daemon: The name is not there"
+    assert firmware.said("plain words") == "plain words" and firmware.said('{"Error": 3}') == '{"Error": 3}'

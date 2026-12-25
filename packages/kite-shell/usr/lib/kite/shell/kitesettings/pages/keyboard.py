@@ -428,14 +428,13 @@ class ShortcutDialog(Gtk.Dialog):
         self.busy = busy
         self.keys = item["keys"] if item else ""
         self.modifiers = set()
-        self.set_default_size(460, -1)
         self.set_resizable(False)
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         self.ok = self.add_button("Save" if item else "Add", Gtk.ResponseType.OK)
         kiteui.add_class(self.ok, "suggested-action")
         area = self.get_content_area()
         area.set_border_width(0)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box = widgets.DialogColumn(412, spacing=4)
         box.set_margin_top(20)
         box.set_margin_bottom(16)
         box.set_margin_start(24)

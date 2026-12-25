@@ -65,7 +65,7 @@ class Page(BasePage):
         self.now = widgets.value_label("")
         self.now.set_halign(Gtk.Align.END)
         self.auto_switch = widgets.switch(True, self.on_auto)
-        self.zone_button = kiteui.pill_button("…")
+        self.zone_button = widgets.shrinkable(kiteui.pill_button("…"))
         self.zone_button.connect("clicked", self.on_zone)
         self.manual_button = kiteui.pill_button("Change…")
         self.manual_button.connect("clicked", self.on_manual)
@@ -133,7 +133,8 @@ class Page(BasePage):
                      "automatic time cannot be changed here.")
             for control in (self.auto_switch, self.zone_button, self.manual_button):
                 control.set_sensitive(False)
-            self.zone_button.set_label(sysinfo.zone_label(sysinfo.local_timezone()) or "Not known")
+            self.auto_switch.set_quietly(False)         # nobody can say that it is on
+            widgets.button_words(self.zone_button, sysinfo.zone_label(sysinfo.local_timezone()) or "Not known")
             return
         self.say("")
         self.proxy = proxy
@@ -157,7 +158,7 @@ class Page(BasePage):
         zone = self.prop("Timezone", "") or sysinfo.local_timezone()
         can_ntp = bool(self.prop("CanNTP", True))
         ntp = bool(self.prop("NTP", False))
-        self.zone_button.set_label(sysinfo.zone_label(zone) if zone else "Choose…")
+        widgets.button_words(self.zone_button, sysinfo.zone_label(zone) if zone else "Choose…")
         self.auto_switch.set_quietly(ntp)
         self.auto_switch.set_sensitive(can_ntp)
         self.auto_row.set_subtitle("Uses the internet to keep the clock right" if can_ntp else

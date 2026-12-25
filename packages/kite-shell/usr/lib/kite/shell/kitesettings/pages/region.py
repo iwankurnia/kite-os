@@ -54,9 +54,9 @@ class Page(BasePage):
         self.message = Gtk.Box()
         widgets.show(self.message, False)
 
-        self.language_button = kiteui.pill_button("…", compact=True)
+        self.language_button = widgets.shrinkable(kiteui.pill_button("…", compact=True))
         self.language_button.connect("clicked", self.on_language)
-        self.formats_button = kiteui.pill_button("…", compact=True)
+        self.formats_button = widgets.shrinkable(kiteui.pill_button("…", compact=True))
         self.formats_button.connect("clicked", self.on_formats)
         card = kiteui.Card()
         card.add_row(self.row("language", "Apps and the desktop use it where they are translated",
@@ -118,8 +118,8 @@ class Page(BasePage):
         self.names = dict(info["described"])
         self.choice = info["choice"]
         language, formats = self.choice.get("LANG", ""), self.choice.get("LC_TIME", "")
-        self.language_button.set_label(self.words(language))
-        self.formats_button.set_label(self.words(formats))
+        widgets.button_words(self.language_button, self.words(language))
+        widgets.button_words(self.formats_button, self.words(formats))
         examples = info["examples"]
         if examples:
             self.formats_row.set_subtitle("%s · %s · %s" % (examples["date"], examples["number"], examples["money"]))

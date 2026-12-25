@@ -167,6 +167,7 @@ class Page(BasePage):
         # power mode
         self.mode_title = kiteui.label("", "kite-mode-title", wrap=True)
         self.mode_line = kiteui.label("", "kite-muted", wrap=True)
+        self.mode_line.set_no_show_all(True)        # no empty line under a mode that needs no words
         self.mode_pill = kiteui.pill_group(power.STOPS, self.on_mode, active=power.stop(power.mode()))
         self.mode_pill.set_halign(Gtk.Align.START)
         # a drop-down of the same modes in a narrow window

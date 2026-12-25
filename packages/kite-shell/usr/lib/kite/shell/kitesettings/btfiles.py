@@ -97,8 +97,6 @@ class Service:
 def file_row(name, detail, icon="text-x-generic-symbolic"):
     """A row for one file: its name, a line of detail and a progress bar."""
     row = kiteui.Row(name, detail, icon=icon)
-    row.title.set_max_width_chars(34)              # a long name is cut, the window keeps its width
-    kiteui.tooltip_when_cut(row.title)             # ... and shown whole only while it is cut
     bar = Gtk.ProgressBar()
     kiteui.add_class(bar, "kite-meter")
     bar.set_size_request(140, -1)
@@ -120,19 +118,18 @@ def list_scroller(parent, card):
 
 def base_dialog(parent, title, intro, close_label="Close"):
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True)
-    dialog.set_default_size(460, -1)
     dialog.set_resizable(False)
     dialog.close_button = dialog.add_button(close_label, Gtk.ResponseType.CLOSE)
     area = dialog.get_content_area()
     area.set_border_width(0)
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    box = widgets.DialogColumn(412, spacing=8)
     for side in ("top", "start", "end"):
         getattr(box, "set_margin_" + side)(20 if side == "top" else 24)
     box.set_margin_bottom(16)
     area.pack_start(box, True, True, 0)
     box.pack_start(kiteui.label(title, "kite-dialog-title", wrap=True), False, False, 0)
     dialog.intro = kiteui.label(intro, "kite-muted", wrap=True)
-    dialog.intro.set_max_width_chars(52)
+
     box.pack_start(dialog.intro, False, False, 0)
     dialog.box = box
     kiteui.dialog_look(dialog)
