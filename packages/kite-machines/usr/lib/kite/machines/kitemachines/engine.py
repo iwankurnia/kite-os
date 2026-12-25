@@ -168,7 +168,7 @@ def start(name="podman"):
     except (OSError, subprocess.SubprocessError) as e:
         return str(e)
     if out.returncode != 0:
-        return (out.stdout or "").strip() or "systemctl failed."
+        return ((out.stdout or "").strip().splitlines() or ["systemctl failed."])[-1]     # (what it did before that is no reason)
     return None
 
 

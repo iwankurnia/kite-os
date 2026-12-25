@@ -270,9 +270,11 @@ class OverviewPage(Gtk.Box):
     def show_containers(self):
         rows = self.data.get("rows") or []
         on = [r for r in rows if r["running"]]
-        stopped = len(rows) - len(on)
+        paused = sum(1 for r in rows if r["paused"])
+        stopped = len(rows) - len(on) - paused
+        rest = ", ".join(x for x in ("%d paused" % paused if paused else "", "%d stopped" % stopped if stopped else "") if x)
         self.count.set("%d running" % len(on) if on else "None running" if not self.data.get("error") else "–",
-                       "%d not running" % stopped if stopped else "%d in all" % len(rows) if rows else "None made yet"
+                       rest or "%d in all" % len(rows) if rows else "None made yet"
                        if not self.data.get("error") else "The engine does not run")
         if not self.data.get("error"):
             self.ctx.tell(running=len(on), total=len(rows))

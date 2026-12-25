@@ -585,6 +585,35 @@ What Files allows:
 | The disk KiteOS runs from (/, /boot, /boot/efi, /home or swap on it) | Never; only Properties |
 | Anything in a RAID or LVM set, a disc drive, an empty card reader | Never |
 
+## Machines: containers and virtual machines
+
+**Machines** is an extra (App Centre > KiteOS extras). It does what Docker Desktop and VMware do. Nothing of it runs
+while nothing is used.
+
+- **Overview** shows what runs, what it takes now, what needs a look (a container that stopped with an error, or that
+  crashes and starts again and again), what takes the disk, and what happened lately. **Run something ready-made**
+  opens the Run dialog already filled in: nginx, PostgreSQL, Redis, MariaDB, Adminer, Python.
+- **Search** in the side bar, or **Ctrl+K**, finds any container, image, volume, network, machine or setting.
+- **Containers** is a table; click a column's title to sort, and the button with two columns to choose what it shows. Tick
+  several to start, stop, restart, pause or delete them together (Ctrl+A ticks all, Space the one you are on, Delete
+  deletes, the menu key opens its menu). A compose project is one line that opens to its containers; its page has the
+  logs of all of them as one. The menu of a container has more: **Copy docker run**, **Limits and restarts**, **Save as an
+  image**, **Export its files**.
+- A container's page has **Logs** (search, timestamps, save the whole log; web addresses open), **Inspect** (in words, or
+  as JSON), **Mounts**, **Terminal**, **Files** and **Stats**. In **Files** you go through its folders, change a text file,
+  save files here, drop files into it, and see what the container added, changed and deleted.
+- **Images**: pull, build, push, tag, save to a file and bring in from one, what each layer is, which containers use it.
+- **Volumes**: look at the files in one, clone it, empty it, export it to a .tar.gz and import one again. Containers that
+  use it are stopped meanwhile and started again.
+- **Networks**: put containers that work together on one of yours; they then reach each other by their names.
+- **Builds**: choose a folder with a Dockerfile. Every build made here is kept with its log (the last 50).
+- **The engine's state is at the foot of the side bar**; a click there pauses, resumes or stops every container, restarts
+  the engine or frees up space.
+- **Settings** has what a new container may take at most, signing in to registries (in a terminal: Machines never sees
+  the password), a mirror for Docker Hub, starting containers at sign-in, and what Battery saver does.
+
+`docker`, `docker compose` and VS Code use the same engine.
+
 ## Updating
 
 App Centre → Updates → **Update all**, or `sudo kite-storage update`
