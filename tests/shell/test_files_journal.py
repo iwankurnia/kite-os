@@ -306,3 +306,40 @@ def test_half_files_of_a_kept_both_name_go_too(place):
     write(place / "dst" / ".b (2).txt.kite-part-abcdef", b"x")
     note(place)
     assert journal.clean(journal.interrupted()[0]) == 1
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_an_edit_that_kept_the_date_is_asked_about(place, monkeypatch, op):
+    """"touch -r", "exiftool -P": the copy was changed by hand while the rest waited."""
+    monkeypatch.setattr(engine, "_same_device", lambda *_a: False)
+    path = note(place, op)
+    edited = write(place / "dst" / "a.txt", b"ALPHA")
+    os.utime(edited, (1000, 1000))
+    os.utime(place / "src" / "a.txt", (1000, 1000))
+    entry, = journal.interrupted()
+    asked = []
+    go_on(entry, lambda c: (asked.append(c.name), (engine.SKIP, False))[1])
+    assert asked == ["a.txt"] and edited.read_bytes() == b"ALPHA" and (place / "src" / "a.txt").read_bytes() == b"alpha"
+    assert not os.path.exists(path)
+
+
+def test_the_source_s_drive_that_is_away_is_waited_for(place):
+    """Its empty mount point is there, the files are not: the move is not over."""
+    path = note(place, "move", sources=[str(place / "src" / "gone.txt")])
+    with open(path) as f:
+        data = json.load(f)
+    data["from"] = ["/media/ann/STICK"]
+    with open(path, "w") as f:
+        json.dump(data, f)
+    assert journal.interrupted() == [] and os.path.exists(path)
+
+
+def test_a_time_out_of_this_world(place):
+    path = note(place)
+    with open(path) as f:
+        text = f.read()
+    import re
+    with open(path, "w") as f:
+        f.write(re.sub(r'"started": \d+', '"started": 1e999', text))
+    good = note(place)
+    assert [e.path for e in journal.interrupted()] == [good]

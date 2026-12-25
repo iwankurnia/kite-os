@@ -57,10 +57,11 @@ def give_back(entry):
 
 
 class Entry:
-    def __init__(self, path, op, sources, dest, point="/", started=0, there=()):
+    def __init__(self, path, op, sources, dest, point="/", started=0, there=(), points=()):
         self.path, self.op, self.sources, self.dest = path, op, sources, dest
         self.point, self.started = point, started
         self.there = set(there)     # names of the sources that DEST had already before this began
+        self.points = points            # the drives it came from
 
 
 # ------------------------------------------------------------ written down --
@@ -100,7 +101,8 @@ def begin(op, sources, dest, instead=None):
     names_ = [os.path.basename(os.path.abspath(s)) for s in sources]
     there = [n for n in names_ if os.path.lexists(os.path.join(dest, n)) and (instead is None or n in instead.there)]
     data = {"op": op, "sources": [os.path.abspath(s) for s in sources], "dest": dest, "there": there,
-            "point": places.mount_of(dest)[0], "pid": os.getpid(), "born": _born(os.getpid()),
+            "point": places.mount_of(dest)[0],
+            "from": sorted({places.mount_of(os.path.dirname(os.path.abspath(s)))[0] for s in sources}), "pid": os.getpid(), "born": _born(os.getpid()),
             "boot": _boot(), "started": instead.started if instead is not None else int(time.time())}
     path = os.path.join(folder(), "copy-%s.json" % secrets.token_hex(6))
     return path if _write(path, data) else None
@@ -197,13 +199,13 @@ def _entries():
             with open(path, encoding="ascii") as f:
                 data = json.load(f)
             entry = Entry(path, data["op"], data["sources"], data["dest"], data["point"], int(data["started"]),
-                          data.get("there", ()))
+                          data.get("there", ()), data.get("from", ()))
             good = entry.op in ("copy", "move") and entry.sources and isinstance(entry.sources, list) and \
                 all(isinstance(p, str) and p.startswith("/") for p in entry.sources + [entry.dest, entry.point])
             working = data["boot"] == _boot() and data["born"] is not None and _born(int(data["pid"])) == data["born"]
         except FileNotFoundError:
             continue
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             good = working = False
         if good:
             out.append((entry, working))
@@ -228,7 +230,8 @@ def interrupted():
             here = False                # the drive is away (its empty mount point is not the drive)
         else:
             here = bool(left(entry))
-            if not here and all(os.path.isdir(os.path.dirname(s)) for s in entry.sources):
+            if not here and all(os.path.isdir(os.path.dirname(s)) and places.mount_of(os.path.dirname(s))[0] in entry.points
+                                for s in entry.sources):        # (an empty mount point is not the drive)
                 clean(entry)
                 end(entry.path)
                 continue
@@ -267,7 +270,8 @@ def answer(entry, ask, cancel=None):
                 return engine.SKIP, False           # it is there (some drives and all links keep no time)
             # The same name, size and time are no proof that the words are there: a stick that lost its
             # power may have a file's name and nothing in it. A move takes its source away, so after another whole copy.
-            if whole or same_time and (cut or _made_since(clash.dst, entry.started)):
+            # Anything else in it is somebody's: asked about, also when it kept the time (an edit with "touch -r").
+            if whole or same_time and cut:
                 return engine.REPLACE, False
         reply = chosen.get(clash.kind, chosen.get("*"))
         if reply in clash.choices:
@@ -277,14 +281,6 @@ def answer(entry, ask, cancel=None):
             chosen[clash.kind] = chosen["*"] = reply
         return reply, False
     return ask_conflict
-
-
-def _made_since(path, started):
-    """Is the file PATH itself (not its date) from this copy? FAT cannot say."""
-    try:
-        return os.lstat(path).st_ctime >= started - 2
-    except OSError:
-        return False
 
 
 def _compare(source, copy, cancel=None):

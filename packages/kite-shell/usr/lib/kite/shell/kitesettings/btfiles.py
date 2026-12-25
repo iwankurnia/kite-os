@@ -388,10 +388,16 @@ class Sender:
                                        and not self.sending)
         files = list(self.files)
 
-        def looked(any_placed):
+        def look():
+            return any(place.found(p) for p in files), [p for p in files if place.unsure(p)]
+
+        def looked(answer):
+            any_placed, unsure = answer
             if self.dialog is not None and files == self.files:
                 self.no_place.set_visible(any_placed)
-        kiteui.run_async(lambda: any(place.found(p) for p in files), looked, lambda _e: None)
+                for path in unsure if not self.sending else ():
+                    self.rows[path].set_subtitle("%s · May say where it was taken: this kind cannot be checked" % obex.size_words(self.rows[path].size))
+        kiteui.run_async(look, looked, lambda _e: None)
 
     def say(self, text):
         self.message.set_text(text)

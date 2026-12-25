@@ -4,9 +4,11 @@ from other phones and cameras often have one, to a few metres.
 
     found(path)             does it say so?
     without(path, target)   a copy at TARGET that does not; ValueError when it cannot be made
+    unsure(path)            a kind of picture that may say so and is not looked at
 
-JPEG (Exif, XMP) and MP4/MOV. HEIC, WebP, PNG and RAW are not looked at: found()
-is False for them. The picture itself is copied as it is, byte for byte, and
+JPEG (Exif, XMP) and MP4/MOV; of a JPEG with something behind it (a moving photo's
+film, a second picture) the copy has the first picture only. HEIC, AVIF, WebP, PNG
+and RAW are not looked at: found() is False for them, unsure() True. The picture itself is copied as it is, byte for byte, and
 the original is never touched. Only bounded parts of a file are read here, and
 everything in it is taken for a stranger's. From the phone's kitemedia/place.py.
 """
@@ -130,10 +132,67 @@ def _changes(f):
     return out
 
 
+def _tail(f):
+    """Where a JPEG's first picture ends when a film or another picture comes
+    after it, else None."""
+    last = None
+    for _marker, at, body in _segments(f):
+        last = at + 4 + len(body)
+    if last is None:
+        return None
+    f.seek(last)
+    at, held = last, b""
+    while True:                             # in the picture itself FF D9 cannot stand: it is its end
+        data = held + f.read(1024 * 1024)
+        if len(data) == len(held):
+            return None
+        end = data.find(b"\xff\xd9")
+        if end >= 0:
+            break
+        held = data[-1:]
+        at += len(data) - 1
+    end += at + 2
+    f.seek(end)
+    while True:
+        data = f.read(1024 * 1024)
+        if not data:
+            return None
+        if data.strip(b"\0\n\r "):
+            return end
+
+
+def unsure(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+            if head.startswith(b"\x89PNG\r\n"):
+                return _chunk(f, 8, ">", 12, (b"eXIf",))
+            if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+                return _chunk(f, 12, "<", 8, (b"EXIF", b"XMP "))
+    except (OSError, struct.error):
+        return False
+    return head[4:8] == b"ftyp" and head[8:12] in (b"heic", b"heix", b"heim", b"heis", b"hevc", b"mif1", b"msf1", b"avif", b"crx ") \
+        or head.startswith((b"II*\0", b"MM\0*", b"FUJIFILM", b"IIU\0", b"IIRO"))
+
+
+def _chunk(f, at, order, extra, names):
+    """Has a PNG or WebP one of the parts NAMES?"""
+    for _ in range(10000):
+        f.seek(at)
+        head = f.read(8)
+        if len(head) < 8:
+            return False
+        size, kind = (struct.unpack(order + "I", head[:4])[0], head[4:]) if order == ">" else (struct.unpack(order + "I", head[4:])[0], head[:4])
+        if kind in names:
+            return True
+        at += size + extra + (size % 2 if order == "<" else 0)
+    return False
+
+
 def found(path):
     try:
         with open(path, "rb") as f:
-            return bool(_changes(f))
+            return bool(_changes(f)) or _tail(f) is not None
     except (OSError, struct.error, ValueError):
         return False
 
@@ -142,9 +201,11 @@ def without(path, target):
     import shutil
     try:
         with open(path, "rb") as f:
-            changes = _changes(f)
+            changes, end = _changes(f), _tail(f)
         shutil.copyfile(path, target)
         with open(target, "r+b") as f:
+            if end is not None:
+                f.truncate(end)
             for at, data in changes:
                 f.seek(at)
                 f.write(data)

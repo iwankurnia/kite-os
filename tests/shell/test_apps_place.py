@@ -52,3 +52,27 @@ def test_damaged_files_say_nothing(tmp_path):
     for n in range(0, len(whole), 7):
         place.found(put(tmp_path / "cut.jpg", whole[:n]))
         place.found(put(tmp_path / "bad.jpg", whole[:n] + b"\xff" * 8 + whole[n + 8:]))
+
+
+def test_what_comes_behind_the_picture_goes_too(tmp_path):
+    """A moving photo's film and a second picture have places of their own."""
+    film = struct.pack(">I", 8) + b"ftyp" + b"+52.5200+013.4050/" * 3
+    for behind in (film, exif()):
+        path = put(tmp_path / "m.jpg", exif(False) + behind)
+        assert place.found(path)
+        now = open(place.without(path, str(tmp_path / "n.jpg")), "rb").read()
+        assert now == exif(False)
+    assert not place.found(put(tmp_path / "padded.jpg", exif(False) + b"\0" * 4000))
+    long = exif(False)[:-2] + b"x" * (3 * 1024 * 1024 - 1) + b"\xff\0" + b"\xff\xd9"          # its end across two reads
+    assert not place.found(put(tmp_path / "long.jpg", long)) and place.found(put(tmp_path / "long2.jpg", long + film))
+
+
+def test_kinds_that_are_not_looked_at_are_named(tmp_path):
+    png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + b"\0" * 17
+    assert place.unsure(put(tmp_path / "a.heic", b"\0\0\0\x18ftypheic" + b"\0" * 20)) and place.unsure(put(tmp_path / "a.tif", b"II*\0" + b"\0" * 20))
+    assert not place.unsure(put(tmp_path / "a.png", png + struct.pack(">I", 0) + b"IEND" + b"\0" * 4))
+    assert place.unsure(put(tmp_path / "b.png", png + struct.pack(">I", 4) + b"eXIf" + b"\0" * 8))
+    webp = b"RIFF\0\0\0\0WEBP" + b"VP8 " + struct.pack("<I", 3) + b"abc\0"
+    assert not place.unsure(put(tmp_path / "a.webp", webp)) and place.unsure(put(tmp_path / "b.webp", webp + b"EXIF" + struct.pack("<I", 0)))
+    for path in (put(tmp_path / "c.jpg", exif()), put(tmp_path / "x.txt", b"words"), str(tmp_path / "none")):
+        assert not place.unsure(path)
