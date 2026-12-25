@@ -3,7 +3,7 @@
 itself. Nothing is installed and nothing reaches the desktop in use.
 
     desk up NAME [--size 1366x768] [--scale 1] [--theme light|dark] [--text 1.25]
-                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE] [--bind DIR[:WHERE]] [--home-mb 30]
+                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE] [--bind DIR[:WHERE]] [--home-mb 30] [--home DIR]
                  [--damage junk|nuls|empty]     (--app: a bare compositor with one program)
     desk down NAME | desk list | desk log NAME [WORDS]
     desk run NAME COMMAND ...           a program inside, in the background
@@ -14,13 +14,16 @@ itself. Nothing is installed and nothing reaches the desktop in use.
     desk click NAME 'WORDS' | X Y [--right] [--double]      by the words, name or tooltip on a control
     desk move NAME X Y | desk drag NAME X Y X2 Y2 | desk tap NAME X Y | desk key NAME ctrl+shift+a | desk type NAME 'text'
     desk check NAME                     what is wrong with what is shown: cut, clipped, nameless, small, pale, too wide
+                                        (tests/desk/pictures: every window and pop-up, with this check on each)
     desk long NAME                      every label gets a long text in turn: what makes a window grow?
     desk frames NAME SECONDS            frames and hold-ups of every program meanwhile
     desk eval NAME PID|WORD 'PYTHON'    in the program (Gtk, find('words'), windows() are there)
 
 The desk is a sandbox (bwrap): the packages' files lie over /usr, HOME, /tmp, /run and the
 buses are its own, there is no network, and NetworkManager, UPower, BlueZ and logind are
-stand-ins (python3-dbusmock: KITE_DESK_TOOLS names a folder where it is unpacked)."""
+stand-ins (python3-dbusmock: KITE_DESK_TOOLS names a folder where it is unpacked). KITE_DESK_LAYERS names
+folders (with a usr in them, ":" between) that lie over it too: plug-ins just built. On a computer
+without KiteOS and without a graphics chip: tests/desk/ci."""
 import argparse
 import fcntl
 import glob
@@ -109,6 +112,8 @@ class Desk:
         for part in ("run", "home", "tmp", "over/usr/share/kite/shell", "etc"):
             os.makedirs(os.path.join(self.dir, part))
         os.chmod(self.run, 0o700)
+        if o.home:
+            shutil.copytree(o.home, self.dir + "/home", dirs_exist_ok=True)
         with open(REPO + "/packages/kite-shell/usr/share/kite/shell/wayfire.ini", encoding="utf-8") as f:
             text = f.read()
         text = re.sub(r"(?m)^(plugins = .*)$", r"\1 stipc", text, count=1)
@@ -117,6 +122,8 @@ class Desk:
         layers = [d for d in sorted(glob.glob(REPO + "/packages/*/usr")) if "/kite-chromebook/" not in d and "/kite-quirks" not in d]
         cmd = ["bwrap", "--unshare-pid", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--hostname", "kite-desk",
                "--overlay-src", "/usr"]
+        # built from this checkout, or from elsewhere: folders with a usr in them (a plug-in that is not installed yet)
+        layers += [d + "/usr" for d in os.environ.get("KITE_DESK_LAYERS", "").split(":") if d]
         for d in layers + [self.dir + "/over/usr"]:
             cmd += ["--overlay-src", d]
         cmd += ["--ro-overlay", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/sbin", "/sbin",
@@ -140,7 +147,8 @@ class Desk:
                "WLR_RENDERER_ALLOW_SOFTWARE": "1", "KITE_DESK_PROBE": "1", "NO_AT_BRIDGE": "1", "PYTHONDONTWRITEBYTECODE": "1",
                "PYTHONPATH": "/desk/probe", "XDG_SESSION_ID": "1", "XDG_SEAT": "seat0", "XDG_VTNR": "1", "XDG_SESSION_CLASS": "user",
                "PYTHONFAULTHANDLER": "1"}
-        nodes = sorted(glob.glob("/dev/dri/renderD*"))
+        # without a graphics chip: a screen in software (modprobe vkms), which has a card and no render node
+        nodes = sorted(glob.glob("/dev/dri/renderD*")) or sorted(glob.glob("/dev/dri/card*"))
         if nodes:
             env["WLR_RENDER_DRM_DEVICE"] = nodes[0]
         if o.soft:
@@ -395,23 +403,43 @@ def say(e):
                              " ." + ".".join(classes[:2]) if classes else "", e["rect"])
 
 
-def check(desk, scale):
+def sideways(widgets, e):
+    """In something that scrolls sideways, where reaching out is no fault?"""
+    while e["parent"] >= 0:
+        e = widgets[e["parent"]]
+        if "hscroll" in e and e["hscroll"][1] > e["hscroll"][2] + 1:
+            return True
+    return False
+
+
+class Fault(str):
+    """A line of `desk check`. SURE: wrong beyond doubt (tests/desk/pictures fails on it), else to be looked at."""
+    def __new__(cls, kind, tag, words, sure=False, window=""):
+        line = super().__new__(cls, "%-9s %s: %s" % (kind, tag, words))
+        line.kind, line.sure, line.window = kind, sure, window
+        return line
+
+
+def check(desk, shot=None):
+    """What is wrong with what is shown, as a list of Fault. SHOT: a picture of it that was taken already."""
     from PIL import Image
-    shot = desk.dir + "/tmp/check.png"
-    desk.shot(shot)
+    if shot is None:
+        shot = desk.dir + "/tmp/check.png"
+        desk.shot(shot)
     image = Image.open(shot).convert("RGB")
+    scale = image.width / float(desk.wf("window-rules/list-outputs")[0]["geometry"]["width"])       # a program may have changed it
     found = []
     for pid, w, spot in desk.trees():
         tag = "%s (%s)" % (w["title"] or w["class"], pid)
         widgets, seen = w["widgets"], set()
 
-        def tell(kind, e, more=""):
-            line = "%-9s %s: %s%s" % (kind, tag, say(e), "  " + more if more else "")
+        def tell(kind, e, more="", sure=False):
+            line = Fault(kind, tag, say(e) + ("  " + more if more else ""), sure, w["title"] or w["class"])
             if line not in seen:
                 seen.add(line)
                 found.append(line)
         if w["kind"] == "toplevel" and spot and (w["min"][0] > 400 or w["min"][1] > 460) and w["class"] not in ("Bar", "Panel"):
-            found.append("MINIMUM   %s: cannot be smaller than %d x %d" % (tag, w["min"][0], w["min"][1]))
+            found.append(Fault("MINIMUM", tag, "cannot be smaller than %d x %d" % tuple(w["min"]), window=w["title"] or w["class"]))
         for e in widgets:
             x, y, ww, hh = e["rect"]
             sx, sy, sw, sh = e["shown"]
@@ -420,15 +448,16 @@ def check(desk, scale):
             parent = widgets[e["parent"]] if e["parent"] >= 0 else None
             if ww < e["min"] - 1:
                 tell("SQUEEZED", e, "has %d px, needs %d" % (ww, e["min"]))
-            if x + ww > w["width"] + 1 or x < -1:
-                tell("OUTSIDE", e, "the window is %d wide" % w["width"])
+            if (x + ww > w["width"] + 1 or x < -1) and hh > 1:
+                outer = parent is None or parent["rect"][0] >= -1 and parent["rect"][0] + parent["rect"][2] <= w["width"] + 1
+                tell("OUTSIDE", e, "the window is %d wide" % w["width"], outer and not sideways(widgets, e))
             if "hscroll" in e and e["hscroll"][1] > e["hscroll"][2] + 2 and e["hscroll"][2] > 0:
                 tell("SIDEWAYS", e, "scrolls sideways: %s" % e["hscroll"])
             if "text" in e and e["text"].strip() and e["type"] != "Entry":
                 if e["words"][0] > ww + 1 and not e["cut"]:
-                    tell("CLIPPED", e, "the words need %d px" % e["words"][0])
+                    tell("CLIPPED", e, "the words need %d px" % e["words"][0], e["seen"] > 0.05)
                 if e["words"][1] > hh + 2:
-                    tell("CLIPPED", e, "the words need %d px of height, have %d" % (e["words"][1], hh))
+                    tell("CLIPPED", e, "the words need %d px of height, have %d" % (e["words"][1], hh), e["seen"] > 0.05)
                 if e["cut"] and not e.get("tooltip"):
                     tell("CUT", e, "ends in … and has no tooltip")
                 if e["px"] < 11.5:
@@ -445,16 +474,22 @@ def check(desk, scale):
                             ratio = contrast(ink, back)
                             need = 3.0 if e["px"] >= 24 or (e["bold"] and e["px"] >= 18.6) else 4.5
                             if 1.15 < ratio < need - 0.05:
-                                tell("PALE", e, "contrast %.1f, needs %.1f (%s on %s)" % (ratio, need, "#%02x%02x%02x" % ink, "#%02x%02x%02x" % back))
+                                # thin letters never reach their own colour in a picture: what the style says counts too,
+                                # and a ground of many colours (a wallpaper, a picture) has no one contrast
+                                full = e["colour"][3] * e["seen"]
+                                meant = contrast([255 * c * full + g * (1 - full) for c, g in zip(e["colour"], back)], back)
+                                even = sum(n for n, c in colours if max(abs(p - q) for p, q in zip(c, back)) <= 6) > 0.4 * crop.width * crop.height
+                                tell("PALE", e, "contrast %.1f, by its style %.1f, needs %.1f (%s on %s)" % (
+                                    ratio, meant, need, "#%02x%02x%02x" % ink, "#%02x%02x%02x" % back),
+                                    meant < need - 0.05 and even and not e["behind"] and any(c.isalnum() for c in e["text"]))
             if e.get("target") and e["on"]:
                 name = e.get("name") or e.get("text")
                 if not name and e["type"] not in ("ListBoxRow", "FlowBoxChild", "Row"):
                     inner = [k for k in widgets if k["i"] > e["i"] and k.get("text")]
                     if not any(under(widgets, k, e["i"]) for k in inner):
-                        tell("NAMELESS", e, "a screen reader has nothing to say" + (" (tooltip only)" if e.get("tooltip") else " and there is no tooltip"))
+                        tell("NAMELESS", e, "a screen reader has nothing to say" + (" (tooltip only)" if e.get("tooltip") else " and there is no tooltip"), True)
                 if min(ww, hh) < 24 and e["type"] not in ("Entry", "Scale", "TextView", "_Slider", "LinkButton"):
                     tell("SMALL", e, "a target of %d x %d" % (ww, hh))
-            del parent
     return found
 
 
@@ -464,6 +499,25 @@ def under(widgets, e, index):
             return True
         e = widgets[e["parent"]]
     return False
+
+
+def up_choices():
+    p = argparse.ArgumentParser(prog="desk up")
+    p.add_argument("--size", default="1366x768")
+    p.add_argument("--scale", type=float, default=1.0)
+    p.add_argument("--theme", default="light")
+    p.add_argument("--text", type=float, default=1.0)
+    p.add_argument("--app")
+    p.add_argument("--no-sound", action="store_true")
+    p.add_argument("--soft", action="store_true")
+    p.add_argument("--standalone", action="store_true", help="each app in a process of its own (KITE_APPHOST=0)")
+    p.add_argument("--set", action="append", help="KEY=VALUE for kite-shell-config set kite-shell")
+    p.add_argument("--env", action="append")
+    p.add_argument("--bind", action="append", help="DIR[:WHERE], a folder of this computer in the desk (a test's engine socket)")
+    p.add_argument("--home", help="a folder whose files are in the home before anything starts")
+    p.add_argument("--home-mb", type=int, help="the home on a disk of so many MB")
+    p.add_argument("--damage", choices=("junk", "nuls", "empty"), help="every settings file is damaged like that")
+    return p
 
 
 def main():
@@ -485,21 +539,7 @@ def main():
             fail("%s is not up (one that is not used for %d s gives way to others): desk up %s" % (desk.name, IDLE, desk.name))
         open(desk.dir + "/used", "w").close()
     if verb == "up":
-        p = argparse.ArgumentParser(prog="desk up")
-        p.add_argument("--size", default="1366x768")
-        p.add_argument("--scale", type=float, default=1.0)
-        p.add_argument("--theme", default="light")
-        p.add_argument("--text", type=float, default=1.0)
-        p.add_argument("--app")
-        p.add_argument("--no-sound", action="store_true")
-        p.add_argument("--soft", action="store_true")
-        p.add_argument("--standalone", action="store_true", help="each app in a process of its own (KITE_APPHOST=0)")
-        p.add_argument("--set", action="append", help="KEY=VALUE for kite-shell-config set kite-shell")
-        p.add_argument("--env", action="append")
-        p.add_argument("--bind", action="append", help="DIR[:WHERE], a folder of this computer in the desk (a test's engine socket)")
-        p.add_argument("--home-mb", type=int, help="the home on a disk of so many MB")
-        p.add_argument("--damage", choices=("junk", "nuls", "empty"), help="every settings file is damaged like that")
-        desk.up(p.parse_args(rest))
+        desk.up(up_choices().parse_args(rest))
     elif verb == "down":
         desk.down()
     elif verb == "log":
@@ -553,8 +593,7 @@ def main():
     elif verb == "type":
         desk.type(rest[0])
     elif verb == "check":
-        scale = json.loads(open(desk.run + "/ready").read())["scale"]
-        lines = check(desk, scale)
+        lines = check(desk)
         print("\n".join(lines) if lines else "nothing found")
     elif verb == "long":
         for pid, answer in desk.probes({"do": "long"}):
