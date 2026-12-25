@@ -89,7 +89,6 @@ SHADE_OPEN_MS = 260     # a shade's whole way down, slowing as it lands (Android
 SHADE_CLOSE_MS = 220    # ... and back up, speeding up as it leaves; less when it is part way
 DROP_OPEN_MS = 220      # a card from the status bar sliding down its whole height
 DROP_CLOSE_MS = 160     # ... and back up behind the bar
-BAR = 40                # kept free under a card that drops from the status bar
 DRAG_OPEN = 1.0 / 3     # a dragged card opens when this much of it is out ...
 FLICK = 0.3             # ... or the finger was this fast inwards (px/ms)
 DRAG_SLOP = 12          # px a finger moves before a swipe up on a shade lifts it
@@ -106,7 +105,7 @@ def current():
 
 def fit_open_card():
     """The on-screen keyboard came or went under an open card."""
-    if _current is not None and not _current.dropping:
+    if _current is not None:
         _current.fit_room()
 
 
@@ -301,7 +300,7 @@ def toasts(show):
 
 
 def shade_toasts(open_):
-    """A shade opened (OPEN_) or closed: the notification cards step away
+    """A shade or a card under the status bar opened (OPEN_) or closed: the notification cards step away
     while it is open (kiteshell.notify, shade())."""
     try:
         from . import notify
@@ -316,7 +315,8 @@ def set_tip(button, text):
     """A bar button's tooltip, kept aside while its card is open."""
     from .tips import wrap
     text = wrap(text)
-    button.get_accessible().set_name(text or "")
+    if text:
+        button.get_accessible().set_name(text)
     if button.get_style_context().has_class("open"):
         button.kite_tip = text
     else:
@@ -337,11 +337,12 @@ class Popup:
             old.get_style_context().remove_class("open")
             set_tip(old, getattr(old, "kite_tip", None))
         self.anchor = anchor
-        if anchor is not None and not anchor.get_style_context().has_class("open"):
+        if anchor is not None and old is not anchor:
             # No tooltip over its own open card (A1-14): kept aside, back
             # when the card closes.
             anchor.kite_tip = anchor.get_tooltip_text()
-            anchor.get_accessible().set_name(anchor.kite_tip or "")      # the button's only words
+            if anchor.kite_tip:
+                anchor.get_accessible().set_name(anchor.kite_tip)      # the button's only words
             anchor.get_style_context().add_class("open")
             anchor.set_tooltip_text(None)
             anchor.trigger_tooltip_query()
@@ -422,11 +423,6 @@ class Popup:
             return
         if _current is not None and _current is not self:
             _current.close(animate=False)
-        for hook in list(opened_hooks):
-            try:
-                hook(self)
-            except Exception as e:
-                print("kiteshell.popup: %s" % e)
         display = Gdk.Display.get_default()
         monitor = None
         centre = None
@@ -452,6 +448,11 @@ class Popup:
         # the part of a shade the status bar asked for (one opening only)
         self.shade_part = getattr(self, "next_part", None) if self.shade else None
         self.next_part = None
+        for hook in list(opened_hooks):
+            try:
+                hook(self)
+            except Exception as e:
+                print("kiteshell.popup: %s" % e)
         if self.shade:
             self.open_shade(display, monitor, dragging)
             return
@@ -511,7 +512,7 @@ class Popup:
         self.mark_anchor(None)
         if _current is None:
             toasts(True)
-            if self.shade:
+            if self.shade or self.dropping:
                 shade_toasts(False)
                 autohide.hold("field", False)
         try:
@@ -1107,12 +1108,12 @@ class Popup:
         global _current
         if monitor is not None:
             GtkLayerShell.set_monitor(self.drop_win, monitor)
-            height = monitor.get_geometry().height
+            self.screen_height = monitor.get_geometry().height
         else:
-            height = self.drop_win.get_screen().get_height()
+            self.screen_height = self.drop_win.get_screen().get_height()
         self.slide = motion.slide(SLIDE)
         self.below = 0
-        self.room = max(200, height - statusbar.HEIGHT - BAR - 2 * GAP)
+        self.measure_room()
         try:
             self.arrange(False, False)
         except Exception as e:
@@ -1122,6 +1123,7 @@ class Popup:
         _current = self
         self.mark_anchor(anchor)
         toasts(False)
+        shade_toasts(True)                # they come where the calendar drops, and hid it
         try:
             self.shown()
         except Exception as e:

@@ -1485,6 +1485,7 @@ def _make_card(app):
             else:
                 more.connect("clicked", lambda _b: card.launch(settings_argv or ["kite-settings", settings_page]))
             self.pack_end(more, False, False, 0)
+            self.more = more
 
         def searching(self, on):
             """The Refresh button while a search runs: spinner, not pressable."""
@@ -1522,12 +1523,17 @@ def _make_card(app):
         def fit_list(self):
             """The list scrolls sooner (LIST_HEIGHT) where the whole page would
             not fit above the bar: a small screen at 150 %, or Cast's
-            projection modes under the list."""
+            projection modes under the list. With the on-screen keyboard on such
+            a screen the way to Settings gives its place to the list as well."""
+            self.more.show()
             others = 20 + self.get_spacing() * 4             # the page's padding, the gaps between its parts
             for child in self.get_children():
                 if child is not self.scroller and child.get_visible():
                     others += child.get_preferred_height()[1]
             others += self.card.foot.get_preferred_height()[1]
+            if self.card.free_room() - others < 2 * 44:
+                others -= self.more.get_preferred_height()[1] + self.get_spacing()
+                self.more.hide()
             self.scroller.set_max_content_height(max(2 * 44, min(LIST_HEIGHT, self.card.free_room() - others)))
 
         def bring(self, row):
