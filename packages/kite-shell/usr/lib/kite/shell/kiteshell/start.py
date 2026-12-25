@@ -810,35 +810,20 @@ def _make_start(app):
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.ALWAYS)     # its room is always kept: nothing shifts
             scroll.set_overlay_scrolling(False)
             bar = scroll.get_vscrollbar()
-            bar.set_opacity(0)
-            state = {"wait": 0, "fade": 0, "over": False}
-
-            def stop(key):
-                if state[key]:
-                    GLib.source_remove(state[key])
-                    state[key] = 0
-
-            def fade():
-                left = max(bar.get_opacity() - 0.25, 0)
-                bar.set_opacity(left)
-                if left == 0:
-                    state["fade"] = 0
-                    return False
-                return True
+            state = {"wait": 0, "over": False}
 
             def later():
                 state["wait"] = 0
-                if not state["over"]:
-                    state["fade"] = GLib.timeout_add(30, fade)
+                mark(bar, "shown", state["over"])           # start.css fades it
                 return False
 
             def show(*_):
                 adj = scroll.get_vadjustment()
                 if not self.is_open or adj.get_upper() <= adj.get_page_size():
                     return                  # prepare() scrolling the closed drawer to the top; nothing to scroll
-                stop("wait")
-                stop("fade")
-                bar.set_opacity(1)
+                if state["wait"]:
+                    GLib.source_remove(state["wait"])
+                mark(bar, "shown", True)
                 state["wait"] = GLib.timeout_add(BAR_HIDE_MS, later)
 
             def over(on):
@@ -930,7 +915,7 @@ def _make_start(app):
                 if xy is None:
                     continue
                 top = xy[1] - value
-                if top < self.PIN_TOP:
+                if top + lab.get_allocated_height() <= 0:        # out of sight
                     current = lab
                 else:
                     upcoming = top
@@ -1262,7 +1247,7 @@ def _make_start(app):
                 return True
             if not self.room_for_pin():
                 return False
-            cards.put(self.home.card(src, 10, ghost=True))
+            cards.put(self.home.card(src, ghost=True))
             return True
 
         def room_for_pin(self):
@@ -1491,7 +1476,7 @@ def _make_start(app):
             if naming:
                 return False
             if event.state & Gdk.ModifierType.MOD1_MASK:
-                return self.on_alt(event)
+                return False
             enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter)
             quiet = enter and event.state & Gdk.ModifierType.CONTROL_MASK
             # Done here, not by the entry's key binding: bindings are matched
@@ -1538,26 +1523,6 @@ def _make_start(app):
                 self.entry.set_position(pos + len(event.string))
                 return True
             return False
-
-        def on_alt(self, event):
-            """Alt with a figure opens a numbered app, with a letter the row that
-            shows it. By what the key prints, or by its place on the keyboard
-            (figures behind Shift, another script)."""
-            char = chr(Gdk.keyval_to_unicode(event.keyval) or 32).lower()
-            if not (char.isascii() and char.isalnum()):
-                from kitesettings import xkb
-                name = xkb._EVDEV.get(event.hardware_keycode - 8, "")
-                char = name.lower() if len(name) == 1 else ""
-            if not char:
-                return False
-            if self.shown_text != self.entry.get_text():
-                self.refresh()
-            item = self.results.keys.get(char) if self.results.get_visible() else \
-                self.home.numbered(int(char)) if char.isdigit() else None
-            if item is None or not item.get_sensitive():
-                return False
-            self.activate(item)
-            return True
 
         def stops(self):
             """What the arrow keys walk through: the buttons on show, with where

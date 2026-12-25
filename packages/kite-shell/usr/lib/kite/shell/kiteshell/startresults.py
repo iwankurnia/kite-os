@@ -36,9 +36,9 @@ class Results(Gtk.Box):
         self.table = None               # known safe ways to start an app
         self.pages = None               # Settings' pages (startpages.Index)
         self.text = None                # what is drawn
+        self.top = None                 # the best match's card (an app, a command)
         self.best = None                # what Enter opens
         self.more = False               # all the apps that match, not only the first
-        self.keys = {}                  # a letter -> its item, for Alt+letter
         self.app = None                 # the app of the best match, for what runs
         self.asked = 0                  # the number of the last question about it
         self.found = None               # (pids, their processes) of that app
@@ -62,14 +62,13 @@ class Results(Gtk.Box):
         """Start is closed: nothing of the last search stays."""
         self.asked += 1
         clear(self)
-        self.files = self.best = self.app = self.found = self.text = None
-        self.files_found, self.files_text, self.keys, self.more = None, "", {}, False
+        self.files = self.top = self.best = self.app = self.found = self.text = None
+        self.files_found, self.files_text, self.more = None, "", False
 
     def show(self, text):
         if text != self.text:
             self.more = False
-        self.text, self.best, self.app, self.files = text, None, None, None
-        self.keys = {}
+        self.text, self.top, self.best, self.app, self.files = text, None, None, None, None
         clear(self)
         command = startcommands.command_of(text)
         if command is not None:
@@ -95,7 +94,14 @@ class Results(Gtk.Box):
         return lab
 
     def mark_best(self):
-        for item in self.items():
+        """What Enter opens: the best match, else the first of the rows; none
+        while that is a file of the last search."""
+        items = self.items()
+        if self.top is not None:
+            self.best = self.top
+        else:
+            self.best = items[0] if items and items[0].get_sensitive() else None
+        for item in items:
             mark(item, "best", item is self.best)
 
     def items(self):
@@ -109,18 +115,8 @@ class Results(Gtk.Box):
         look(self)
         return out
 
-    def give_letters(self, items):
-        """Alt+letter for each of ITEMS that shows its key."""
-        items = [i for i in items if i.letter_words]
-        for item, letter in zip(items, startdata.alt_letters([i.letter_words for i in items], "".join(self.keys))):
-            item.letter.set_text("Alt+%s" % letter if letter else "")
-            item.letter.set_visible(bool(letter))
-            if letter:
-                self.keys[letter.lower()] = item
-
-    def line(self, image, title, under, what, words=None, end=Pango.EllipsizeMode.END, right=None):
-        """A row: a picture, a title, a quiet line under it, a key at the right.
-        WORDS: what its Alt+letter is taken from (None: it has none)."""
+    def line(self, image, title, under, what, end=Pango.EllipsizeMode.END, right=None, badge=None):
+        """A row: a picture, a title, a quiet line under it, facts at the RIGHT."""
         s = self.start
         item = Item(s, what, "result", title if not under else "%s, %s" % (title, under), "result")
         box = Gtk.Box(spacing=9)
@@ -135,10 +131,9 @@ class Results(Gtk.Box):
         box.pack_start(both, True, True, 0)
         if right:
             box.pack_end(style(Gtk.Label(label=right), "result-facts"), False, False, 0)
-        item.letter = chip("")
-        item.letter.set_no_show_all(True)
-        item.letter_words = words
-        box.pack_end(item.letter, False, False, 0)
+        if badge:
+            badge.set_valign(Gtk.Align.CENTER)
+            box.pack_end(badge, False, False, 0)
         item.add(box)
         tips.when_cut(item, item.title)
         return item
@@ -160,13 +155,13 @@ class Results(Gtk.Box):
                 self.pack_start(self.app_line(i), False, False, 0)
             if len(best) > MOST_APPS and not self.more:
                 self.pack_start(self.line(self.sign("view-more-horizontal-symbolic"), "Show %d more" % (len(best) - MOST_APPS),
-                                          None, ("more-apps",), "show"), False, False, 0)
+                                          None, ("more-apps",)), False, False, 0)
         self.actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.pack_start(self.actions, False, False, 0)
         self.fill_actions()
         rows = [self.app_line(i) for i in settings[:MOST_SETTINGS]]
         rows += [self.line(self.sign(p["icon"]), p["title"], "Settings › %s" % p["under"] if p["under"] else "Settings",
-                           ("page", p["page"], p["row"]), p["title"])
+                           ("page", p["page"], p["row"]))
                  for p in (self.pages.search(text, MOST_SETTINGS) if self.pages is not None and len(text.strip()) > 1 else [])]
         if rows:
             self.section(self, "Settings")
@@ -186,7 +181,7 @@ class Results(Gtk.Box):
     def app_line(self, aid):
         s = self.start
         app = s.by_id[aid]
-        return self.line(s.icon(aid, LINE_ICON), app["name"], self.kind(app), ("app", aid), app["name"])
+        return self.line(s.icon(aid, LINE_ICON), app["name"], self.kind(app), ("app", aid), badge=s.badge([aid]))
 
     @staticmethod
     def kind(app):
@@ -227,7 +222,7 @@ class Results(Gtk.Box):
                 tips.when_cut(item, cut)
                 wrap.add(item)
             card.pack_start(wrap, False, False, 0)
-        self.best = top
+        self.top = top
         return card
 
     @staticmethod
@@ -262,42 +257,35 @@ class Results(Gtk.Box):
     def fill_actions(self):
         """Run it in Terminal, end it, start it another way."""
         s, text = self.start, self.text.strip()
-        for letter in [k for k, i in self.keys.items() if i.get_ancestor(Gtk.Box) is self.actions]:
-            del self.keys[letter]
         clear(self.actions)
         rows = []
-        best = self.best.what[1] if self.best is not None else None
+        best = self.top.what[1] if self.top is not None else None
         app = s.by_id[best] if best else None
         pids = self.found[0] if self.found is not None and self.app is app else []
         if len(text) > 1 and not any(c.isspace() for c in text):
             found = self.programs.beginning(text, 1)
             if found and (found[0] == text or len(text) > 2):
                 rows.append(self.line(s.named_icon("kite-terminal", LINE_ICON), ">" + found[0], "Run it in Terminal",
-                                      ("run", found[0]), found[0]))
+                                      ("run", found[0])))
         if pids:
-            rows.append(self.kill_line(app, "kill"))
+            rows.append(self.kill_line(app))
         if app is not None and self.table:
             for command, words, argv, alone in startcommands.actions(self.table, app["exec"], GLib.find_program_in_path):
                 if not (alone and pids):
                     rows.append(self.line(self.sign("media-playback-start-symbolic"), ">" + command, words,
-                                          ("start", argv, app["id"]), words.replace("Start", "")))
+                                          ("start", argv, app["id"])))
         if rows:
             self.section(self.actions, "Commands & Actions")
             for row in rows:
                 self.actions.pack_start(row, False, False, 0)
         self.actions.show_all()
-        self.give_letters(self.fresh())
 
-    def fresh(self):
-        """The rows that show a letter and have none yet."""
-        return [i for i in self.items() if getattr(i, "letter_words", None) and i not in self.keys.values()]
-
-    def kill_line(self, app, letter):
+    def kill_line(self, app):
         n = self.found[1]
         name = startcommands.short_name(app)
         return self.line(self.start.named_icon("kite-terminal", LINE_ICON), ">kill " + name,
                          "End the running instance of %s" % app["name"] if n == 1
-                         else "End %d running instances of %s" % (n, app["name"]), ("kill", app["id"]), letter)
+                         else "End %d running instances of %s" % (n, app["name"]), ("kill", app["id"]))
 
     def ask_running(self, app):
         """Is APP running? Answered from a thread; fill_actions then."""
@@ -357,14 +345,10 @@ class Results(Gtk.Box):
 
     def fill_files(self):
         box = self.files
-        for letter in [k for k, i in self.keys.items() if i.what[0] in ("more", "web")]:
-            del self.keys[letter]
         clear(box)
         q = self.text
         state = filesearch.files_state(self.files_found, self.files_text, q)
         found = self.files_found or []
-        if self.best is not None and self.best.what[0] in ("file", "web"):
-            self.best = None
         if found:
             self.section(box, "Matching Files")
             rows = [self.file_line(f) for f in found]
@@ -374,23 +358,18 @@ class Results(Gtk.Box):
                 for row in rows:
                     row.set_sensitive(False)
                     row.set_opacity(ASLEEP)
-            elif self.best is None:
-                self.best = rows[0]
             for row in rows:
                 box.pack_start(row, False, False, 0)
             if GLib.find_program_in_path("kite-files"):
-                box.pack_start(self.line(self.sign("system-search-symbolic"), "Show more in Files", None, ("more", q), "more"),
+                box.pack_start(self.line(self.sign("system-search-symbolic"), "Show more in Files", None, ("more", q)),
                                False, False, 0)
-        if self.best is None and not found and state != "stale" and not self.keys:
+        if self.top is None and not found and state != "stale" and len(self.items()) == 0:
             what = "No apps, settings or files match" if self.files_found is not None else "No apps or settings match"
             box.pack_start(style(Gtk.Label(label=what), "empty"), False, False, 0)
         self.section(box, "Web")
-        web = self.line(self.sign("globe-symbolic"), "Search the web for ‘%s’" % q.strip(), "Brave Search", ("web", q), "web")
+        web = self.line(self.sign("globe-symbolic"), "Search the web for ‘%s’" % q.strip(), "Brave Search", ("web", q))
         box.pack_start(web, False, False, 0)
-        if self.best is None and not self.keys:
-            self.best = web
         box.show_all()
-        self.give_letters(self.fresh())
 
     def file_line(self, f):
         # the indexer's type; without one (contents not read), from the name
@@ -445,14 +424,14 @@ class Results(Gtk.Box):
             row.pack_start(quiet, False, False, 0)
             card.pack_start(row, False, False, 0)
             self.pack_start(card, False, False, 0)
-            self.best = top
+            self.top = top
         first = [n for n in first if n != typed]
         rows = []
         if first:
             self.section(self, "Programs")
             for n, name in enumerate(first):
                 row = self.line(s.named_icon("kite-terminal", LINE_ICON), ">" + name,
-                                "Run it in Terminal" + ("  •  Tab writes it out" if n == 0 else ""), ("run", name), name)
+                                "Run it in Terminal" + ("  •  Tab writes it out" if n == 0 else ""), ("run", name))
                 rows.append(row)
         for row in rows:
             self.pack_start(row, False, False, 0)
@@ -460,13 +439,12 @@ class Results(Gtk.Box):
             lab = self.section(self, "Last commands")
             lab.set_tooltip_text("Kept on this computer only")
             for c in past:
-                self.pack_start(self.line(self.sign("document-open-recent-symbolic"), ">" + c, None, ("run", c), c), False, False, 0)
-            self.pack_start(self.line(self.sign("user-trash-symbolic"), "Clear the last commands", None, ("forget",), "clear"),
+                self.pack_start(self.line(self.sign("document-open-recent-symbolic"), ">" + c, None, ("run", c)), False, False, 0)
+            self.pack_start(self.line(self.sign("user-trash-symbolic"), "Clear the last commands", None, ("forget",)),
                             False, False, 0)
         if not typed and not past:
             self.pack_start(style(Gtk.Label(label="Type a command. Enter runs it in Terminal", wrap=True), "empty"), False, False, 0)
         self.completion = first[0] if first else None
-        self.give_letters(self.fresh())
         app = startcommands.named_app(command, s.shown)
         if app is not None:
             self.ask_running(app)
@@ -476,9 +454,8 @@ class Results(Gtk.Box):
         first, as `kill` itself takes only numbers."""
         clear(self.ending)
         self.section(self.ending, "Best Match")
-        row = self.kill_line(self.app, "kill")
+        row = self.kill_line(self.app)
         self.ending.pack_start(row, False, False, 0)
         self.ending.show_all()
-        self.best = row
-        self.give_letters(self.fresh())
+        self.top = row
         self.mark_best()

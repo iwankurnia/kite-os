@@ -1,7 +1,6 @@
 """KiteOS Start as in the owner's pictures of 2026-12-25 and as he changed them
 the same evening (docs/audit/start.md): pins, the apps used last, All Apps by
-the alphabet, a folder unfolded in place, the arrow keys, Alt+letter, times and
-shares. No screen."""
+the alphabet, a folder unfolded in place, the arrow keys, times and shares. No screen."""
 import json
 import os
 import sys
@@ -185,14 +184,6 @@ def test_arrow_keys():
     assert go(4, "down") == 7 and go(4, "right") is None
     assert go(5, "down") == 6 and go(6, "up") == 5 and go(6, "down") is None
     assert go(5, "right") == 7 and go(7, "left") == 5 and go(5, "up") == 0
-
-
-def test_alt_letters():
-    assert data.alt_letters(["code --diff", "kill code", "without extensions"], "") == ["C", "K", "W"]
-    assert data.alt_letters(["Terminal", "Text"], "t") == ["E", "X"]
-    many = data.alt_letters(["x"] * 27)
-    assert many[0] == "X" and len(set(many[:26])) == 26 and many[26] == ""
-    assert data.alt_letters(["日記"]) == ["A"]
 
 
 # ----------------------------------------------------- times, sizes, shares --

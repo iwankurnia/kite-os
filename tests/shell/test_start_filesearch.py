@@ -355,8 +355,8 @@ def test_start_skips_stale_files_for_enter_and_arrows():
         return src.split(name, 1)[1].split("\n" + indent + "def ", 1)[0]
     fill = body("startresults.py", "def fill_files(self):")
     assert "filesearch.files_state(" in fill and "set_sensitive(False)" in fill
-    assert fill.index("row.set_sensitive(False)") < fill.index("self.best = rows[0]")
-    for name in ("def open_first(self):", "def stops(self):", "def on_alt(self, event):"):
+    assert "items[0].get_sensitive()" in body("startresults.py", "def mark_best(self):")
+    for name in ("def open_first(self):", "def stops(self):"):
         assert "get_sensitive()" in body("start.py", name), name
     # Enter before the wait for a pause: the lists are drawn for the text first
     first = body("start.py", "def open_first(self):")

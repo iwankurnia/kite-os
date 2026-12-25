@@ -500,20 +500,6 @@ def nearest(rects, current, way):
     return best[1] if best else None
 
 
-def alt_letters(titles, taken=""):
-    """A letter for Alt for each of TITLES, no two alike: the first letter of
-    one of its words, else any of its letters, else a free one; "" when all
-    are gone."""
-    used, out = set(taken.lower()), []
-    for title in titles:
-        words = re.findall(r"[a-z]+", fold(title))
-        choice = next((c for c in [w[0] for w in words] + list("".join(words)) + list("abcdefghijklmnopqrstuvwxyz")
-                       if c not in used), "")
-        used.add(choice)
-        out.append(choice.upper())
-    return out
-
-
 # -------------------------------------------------------------- times and sizes --
 def ago(mtime, now=None):
     """When a file changed, short: "Just now", "5 min ago", "2h ago",

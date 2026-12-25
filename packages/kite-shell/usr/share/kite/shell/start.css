@@ -88,22 +88,13 @@ window.kite-start-window {
 .kite-start button.field-button:hover { background-color: alpha(@theme_fg_color, 0.08); }
 .kite-start button.prompt { font-family: "JetBrains Mono", monospace; font-size: 9.5pt; font-weight: 600; color: @theme_fg_color; }
 
-/* A key in its small box: "Esc", "Alt+K"; a card's number. */
+/* A key in its small box: "Esc", "Enter". */
 .kite-start .key {
     padding: 1px 6px 2px;
     border: 1px solid @start_line;
     border-radius: 4px;
     background-color: @start_tile;
     font-size: 9pt;
-    color: @start_quiet;
-}
-.kite-start .number {
-    min-width: 13px;
-    min-height: 14px;
-    border: 1px solid @start_line;
-    border-radius: 3px;
-    background-color: @start_tile_strong;
-    font-size: 8.25pt;
     color: @start_quiet;
 }
 
@@ -168,7 +159,6 @@ window.kite-start-window {
 .kite-start button.card.drop-into { background-color: alpha(@theme_selected_bg_color, 0.20); }
 .kite-start button.card label { font-size: 8.75pt; }
 .kite-start button.card box > label { margin-top: 5px; }
-.kite-start button.card .number { margin: -5px 1px 0 0; font-size: 8.25pt; }
 .kite-start button.folder-card .chevron { margin-top: 3px; color: @start_quiet; }
 .kite-start button.folder-card.open {
     border-color: alpha(@theme_selected_bg_color, 0.55);
@@ -181,8 +171,6 @@ window.kite-start-window {
     font-size: 9pt;
     color: @start_quiet;
 }
-/* While a folder is open Alt and a figure open its apps, not the cards. */
-.kite-start .numbers-asleep .number { opacity: 0.4; }
 
 /* All Apps. */
 .kite-start .letter { padding: 6px 9px 4px; font-size: 9pt; font-weight: 500; color: @start_quiet; }
@@ -232,7 +220,6 @@ window.kite-start-window {
 .kite-start button.cell { padding: 4px 2px 5px; }
 .kite-start button.cell label { font-size: 8.75pt; }
 .kite-start button.cell box > label { margin-top: 5px; }
-.kite-start button.cell .number { margin: 0; font-size: 8.25pt; }
 
 /* Small buttons: a folder's head, the best match's actions. */
 .kite-start button.chip-button,
@@ -250,7 +237,7 @@ window.kite-start-window {
     color: @theme_fg_color;
 }
 .kite-start button.chip-button { padding: 0 8px; }
-.kite-start button.chip-button.only { padding: 0 5px; }
+.kite-start button.chip-button.only { min-width: 14px; padding: 0 5px; }
 .kite-start button.chip-button:hover,
 .kite-start button.action-chip.hover { background-color: alpha(@theme_fg_color, 0.07); }
 .kite-start button.chip-button:active,
@@ -306,6 +293,10 @@ window.kite-start-window {
 /* Thin scroll bars: a 4 px pill on a clear track, as in Windows 11. */
 .kite-start scrollbar,
 .kite-start scrollbar trough { background: none; border: none; }
+/* there while the list scrolls or the pointer is on it (start.py, quick_scrollbar);
+ * its opacity as a property is GTK's own to set */
+.kite-start scrollbar { opacity: 0; transition: opacity 120ms ease-out; }
+.kite-start scrollbar.shown { opacity: 1; }
 .kite-start scrollbar slider {
     min-width: 4px;
     min-height: 24px;

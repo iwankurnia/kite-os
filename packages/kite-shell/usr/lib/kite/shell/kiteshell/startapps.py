@@ -85,7 +85,7 @@ class Home(Gtk.Box):
         if self.pane is not None:
             self.drop_pane()
         if wanted["cards"] != self.drawn.get("cards"):
-            self.cards.fill([self.card(key, n) for n, key in enumerate(cards)])
+            self.cards.fill([self.card(key) for key in cards])
             self.cards.set_visible(bool(cards))
             self.none.set_visible(not cards)
         if wanted["recent"] != self.drawn.get("recent"):
@@ -119,7 +119,7 @@ class Home(Gtk.Box):
                 if isinstance(w, Gtk.Label) and w.get_style_context().has_class("heading")]
 
     # ------------------------------------------------------------- the parts --
-    def card(self, pin, n, ghost=False):
+    def card(self, pin, ghost=False):
         s = self.start
         kind, key = ("folder", pin[7:]) if pin.startswith("folder:") else ("app", pin)
         name = key if kind == "folder" else s.by_id[key]["name"]
@@ -142,13 +142,7 @@ class Home(Gtk.Box):
         if kind == "folder":
             words.set_lines(1)
             box.pack_start(style(symbol("pan-down-symbolic", 12), "chevron"), False, False, 0)
-        over = Gtk.Overlay()
-        over.add(box)
-        if n < 10:
-            number = style(Gtk.Label(label=str((n + 1) % 10), halign=Gtk.Align.END, valign=Gtk.Align.START), "number")
-            over.add_overlay(number)
-            over.set_overlay_pass_through(number, True)
-        item.add(over)
+        item.add(box)
         tips.when_cut(item, words)
         if ghost:
             style(item, "ghost")
@@ -228,12 +222,6 @@ class Home(Gtk.Box):
         else:
             self.slot.remove(pane)
         pane.destroy()
-
-    def numbered(self, n):
-        """What Alt+N opens (N from 1; 0 is the tenth)."""
-        items = self.pane.cells.shown_items() if self.pane is not None and not self.pane.folding else self.cards.shown_items()
-        n = (n - 1) % 10
-        return items[n] if n < len(items) else None
 
     # ------------------------------------------------------------------ index --
     def jump(self, letter):
@@ -339,16 +327,7 @@ class Pane(Gtk.Revealer):
         item = Item(s, ("app", key), "cell", name, "cell")
         item.folder = self.name
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        # room beside the icon for the number, on both sides, so that the icon stays in the middle
-        icon = s.badged(s.icon(key, FOLDER_ICON), [key])
-        icon.set_margin_start(14)
-        icon.set_margin_end(14)
-        face = Gtk.Overlay(halign=Gtk.Align.CENTER)
-        face.add(icon)
-        item.number = style(Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.START), "number")
-        face.add_overlay(item.number)
-        face.set_overlay_pass_through(item.number, True)
-        box.pack_start(face, False, False, 0)
+        box.pack_start(s.badged(s.icon(key, FOLDER_ICON), [key]), False, False, 0)
         words = two_lines(name)
         box.pack_start(words, False, False, 0)
         item.add(box)
@@ -363,7 +342,6 @@ class Pane(Gtk.Revealer):
     # ---- opening and closing ----
     def unfold(self, animate):
         mark(self.holder, "open", True)
-        mark(self.home.cards, "numbers-asleep", True)
         if not animate:
             self.set_transition_duration(0)
         self.set_reveal_child(True)
@@ -391,7 +369,6 @@ class Pane(Gtk.Revealer):
 
     def leave(self):
         self.stop_edge()
-        mark(self.home.cards, "numbers-asleep", False)
         mark(self.holder, "open", False)
 
     # ---- its name ----
@@ -440,8 +417,6 @@ class Pane(Gtk.Revealer):
         self.page = max(0, min(page, self.pages - 1))
         self.cells.first = self.page * self.per
         self.cells.arrange()
-        for n, item in enumerate(self.cells.shown_items()):
-            item.number.set_text(str(n + 1))
         blank = self.pages > 1
         rows = startdata.folder_size(len(self.cells.keys))[1]
         height = max([i.get_preferred_height()[1] for i in self.cells.shown_items()] or [0])
