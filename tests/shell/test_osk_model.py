@@ -98,6 +98,7 @@ def test_page_for_purpose():
     assert M.page_for(M.PURPOSE_DIGITS) == M.NUMBERS
     assert M.page_for(M.PURPOSE_NUMBER) == M.NUMBERS
     assert M.page_for(M.PURPOSE_PHONE) == M.NUMBERS
+    assert M.page_for(M.PURPOSE_PIN) == M.NUMBERS and M.page_for(10) == M.NUMBERS
     assert M.page_for(0) == M.LETTERS and M.page_for(8) == M.LETTERS and M.page_for(None) == M.LETTERS
 
 

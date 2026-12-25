@@ -346,7 +346,7 @@ class FilesWindow(kiteui.Window):
         """The one on show, unless another window has answered it."""
         entry, self.interrupted = self.interrupted, None
         self.interrupted_bar.set_reveal_child(False)
-        if entry is not None and os.path.exists(entry.path):
+        if entry is not None and journal.take(entry):
             return entry
         self.app.look_for_interrupted()
         return None
@@ -362,7 +362,8 @@ class FilesWindow(kiteui.Window):
         def done(result, error):
             self._after_transfer(result, error, op=entry.op)
             self.app.look_for_interrupted()         # the next one, if there is one
-        self.jobs.transfer(entry.op, journal.left(entry), entry.dest, done, instead=entry)
+        if not self.jobs.transfer(entry.op, journal.left(entry), entry.dest, done, instead=entry):
+            journal.give_back(entry)
 
     def _leave_interrupted(self):
         entry = self._take_interrupted()
@@ -1791,23 +1792,42 @@ class FilesWindow(kiteui.Window):
         self.status.set_text("%s · Ctrl+Z to undo" % text)
         if banner and self.page is not None and self.is_folder():
             button = kiteui.pill_button("Undo", compact=True)
-            button.connect("clicked", lambda *_: self.undo())
+            button.connect("clicked", lambda *_: self.undo(record))     # this one, whatever came after it
             self.page.banner(text, [button])
 
-    def undo(self):
+    def undo(self, record=None):
+        """Reverse RECORD, or the last thing that was done. One at a time: the
+        one before may need what this one puts back."""
+        if self.app.undoing:
+            self.app.undo_next.append((self, record))
+            return
+        if record is not None and record not in self.app.undos:
+            return                      # done already
         if not self.app.undos:
             self.status.set_text("Nothing to undo")
             return
-        record = self.app.undos.pop()
+        if record is None:
+            record = self.app.undos[-1]
+        self.app.undos.remove(record)
+        self.app.undoing = True
         if self.page is not None:
             self.page.banner(None)
 
         def done(result, err):
+            self.app.undoing = False
             back, failed = result if result else ([], [])
+            following, self.app.undo_next = self.app.undo_next, []
+            if record.stopped:
+                self.app.undos.append(record)
+            elif not failed and following:
+                (window, wanted), self.app.undo_next = following[0], following[1:]
+                GLib.idle_add(lambda: (window.undo(wanted), False)[1])
             if failed:
                 kiteui.message(self, "Some things could not be put back",
                                "\n".join("%s: %s" % (names.base(p), m) for p, m in failed[:6]), error=True)
-            if result and not failed:
+            elif record.stopped:
+                self.status.set_text("Stopped. Ctrl+Z undoes the rest.")
+            elif result:
                 self.status.set_text("Undone: %s%s" % (record.label()[5:], " · Ctrl+Z for the one before"
                                                        if self.app.undos else ""))
             if self.page is not None and self.is_folder():

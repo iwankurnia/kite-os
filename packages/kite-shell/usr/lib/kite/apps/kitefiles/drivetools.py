@@ -736,7 +736,7 @@ class PartitionsDialog(Gtk.Dialog):
             cr.fill()
             key = ("free", seg.offset) if seg.free else seg.block
             if key == self.selected:
-                fg = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)      # seen in dark mode too
+                fg = widget.get_style_context().get_color(widget.get_state_flags())      # seen in dark mode too
                 cr.set_source_rgb(fg.red, fg.green, fg.blue)
                 cr.set_line_width(2)
                 cr.rectangle(x + 1, 1, max(1.0, w - 2), height - 2)

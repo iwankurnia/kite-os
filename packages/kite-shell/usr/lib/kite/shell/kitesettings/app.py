@@ -119,8 +119,9 @@ class SettingsWindow(kiteui.Window):
         side.set_size_request(self.side_width(), -1)
         self.side = side
         # a new text size (Appearance) widens or narrows the side bar with it
-        Gtk.Settings.get_default().connect("notify::gtk-xft-dpi",
-                                           lambda *_: GLib.idle_add(self.on_text_size))
+        settings = Gtk.Settings.get_default()
+        text_size = settings.connect("notify::gtk-xft-dpi", lambda *_: GLib.idle_add(self.on_text_size))
+        self.connect("destroy", lambda *_: settings.disconnect(text_size))      # (it would keep a closed window)
         self.search = kiteui.search_entry("Search settings")
         self.search.set_margin_top(12)
         self.search.set_margin_start(12)
@@ -143,7 +144,7 @@ class SettingsWindow(kiteui.Window):
         self.sidebar.connect("key-press-event", self.on_sidebar_key)
         self.sidebar.connect("button-press-event", lambda *_: self.mark(None))
         self.side_scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.side_scroller.add(self.sidebar)
+        kiteui.let_go(self.side_scroller).add(self.sidebar)
         # keyboard focus moving down the list scrolls it along
         self.sidebar.set_focus_vadjustment(self.side_scroller.get_vadjustment())
         side.pack_start(self.side_scroller, True, True, 0)

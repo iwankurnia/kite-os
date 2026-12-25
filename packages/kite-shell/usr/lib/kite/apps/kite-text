@@ -503,7 +503,7 @@ def make_app():
             menu.add(kiteui.icon_image("open-menu-symbolic"))
             kiteui.add_class(menu, "kite-round", "flat", "compact")
             menu.set_tooltip_text("Menu")
-            menu.set_popover(self._build_menu())
+            kiteui.menu_of(menu, self._build_menu())
             find = kiteui.round_button("edit-find-symbolic", "Find (Ctrl+F)", compact=True)
             find.set_action_name("win.find")
             row.pack_start(op, False, False, 0)

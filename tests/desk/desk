@@ -15,6 +15,7 @@ itself. Nothing is installed and nothing reaches the desktop in use.
     desk wait NAME 'WORDS' [SECONDS]    until something on the screen says so (10 s)
     desk click NAME 'WORDS' | X Y [--right] [--double]      by the words, name or tooltip on a control
     desk move NAME X Y | desk drag NAME X Y X2 Y2 | desk tap NAME X Y | desk key NAME ctrl+shift+a | desk type NAME 'text'
+    desk swipe NAME X Y X2 Y2 [MS] [HOLD_MS] [TIMES] [PAUSE_MS]      a finger, quick enough to fling
     desk check NAME                     what is wrong with what is shown: cut, clipped, nameless, small, pale, too wide
                                         (tests/desk/pictures: every window and pop-up, with this check on each)
     desk long NAME                      every label gets a long text in turn: what makes a window grow?
@@ -282,6 +283,23 @@ class Desk:
         self.wf("stipc/touch", finger=0, x=float(x), y=float(y))
         time.sleep(0.06)
         self.wf("stipc/touch_release", finger=0)
+
+    def swipe(self, x, y, x2, y2, ms=120, hold=0, again=1, pause=80):
+        """A finger from X, Y to X2, Y2 in MS, after HOLD ms at rest; AGAIN times, PAUSE ms apart."""
+        for _ in range(int(again)):
+            began = time.monotonic()
+            self.wf("stipc/touch", finger=0, x=x, y=y)
+            time.sleep(hold / 1000.0)
+            start = time.monotonic()
+            while True:
+                part = min(1.0, (time.monotonic() - start) * 1000 / max(1, ms))
+                self.wf("stipc/touch", finger=0, x=x + (x2 - x) * part, y=y + (y2 - y) * part)
+                if part >= 1:
+                    break
+                time.sleep(0.007)
+            self.wf("stipc/touch_release", finger=0)
+            time.sleep(pause / 1000.0)
+        return time.monotonic() - began
 
     NAMES = {"ctrl": "LEFTCTRL", "shift": "LEFTSHIFT", "alt": "LEFTALT", "super": "LEFTMETA", "enter": "ENTER", "escape": "ESC",
              "return": "ENTER", "del": "DELETE", "plus": "EQUAL", "dot": "DOT", "comma": "COMMA", "period": "DOT"}
@@ -588,6 +606,8 @@ def main():
         desk.drag(*map(float, rest[:4]))
     elif verb == "tap":
         desk.tap(*map(float, rest))
+    elif verb == "swipe":
+        desk.swipe(*map(float, rest))
     elif verb == "key":
         for combo in rest:
             desk.key(combo)

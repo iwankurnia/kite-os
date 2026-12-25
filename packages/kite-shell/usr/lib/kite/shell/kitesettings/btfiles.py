@@ -12,6 +12,8 @@ are taken at once, anything else is asked about first.
 import os
 import shutil
 import signal
+import sys
+import tempfile
 
 import gi
 
@@ -22,6 +24,11 @@ import kiteui  # noqa: E402
 
 from . import obex, widgets  # noqa: E402
 from .formdialog import screen_height  # noqa: E402
+
+APPS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "apps")
+if APPS not in sys.path:
+    sys.path.append(APPS)
+from kiteapps import place  # noqa: E402
 
 OBEX = "org.bluez.obex"
 OBEX_PATH = "/org/bluez/obex"
@@ -347,6 +354,13 @@ class Sender:
         self.list = kiteui.Card()
         self.scroller = list_scroller(parent, self.list)
         self.dialog.box.pack_start(self.scroller, False, False, 0)
+        self.folder = None              # copies that do not, while they are sent
+        self.no_place = Gtk.CheckButton()
+        self.no_place.add(kiteui.label("Leave out where the photos were taken", wrap=True))
+        self.no_place.get_child().show()
+        self.no_place.set_active(True)
+        self.no_place.set_no_show_all(True)
+        self.dialog.box.pack_start(self.no_place, False, False, 6)
         self.message = kiteui.label("", "kite-muted", wrap=True)
         self.message.set_no_show_all(True)
         self.dialog.box.pack_start(self.message, False, False, 0)
@@ -372,6 +386,12 @@ class Sender:
         widgets.show(self.scroller, bool(self.files))   # no empty frame before files are chosen
         self.send_button.set_sensitive(bool(self.files) and self.devices.get_active_id() is not None
                                        and not self.sending)
+        files = list(self.files)
+
+        def looked(any_placed):
+            if self.dialog is not None and files == self.files:
+                self.no_place.set_visible(any_placed)
+        kiteui.run_async(lambda: any(place.found(p) for p in files), looked, lambda _e: None)
 
     def say(self, text):
         self.message.set_text(text)
@@ -409,6 +429,7 @@ class Sender:
             self.failed("The session bus could not be reached: %s" % e.message)
             return
         self.queue = list(self.files)
+        self.no_place.set_sensitive(False)
         args = GLib.Variant("(sa{sv})", (address, {"Target": GLib.Variant("s", "opp")}))
         self.service.call(OBEX_PATH, "org.bluez.obex.Client1", "CreateSession", args, "(o)", self.on_session,
                           timeout=60000)
@@ -432,6 +453,29 @@ class Sender:
         path = self.queue.pop(0)
         self.current = path
         self.rows[path].set_subtitle("Waiting for the device to accept…")
+        if not self.no_place.get_active():
+            self.send(path, path)
+            return
+
+        def copy():
+            if not place.found(path):
+                return path
+            if self.folder is None:
+                parent = os.path.join(GLib.get_user_cache_dir(), "kite")
+                os.makedirs(parent, exist_ok=True)
+                self.folder = tempfile.mkdtemp(prefix="send-", dir=parent)
+            # two may have one name
+            return place.without(path, os.path.join(tempfile.mkdtemp(dir=self.folder), os.path.basename(path)))
+
+        def failed(error):
+            if self.dialog is not None:
+                self.rows[path].set_subtitle("Not sent: the place could not be left out (%s)" % (
+                    getattr(error, "strerror", None) or error))
+                self.next_file()
+        kiteui.run_async(copy, lambda made: self.dialog is not None and self.send(path, made), failed)
+
+    def send(self, path, what):
+        """WHAT: PATH itself, or the copy that is sent for it."""
 
         def sent(value, error):
             if self.dialog is None:
@@ -444,7 +488,7 @@ class Sender:
             self.transfer = transfer
             self.sid = self.service.watch_transfer(transfer, lambda changed: self.on_progress(path, changed))
 
-        self.service.call(self.session, "org.bluez.obex.ObjectPush1", "SendFile", GLib.Variant("(s)", (path,)),
+        self.service.call(self.session, "org.bluez.obex.ObjectPush1", "SendFile", GLib.Variant("(s)", (what,)),
                           "(oa{sv})", sent)
 
     def on_progress(self, path, changed):
@@ -482,6 +526,10 @@ class Sender:
         self.send_button.set_sensitive(bool(self.files))
 
     def end_session(self):
+        self.no_place.set_sensitive(True)
+        folder, self.folder = self.folder, None
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
         if self.service is not None and self.session:
             self.service.call(OBEX_PATH, "org.bluez.obex.Client1", "RemoveSession",
                               GLib.Variant("(o)", (self.session,)), None, lambda *_: None)
@@ -519,7 +567,7 @@ def clean(error):
 
 def open_uri(uri):
     try:
-        Gio.AppInfo.launch_default_for_uri(uri, None)
+        Gio.AppInfo.launch_default_for_uri(uri, kiteui.launch_context())
     except GLib.Error:
         pass
 

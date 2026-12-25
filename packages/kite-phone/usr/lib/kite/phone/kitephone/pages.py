@@ -467,7 +467,7 @@ class PhotosPage(Page):
         self.more = kiteui.label("", "kite-muted", xalign=0.5)
         body.pack_start(self.more, False, False, 0)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(body)
+        kiteui.let_go(scroller).add(body)
         scroller.connect("edge-reached", lambda _s, pos: pos == Gtk.PositionType.BOTTOM and self.load())
         self.pack_start(scroller, True, True, 0)
 
@@ -692,7 +692,7 @@ class PhotosPage(Page):
                 self.note("%s could not be copied from the phone." % item["name"], "error")
                 return
             try:
-                Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(path), None)
+                Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(path), kiteui.launch_context())
             except GLib.Error as e:
                 self.note("%s could not be opened: %s" % (item["name"], e.message), "error")
         kiteui.run_async(lambda: lib.cached(item), done=opened)
@@ -872,7 +872,7 @@ class FilesPage(Page):
         body.pack_start(self.empty, False, False, 0)
         body.pack_start(self.card, False, False, 0)
         self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.scroller.add(body)
+        kiteui.let_go(self.scroller).add(body)
         self.pack_start(self.scroller, True, True, 0)
         self.drag_dest_set(Gtk.DestDefaults.ALL, URI_TARGETS, Gdk.DragAction.COPY)
         self.connect("drag-data-received", self.on_drop)
@@ -1036,7 +1036,7 @@ class FilesPage(Page):
                 self.note("%s could not be copied from the phone." % e["name"], "error")
                 return
             try:
-                Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(path), None)
+                Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(path), kiteui.launch_context())
             except GLib.Error as err:
                 self.note("%s could not be opened: %s" % (e["name"], err.message), "error")
         kiteui.run_async(lambda: self.local_copy(e), done=opened)
@@ -1215,7 +1215,7 @@ class ManagePage(Page):
         body.pack_start(self.empty, False, False, 0)
         body.pack_start(self.card, False, False, 0)
         self.scroller = scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(body)
+        kiteui.let_go(scroller).add(body)
         self.pack_start(scroller, True, True, 0)
         self.drag_dest_set(Gtk.DestDefaults.ALL, URI_TARGETS, Gdk.DragAction.COPY)
         self.connect("drag-data-received", self.on_drop)

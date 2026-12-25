@@ -99,6 +99,7 @@ watch is two GObject emission hooks (touch-event, button-press-event and
 button-release-event): a type check per emission, only while something is
 touched or clicked; nothing at rest.
 """
+import collections
 import math
 import os
 import weakref
@@ -108,6 +109,8 @@ import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+import kiteglide  # noqa: E402,F401  (in this folder: a finger's flick glides on as on a phone)
 
 FINGER_MM = 6.0           # half of this round an icon still means it (Files' _near)
 DRAG_MM = 4.0             # a finger moves this far before a drag starts
@@ -590,9 +593,11 @@ def _heal(target):
 
 
 def _unpress(widget, limit=400):
-    todo, seen = [widget], 0
+    """Row after row before what is in them: in a list of 200 the pressed one
+    was past the limit and stayed grey while the list scrolled."""
+    todo, seen = collections.deque([widget]), 0
     while todo and seen < limit:
-        w = todo.pop()
+        w = todo.popleft()
         seen += 1
         try:
             if w.get_state_flags() & Gtk.StateFlags.ACTIVE:

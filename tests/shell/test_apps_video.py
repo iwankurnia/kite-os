@@ -115,8 +115,13 @@ def test_gl_only_on_a_real_gpu(tmp_path):
     assert videodata.gpu_drawing(virtual, {}) is False
     assert videodata.gpu_drawing(str(tmp_path / "none"), {}) is False
     assert videodata.gpu_drawing(intel, {"LIBGL_ALWAYS_SOFTWARE": "1"}) is False
-    assert videodata.gpu_drawing(virtual, {"KITE_VIDEO_SINK": "gl"}) is True
-    assert videodata.gpu_drawing(intel, {"KITE_VIDEO_SINK": "cairo"}) is False
+    # under the window with a real one; a switch for one start, and one for good, that beats the guess
+    assert videodata.picture_kind({}, intel, {}) == "under" and videodata.picture_kind({}, virtual, {}) == "cairo"
+    assert videodata.picture_kind({}, virtual, {"KITE_VIDEO_SINK": "gl"}) == "gl"
+    assert videodata.picture_kind({"picture": "gl"}, intel, {}) == "gl"
+    assert videodata.picture_kind({"picture": "gl"}, intel, {"KITE_VIDEO_SINK": "cairo"}) == "cairo"
+    assert videodata.picture_kind({"picture": 7}, intel, {"KITE_VIDEO_SINK": "x"}) == "under"
+    assert [videodata.next_kind(k) for k in videodata.PICTURE] == ["gl", "cairo", None]
 
 
 # ----------------------------------------------------------------- MPRIS --

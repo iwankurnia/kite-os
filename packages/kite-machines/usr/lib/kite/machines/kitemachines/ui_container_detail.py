@@ -780,7 +780,7 @@ class StatsView(Gtk.Box):
             child.add(kiteui.card_box(self.tiles[key], padding=16))
             flow.add(child)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(flow)
+        kiteui.let_go(scroller).add(flow)
         self.stack.add_named(scroller, "on")
         self.note = kiteui.label("Live while this tab is open.", "kite-muted", "kite-small", wrap=True)
         self.interval = None
@@ -895,7 +895,7 @@ class GroupsView(Gtk.Box):
         self.holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.holder.set_margin_bottom(12)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(self.holder)
+        kiteui.let_go(scroller).add(self.holder)
         self.stack.add_named(scroller, "groups")
         self.view = text_view(raw_name)
         self.finder = Finder(self.view, entry, self.count)
@@ -1046,7 +1046,7 @@ class MountsView(Gtk.Box):
         self.detail = detail
         self.holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(self.holder)
+        kiteui.let_go(scroller).add(self.holder)
         self.pack_start(scroller, True, True, 0)
         self.shown_rows = None
 

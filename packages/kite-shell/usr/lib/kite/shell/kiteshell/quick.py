@@ -1286,7 +1286,7 @@ def _make_card(app):
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
     from . import tips
-    from . import appicon, mpris, popup
+    from . import appicon, appscope, mpris, popup
 
     def image(name, size=16):
         img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
@@ -2958,7 +2958,7 @@ def _make_card(app):
                 from gi.repository import Gio as _Gio
                 info = _Gio.DesktopAppInfo.new("org.kiteos.Phone.desktop")
                 if info:
-                    info.launch([], None)
+                    info.launch([], appscope.launch_context(info))
             except (GLib.Error, TypeError):
                 pass
             return True
@@ -3128,7 +3128,7 @@ def _make_card(app):
                 Gdk.cairo_set_source_pixbuf(cr, self.art, 0, 0)
                 cr.paint()
                 return False
-            fg = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+            fg = widget.get_style_context().get_color(widget.get_state_flags())
             cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.08)
             cr.paint()
             scale = widget.get_scale_factor()
@@ -3786,7 +3786,7 @@ def _make_card(app):
             try:
                 info = Gio.DesktopAppInfo.new(desktop_id)
                 if info:
-                    info.launch([], None)
+                    info.launch([], appscope.launch_context(info))
                 else:
                     print("kiteshell.quick: no %s" % desktop_id)
             except (GLib.Error, TypeError) as e:

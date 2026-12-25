@@ -847,3 +847,9 @@ def test_a_name_taken_during_the_copy_is_reported_right(tree, monkeypatch):
     result = job("copy", [tree / "src" / "a.txt"], tree / "dst").run()
     ((_src, made),) = result.pairs
     assert os.path.basename(made) == "a (2).txt" and read(made) == b"alpha"
+
+
+def test_a_name_that_a_card_does_not_take_is_explained():
+    import errno
+    said = engine._message(OSError(errno.EINVAL, "Invalid argument"))
+    assert "Invalid" not in said and "?" in said and "card" in said

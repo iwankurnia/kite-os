@@ -34,6 +34,8 @@ class Record:
         self.kind = kind
         self.pairs = list(pairs)
         self.folders = dict(folders or {})
+        self.stopped = False            # reverse() was stopped before its end
+        self._cancel = None
 
     def __bool__(self):
         return bool(self.pairs or self.folders)
@@ -45,20 +47,22 @@ class Record:
     def reverse(self, cancel=None):
         """Put things back. Returns (the paths things are at again, failures)."""
         back, failed = [], []
-        for pair in self.pairs:
-            if cancel is not None and cancel.is_set():
-                break
+        self.stopped, self._cancel = False, cancel
+        for n, pair in enumerate(self.pairs):
             try:
+                if cancel is not None and cancel.is_set():
+                    raise engine.Cancelled()
                 where = getattr(self, "_" + self.kind)(pair)
                 if where:
                     back.append(where)
+            except engine.Cancelled:
+                self.pairs, self.stopped = self.pairs[n:], True     # the rest can still be undone
+                return back, failed
             except OSError as e:
                 path = pair.original if self.kind == "trash" else pair[1]
                 failed.append((path, engine._message(e)))
         for folder in sorted(self.folders):     # those nothing went back into: they were empty, or held
-            if cancel is not None and cancel.is_set():      # only what replaced something
-                break
-            try:
+            try:                                # only what replaced something
                 self._folder_again(folder)
             except OSError as e:
                 failed.append((folder, engine._message(e)))
@@ -106,7 +110,9 @@ class Record:
             # it was: the rest joins it. Anything else is kept beside.
             inside = clash.dst == source or clash.dst.startswith(source + os.sep)
             return (engine.MERGE if inside and engine.MERGE in clash.choices else engine.KEEP), False
-        res = engine.Job("move", [moved], folder, ask_conflict=ask).run()
+        res = engine.Job("move", [moved], folder, ask_conflict=ask, cancel=self._cancel).run()
+        if res.cancelled:
+            raise engine.Cancelled()
         if not res.ok or not res.created:
             raise OSError(res.trouble or (res.failed[0][1] if res.failed else "It could not be moved back."))
         made = res.created[0]
