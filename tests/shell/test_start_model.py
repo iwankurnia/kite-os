@@ -86,9 +86,17 @@ def test_utility_apps_stay_loose():
     assert start.classify(app("x", cats=["Utility", "System"])) == "system"
 
 
+def older():
+    """An arrangement as KiteOS made it at the first run until 2026.12.19."""
+    folders = {"More settings": ids("kite-bluetooth", "kite-power-settings"), "System": ids("thunar", "pavucontrol")}
+    loose = [i for i in start.sync_config(None, APPS)["order"] if not any(i in v for v in folders.values())]
+    return {"order": loose + [fkey(n) for n in folders], "folders": folders, "known": start.sync_config(None, APPS)["known"], "recent": [],
+            "pinned": ids("brave-browser"), "pins_made": True}
+
+
 def test_old_settings_folder_renamed():
     """A2-12: the folder beside the Settings app is not also "Settings"."""
-    cfg = start.sync_config(None, APPS)
+    cfg = older()
     old = dict(cfg, order=[fkey("Settings") if k == fkey("More settings") else k for k in cfg["order"]],
                folders={("Settings" if n == "More settings" else n): v for n, v in cfg["folders"].items()})
     new = start.sync_config(old, APPS)
@@ -97,35 +105,27 @@ def test_old_settings_folder_renamed():
     assert new["order"] == cfg["order"]
 
 
-def test_default_favourites_take_ours_first():
-    installed = set(ids("kite-files", "thunar", "kite-terminal", "brave-browser", "kite-settings"))
-    assert data.default_favourites(installed) == ids("brave-browser", "kite-files", "kite-terminal",
-                                                      "kite-settings")
-    assert data.default_favourites(set(ids("thunar"))) == ids("thunar")
-
-
 # -------------------------------------------------------------- first run --
-def test_first_run_layout():
+def test_a_fresh_installation_has_no_pins_and_no_folders():
+    """Owner, 2026-12-26: "by default after fresh install no pinned apps and no app in folder"."""
     cfg = start.sync_config(None, APPS)
-    order = cfg["order"]
-    assert order[:4] == ids("brave-browser", "kite-files", "kite-terminal", "kite-settings")
-    assert order[-2:] == [fkey("More settings"), fkey("System")]
-    assert "kite-start.desktop" not in order
-    assert cfg["folders"]["More settings"] == ids("kite-bluetooth", "kite-power-settings")
-    assert cfg["folders"]["System"] == ids("thunar", "pavucontrol")      # by name: Thunar, Volume Control
-    # favourites are only loose, never also in a folder
-    assert "kite-files.desktop" not in cfg["folders"]["System"]
-    assert cfg["recent"] == [] and "kite-start.desktop" not in cfg["known"]
+    assert cfg["pinned"] == [] and cfg["folders"] == {} and cfg["recent"] == [] and cfg["pins_made"]
+    assert "kite-start.desktop" not in cfg["order"] + cfg["known"]
+    assert set(cfg["order"]) == {a["id"] for a in start.visible(APPS)} and len(set(cfg["order"])) == len(cfg["order"])
+    again = start.sync_config(cfg, APPS + [app("foot", "Foot", ["System"])])
+    assert again["folders"] == {} and again["pinned"] == [] and "foot.desktop" in again["order"]
+    # the live stick alone has the installer: it stands on top
+    assert start.sync_config(None, APPS + [app("kite-install", "Install KiteOS", ["System"])])["pinned"] == ids("kite-install")
 
 
-def test_first_run_given_favourites():
-    cfg = start.sync_config(None, APPS, favourites=ids("gimp", "not-installed", "gimp"))
-    assert cfg["order"][0] == "gimp.desktop" and cfg["order"].count("gimp.desktop") == 1
+def test_what_somebody_has_arranged_stays():
+    new = start.sync_config(older(), APPS)
+    assert new["folders"] == older()["folders"] and new["pinned"] == ids("brave-browser")
 
 
 # --------------------------------------------------------------- updates --
 def test_new_apps_placed_never_resorted():
-    cfg = start.sync_config(None, APPS)
+    cfg = older()
     mine = dict(cfg, order=list(reversed(cfg["order"])))
     more = APPS + [app("foot", "Foot", ["System", "TerminalEmulator"]),
                    app("inkscape", "Inkscape", ["Graphics"]),
@@ -138,7 +138,7 @@ def test_new_apps_placed_never_resorted():
 
 
 def test_removed_apps_go_and_folders_dissolve():
-    cfg = start.sync_config(None, APPS)
+    cfg = older()
     fewer = [a for a in APPS if a["id"] not in ids("thunar", "brave-browser")]
     new = start.sync_config(cfg, fewer)
     assert "brave-browser.desktop" not in new["order"]
@@ -148,7 +148,7 @@ def test_removed_apps_go_and_folders_dissolve():
 
 
 def test_known_app_moved_out_stays_out():
-    cfg = start.sync_config(None, APPS)
+    cfg = older()
     cfg = start.remove_from_folder(cfg, "More settings", "kite-bluetooth.desktop")
     again = start.sync_config(cfg, APPS)
     assert "kite-bluetooth.desktop" in again["order"]
@@ -212,11 +212,18 @@ def test_move_item_and_drop_zone():
 
 
 # ------------------------------------------------------------- open folder --
-def test_folder_size_follows_its_apps():
-    """An open folder fits its apps: one row of up to 4, then two; past 8 it
-    turns pages (owner's picture, 2026-12-25)."""
-    expect = {0: (1, 1), 1: (1, 1), 4: (1, 1), 5: (1, 2), 8: (1, 2), 9: (2, 2), 16: (2, 2), 17: (3, 2)}
-    assert {count: data.folder_size(count) for count in expect} == expect
+def test_an_open_folder_is_as_square_as_its_apps_let_it():
+    """(columns, rows, pages); owner, 2026-12-26: "make the popup grid more square, based on the app in folder"."""
+    expect = {0: (2, 1, 1), 1: (2, 1, 1), 2: (2, 1, 1), 3: (2, 2, 1), 4: (2, 2, 1), 5: (3, 2, 1), 6: (3, 2, 1), 7: (3, 3, 1), 9: (3, 3, 1),
+              10: (4, 3, 1), 12: (4, 3, 1), 13: (4, 4, 1), 16: (4, 4, 1), 17: (4, 4, 2), 33: (4, 4, 3)}
+    assert {count: data.folder_shape(count) for count in expect} == expect
+    # a low screen with room for two rows: wider first, then pages
+    assert [data.folder_shape(n, 2) for n in (4, 6, 8, 9, 16)] == [(2, 2, 1), (3, 2, 1), (4, 2, 1), (4, 2, 2), (4, 2, 2)]
+    assert data.folder_shape(3, 1) == (4, 1, 1) and data.folder_shape(9, 0)[1] == 1
+    for count in range(1, 60):
+        for room in range(1, 6):
+            columns, rows, pages = data.folder_shape(count, room)
+            assert columns <= 4 and rows <= min(4, room) and columns * rows * pages >= count > columns * rows * (pages - 1)
 
 
 def test_wheel_flip_one_page_a_gesture():

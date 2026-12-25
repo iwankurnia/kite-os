@@ -46,10 +46,6 @@ def test_an_old_file_opens_without_losing_anything():
     assert data.with_pins({k: v for k, v in new.items() if k != "pinned"}, HAVE)["pinned"] == []
 
 
-def test_a_new_account_has_kiteos_favourites_pinned():
-    assert data.sync_config(None, APPS, favourites=ids("b", "a", "gone"))["pinned"] == ids("b", "a")
-
-
 def test_an_older_kiteos_reads_the_new_file(tmp_path):
     """2.1.88's load_config asks for a list "order" and a dict "folders", and
     takes the rest or leaves it."""
@@ -228,25 +224,6 @@ def test_a_letter_with_very_many_apps_goes_on_in_the_other_column():
     assert right[0] == ("letter", "B") and abs(heights(left) - heights(right)) < 3 * data.ROW_H
     keys = [x[1] for x in left + right if x[0] == "app"]
     assert len(keys) == len(set(keys)) == 62
-
-
-def test_a_folder_unfolds_over_both_columns():
-    a, b = [27, 33, 33], [27, 33, 27, 33]
-    assert data.unfolded((a, b)) == ([0, 27, 60], [0, 27, 60, 87], 0, 120)
-    left, right, top, height = data.unfolded((a, b), (0, 1), 200)            # under the row that ends at 60
-    assert (left, right, top, height) == ([0, 27, 260], [0, 27, 260, 287], 60, 320)
-    # a letter goes down with its first app
-    left, right, top, _h = data.unfolded(([27, 33, 33], [27, 33, 27, 33]), (0, 2), 100, ((0,), (0, 2)))
-    assert top == 93 and right == [0, 27, 193, 220] and left == [0, 27, 60]
-    # nothing lies under the pane, or in it, or on top of another
-    for anchor in ((0, 1), (0, 2), (1, 1), (1, 3)):
-        lines, others, top, height = data.unfolded((a, b), anchor, 200)
-        for tops, sizes in ((lines, a), (others, b)):
-            ends = [t + h for t, h in zip(tops, sizes)]
-            assert all(e <= t for e, t in zip(ends, tops[1:]))
-            assert all(e <= top or t >= top + 200 for t, e in zip(tops, ends)), anchor
-            assert ends[-1] <= height
-        assert top + 200 <= height
 
 
 # ---------------------------------------------------------------- the keys --

@@ -127,6 +127,8 @@ HELD_MS = 450           # a finger that moves sooner does not drag: a little les
 SLIDE_PX = 6            # and has moved so far: less than GTK's own 8, where its drag begins
 PAGE_PX = 48            # a slide this far turns a folder's page
 HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
+SECTION_GAP = 30        # px over the title of the next section (owner, 2026-12-26: "some more space between section")
+BESIDE_MS = 300         # held beside an open folder: it closes
 BAR_ROOM = 8            # px the scroll bar keeps at the right (start.css: 4 px and 2 on each side)
 BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
 SEARCH_HINT = "Search apps, files, or type >command…"
@@ -274,6 +276,7 @@ def _make_start(app):
             self.unsaved = False         # the person was told that nothing can be written
             self.drag_keys = None        # Escape, heard from the compositor while something is dragged
             self.hold_timer = 0
+            self.beside = 0              # until an open folder makes way for what is held beside it
             self.aside = 0
             self.scroll_timer, self.scroll_way = 0, 0
             self.was_active = False
@@ -760,11 +763,7 @@ def _make_start(app):
             area.add(self.content)
             self.target(area, "area")
             area.add_events(Gdk.EventMask.TOUCH_MASK)
-            self.finger = Gtk.GestureDrag(widget=area, touch_only=True)
-            self.finger.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-            self.finger.connect("drag-begin", lambda g, *_: setattr(self, "slide_from", self.touch_time(g)))
-            self.finger.connect("drag-update", self.on_finger_slides)
-            self.finger.connect("drag-end", self.on_finger_slid)
+            self.follow_finger(area)
             scroll = Gtk.ScrolledWindow()
             self.quick_scrollbar(scroll)
             scroll.add(area)
@@ -777,6 +776,7 @@ def _make_start(app):
             holder_box = Gtk.Box()
             holder_box.pack_start(scroll, True, True, 0)
             overlay.add(holder_box)
+            self.over, self.list_box = overlay, holder_box
             overlay.add_overlay(self.build_pinned_heading())
             self.pin_pass_through(overlay)
             overlay.add_overlay(self.home.index)
@@ -858,23 +858,25 @@ def _make_start(app):
         def on_command_button(self, _b):
             self.set_words(">")
 
+        def lay_over(self, pane):
+            """An open folder over the lists (startapps.Pane)."""
+            self.over.add_overlay(pane)
+            self.over.reorder_overlay(pane, -1)
+
+        def pale(self, part):
+            """What an open folder leaves of the lists behind it."""
+            for widget in (self.list_box, self.pin_box, self.home.index):
+                widget.set_opacity(part)
+
         def place_index(self):
-            """A to Z stands beside All Apps as Start opens, and stays there."""
-            index = self.home.index
+            """A to Z beside All Apps, or under the pinned title once that is there."""
             top = self.home.list.translate_coordinates(self.area, 0, 0)
             room = self.scroll.get_allocated_height()
             if top is None or room <= 1:
                 return
-            step = startapps.INDEX_STEP * self.text_scale()
-            wanted = int(step * len(startdata.INDEX))
-            y = max(8, min(top[1], room - wanted - 8))
-            size = (16, max(60, min(wanted, room - y - 8)))
-            if (index.get_margin_top(), index.get_size_request()[1]) != (y, size[1]):
-                def put():
-                    index.set_margin_top(y)
-                    index.set_size_request(*size)
-                    return False
-                GLib.idle_add(put)
+            least = self.pinned.get_preferred_height()[1] + self.PIN_TOP + self.PIN_BOTTOM
+            step = min(startapps.INDEX_STEP * self.text_scale(), (room - least - 8) / float(len(startdata.INDEX)))
+            self.home.index.place(max(least, top[1] - self.scroll.get_vadjustment().get_value()), step)
 
         def text_scale(self):
             dpi = Gtk.Settings.get_default().get_property("gtk-xft-dpi")
@@ -983,6 +985,7 @@ def _make_start(app):
 
         def pin_heading(self):
             self.pin_idle = 0
+            self.place_index()
             value = self.scroll.get_vadjustment().get_value()
             height = self.pinned.get_preferred_height()[1] + self.PIN_TOP + self.PIN_BOTTOM
             current = upcoming = None
@@ -1012,8 +1015,8 @@ def _make_start(app):
         def heading(text, after_section=False):
             # A heading under another section stands clear of that section's apps.
             # (the first heading's text sits where the pinned one does)
-            lab = Gtk.Label(label=text, xalign=0, margin_start=9, margin_bottom=11,
-                            margin_top=19 if after_section else 13)
+            lab = Gtk.Label(label=text, xalign=0, margin_start=9, margin_bottom=12,
+                            margin_top=SECTION_GAP if after_section else 13)
             return style(lab, "heading")
 
         # ------------------------------------------------------- what is shown --
@@ -1321,6 +1324,14 @@ def _make_start(app):
             self.home.update()
 
         # -------------------------------------------------- a finger's slide --
+        def follow_finger(self, widget):
+            finger = Gtk.GestureDrag(widget=widget, touch_only=True)
+            finger.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            finger.connect("drag-begin", lambda g, *_: setattr(self, "slide_from", self.touch_time(g)))
+            finger.connect("drag-update", self.on_finger_slides)
+            finger.connect("drag-end", self.on_finger_slid)
+            widget.finger = finger              # it lives as long as WIDGET
+
         def on_finger_slides(self, gesture, dx, dy):
             """A finger drags only what it has held first (kitetouch's rule, owner
             2026-12-07): one that moves at once scrolls the list, or
@@ -1340,11 +1351,8 @@ def _make_start(app):
 
         def on_finger_slid(self, gesture, dx, dy):
             pane = self.home.pane
-            if pane is None or pane.pages < 2 or self.drag is not None or abs(dx) < PAGE_PX or abs(dx) < abs(dy):
-                return
-            _ok, _x, y = gesture.get_start_point()
-            spot = pane.translate_coordinates(self.area, 0, 0)
-            if spot is not None and spot[1] <= y < spot[1] + pane.get_allocated_height():
+            if pane is not None and gesture.get_widget() is pane.ground and pane.pages > 1 and self.drag is None \
+                    and abs(dx) >= max(PAGE_PX, abs(dy)):
                 pane.show_page(pane.page + (1 if dx < 0 else -1))
 
         # ---------------------------------------------------- drag & drop --
@@ -1352,7 +1360,8 @@ def _make_start(app):
         # show where it will land (that pins it); over the middle of another
         # card, which lights up, to make a folder of the two, or over a folder
         # to put it in (a folder held this way opens); within an open folder
-        # to arrange it. Off the cards, or out of a folder, onto Recent or All
+        # to arrange it. Held beside an open folder, the folder closes, and
+        # Start is there to drop on. Off the cards, or out of a folder, onto Recent or All
         # Apps: unpinned, or out of the folder; the title there says so before.
         # All Apps is by the alphabet: there an app goes only into a folder.
         # Held at the list's upper or lower edge, it scrolls.
@@ -1409,6 +1418,7 @@ def _make_start(app):
             self.stop_hold()
             self.stop_aside()
             self.stop_scroll()
+            self.stop_beside()
             self.home.say()
             if self.drag_keys is not None:
                 self.drag_keys.close()
@@ -1470,11 +1480,15 @@ def _make_start(app):
                 role = "area" if spot is None or y > spot[1] + cards.get_allocated_height() else "beside"
             d["over"] = role
             at = widget.translate_coordinates(self.scroll, x, y)
-            if role == "away":             # Start's foot, its search box, the desktop round it: nothing happens there
+            if role != "beside-folder":
+                self.stop_beside()
+            elif not self.beside:
+                self.beside = GLib.timeout_add(BESIDE_MS, self.beside_folder)
+            if role in ("away", "beside-folder", "cell", "pane"):             # Start's foot, its search box, the desktop round it: nothing happens there
                 self.stop_scroll()
             elif at is not None:
                 self.scroll_edge(at[1])
-            self.take_back(None if role in ("row", "area", "away") else pane.cells if role in ("cell", "pane") else self.home.cards)
+            self.take_back(None if role in ("row", "area", "away") else pane.cells if role in ("cell", "pane", "beside-folder") and pane is not None else self.home.cards)
             own = self.own_folder(widget)
             into_folder = role == "row" and widget.what[0] == "folder" and not folder and not own
             out = "" if role not in ("row", "area") or into_folder or own else \
@@ -1484,7 +1498,7 @@ def _make_start(app):
             self.home.say(out, top is not None and y < top[1])
             mark(self.home.none, "drop-into", role == "none")
             if pane is not None:
-                spot = widget.translate_coordinates(pane, x, 0) if role in ("cell", "pane") else None
+                spot = widget.translate_coordinates(pane.ground, x, 0) if role in ("cell", "pane") else None
                 pane.drag_edge(spot[0]) if spot is not None and not folder else pane.stop_edge()
             if role not in ("card", "cards", "row", "cell") or getattr(widget, "key", None) == src:
                 return True
@@ -1569,6 +1583,18 @@ def _make_start(app):
             if isinstance(widget, Item):
                 self.stop_hold()
                 self.stop_aside()
+
+        def beside_folder(self):
+            """Something is held beside the open folder: out of its way."""
+            self.beside = 0
+            if self.drag is not None:
+                self.home.close_folder(animate=False)
+            return False
+
+        def stop_beside(self):
+            if self.beside:
+                GLib.source_remove(self.beside)
+                self.beside = 0
 
         def hold_open(self, name):
             self.hold_timer = 0
@@ -1841,7 +1867,8 @@ def _make_start(app):
                         out.append((widget, (spot[0], spot[1], widget.get_allocated_width(), widget.get_allocated_height())))
                 elif isinstance(widget, Gtk.Container):
                     widget.forall(look)
-            look(self.results if self.results.get_visible() else self.home)
+            pane = self.home.pane
+            look(self.results if self.results.get_visible() else self.home if pane is None or pane.folding else pane.ground)
             return out
 
         def focus_on(self, widget):
@@ -1871,26 +1898,25 @@ def _make_start(app):
             if not stops:
                 return False
             here = next((n for n, (w, _r) in enumerate(stops) if w is focus), None)
-            if here is None:
-                return way != "up" and self.focus_on(stops[0][0])
-            found = startdata.nearest([r for _w, r in stops], here, way)
             pane = self.home.pane
-            if pane is not None and focus is pane.holder and way == "down" and pane.cells.shown_items():
-                return self.focus_on(pane.cells.shown_items()[0])        # into the open folder
+            if here is None:
+                first = pane.cells.shown_items() if pane is not None and not pane.folding else None
+                return way != "up" and self.focus_on(first[0] if first else stops[0][0])
+            found = startdata.nearest([r for _w, r in stops], here, way)
             if pane is not None and way in ("left", "right") and focus.is_ancestor(pane.cells) \
                     and (found is None or not stops[found][0].is_ancestor(pane.cells)) and pane.turn(1 if way == "right" else -1):
                 return True
             if found is not None:
                 return self.focus_on(stops[found][0])
-            if way == "up":
+            if way == "up" and pane is None:
                 self.entry.grab_focus_without_selecting()
                 self.scroll.get_vadjustment().set_value(0)
             return True
 
         def on_tab(self, back):
-            """Tab goes from part to part: the search box, the pinned apps, the
-            open folder, Recent, All Apps, the letters, each button of the foot. In a
-            command it writes out the first program."""
+            """Tab goes from part to part: the search box, the pinned apps,
+            Recent, All Apps, the letters, each button of the foot; in an open
+            folder only through that. In a command it writes out the first program."""
             focus = self.window.get_focus()
             command = startcommands.command_of(self.entry.get_text())
             completion = startcommands.completion(command, self.results.programs) if command else None      # of what is written now
@@ -1901,14 +1927,15 @@ def _make_start(app):
             home, parts = self.home, [[self.entry]]
             if self.results.get_visible():
                 parts.append(stops)
+            elif home.pane is not None and not home.pane.folding:
+                parts = [[w for w in stops if w.is_ancestor(home.pane.cells)]]
+                parts = [p for p in parts + [[w] for w in stops if not w.is_ancestor(home.pane.cells)] if p]
+                at = next((n for n, p in enumerate(parts) if focus in p), None)
+                return self.focus_on(parts[(-1 if back else 0) if at is None else (at + (-1 if back else 1)) % len(parts)][0])
             else:
                 parts.append([w for w in stops if w.is_ancestor(home.cards)])
-                if home.pane is not None:
-                    parts.append([w for w in stops if w.is_ancestor(home.pane.cells)])
-                    parts += [[w] for w in stops if w.is_ancestor(home.pane) and not w.is_ancestor(home.pane.cells)]
                 parts.append([w for w in stops if w.is_ancestor(home.recent)])
-                parts.append([w for w in stops if (w.is_ancestor(home.list) or w.is_ancestor(home.phones))
-                              and not (home.pane is not None and w.is_ancestor(home.pane))])
+                parts.append([w for w in stops if w.is_ancestor(home.list) or w.is_ancestor(home.phones)])
                 parts.append([home.index])
             buttons = []
 

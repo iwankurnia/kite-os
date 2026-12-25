@@ -19,6 +19,7 @@ going back and coming again, Pinned is made as the first time.
 """
 import datetime
 import json
+import math
 import os
 import re
 import time
@@ -33,28 +34,14 @@ RECENT_SHOWN = 4        # apps under Recent (owner, 2026-12-25)
 # under the old name are renamed (sync_config).
 SETTINGS_FOLDER = "More settings"
 OLD_SETTINGS_FOLDER = "Settings"
-FOLDERS = (SETTINGS_FOLDER, "System")     # first-run folders, in this order
+FOLDERS = (SETTINGS_FOLDER, "System")     # what an older KiteOS made at the first run
 # nm-connection-editor ("Advanced Network Configuration") opens from
 # Settings > Network > Advanced instead (owner, 2026-12-21); a saved
 # arrangement drops it from its folder by itself (sync_config).
 HIDDEN_EXEC = {"picom", "xfce4-session-logout", "xfce4-appfinder", "kite-start", "kite-shell",
                "kite-lock", "kite-greeter", "kite-session", "nm-connection-editor"}
 SETTINGS_EXEC = {"kite-bluetooth"}         # system-category apps that are really settings
-# First run: KiteOS's favourites, installed ones only. Each entry is a list
-# of desktop ids; the first one installed is taken (ours, or the XFCE app it
-# replaces while ours is not there).
-DEFAULT_FAVOURITES = (
-    ("kite-install",),
-    ("brave-browser",),
-    ("onlyoffice-desktopeditors",),
-    ("code", "com.microsoft.VSCode"),
-    ("kite-files", "thunar"),
-    ("kite-terminal", "xfce4-terminal"),
-    ("kite-text", "org.xfce.mousepad", "mousepad"),
-    ("kite-preview", "org.xfce.ristretto", "ristretto"),       # Preview: pictures and PDFs
-    ("kite-apps",),
-    ("kite-settings",),
-)
+INSTALLER = "kite-install.desktop"         # only the live stick has it
 RECENT_KEEP = 10
 
 
@@ -186,46 +173,21 @@ def save_config(data, path=None):
         raise
 
 
-def default_favourites(installed):
-    """KiteOS's first-run favourites that are INSTALLED (desktop ids), in order."""
-    out = []
-    for choices in DEFAULT_FAVOURITES:
-        for name in choices:
-            if name + ".desktop" in installed:
-                out.append(name + ".desktop")
-                break
-    return out
-
-
-def sync_config(cfg, apps, favourites=None):
+def sync_config(cfg, apps):
     """Bring the arrangement up to date with the installed apps: new apps are
     placed (settings and system ones in their folder, the rest at the end),
     removed ones dropped, one-app folders dissolved. Never re-sorts.
-    First run: FAVOURITES (else KiteOS's defaults) come first, then your
-    other apps, then the Settings and System folders; a favourite that is a
-    settings or system app is only in All apps, not also in its folder."""
+    First run: nothing pinned and no folders (owner, 2026-12-26: "by default
+    after fresh install no pinned apps and no app in folder"); on the live
+    stick the installer is pinned."""
     shown = [a for a in visible(apps) if classify(a) != "phone"]
     ids = [a["id"] for a in shown]
     kind = {a["id"]: classify(a) for a in shown}
     if cfg is None:
-        have = set(ids)
-        if favourites is None:
-            favourites = default_favourites(have)
-        first = []
-        for f in favourites:
-            if f in have and f not in first:
-                first.append(f)
-        loose = sorted((a for a in shown if kind[a["id"]] == "app" and a["id"] not in first),
-                       key=lambda a: a["name"].lower())
-        folders = {}
-        for name, k in zip(FOLDERS, ("settings", "system")):
-            members = sorted((a for a in shown if kind[a["id"]] == k and a["id"] not in first),
-                             key=lambda a: a["name"].lower())
-            if members:
-                folders[name] = [a["id"] for a in members]
-        cfg = {"order": first + [a["id"] for a in loose] + [fkey(n) for n in folders],
-               "folders": folders, "known": ids, "recent": [], "pinned": first[:COLUMNS], "pins_made": True}
-        return tidy(cfg)
+        everything = sorted(shown, key=lambda a: a["name"].lower())
+        return tidy({"order": [a["id"] for a in everything], "folders": {}, "known": ids, "recent": [],
+                     "pinned": [i for i in ids if i == INSTALLER],
+                     "pins_made": True})
     cfg = with_pins(cfg, set(ids))
     order = list(cfg.get("order", []))
     folders = {n: list(v) for n, v in cfg.get("folders", {}).items()}
@@ -492,42 +454,6 @@ def halves(items):
     return list(items[:half]), list(items[half:])
 
 
-def unfolded(columns_, anchor=None, pane=0, heads=((), ())):
-    """Where the lines of the two columns stand. COLUMNS_: ([heights], [heights]);
-    ANCHOR: (column, line) of the row a folder PANE px high unfolds under, over
-    both columns. Returns ([tops], [tops], the pane's top, the whole height):
-    what lies under that row moves down, a letter (HEADS: their lines in each
-    column) with its first app."""
-    tops = []
-    for heights in columns_:
-        y, col = 0, []
-        for h in heights:
-            col.append(y)
-            y += h
-        tops.append(col)
-    ends = [t[-1] + h[-1] if t else 0 for t, h in zip(tops, columns_)]
-    if anchor is None:
-        return tops[0], tops[1], 0, max(ends)
-    col, line = anchor
-    at = tops[col][line] + columns_[col][line]
-    top = at
-    other = 1 - col
-    for t, h in zip(tops[other], columns_[other]):      # a line beside the row that ends a little lower stays
-        if t < at < t + h:
-            top = max(top, t + h) if t + h - at <= h // 2 else top
-    height = top + pane
-    for c in (0, 1):
-        first = next((n for n, t in enumerate(tops[c]) if t + columns_[c][n] > top), None)
-        if first is not None:
-            if first and first - 1 in heads[c]:
-                first -= 1
-            moved = top + pane - tops[c][first]
-            tops[c][first:] = [t + moved for t in tops[c][first:]]
-        if tops[c]:
-            height = max(height, tops[c][-1] + columns_[c][-1])
-    return tops[0], tops[1], top, height
-
-
 # ------------------------------------------------------------------- the keys --
 def nearest(rects, current, way):
     """The arrow keys: which of RECTS [(x, y, width, height)] lies next to
@@ -755,15 +681,21 @@ def drop_zone(x, width, into_allowed):
     return "before" if x < w * 0.3 else ("after" if x > w * 0.7 else "into")
 
 
-FOLDER_COLUMNS = 4      # an open folder is at most this many apps across ...
-FOLDER_ROWS = 2         # ... and this many rows; past that, pages of that size (owner's picture, 2026-12-25)
+FOLDER_MOST = 4         # an open folder is at most so many apps across and down; past that, pages
 
 
-def folder_size(count):
-    """An open folder of COUNT apps: (pages, rows of each). One row for up to
-    four, two for more; past eight it turns pages of eight."""
+def folder_shape(count, most_rows=FOLDER_MOST):
+    """An open folder of COUNT apps, as square as it goes (owner, 2026-12-26:
+    "make the popup grid more square, based on the app in folder"): (columns,
+    rows, pages). Two across at least, for its name. MOST_ROWS: what the
+    screen has room for."""
     count = max(1, count)
-    return -(-count // (FOLDER_COLUMNS * FOLDER_ROWS)), min(-(-count // FOLDER_COLUMNS), FOLDER_ROWS)
+    columns = min(FOLDER_MOST, max(2, math.ceil(math.sqrt(count))))
+    rows = max(1, min(FOLDER_MOST, most_rows, -(-count // columns)))
+    if columns * rows < count and columns < FOLDER_MOST:        # a low screen: wider before it turns pages
+        columns = FOLDER_MOST
+        rows = max(1, min(most_rows, -(-count // columns)))
+    return columns, rows, -(-count // (columns * rows))
 
 
 def wheel_flip(total, delta, locked, step=1.0):
