@@ -116,6 +116,40 @@ class Unavailable(Exception):
         self.fuse = False                  # use_fuse_storage() would help
 
 
+class Stopped(Exception):
+    """Somebody pressed Cancel. str(e) says what is left of the work."""
+
+
+class Stopper(list):
+    """What a long piece of work is told by its Cancel button: the work puts the streams it waits on
+    in it (Cancel closes them), and asks check() between its steps."""
+
+    def __init__(self, on_hold=None):
+        super().__init__()
+        self.stopped = False
+        self.on_hold = on_hold                  # told when a step begins that cannot be stopped any more
+
+    def append(self, stream):
+        super().append(stream)
+        if self.stopped:
+            stream.close()
+
+    def stop(self):
+        self.stopped = True
+        for stream in list(self):
+            stream.close()
+
+    def check(self, words="Stopped"):
+        if self.stopped:
+            raise Stopped(words)
+
+    def hold(self):
+        """From here on it goes on to its end: half done would be worse. (Cancel pressed before counts.)"""
+        self.check()
+        if self.on_hold is not None:
+            self.on_hold()
+
+
 class EngineError(Exception):
     """A call the engine refused or could not answer. str(e) is its words."""
 
@@ -558,11 +592,11 @@ class Client:
         return summarise_df(self.get("/system/df", timeout=120) or {})
 
     # ---- containers ----
-    def containers(self, all=True):            # noqa: A002 (the API's word)
+    def containers(self, all=True, helpers=False):            # noqa: A002 (the API's word)
         """GET /containers/json. With Podman, the compat list leaves the host
         port out of compose containers' Ports ("80/tcp" for "8080:80"), so
         their Ports (and PodName, StartedAt, ExitedAt, ExitCode) come from
-        the libpod list too."""
+        the libpod list too. HELPERS: the app's own (files.Helper) instead."""
         rows = self.get("/containers/json", {"all": all}) or []
         if self.name == "podman" and rows:
             try:
@@ -571,7 +605,7 @@ class Client:
                 native = []
             merge_libpod_ports(rows, native)
         from . import containers
-        return [r for r in rows if containers.HELPER_LABEL not in (r.get("Labels") or {})]
+        return [r for r in rows if helpers == (containers.HELPER_LABEL in (r.get("Labels") or {}))]
 
     def container(self, ident):
         return self.get("/containers/%s/json" % _q(ident)) or {}
@@ -643,7 +677,7 @@ class Client:
         """The container's files as a .tar on this computer."""
         self.download("/containers/%s/export" % _q(ident), None, path, box)
 
-    def exec_run(self, ident, argv, user=None, timeout=20, limit=4 << 20):
+    def exec_run(self, ident, argv, user=None, timeout=20, limit=4 << 20, box=None):
         """Run ARGV in the running container and wait: (exit code, output, errors) as bytes."""
         from . import containers
         body = {"AttachStdout": True, "AttachStderr": True, "Cmd": list(argv)}
@@ -652,6 +686,8 @@ class Client:
         made = self.post("/containers/%s/exec" % _q(ident), body=body) or {}
         exec_id = made.get("Id") or ""
         stream = Stream(self, "POST", "/exec/%s/start" % _q(exec_id), None, {"Detach": False, "Tty": False})
+        if box is not None:
+            box.append(stream)
         out = {1: [], 2: []}
         size = 0
         demux = containers.LogDemux(False, raw=True)
@@ -664,6 +700,8 @@ class Client:
                     raise EngineError("The answer is too long.")
                 for which, data in demux.feed(chunk):
                     out.setdefault(which, []).append(data)
+            if stream.closed:
+                raise EngineError("Stopped.")
         finally:
             stream.close()
         code = (self.get("/exec/%s/json" % _q(exec_id)) or {}).get("ExitCode")
@@ -674,9 +712,9 @@ class Client:
         """The tar of PATH in the container, running or not: TAKE(file object) reads it."""
         self._read("/containers/%s/archive" % _q(ident), {"path": path}, take, box)
 
-    def archive_put(self, ident, folder, tar, timeout=600):
+    def archive_put(self, ident, folder, tar, timeout=600, box=None):
         """Unpack TAR (bytes, or an open file) into FOLDER in the container."""
-        self.upload("PUT", "/containers/%s/archive" % _q(ident), {"path": folder}, tar, timeout)
+        self.upload("PUT", "/containers/%s/archive" % _q(ident), {"path": folder}, tar, timeout, box=box)
 
     def _read(self, path, query, take, box=None):
         stream = Stream(self, "GET", path, query)
@@ -710,9 +748,11 @@ class Client:
             if os.path.exists(part):
                 os.unlink(part)
 
-    def upload(self, method, path, query, data, timeout=600, kind="application/x-tar"):
+    def upload(self, method, path, query, data, timeout=600, kind="application/x-tar", box=None):
         """DATA (bytes, or an open file) as the body; the answer, or None."""
         conn = _UnixConnection(self.socket_path, timeout)
+        if box is not None:
+            box.append(_Cutter(conn))
         headers = {"Content-Type": kind}
         if hasattr(data, "fileno"):
             headers["Content-Length"] = str(os.fstat(data.fileno()).st_size)
@@ -758,10 +798,10 @@ class Client:
         """Images (tags) into one .tar that `docker load` reads."""
         self.download("/images/get", [("names", n) for n in names], path, box)
 
-    def load_image(self, path):
+    def load_image(self, path, box=None):
         """The images in a .tar (also .gz, .xz): their names."""
         with open(path, "rb") as f:
-            said = self.upload("POST", "/images/load", None, f)
+            said = self.upload("POST", "/images/load", None, f, box=box)
         names = []
         for item in said:
             if not isinstance(item, dict):
@@ -955,15 +995,23 @@ class Client:
         name, tag, digest = containers.parse_ref(ref)
         return {"fromImage": name + ("@" + digest if digest else ""), "tag": None if digest else tag}
 
+    def _pull_headers(self, ref):
+        """Docker is told the login with each pull, or a private image "does not exist"; Podman finds it itself."""
+        from . import containers
+        auth = registry_auth(containers.parse_ref(ref)[0], none=None)
+        return {"X-Registry-Auth": auth} if auth and self.name == "docker" else None
+
     def pull(self, ref, on_progress, on_end=None):
-        return self._json_stream("POST", "/images/create", self._pull_query(ref), None, on_progress, on_end)
+        return self._json_stream("POST", "/images/create", self._pull_query(ref), None, on_progress, on_end,
+                                 headers=self._pull_headers(ref))
 
     def pull_sync(self, ref, on_progress=None, stream_box=None):
         """Pull REF and wait (call it off the main loop). ON_PROGRESS(dict)
         for every message, on this thread. Raises EngineError with the
         pull's own words when it fails. STREAM_BOX (a list) gets the Stream,
         so another thread can close() it to cancel."""
-        self._transfer(Stream(self, "POST", "/images/create", self._pull_query(ref)), "The pull was cancelled.",
+        self._transfer(Stream(self, "POST", "/images/create", self._pull_query(ref), headers=self._pull_headers(ref)),
+                       "The pull was cancelled.",
                        on_progress, stream_box)
 
     def push_sync(self, ref, on_progress=None, stream_box=None):
@@ -994,6 +1042,19 @@ class Client:
             raise EngineError(stopped)
         if failure:
             raise EngineError(failure[:1].upper() + failure[1:])
+
+
+class _Cutter:
+    """close() ends an upload that another thread is sending."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def close(self):
+        try:
+            self.conn.wire.shutdown(socket.SHUT_RDWR)
+        except (AttributeError, OSError):       # not begun, or over
+            pass
 
 
 class _StatsRounds:
@@ -1038,9 +1099,10 @@ class _StatsRounds:
         self.stopped.set()
 
 
-def registry_auth(name, home=None):
+def registry_auth(name, home=None, none=""):
     """The X-Registry-Auth header for pushing to image NAME's registry: what `docker login` keeps
-    in ~/.docker/config.json, else an empty one (Podman then looks in its own login file)."""
+    in ~/.docker/config.json, else an empty one (Podman then looks in its own login file). NONE=None:
+    None when nobody is signed in there."""
     import base64
     first = name.split("/", 1)[0]
     registry = first if "/" in name and ("." in first or ":" in first or first == "localhost") else "docker.io"
@@ -1058,6 +1120,8 @@ def registry_auth(name, home=None):
             login = {"username": user, "password": secret, "serveraddress": registry}
     except (OSError, ValueError, AttributeError, TypeError):
         pass
+    if not login and none is None:
+        return None
     return base64.urlsafe_b64encode(json.dumps(login).encode()).decode()
 
 
@@ -1108,6 +1172,8 @@ def merge_libpod_ports(rows, native):
                 row[key] = n[key]
         if n.get("Status") in ("healthy", "unhealthy", "starting"):         # its health check, not its state
             row["Health"] = n["Status"]
+        if n.get("AutoRemove"):
+            row["AutoRemove"] = True
         if isinstance(n.get("Restarts"), int):
             row["Restarts"] = n["Restarts"]
         there = [p for p in row.get("Ports") or [] if (p or {}).get("PublicPort")]

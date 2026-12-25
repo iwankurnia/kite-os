@@ -246,13 +246,14 @@ def prune_dialog(ctx):
     """Ask what Remove unused takes: None (cancelled), False (untagged
     images only) or True (every image no container uses)."""
     dialog, box = ui_dialog.frame(ctx, "Remove unused images",
-                                "Containers keep the images they use. Images removed here can be pulled again.")
+                                "Containers keep the images they use. What came from a registry can be pulled again; what was made on this "
+                                "computer only built again.")
     explain = kiteui.label("", "kite-muted", wrap=True)
 
     def say(key):
         explain.set_text("Images with no name left, made by pulls and builds of a newer version."
                          if key == "dangling" else
-                         "Also every named image that no container (running or stopped) uses.")
+                         "Also every named image that no container (running or stopped) uses, those made on this computer too.")
     choice = kiteui.pill_group([("dangling", "Untagged images"), ("all", "Every image not in use")],
                                on_change=say, active="dangling")
     choice.set_halign(Gtk.Align.START)
@@ -527,7 +528,7 @@ class ImagesPage(EnginePage):
         paths = ui_dialog.choose(self.ctx, "Import images from a file", pattern=TAR, ok="Import")
         if paths:
             client = self.client
-            ui_dialog.job(self.ctx, "Importing %s" % paths[0].rsplit("/", 1)[-1], lambda _say, _box: client.load_image(paths[0]),
+            ui_dialog.job(self.ctx, "Importing %s" % paths[0].rsplit("/", 1)[-1], lambda _say, box: client.load_image(paths[0], box),
                           lambda names: (self.ctx.toast("Imported %s" % (", ".join(containers._short_image(n) for n in names[:3]) or "it")),
                                          self.queue_refresh(50)))
 
@@ -535,20 +536,29 @@ class ImagesPage(EnginePage):
         rows = [r for r in rows if r]
         if not rows:
             return
-        used = [r for r in rows if r["in_use"]]
+        rows, kept = containers.images_to_delete(rows, self.rows)
+
+        def called(r):
+            return r["title"] if not r["dangling"] else "the untagged image %s" % r["short_id"]
+        users = sorted({u for r in kept for u in r["used_by"]})
+        by = ", ".join(users[:6]) + (" and %d more" % (len(users) - 6) if len(users) > 6 else "") if users else "a container of another program"
+        if not rows:
+            if not users:
+                self.ctx.toast("%s is used by %s and stays." % (called(kept[0]), by))
+            elif kiteui.confirm(self.ctx.window, "%s is in use" % called(kept[0]).capitalize() if kept[0]["dangling"] and len(kept) == 1 else
+                                "%s is in use" % called(kept[0]) if len(kept) == 1 else "They are in use",
+                                "Delete %s first: the image of a container stays while the container is there, also when it is stopped." % by,
+                                ok="Show the containers"):
+                self.ctx.show_page("containers", search=users[0] if len(users) == 1 else kept[0]["title"] if len(kept) == 1 and not kept[0]["dangling"] else "")
+            return
         one = len(rows) == 1
-        title = rows[0]["title"] if not rows[0]["dangling"] else "the untagged image %s" % rows[0]["short_id"]
-        if used:
-            users = ", ".join(sorted({u for r in used for u in r["used_by"]})) or "a container"
-            text = ("%s used by %s. Containers go on working, but cannot be made again without pulling %s."
-                    % ("It is" if one else "%d of them are" % len(used) if len(used) > 1 else "%s is" % used[0]["title"], users,
-                       "it" if one or len(used) == 1 else "them"))
-        else:
-            text = "It can be pulled again later." if one else "They can be pulled again later."
+        text = containers.again_words(rows, self.rows)
         if not one:
             text = ", ".join(r["title"] if not r["dangling"] else r["short_id"] for r in rows[:6]) + (" and %d more" % (len(rows) - 6) if len(rows) > 6 else "") + ". " + text
-        if not kiteui.confirm(self.ctx.window, "Delete %s?" % (title if one else "%d images" % len(rows)), text,
-                              ok="Delete anyway" if used else "Delete", destructive=True):
+        if kept:
+            text += (" %s is used by %s and stays." % (called(kept[0]), by) if len(kept) == 1 else
+                     " %d of those you chose are used by %s and stay." % (len(kept), by))
+        if not kiteui.confirm(self.ctx.window, "Delete %s?" % (called(rows[0]) if one else "%d images" % len(rows)), text, ok="Delete", destructive=True):
             return
         client = self.client
 
@@ -556,7 +566,7 @@ class ImagesPage(EnginePage):
             problems = []
             for r in rows:
                 try:
-                    client.remove_image(r["ref"], force=r["in_use"])
+                    client.remove_image(r["ref"])       # never by force: Podman then deletes the containers made from it
                 except engine.EngineError as e:
                     if e.status != 404:
                         problems.append("%s: %s" % (r["title"], e))

@@ -419,7 +419,7 @@ def run_compose(ctx, client, title, argv, cwd, done=None):
     status_box = Gtk.Box(spacing=8)
     spinner = Gtk.Spinner()
     spinner.start()
-    status = kiteui.label("Running %s…" % os.path.basename(argv[0]), "kite-muted", wrap=True)
+    status = kiteui.label("Running %s… It goes on when this is closed." % os.path.basename(argv[0]), "kite-muted", wrap=True)
     status_box.pack_start(spinner, False, False, 0)
     status_box.pack_start(status, True, True, 0)
     head.pack_start(status_box, False, False, 0)
@@ -480,6 +480,8 @@ def run_compose(ctx, client, title, argv, cwd, done=None):
             spinner.stop()
             spinner.hide()
             status.set_text("Done." if ok else "It failed (exit code %d). The output above says why." % code)
+        else:
+            ctx.toast("%s: %s" % (title, "done" if ok else "it failed (exit code %d)" % code))
         if done is not None:
             done(ok)
 
@@ -657,6 +659,7 @@ def project_line(page, table, group, collapsed):
         first.connect("clicked", lambda _b: page.do("stop" if running else "start", group["containers"], project))
     restart = kiteui.round_button("view-refresh-symbolic", "Restart the project")
     restart.connect("clicked", lambda _b: page.do("restart", group["containers"], project))
+    restart.set_sensitive(any(m["running"] or m["paused"] for m in group["containers"]) and words != "Working…")
     delete = kiteui.round_button("user-trash-symbolic", "Delete the project (compose down)")
     delete.connect("clicked", lambda _b: page.delete_project(group))
     more = kiteui.round_button("view-more-symbolic", "More")
@@ -670,6 +673,16 @@ def project_line(page, table, group, collapsed):
 def short_path(path):
     home = os.path.expanduser("~")
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+
+def confirm_stop(ctx, rows):
+    """A container that was run to be deleted when it stops: stopping it deletes it. True to go on."""
+    gone = [r["name"] for r in rows if r.get("auto_remove")]
+    return not gone or kiteui.confirm(
+        ctx.window, "Stop and delete %s?" % (gone[0] if len(gone) == 1 else "%d containers" % len(gone)),
+        "%s run to be deleted when %s: what %s wrote outside volumes, and volumes without a name, are gone then." % (
+            ("It was", "it stops", "it") if len(gone) == 1 else ("%s were" % ", ".join(gone[:6]), "they stop", "they")),
+        ok="Stop and delete", destructive=True)
 
 
 # what a button says when it is done, while it is done, and what the engine is asked
@@ -711,6 +724,7 @@ class ContainersPage(EnginePage):
         self.table.on_menu = self.menu_for
         self.table.on_delete = lambda idents: self.delete_containers(self.rows_of(idents))
         self.table.on_checks = self.on_checks
+        self.table.on_closed_head = self.open_and_tick
         columns = kiteui.round_button("kite-machines-columns-symbolic", "Columns", flat=False)
         columns.connect("clicked", self.table.columns_menu)
         run = kiteui.pill_button("Run a container", icon="list-add-symbolic", suggested=True)
@@ -865,9 +879,11 @@ class ContainersPage(EnginePage):
         self.tiles.set_visible(bool(self.rows))
         self.table.set_visible(bool(rows))
         items = []
+        whole = {g["project"]: g for g in containers.group_rows(self.rows)}
         for group in containers.group_rows(rows):
             project = group["project"]
             if project:
+                members, group = group["containers"], whole[project]    # its line speaks of all of it, whatever is searched for
                 collapsed = project in self.collapsed
                 sig = (collapsed, group["running"], group["total"], group["working_dir"],
                        any(m["id"] in self.busy for m in group["containers"]))
@@ -875,7 +891,7 @@ class ContainersPage(EnginePage):
                                   group=project, sort=dict(self.shared(group), head=True, name=project.lower())))
                 if collapsed:
                     continue
-            for row in group["containers"]:
+            for row in members if project else group["containers"]:
                 sig = (row["state"], row["status"], row["name"], row["image"], tuple(p["text"] for p in row["ports"]),
                        row["restarts"], self.busy.get(row["id"]))
                 n = self.numbers.get(row["id"])
@@ -898,7 +914,7 @@ class ContainersPage(EnginePage):
     def on_checks(self, idents):
         rows = self.rows_of(idents)
         self.bulk.show_for(len(rows), {
-            "start": any(not (r["running"] or r["paused"]) for r in rows), "stop": any(r["running"] or r["paused"] for r in rows),
+            "start": any(not r["running"] for r in rows), "stop": any(r["running"] or r["paused"] for r in rows),
             "restart": any(r["running"] for r in rows), "pause": any(r["running"] for r in rows), "delete": True})
 
     def on_bulk(self, action):
@@ -929,14 +945,19 @@ class ContainersPage(EnginePage):
     def do(self, action, rows, project=None):
         """ACTION with each of ROWS that it fits, several at a time; each line shows that it is being done."""
         client = self.client
-        fits = {"start": lambda r: not r["running"], "stop": lambda r: r["running"] or r["paused"], "restart": lambda r: True,
+        fits = {"start": lambda r: not r["running"], "stop": lambda r: r["running"] or r["paused"], "restart": lambda r: r["running"] or r["paused"],
                 "pause": lambda r: r["running"], "unpause": lambda r: r["paused"], "kill": lambda r: r["running"] or r["paused"],
                 "delete": lambda r: True}[action]
         rows = [r for r in rows if fits(r) and r["id"] not in self.busy]
-        if not rows or client is None:
+        if not rows or client is None or action in ("stop", "kill") and not confirm_stop(self.ctx, rows):
             return
+
+        def stop(r):
+            if r["paused"]:                     # (Podman stops nothing that is paused)
+                client.unpause(r["id"])
+            client.stop(r["id"])
         calls = {"start": lambda r: client.unpause(r["id"]) if r["paused"] else client.start(r["id"]),
-                 "stop": lambda r: client.stop(r["id"]), "restart": lambda r: client.restart(r["id"]),
+                 "stop": stop, "restart": lambda r: (r["paused"] and client.unpause(r["id"]), client.restart(r["id"])),
                  "pause": lambda r: client.pause(r["id"]), "unpause": lambda r: client.unpause(r["id"]),
                  "kill": lambda r: client.kill(r["id"]),
                  "delete": lambda r: client.remove(r["id"], force=r["running"] or r["paused"])}
@@ -986,8 +1007,9 @@ class ContainersPage(EnginePage):
             return
         running = [r for r in rows if r["running"] or r["paused"]]
         one = len(rows) == 1
-        text = ("%s deleted with what %s wrote outside %s volumes. Images and volumes are kept." % (
-            ("The container is", "it", "its") if one else ("They are", "they", "their")))
+        text = ("%s deleted with what %s wrote outside %s volumes. Images and volumes are kept%s." % (
+            ("The container is", "it", "its") if one else ("They are", "they", "their")) + (
+            ", but for volumes without a name of those that were run to be deleted when they stop" if any(r.get("auto_remove") for r in rows) else "",))
         if running:
             text = ("It is running, so it is stopped first. " if one else
                     "%d of them %s running and %s stopped first. " % (len(running), *(("is", "is") if len(running) == 1 else ("are", "are")))) + text
@@ -1035,7 +1057,7 @@ class ContainersPage(EnginePage):
             ("Stats", lambda: self.open_detail(row["id"], tab="stats"), running, None),
             None]
         if not here:
-            items.append(("Restart", lambda: self.do("restart", [row]), not busy, "view-refresh-symbolic"))
+            items.append(("Restart", lambda: self.do("restart", [row]), (running or paused) and not busy, "view-refresh-symbolic"))
         items += [
             ("Resume" if paused else "Pause", lambda: self.do("unpause" if paused else "pause", [row]),
              (running or paused) and not busy, "media-playback-start-symbolic" if paused else "media-playback-pause-symbolic"),
@@ -1073,11 +1095,24 @@ class ContainersPage(EnginePage):
             self.collapsed.add(name)
         self.show_rows()
 
+    def whole_project(self, project):
+        """The project with all its containers, whatever the list shows."""
+        return next((g for g in containers.group_rows(self.rows) if g["project"] == project), None)
+
+    def open_and_tick(self, ident):
+        """The tick of a project whose containers are hidden: they are shown, ticked."""
+        project = ident[len("project:"):]
+        if project in self.collapsed:
+            self.toggle_project(project)
+            self.table.set_ticks([i.id for i in self.table.items if i.group == project and not i.sort.get("head")], True)
+
     def delete_project(self, group):
+        group = self.whole_project(group["project"]) or group
         if not kiteui.confirm(
                 self.ctx.window, "Delete the project %s?" % group["project"],
                 "Its %s and its network are deleted (compose down). Its volumes and images are kept, "
-                "and compose up starts it again." % util.plural(group["total"], "container"),
+                "and compose up starts it again." % (util.plural(group["total"], "container") + " (%s)" % ", ".join(
+                    m["service"] or m["name"] for m in group["containers"][:8]) + (" and more" if group["total"] > 8 else "")),
                 ok="Delete", destructive=True):
             return
         prog = compose.program()
@@ -1089,6 +1124,7 @@ class ContainersPage(EnginePage):
         self.do("delete", group["containers"], group["project"])
 
     def project_menu(self, button, group):
+        group = self.whole_project(group["project"]) or group
         prog = compose.program()
         runnable = prog is not None and compose.can_run(group)
         folder = group["working_dir"] if group["working_dir"] and os.path.isdir(group["working_dir"]) else None
@@ -1099,7 +1135,7 @@ class ContainersPage(EnginePage):
             None,
             ("Start", lambda: self.do("start", members, project), group["running"] < group["total"] and not busy, "media-playback-start-symbolic"),
             ("Stop", lambda: self.do("stop", members, project), bool(group["running"] or paused) and not busy, "media-playback-stop-symbolic"),
-            ("Restart", lambda: self.do("restart", members, project), not busy, "view-refresh-symbolic"),
+            ("Restart", lambda: self.do("restart", members, project), bool(group["running"] or paused) and not busy, "view-refresh-symbolic"),
             ("Resume" if paused else "Pause", lambda: self.do("unpause" if paused else "pause", members, project),
              bool(group["running"] or paused) and not busy, None),
             None,

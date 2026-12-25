@@ -18,7 +18,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import containers, engine, files as files_mod, ui_dialog, util  # noqa: E402
-from .ui_containers import menu_at, tag, words  # noqa: E402
+from .ui_containers import menu_at, short_path, tag, words  # noqa: E402
 from .ui_table import Column, Item, Line, Table, name_cell, set_sub, text_cell  # noqa: E402
 
 ICON = {"folder": "folder-symbolic", "link": "insert-link-symbolic", "file": "text-x-generic-symbolic",
@@ -58,6 +58,9 @@ class FileBrowser(Gtk.Box):
         right.pack_start(self.search, True, True, 0)
         right.pack_start(self.add_button, False, False, 0)
         self.pack_start(kiteui.Reflow(line, right, lead_room=300), False, False, 0)
+        self.whose = kiteui.label("", "kite-muted", "kite-small", wrap=True)
+        self.whose.set_no_show_all(True)
+        self.pack_start(self.whose, False, False, 0)
         self.table = Table(COLUMNS, self, "files", checks=False, buttons=(1, 1), pad=2, least=38)
         self.table.on_menu = lambda widget, ident: self.menu(widget, self.of(ident))
         self.table.on_delete = lambda idents: self.delete(self.of(idents[0]))
@@ -86,9 +89,14 @@ class FileBrowser(Gtk.Box):
                      "The container does not run: reading its whole file system once…", busy=True)
         files = self.files
 
-        def done(entries):
+        def done(got):
+            entries, place = got
             if turn != self.turn:
                 return
+            if place is not None:               # what is changed here is changed there
+                self.whose.set_text("This is your folder %s on this computer: what you change here changes there." % short_path(place["path"])
+                                    if place["kind"] == "bind" else "This is the volume %s: every container that has it sees what you change." % place["source"])
+            self.whose.set_visible(place is not None)
             changed = path != self.path
             self.path, self.entries = path, entries
             self.place.set_text(path)
@@ -112,7 +120,7 @@ class FileBrowser(Gtk.Box):
                 self.table.set_rows([])
                 self.table.hide()
                 self.say(words(error), retry=True)
-        self.ctx.run(lambda: files.list(path), done, failed)
+        self.ctx.run(lambda: (files.list(path), files.where(path)), done, failed)
 
     def reload(self, focus=None):
         self.go(self.path, focus)
@@ -238,13 +246,24 @@ class FileBrowser(Gtk.Box):
         if not self.files.can_delete:
             self.ctx.toast("Start the container to delete files in it.")
             return
-        if not kiteui.confirm(self.ctx.window, "Delete %s?" % e["name"],
-                              "%s in %s is deleted for good." % ("The folder and everything" if e["kind"] == "folder" else "The file", self.title),
-                              ok="Delete", destructive=True):
-            return
         files = self.files
-        self.ctx.run(lambda: files.delete(e["path"]), lambda _r: (self.ctx.toast("Deleted %s" % e["name"]), self.reload()),
-                     lambda x: (self.ctx.toast(words(x)), self.reload()))
+
+        def ask(place):
+            what = "The folder and everything in it" if e["kind"] == "folder" else "The file"
+            if place is None:
+                text = "%s is deleted for good, in %s." % (what, self.title)
+            elif place["kind"] == "bind":
+                text = "%s is deleted for good on this computer, not only in the container: it is your own %s." % (what, short_path(place["path"]))
+            else:
+                text = "%s is deleted for good in the volume %s, for every container that uses it." % (what, place["source"])
+            if kiteui.confirm(self.ctx.window, "Delete %s?" % e["name"], text, ok="Delete", destructive=True):
+                self.ctx.run(lambda: files.delete(e["path"]), lambda _r: (self.ctx.toast("Deleted %s" % e["name"]), self.reload()),
+                             lambda x: (self.ctx.toast(words(x)), self.reload()))
+
+        def look():
+            files._guard(e["path"])             # refused before it is asked
+            return files.where(e["path"])
+        self.ctx.run(look, ask, lambda x: self.ctx.toast(words(x)))
 
     # ---- into it ----
     def on_add(self, button):
@@ -269,7 +288,7 @@ class FileBrowser(Gtk.Box):
                                        "There is one of that name in %s already." % self.path, ok="Replace", destructive=True):
             return
         files, folder = self.files, self.path
-        ui_dialog.job(self.ctx, "Copying to %s" % folder, lambda _say, _box: files.put(paths, folder),
+        ui_dialog.job(self.ctx, "Copying to %s" % folder, lambda _say, box: files.put(paths, folder, box),
                       lambda _r: (self.ctx.toast("Copied %s" % (os.path.basename(paths[0]) if len(paths) == 1 else util.plural(len(paths), "file"))),
                                   self.reload(posixpath.join(folder, os.path.basename(paths[0])))))
 

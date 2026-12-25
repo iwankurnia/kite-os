@@ -6,12 +6,12 @@ from gi.repository import Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import engine, ui_dialog, util  # noqa: E402
+from . import engine, files, ui_dialog, util  # noqa: E402
 
 # id, words, ticked, where client.df() says how much
 CHOICES = (("containers", "Stopped containers", True, "containers"),
            ("dangling", "Untagged images (left over from pulls and builds)", True, None),
-           ("images", "Every image no container uses", False, "images"),
+           ("images", "Every image no container uses, also those made on this computer", False, "images"),
            ("volumes", "Volumes no container uses, not even a stopped one. Their data is deleted", False, "volumes"),
            ("networks", "Networks no container is on", False, None),
            ("cache", "Build cache", True, "build_cache"))
@@ -52,8 +52,9 @@ def clean_dialog(ctx, client, after=None):
     if not ok or not chosen:
         return
 
-    def work(say, _box):
+    def work(say, box):
         freed, problems = 0, []
+        files.clear_helpers(client, live=True)          # (a left-over one would hold its volume)
         # volumes before containers: a stopped container's volume (a database's data) is still in use and stays
         for key, words, call in (("volumes", "Removing volumes…", client.prune_volumes), ("containers", "Removing containers…", client.prune_containers),
                                  ("images", "Removing images…", lambda: client.prune_images(all=True)),
@@ -61,6 +62,7 @@ def clean_dialog(ctx, client, after=None):
                                  ("networks", "Removing networks…", client.prune_networks), ("cache", "Removing the build cache…", client.prune_build_cache)):
             if key not in chosen or (key == "dangling" and "images" in chosen):
                 continue
+            box.check("Stopped; %s freed" % (util.size(freed) or "0 B"))
             say(words)
             try:
                 freed += int((call() or {}).get("freed") or 0)

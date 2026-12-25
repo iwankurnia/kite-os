@@ -283,15 +283,20 @@ class VolumesPage(EnginePage):
             text += " %s in use and kept." % ("%s is" % used[0]["title"] if len(used) == 1 else "%d are" % len(used))
         if not kiteui.confirm(self.ctx.window, "Delete %s?" % (free[0]["title"] if one else "%d volumes" % len(free)), text, ok="Delete", destructive=True):
             return
-        if self.detail is not None and self.detail.row["name"] in [r["name"] for r in free]:
-            self.detail.let_go()                # the helper has it too
-        client, detail = self.client, self.detail
+        client = self.client
+        open_files = self.detail.files if self.detail is not None and self.detail.row["name"] in [r["name"] for r in free] else None
 
         def work():
-            if detail is not None:
-                detail.let_go(wait=True)
-            for r in free:
-                client.remove_volume(r["name"])
+            if open_files is not None:
+                open_files.close(gone=True)     # its page's helper has the volume too
+            try:
+                files.clear_helpers(client, live=True)
+                for r in free:
+                    client.remove_volume(r["name"])
+            except engine.EngineError:
+                if open_files is not None:
+                    open_files.gone = False
+                raise
         self.act(work, "Deleted %s" % (free[0]["title"] if one else "%d volumes" % len(free)))
 
     def prune(self):
@@ -317,12 +322,17 @@ class VolumesPage(EnginePage):
                 return "Nothing to remove"
             freed = ", %s freed" % util.size(res["freed"]) if res["freed"] else ""
             return "Deleted %s%s" % (util.plural(res["count"], "volume"), freed)
-        self.act(lambda: client.prune_volumes(), done_words)
+
+        def work():
+            files.clear_helpers(client, live=True)
+            return client.prune_volumes()
+        self.act(work, done_words)
 
     def stops(self, row):
         """Words for a dialog when containers that run have the volume."""
-        return " %s stopped meanwhile, and started again." % (
-            "%s is" % row["used_by"][0] if len(row["used_by"]) == 1 else "Its containers are") if row["used_by"] else ""
+        on = [(c.get("Names") or ["?"])[0].lstrip("/") for c in getattr(self, "containers", ()) if (c.get("State") or "").lower() in ("running", "paused")
+              and any(m.get("Type") == "volume" and m.get("Name") == row["name"] for m in c.get("Mounts") or [])]
+        return " %s stopped meanwhile, and started again." % ("%s is" % on[0] if len(on) == 1 else "%s are" % ", ".join(on[:5])) if on else ""
 
     def job(self, title, work, done):
         ui_dialog.job(self.ctx, title, work, lambda r: (done(r), self.queue_refresh(50), self.detail and self.detail.browser.reload()))
@@ -332,14 +342,14 @@ class VolumesPage(EnginePage):
                              value="%s-copy" % (row["name"] if not row["anonymous"] else "volume"))
         if name:
             client = self.client
-            self.job("Cloning %s" % row["title"], lambda say, _box: files.volume_clone(client, row["name"], name, say),
+            self.job("Cloning %s" % row["title"], lambda say, box: files.volume_clone(client, row["name"], name, say, box),
                      lambda _r: self.ctx.toast("Cloned to %s" % name))
 
     def empty(self, row):
         if kiteui.confirm(self.ctx.window, "Empty %s?" % row["title"],
                           "Everything in it is deleted for good; the volume stays.%s" % self.stops(row), ok="Empty", destructive=True):
             client = self.client
-            self.job("Emptying %s" % row["title"], lambda say, _box: files.volume_empty(client, row["name"], say),
+            self.job("Emptying %s" % row["title"], lambda say, box: files.volume_empty(client, row["name"], say, box),
                      lambda _r: self.ctx.toast("Emptied %s" % row["title"]))
 
     def export(self, row):
@@ -356,7 +366,7 @@ class VolumesPage(EnginePage):
                                     "Everything in it now is deleted, and what is in %s takes its place.%s"
                                     % (os.path.basename(paths[0]), self.stops(row)), ok="Replace", destructive=True):
             client = self.client
-            self.job("Importing into %s" % row["title"], lambda say, _box: files.volume_import(client, row["name"], paths[0], say),
+            self.job("Importing into %s" % row["title"], lambda say, box: files.volume_import(client, row["name"], paths[0], say, box),
                      lambda _r: self.ctx.toast("Imported %s" % os.path.basename(paths[0])))
 
     def row_menu(self, button, row, here=False):
@@ -407,12 +417,9 @@ class VolumeDetail(DetailPage):
         self.add_tab("used", self.used, scroll=True)
         self.show_row(row)
 
-    def let_go(self, wait=False):
+    def let_go(self):
         """The helper container ends (in a thread: it asks the engine)."""
-        if wait:
-            self.files.close()
-        else:
-            self.page.ctx.run(self.files.close)
+        self.page.ctx.run(self.files.close)
 
     def show_row(self, row):
         self.row = row

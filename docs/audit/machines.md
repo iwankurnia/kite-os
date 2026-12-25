@@ -74,6 +74,27 @@ Docker Desktop's side is from its manual (docs.docker.com/desktop, read on 25 De
   rests now after 10 s in which nothing was drawn, and the first frame wakes it (tried with Wayfire: both streams end, and come back).
 - The first virtual machine's page only named two buttons; it has its ways to begin.
 
+## Third pass: what a fresh reviewer found in 1.1.0 (17 faults, all mended)
+Proved against a private Podman 5.4.2 unless it says otherwise; each has a test in tests/machines (test_files, test_pages, test_containers, test_engine, test_virt, test_power).
+- **Deleting an image in use took its containers along**, running ones too (`force`). It is refused now, with their names; in a bulk delete they are left out and said. Nothing forces.
+- Emptying, cloning, exporting or importing a volume stopped a `--rm` container, which deleted it. Refused before anything is stopped.
+- A container that does not start again no longer costs the finished export (or the finished clone). One that does not stop: those stopped before it start again.
+- The app's helper containers took a volume without a name along when they ended (Podman's AutoRemove), left new ones behind when made from an image with volumes, and are cleared when the app starts.
+- A project's line spoke of the containers a search showed, and deleted all. It speaks of all, by name. Its tick, while it is closed, opens it and ticks them.
+- Cancel said "Stopped" while the work went on. It waits until the work has ended; what cannot be stopped half done says so, and its end is told.
+- Exports kept long and non-ASCII names under "volume/". Deleting a volume from its own page raced its helper.
+- **Files: a folder of this computer or a volume put into the container** cannot be deleted from there, nor what has one below it; what is in it is said to be the person's own, with its path; a line over the list says whose folder it is.
+- Images made here are not said to be "pulled again"; Docker is sent the login with a pull (test only); a bulk Restart starts nothing; a log is saved beside the old one first; logs of ended builds are read once.
+
+**The same kinds, found while looking for more:**
+- Podman leaves paused containers out of its list of what runs: one that uses a volume was not made to wait. It is now, and is paused again after.
+- Podman refuses to stop a paused container: Stop resumes it first.
+- Stopping a `--rm` container deletes it: the app asks first (Podman says which ones; for Docker nothing in its list does). **Battery saver stopped them too** and said they would start again: it leaves them alone.
+- Cancel in the Run dialog while the container was being made: it was made, and nobody was told. It is taken away again, or said to run.
+- A compose command that goes on after its window is closed says so, and how it ended.
+- **Deleting a virtual machine deleted a disk another machine uses**, or that another machine's disk is made on top of. It stays, and is named; a disk outside Machines' folder is named before it goes; a disk that could not be deleted is said.
+- Revert and delete of a suspended machine say that what it was doing is lost.
+
 ## Tried for real
 Run with an example and with mistakes; compose up, stop, start, down; logs of a container that writes without pause (main loop held up 16 ms at
 most); scrolling 43 containers (43 ms); bulk pause and delete of 32; rename, limits (checked in the cgroup), save as image, export, pause,

@@ -91,7 +91,7 @@ class Foot(Gtk.Button):
             word = {"pause": "Paused", "unpause": "Resumed", "stop": "Stopped"}[what]
             ctx.toast(problems[0] if problems else "%s %s" % (word, util.plural(n, "container")) if n else "There is none")
             ctx.refresh_page()
-        if what == "stop" and not kiteui.confirm(ctx.window, "Stop every container?", "%s stopped. They are kept, and can be started again."
+        if what == "stop" and not kiteui.confirm(ctx.window, "Stop every container?", "%s stopped. They are kept, and can be started again, but for those that were run to be deleted when they stop."
                                                  % ("The one that runs is" if ctx.engine.get("running") == 1 else "All that run are"), ok="Stop"):
             return
         ctx.toast({"pause": "Pausing…", "unpause": "Resuming…", "stop": "Stopping…"}[what])

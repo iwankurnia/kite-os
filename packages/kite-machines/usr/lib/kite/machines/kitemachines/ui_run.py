@@ -5,8 +5,6 @@ when it is not on this computer, with its progress in the dialog.
     run_dialog(ctx, client, image="", preset=None)
                                            the dialog (Containers, Images, Overview); PRESET: fields
                                            filled in, as one of details.EXAMPLES
-    quick_run(ctx, client, image, name=None, ports=(), widget=None, started=None)
-                                           no dialog: pull if needed, create, start
 """
 import os
 
@@ -25,7 +23,9 @@ from .ui_containers import load_css, words  # noqa: E402
 
 def start_container(client, image, name, body, on_progress=None, stream_box=None):
     """In a thread: create the container (pulling the image when it is
-    missing), start it; returns (id, name)."""
+    missing), start it; returns (id, name). STREAM_BOX, an engine.Stopper:
+    stopped, nothing of it is left behind but what was pulled."""
+    stopper = stream_box if stream_box is not None else engine.Stopper()
     try:
         ident = client.create(body, name or None)
     except engine.EngineError as e:
@@ -38,12 +38,17 @@ def start_container(client, image, name, body, on_progress=None, stream_box=None
             if on_progress is not None:
                 on_progress(progress.fraction(), "Pulling %s: %s" % (image, progress.words()))
         try:
-            client.pull_sync(image, step, stream_box)
+            client.pull_sync(image, step, stopper)
         except engine.EngineError as pull_error:
+            stopper.check()
             raise engine.EngineError(containers.pull_error_words(image, str(pull_error))) from None
         if on_progress is not None:
             on_progress(None, "Creating the container…")
+        stopper.check()
         ident = client.create(body, name or None)
+    if stopper.stopped:
+        client.remove(ident)
+        stopper.check()
     if on_progress is not None:
         on_progress(None, "Starting…")
     try:
@@ -66,28 +71,6 @@ def announce(ctx, ident, name, ports):
     else:
         ctx.toast("%s is running" % (name or "The container"), "Show",
                   lambda: ctx.show_page("containers", container=ident))
-
-
-def quick_run(ctx, client, image, name=None, ports=(), widget=None, started=None):
-    if widget is not None:
-        widget.set_sensitive(False)
-    body = containers.run_body(image, ports=ports)
-    ctx.toast("Starting %s… (pulled first if needed)" % image)
-
-    def done(result):
-        if widget is not None:
-            widget.set_sensitive(True)
-        ident, real = result
-        announce(ctx, ident, real, ports)
-        if started is not None:
-            started(ident)
-
-    def failed(error):
-        if widget is not None:
-            widget.set_sensitive(True)
-        ctx.toast(words(error))
-        return False
-    ctx.run(lambda: start_container(client, image, name, body), done, failed)
 
 
 # ------------------------------------------------------------------ fields --
@@ -306,7 +289,7 @@ def run_dialog(ctx, client, image="", preset=None):
     for entry in (image_entry, name_entry, command, workdir, user):
         entry.connect("activate", lambda *_: dialog.response(Gtk.ResponseType.OK))
     kiteui.dialog_look(dialog)
-    state = {"busy": False, "stream": [], "closed": False}
+    state = {"busy": False, "stream": engine.Stopper(), "closed": False}
 
     def fill_images(rows):
         for title in sorted({r["title"] for r in rows if not r["dangling"]}):
@@ -408,8 +391,7 @@ def run_dialog(ctx, client, image="", preset=None):
     def response(_dialog, answer):
         if answer != Gtk.ResponseType.OK:
             state["closed"] = True
-            for stream in state["stream"]:
-                stream.close()                  # cancels a pull
+            state["stream"].stop()              # ends a pull; the container is not made any more, or taken away again
             dialog.destroy()
             return
         if state["busy"]:
@@ -422,10 +404,11 @@ def run_dialog(ctx, client, image="", preset=None):
         set_busy(True)
         progress.set_fraction(0)
         progress_words.set_text("Creating the container…")
-        state["stream"] = []
+        stopper = state["stream"] = engine.Stopper()
 
         def done(result):
-            if state["closed"]:
+            if state["closed"]:                 # it was starting already when Cancel was pressed
+                announce(ctx, result[0], result[1], port_list)
                 return
             state["closed"] = True
             ident, real = result
@@ -434,11 +417,12 @@ def run_dialog(ctx, client, image="", preset=None):
 
         def failed(e):
             if state["closed"]:
+                ctx.toast("Stopped" if isinstance(e, engine.Stopped) else words(e))
                 return False
             set_busy(False)
             show_error(words(e))
             return False
-        ctx.run(lambda: start_container(client, ref, name, body, on_progress, state["stream"]), done, failed)
+        ctx.run(lambda: start_container(client, ref, name, body, on_progress, stopper), done, failed)
 
     dialog.connect("response", response)
     if not image and not preset:

@@ -160,7 +160,7 @@ class Table(Gtk.Box):
         self.hidden = set(saved.get("hidden", [c.key for c in columns if not c.shown]))
         self.sort_key, self.down = saved.get("sort", sort), bool(saved.get("down", False))
         self.rows, self.ticked, self.order = {}, set(), {}
-        self.on_checks = self.on_menu = self.on_delete = self.on_sort = None
+        self.on_checks = self.on_menu = self.on_delete = self.on_closed_head = None
         kiteui.add_class(self, "kite-card", "kite-machines-table")
         self.head_box = Gtk.Box()
         kiteui.add_class(self.head_box, "kite-machines-table-head")
@@ -362,8 +362,14 @@ class Table(Gtk.Box):
     def tick(self, ident, on):
         item = self.rows[ident].item if ident in self.rows else None
         if item is not None and item.sort.get("head"):
-            if not getattr(self.rows[ident].line.check, "kite_busy", False):
-                self.set_ticks([i.id for i in self.items if i.group == item.group and i is not item] or [], on)
+            members = [i.id for i in self.items if i.group == item.group and i is not item]
+            if getattr(self.rows[ident].line.check, "kite_busy", False):
+                return
+            if members:
+                self.set_ticks(members, on)
+            elif on and self.on_closed_head is not None:
+                self.ticked.discard(ident)
+                self.on_closed_head(ident)      # its members are not in the list: shown first, then ticked
             return
         (self.ticked.add if on else self.ticked.discard)(ident)
         self.show_all_state()

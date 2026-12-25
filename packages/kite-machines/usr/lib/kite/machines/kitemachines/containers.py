@@ -246,6 +246,7 @@ def container_row(api, now=None):
         "started": _start_of(api, now),
         "exit_code": _exit_code(api, state),
         "health": _health(api),
+        "auto_remove": bool(api.get("AutoRemove")),
         "restarts": api.get("Restarts") or 0,
         "command": " ".join(api["Command"]) if isinstance(api.get("Command"), list) else api.get("Command") or "",
     }
@@ -506,7 +507,7 @@ def image_rows(images, containers=()):
         base = {"id": ident, "short_id": util.short_id(ident), "size": img.get("Size") or 0,
                 "created": img.get("Created") or 0, "in_use": bool(used_by),
                 "used_by": [u for u in used_by if not u.isdigit()],
-                "digests": img.get("RepoDigests") or []}
+                "digests": img.get("RepoDigests") or [], "made_here": made_here(img)}
         if not tags:
             row = dict(base, ref=ident, title="Untagged image", repo="", tag="", dangling=True)
             digest = (img.get("RepoDigests") or [""])[0]
@@ -523,6 +524,39 @@ def image_rows(images, containers=()):
                              dangling=False))
     rows.sort(key=lambda r: (r["dangling"], r["title"].lower()))
     return rows
+
+
+def made_here(image):
+    """Whether no registry is known to have the IMAGE (an entry of /images/json): built or saved here."""
+    names = [d.split("@")[0] for d in image.get("RepoDigests") or []]
+    tags = [t for t in image.get("RepoTags") or [] if t and "<none>" not in t]
+    return not [n for n in names if not n.startswith("localhost/")] or bool(tags) and all(t.startswith("localhost/") for t in tags)
+
+
+def images_to_delete(rows, every):
+    """What of the image ROWS can go: (free, kept). An image that a container uses (also one that does not
+    run) stays, but for a name of it beside others: only that name goes. EVERY: all rows there are."""
+    chosen = collections.Counter(r["id"] for r in rows)
+    names = collections.Counter(r["id"] for r in every)
+    free, kept = [], []
+    for r in rows:
+        (kept if r["in_use"] and chosen[r["id"]] >= names[r["id"]] else free).append(r)
+    return free, kept
+
+
+def again_words(rows, every):
+    """How the image ROWS that are deleted can be had again, in a sentence."""
+    chosen, names = collections.Counter(r["id"] for r in rows), collections.Counter(r["id"] for r in every)
+    gone = [r for r in rows if chosen[r["id"]] >= names[r["id"]]]
+    if not gone:
+        return "Only the name goes; the image stays under its other name." if len(rows) == 1 else "Only the names go; the images stay under others."
+    here = [r for r in gone if r["made_here"]]
+    if not here:
+        return "If %s from a registry, %s can be pulled again." % (("it came", "it") if len(gone) == 1 else ("they came", "they"))
+    if len(here) == len(gone):
+        return "%s made on this computer: only building %s again brings %s back." % (("It was", "it", "it") if len(gone) == 1 else ("They were", "them", "them"))
+    return "%s made on this computer and cannot be pulled again." % (", ".join(r["title"] if not r["dangling"] else r["short_id"] for r in here[:4]) + (
+        " was" if len(here) == 1 else " and %d more were" % (len(here) - 4) if len(here) > 4 else " were"))
 
 
 def _bare(ident):

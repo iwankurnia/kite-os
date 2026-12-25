@@ -24,6 +24,7 @@ import os
 import posixpath
 import stat as stat_mod
 import tarfile
+import threading
 import time
 import zlib
 
@@ -145,6 +146,7 @@ class ContainerFiles:
         self.client, self.ident, self.running = client, ident, running
         self.tree = None
         self.marks = None
+        self.mounts = None
 
     @property
     def can_delete(self):
@@ -159,6 +161,54 @@ class ContainerFiles:
 
     def forget(self):
         self.tree = self.marks = None
+
+    # ---- what is not the container's own ----
+    def _mounts(self):
+        """[(folder in the container, "bind" or "volume", folder here or volume's name)], the deepest first."""
+        if self.mounts is None:
+            rows = containers.mount_rows(self.client.container(self.ident))
+            self.mounts = sorted(((clean(r["destination"]), r["type"], (r["name"] if r["type"] == "volume" else r["source"]) or r["source"])
+                                  for r in rows if r["destination"]), key=lambda m: -len(m[0]))
+        return self.mounts
+
+    def _real(self, path):
+        """PATH with the links among its folders followed (/var/run is /run): where it truly is."""
+        path = self.inner(path)
+        folder, name = posixpath.split(path)
+        if folder == "/" or not self._mounts():
+            return path
+        if self.running:
+            try:
+                code, out, _err = self.client.exec_run(self.ident, ["readlink", "-f", folder], user="0")
+                if code == 0 and out.startswith(b"/"):
+                    return clean(posixpath.join(out.decode("utf-8", "replace").rstrip("\n"), name))
+            except engine.EngineError:
+                pass
+        return path
+
+    def where(self, path):
+        """Whose PATH is, when it is not in the container itself: {"kind": "bind" or "volume", "source": the volume's
+        name or the folder here, "path": the file or folder here ("" for a volume), "mount": True for the place
+        itself where it is put in}; None for the container's own."""
+        real = self._real(path)
+        for dest, kind, source in self._mounts():
+            if real == dest or real.startswith(dest.rstrip("/") + "/"):
+                rest = real[len(dest.rstrip("/")):].lstrip("/")
+                return {"kind": kind, "source": source, "mount": not rest,
+                        "path": posixpath.join(source, rest) if kind == "bind" and rest else source if kind == "bind" else ""}
+        return None
+
+    def _guard(self, path):
+        """Refuse to delete a place where a folder of this computer or a volume is put in, or what has one below it:
+        rm would empty that instead."""
+        real = self._real(path)
+        for dest, kind, source in self._mounts():
+            if dest == real or dest.startswith(real.rstrip("/") + "/"):
+                what = "the folder %s of this computer" % source if kind == "bind" else "the volume %s" % source
+                raise engine.EngineError(
+                    "%s is %s, put into the container. To take it away, run the container again without it; to delete what is in it, "
+                    "go into it." % (path, what) if dest == real else
+                    "%s has %s in it (at %s), which would be emptied too. Delete the rest one by one." % (path, what, dest))
 
     # ---- looking ----
     def list(self, path):
@@ -293,6 +343,7 @@ class ContainerFiles:
             raise engine.EngineError("That is everything.")
         if not self.running:
             raise engine.EngineError("Start the container to delete files in it.")
+        self._guard(path)
         _code, _out, err = self.client.exec_run(self.ident, ["rm", "-rf", "--", self.inner(path)], user="0", timeout=300)
         if err.strip():
             raise engine.EngineError(err.decode("utf-8", "replace").strip()[:300])
@@ -315,9 +366,9 @@ class ContainerFiles:
                         except tarfile.FilterError:
                             continue            # a link that leads out of it, a device
             self.client.archive_get(self.ident, self.inner(path), take, box)
-            inside = [n for n in os.listdir(part)]
-            if box and box[-1].closed and box[-1].response is None:
-                raise engine.EngineError("Stopped.")
+            if box is not None:
+                box.check()                     # stopped: what came so far is not all of it
+            inside = os.listdir(part)
             if len(inside) == 1:
                 os.rename(os.path.join(part, inside[0]), target)
             elif inside:
@@ -330,7 +381,7 @@ class ContainerFiles:
                 import shutil
                 shutil.rmtree(part, ignore_errors=True)
 
-    def put(self, paths, folder):
+    def put(self, paths, folder, box=None):
         """Files and folders of this computer into FOLDER; they belong to root there."""
         import tempfile
 
@@ -342,10 +393,16 @@ class ContainerFiles:
                                     else None) as f:
             with tarfile.open(fileobj=f, mode="w") as tar:
                 for path in paths:
+                    if box is not None:
+                        box.check()
                     tar.add(path, arcname=os.path.basename(path.rstrip("/")), filter=plain)
             f.seek(0)
-            self.client.archive_put(self.ident, self.inner(folder), f, timeout=3600)
-        self.forget()
+            try:
+                self.client.archive_put(self.ident, self.inner(folder), f, timeout=3600, box=box)
+            finally:
+                self.forget()
+                if box is not None:
+                    box.check("Stopped; some of it may be there already")
 
 
 def free_name(folder, name):
@@ -360,15 +417,37 @@ def free_name(folder, name):
 
 
 # --------------------------------------------------------------- volumes --
+_LOCK = threading.RLock()       # helpers come and go one at a time: a volume can go when its helper is gone
+_LIVE = set()                   # the ids of this app's helpers in use
+
+
+def clear_helpers(client, live=False):
+    """Remove the helpers that were left over (they ended by themselves, or the app was killed): one that has
+    stopped still holds its volume. LIVE: those in use too, before volumes are deleted. Volumes stay."""
+    with _LOCK:
+        for c in client.containers(helpers=True):
+            ident = c.get("Id")
+            if live or ident not in _LIVE:
+                try:
+                    client.remove(ident, force=True)
+                except engine.EngineError:
+                    pass
+                _LIVE.discard(ident)
+
+
 class Helper:
     """A small container of the app's own with VOLUMES ({volume name: folder}) in it, to reach their files as
     the engine does: a rootless volume may belong to accounts only the engine can act as, and Docker's belong
-    to root. It has no network, ends by itself and is not shown in the lists."""
+    to root. It has no network, ends by itself and is not shown in the lists.
+
+    Podman's AutoRemove would take a volume without a name along when it ends, although it was there before:
+    there the container stays, stopped, until clear_helpers()."""
 
     def __init__(self, client, volumes, say=None):
         self.client = client
         self.ident = None
         problem = None
+        clear_helpers(client)
         for image in self._images():
             try:
                 self.ident = self._start(image, volumes)
@@ -387,7 +466,8 @@ class Helper:
                                      "not be had: %s" % (e if problem is None else "%s; %s" % (e, problem))) from None
 
     def _images(self):
-        """Images here that may have a shell, the likeliest first; three tries are enough."""
+        """Images here that may have a shell, the likeliest first; three tries are enough. None with volumes of
+        its own (databases): each look would leave a new one behind."""
         rows = [r for r in containers.image_rows(self.client.images()) if not r["dangling"]]
 
         def rank(row):
@@ -396,36 +476,51 @@ class Helper:
                 if name in words:
                     return n, row["size"]
             return 9, row["size"]
-        return [r["id"] for r in sorted(rows, key=rank)[:3]]
+        found = 0
+        for row in sorted(rows, key=rank):
+            try:
+                if (self.client.image(row["id"]).get("Config") or {}).get("Volumes"):
+                    continue
+            except engine.EngineError:
+                continue
+            yield row["id"]
+            found += 1
+            if found == 3:
+                return
 
     def _start(self, image, volumes):
+        host = {"NetworkMode": "none", "Binds": ["%s:%s" % (name, where) for name, where in volumes.items()]}
+        if self.client.name != "podman":
+            host["AutoRemove"] = True
         body = {"Image": image, "Entrypoint": ["sh", "-c", "sleep %d" % HELPER_LIFE], "Cmd": [], "User": "0",
-                "Labels": {containers.HELPER_LABEL: "1"}, "StopSignal": "SIGKILL",
-                "HostConfig": {"AutoRemove": True, "NetworkMode": "none",
-                               "Binds": ["%s:%s" % (name, where) for name, where in volumes.items()]}}
-        ident = self.client.create(body)
+                "Labels": {containers.HELPER_LABEL: "1"}, "StopSignal": "SIGKILL", "HostConfig": host}
+        with _LOCK:
+            ident = self.client.create(body)
+            _LIVE.add(ident)
         try:
             self.client.start(ident)
         except engine.EngineError:
+            self._remove(ident)
+            raise
+        return ident
+
+    def _remove(self, ident):
+        with _LOCK:
             try:
                 self.client.remove(ident, force=True)
             except engine.EngineError:
                 pass
-            raise
-        return ident
+            _LIVE.discard(ident)
 
-    def run(self, script, timeout=3600):
-        code, _out, err = self.client.exec_run(self.ident, ["sh", "-c", script], user="0", timeout=timeout)
+    def run(self, script, timeout=3600, box=None):
+        code, _out, err = self.client.exec_run(self.ident, ["sh", "-c", script], user="0", timeout=timeout, box=box)
         if code:
             raise engine.EngineError(err.decode("utf-8", "replace").strip()[:300] or "It failed (exit code %s)." % code)
 
     def close(self):
         ident, self.ident = self.ident, None
         if ident:
-            try:
-                self.client.remove(ident, force=True)
-            except engine.EngineError:
-                pass
+            self._remove(ident)
 
     def __enter__(self):
         return self
@@ -441,24 +536,57 @@ class VolumeFiles(ContainerFiles):
         super().__init__(client, "", True)
         self.volume, self.say = volume, say
         self.helper = None
+        self.gone = False                       # the volume is being deleted: no new helper
         self.marks = {}
 
     def ready(self):
-        if self.helper is None:
+        """The helper runs: made at the first look, and again when it has ended by itself."""
+        with _LOCK:
+            if self.gone:
+                raise engine.EngineError("The volume is being deleted.")
+            if self.helper is not None:
+                try:
+                    if ((self.client.container(self.helper.ident).get("State") or {}).get("Running")):
+                        return
+                except engine.EngineError:
+                    pass
+                self.helper.close()
             self.helper = Helper(self.client, {self.volume: "/volume"}, self.say)
-            self.ident = self.helper.ident
+            self.ident, self.running = self.helper.ident, True
 
     def list(self, path):
         self.ready()
-        self.running = True
-        try:
-            return super().list(path)
-        except engine.EngineError as e:
-            if e.status != 404 or "container" not in str(e).lower():
-                raise
-            self.helper = None                  # it ended by itself after half an hour
-            self.ready()
-            return super().list(path)
+        return super().list(path)
+
+    def read(self, path, limit=2 << 20):
+        self.ready()
+        return super().read(path, limit)
+
+    def write(self, path, data, like=None):
+        self.ready()
+        return super().write(path, data, like)
+
+    def make_folder(self, path):
+        self.ready()
+        super().make_folder(path)
+
+    def delete(self, path):
+        self.ready()
+        super().delete(path)
+
+    def save(self, path, folder, box=None):
+        self.ready()
+        return super().save(path, folder, box)
+
+    def put(self, paths, folder, box=None):
+        self.ready()
+        super().put(paths, folder, box)
+
+    def where(self, _path):
+        return None                             # (the page says which volume it is)
+
+    def _guard(self, path):
+        pass
 
     def inner(self, path):
         return clean("/volume" + clean(path))
@@ -466,63 +594,103 @@ class VolumeFiles(ContainerFiles):
     def forget(self):
         self.tree, self.marks = None, {}
 
-    def close(self):
-        if self.helper is not None:
-            self.helper.close()
-            self.helper = None
+    def close(self, gone=False):
+        with _LOCK:
+            self.gone = gone
+            helper, self.helper = self.helper, None
+            if helper is not None:
+                helper.close()
 
 
-def users_of(client, volume):
-    """The running containers that have VOLUME: they are stopped while its files are exchanged."""
-    out = []
-    for c in client.containers(all=False):
-        if any(m.get("Type") == "volume" and m.get("Name") == volume for m in c.get("Mounts") or []) \
-                and (c.get("State") or "").lower() in ("running", "paused"):
-            out.append(c.get("Id"))
-    return out
+class NotAgain(engine.EngineError):
+    """A container that waited does not run again. DONE: the work itself is done."""
+
+    def __init__(self, text, done):
+        super().__init__(text)
+        self.done = done
 
 
 class Paused:
-    """The containers that use VOLUME stand still meanwhile (stopped, and started again after)."""
+    """The containers that use VOLUME stand still meanwhile: stopped, and after it as they were."""
 
     def __init__(self, client, volume):
-        self.client, self.idents = client, users_of(client, volume)
+        self.client = client
+        self.users = []                         # (id, name, whether it was paused)
+        for c in client.containers():           # (Podman's list of what runs leaves the paused ones out)
+            if (c.get("State") or "").lower() not in ("running", "paused") or not any(m.get("Type") == "volume" and m.get("Name") == volume for m in c.get("Mounts") or []):
+                continue
+            info = client.container(c.get("Id"))
+            name = (info.get("Name") or "").lstrip("/") or c.get("Id")[:12]
+            if (info.get("HostConfig") or {}).get("AutoRemove"):
+                # (asked for all of them before anything is stopped)
+                raise engine.EngineError("%s uses it, and it was run to be deleted when it stops, with everything in it: it cannot "
+                                         "wait meanwhile. Stop it yourself first, if it may go." % name)
+            self.users.append((c.get("Id"), name, bool((info.get("State") or {}).get("Paused"))))
 
-    def __enter__(self):
-        for ident in self.idents:
-            self.client.stop(ident)
-
-    def __exit__(self, *_):
+    def _again(self, users):
         problems = []
-        for ident in reversed(self.idents):
+        for ident, name, paused in reversed(users):
             try:
                 self.client.start(ident)
+                if paused:
+                    self.client.pause(ident)
             except engine.EngineError as e:
-                problems.append(str(e))
-        if problems and _[0] is None:
-            raise engine.EngineError("It is done, but a container did not start again: %s" % "; ".join(problems))
+                problems.append("%s: %s" % (name, e))
+        return problems
+
+    def __enter__(self):
+        for n, (ident, name, paused) in enumerate(self.users):
+            try:
+                if paused:                      # (Podman stops nothing that is paused)
+                    self.client.unpause(ident)
+                self.client.stop(ident)
+            except engine.EngineError as e:
+                more = self._again(self.users[:n + 1])
+                raise engine.EngineError("Nothing was done: %s, which uses it, did not stop (%s).%s" % (
+                    name, e, " These did not start again: %s" % "; ".join(more) if more else "")) from None
+
+    def __exit__(self, kind, error, _trace):
+        problems = self._again(self.users)
+        if problems:
+            raise NotAgain("%s a container that uses it did not start again: %s" % (
+                "It is done, but" if kind is None else "It was not done (%s), and" % str(error).rstrip("."), "; ".join(problems)), kind is None)
 
 
-def volume_clone(client, source, name, say=None):
+def _checked(box):
+    return box if box is not None else engine.Stopper()
+
+
+def volume_clone(client, source, name, say=None, box=None):
+    box = _checked(box)
+    with_paused = Paused(client, source)        # (refuses before anything is made)
     client.create_volume(name)
     try:
-        with Paused(client, source), Helper(client, {source: "/from", name: "/to"}, say) as helper:
-            helper.run("cp -a /from/. /to/")
-    except engine.EngineError:
+        with with_paused, Helper(client, {source: "/from", name: "/to"}, say) as helper:
+            box.check()
+            helper.run("cp -a /from/. /to/", box=box)
+            box.check()
+    except (engine.EngineError, engine.Stopped) as e:
+        if getattr(e, "done", False):
+            raise
         try:
             client.remove_volume(name)
         except engine.EngineError:
             pass
+        if not isinstance(e, NotAgain):
+            box.check()
         raise
 
 
-def volume_empty(client, name, say=None):
+def volume_empty(client, name, say=None, box=None):
+    box = _checked(box)
     with Paused(client, name), Helper(client, {name: "/volume"}, say) as helper:
+        box.hold()
         helper.run("find /volume -mindepth 1 -delete")
 
 
 def volume_export(client, name, path, say=None, box=None):
     """Everything in the volume as a .tar.gz, which `podman volume import` and Docker Desktop read."""
+    box = _checked(box)
     part = path + ".part"
 
     def take(response):
@@ -537,27 +705,34 @@ def volume_export(client, name, path, say=None, box=None):
                 if info.islnk():                # a second name of a file in it
                     link = posixpath.normpath(info.linkname)
                     info.linkname = "./" + (link[len("volume"):].lstrip("/") if link.split("/")[0] == "volume" else link)
+                # a long name, or one with ü, came in a record of its own, which would go before these new ones
+                info.pax_headers = {k: v for k, v in info.pax_headers.items() if k not in ("path", "linkpath")}
                 out.addfile(info, tar.extractfile(info) if info.isreg() else None)
                 tar.members, out.members = [], []
     try:
         with Paused(client, name), Helper(client, {name: "/volume"}, say) as helper:
+            box.check()
             client.archive_get(helper.ident, "/volume", take, box)
-        os.replace(part, path)
+            box.check()                         # stopped: the end of the data is not the end of the volume
+            os.replace(part, path)              # here: a container that does not start again costs no file
     finally:
         if os.path.exists(part):
             os.unlink(part)
 
 
-def volume_import(client, name, path, say=None):
+def volume_import(client, name, path, say=None, box=None):
     """What is in the archive PATH (.tar, .tar.gz, .tar.xz) takes the place of what is in the volume."""
+    box = _checked(box)
     try:
         # read to its end before anything is deleted: a download that was cut off begins well
         with tarfile.open(path, mode="r|*") as tar:
             for _info in tar:
+                box.check()
                 tar.members = []
     except (tarfile.TarError, OSError, EOFError, zlib.error, lzma.LZMAError) as e:
         raise engine.EngineError("%s is not an archive that can be read (%s)." % (os.path.basename(path), e)) from None
     with Paused(client, name), Helper(client, {name: "/volume"}, say) as helper:
+        box.hold()
         helper.run("find /volume -mindepth 1 -delete")
         with open(path, "rb") as f:
             client.archive_put(helper.ident, "/volume", f, timeout=3600)
