@@ -1533,7 +1533,10 @@ def popup_menu(widget, event, items):
     menu.attach_to_widget(widget, None)
     menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
     menu.show_all()
-    menu.popup_at_pointer(event)
+    if event is None or event.type in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
+        menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, event)     # from the keyboard
+    else:
+        menu.popup_at_pointer(event)
     return menu
 
 
