@@ -5535,6 +5535,11 @@ judged by and how it went: **docs/AUDIT-2026-12-25.md**. Only what the next sess
 - **Settings' pages:** `BasePage.later()` shows an error card with "Try again", `save()` puts a refused change back and says why, `widgets.sync_rows()` leaves rows alone that look the same.
 - **Task Manager's Machines row:** by cgroup and conmon's or the shim's own words (only 64 hex digits are believed). `endable_pids()`: never a process of a machine that cannot be ended here. On this computer
   `docker` is Podman; the row was "conmon" nine times.
+- **Every drag starts with `kitetouch.safe_drag(widget)`** before `drag_source_set()`/`enable_model_drag_source()` (or asks `pointer_nowhere(event)`): GTK 3 takes a drag's surface from the window under the pointer, and when
+  a window comes or goes at that instant there is none, "Error 22 dispatching to Wayland display" ends the whole program. The shell went so when a desktop icon was dragged as Start opened. `test_safe_drag.py` names one without it.
+- **How it was released:** all tests in Docker, then the whole build with its VM test on main by hand (`gh workflow run build-iso.yml --ref main`), and only then the tag: a tag offers the packages to installed computers some
+  15 minutes later, long before its VM test is done. The last release was also installed in a Debian container and updated to the new packages there: no error, `dpkg --verify` clean, Start's folders kept, and back again.
+  **Not tried:** real hardware, a finger on glass, two screens, a hanging network drive.
 - **Apps in scopes** have `OOMPolicy=continue`; an account has 512 inotify instances (kite-system's sysctl): six test desktops used up Debian's 128, and an ordinary desktop has 70.
 - **GitHub keeps** a run's ISO and packages for 2 days, the VM's pictures and the plug-ins for 14.
 - **Independent review** of the finished difference: 15 faults in the audit's own work, all mended with tests. Do that again for anything of this size.
