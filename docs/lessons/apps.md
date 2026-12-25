@@ -19,6 +19,26 @@ The lessons' texts: `kite-os-phone/docs/desktop-lessons`. One line each: done / 
 
 ## apps.md
 - **5, Preview sharp at 200 %**: was there (`kite-preview`: `open_picture` and `need_sharp` count `get_scale_factor()`; 2026.12.18).
+- **6 and video.md 1, Video hands its picture to the compositor**: done, and the default where there is VA-API (`kiteapps/under.py`; `waylandsink` on a surface below the window, which has a hole there).
+  The same film, 1080p60 H.264, in the sandbox desktop with the graphics chip; % of one processor core, Video + compositor:
+  | | GTK's GL sink (till now) | under the window |
+  |---|---|---|
+  | window 960 x 600 | 58 + 5 | 8.5 + 5.4 |
+  | full screen 1366 x 768 | 71 + 1.4 | 7 + 2.3 |
+  | 125 %, dark, 1920 x 1080 | 71 + 2 | 13 + 7 |
+  | covered by another window | 30 + 4 | 6.5 + 0 |
+  | minimised | 31 + 1 | 6.3 + 0 |
+  | H.264 decoded by the processor | 88 + 6 | 33 + 7 |
+  | MPEG-4, 1080p30, decoded by the processor | 26 + 3 | 16 + 3 |
+  | the window dragged smaller: longest hold-up | 485 ms | 197 ms |
+  Pictures compared with GTK's at 100 % and 125 %: the same to the pixel (mean difference 0.15 of 255, the pointer in it). Seen and right: subtitles, controls, "Resumed at", full screen, snapped, maximised, pause and resize,
+  Task view, taskbar previews, covered and back, minimised and back, odd pixel shapes, sound only, damaged files, one film after another in the same window, the end of a film.
+  What had to be solved: the compositor reads YUV as BT.601, so the video unit makes RGB first; the window must call itself see-through before the first frame, or the picture gets no turn for good; a picture that waits for the
+  window's frame locks wlroots and the sink; new surfaces under the same window are not shown a second time; Wayfire moves subsurfaces at once while a dragged window still shows its old frame (the window draws
+  black round a smaller hole meanwhile: nothing of the desktop in 226 frames at an ordinary pace; with a recorder slowing everything and 550 px in half a second a strip showed for a frame or two).
+  Falls back to GL, then to cairo, by itself: no VA-API, no format, an error at the start or in mid-film (goes on at the same place), or a picture that gets no turn (looked at once, 2 s after a film began).
+  Off: `"picture": "gl"` in `~/.config/kite/video.json`; `KITE_VIDEO_SINK=gl` for one start. Only real hardware can say: the battery, AMD, screens of two graphics chips.
+- **Found on the way: upright films of a phone lay on their side.** The turn that the file asks for was never applied, in any of the ways. It is now, in all three.
 - **7, apps opened from Files get a scope of their own**: was there for Files, Preview, Music, Camera, Terminal. Done for the rest: Settings (Bluetooth, Troubleshoot), the Phone app,
   Machines, Screenshot's "open in Preview", and Quick settings, which started the Phone app inside the desktop's own protected scope. One helper, `kiteui.launch_context()`; a test looks through all packages.
 - **8, both tables**: was there: Preview, Notes and the Text Editor write to the disk before the old file goes; sources of a move go after `syncfs`; a file that grows while it is moved; Compress' odd
