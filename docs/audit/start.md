@@ -14,6 +14,8 @@ stand-ins. Rule for all of it: **what is shown is true and works.** What the own
 | "also dont forget the notification badges still on ya" | Red counts on cards and folder cards (the icon's corner), in an open folder, and on the rows of Recent, All Apps, the phone's apps and a search |
 | "why the folder not open directly below the folder tiles?" | It opens right under the line its card stands in; a second line of cards goes down under it. In All Apps right under its own row. A tip points at the card or row |
 | "the bottom section icon size and font size should stay as before" | The foot as it was: picture 32 px, name at the ordinary size and weight 500, signs 16 px in buttons of 32, the same distances, 52 px high (compared with the old one pixel by pixel) |
+| "make tiles and folder little bit transparent and blur" | Cards 42 % and the open folder and the best match 48 % of the light colour (72 and 86 before), the drawer's tint 78 % (85 before), so the blurred wallpaper is seen in them; a light line along their top. Dark: white at 6 and 7 % on 82 %. High contrast: solid |
+| "also audit drag and drop between section, right click?" | Gone through once by the builder (below); the audit's list is docs/audit/start-audit.md |
 
 "Enter ↵" (best match), "Esc" (search box, folder) and "Ctrl+Enter" (a command) are still written where they work: they are in his pictures, say what that very
 key does there, and he saw them when he spoke. If they are meant too, they are `startkit.chip` in start.py and startresults.py.
@@ -51,12 +53,24 @@ the tablet layout and touch; dark mode, high contrast, large text, reduce motion
 - **Ending an app** is not offered for web apps (they run in the browser), for KiteOS's apps that share one process (kite-apphost) and for the phone's. An editor started in a terminal is not the terminal's.
 - `code --diff` and "Clone Repo" of the picture are not there: the first needs two files, the second is no action of the launcher. VS Code keeps its recent folders to itself, so "Open Recent" shows only what GTK's list has.
 - **Dragging**: the others make way after 120 ms over an edge, so that an app one drags past others can still be dropped onto one of them. An app dragged from its card or folder to the list below is unpinned, or leaves the folder.
-- The glass stays at 85 % (owner, 12 December: "80 % tried, back to 85").
+- **Dragging says what it does**: over Recent or All Apps their title reads "All Apps: let go to unpin it" (or "to take it out of “…”"); with ten pins "Pinned: 10 is the most. Unpin one first". An app goes into a folder's row there, onto another app's row nothing
+  happens (it is by the alphabet). Held at the list's edge it scrolls, at an open folder's side its page turns. What is dragged is Start's own kind of data: no window or search box takes it in as text.
+- **Quiet words in dark mode** are 82 % white (70 before): on a bright wallpaper they had 3.7 : 1.
 
 ## Measured (tests/desk, this laptop, 160 apps)
 Opening 8 to 27 ms on the main loop, a letter typed 5 to 20 ms, the main loop held up at most 27 ms in a session of opening, typing, unfolding and arrow keys; scrolling 5.7 ms a frame (worst 7.6), unfolding 4.3 (worst 8.8). After an app was installed the
 lists are made again while Start is closed: some 80 ms, and the first opening after that 80 ms. Closed for 6 s: no processor time at all.
 
+## Tried (tests/desk, mouse and keyboard)
+- **Drag and drop**, each with its result checked: card to another place and the other line, onto a card, onto a folder, into an open folder at a place, onto Recent and All Apps; a recent app to the empty rest of a line, onto a card, onto a folder; within an open folder,
+  out of it to both lines and to Recent, to its next page; a folder along the cards and off them; let go over the desktop, the taskbar, the foot, the search box: nothing changes. With ten pins the title says why.
+- **Right click and Shift+F10**: a card, a folder's card, row and head, a recent app, an app in a folder, a file, a command, the search box, the foot. Pin and unpin (Start, taskbar), Rename, Move out of folder, Remove folder, Write it in the search box and Downloads were pressed and did it.
+  Escape closes the menu, Start stays, the focus is back. Nothing has a menu where there is nothing to choose: letters, A to Z, a page of Settings, the web line, `>kill`.
+- Light on flower, nightfall and kites, dark on kites-dark, dunes and flower, each as it opens, with a folder and in a search: `desk check` finds no pale words. 1366x768, text 125 %, 1280x720 at 150 %, tablet layout, high contrast.
+- `stress --only shell`: seeds 31, 41 (light) and 42 (dark, tablet layout, 125 %), and STRESSSEEDS after the last change: no program ended, no traceback.
+
 ## Left for the audit
+- **Escape while something is dragged** does not cancel: the compositor keeps the keyboard during a drag, Start never sees the key (as before). Letting go outside Start does cancel.
+- Not looked at: 1920x1080 at 125 %, 1024x600, text 150 %, folders of 40 apps, 300 apps, a damaged start.json in the running shell, Launch All and each app's own actions one by one, "Uninstall in App Centre…".
 - On the device only: a finger's long press and drag, the on-screen keyboard under the search box (the rig has no touch screen that brings it up), a real indexer, the Chromebook's speed.
 - `can_uninstall` opens App Centre's Installed page, not the app itself: App Centre has no option for that.
