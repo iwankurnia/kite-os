@@ -10,3 +10,5 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
 - **shell 9, the administrator's question**: done: "Terminal wants to run the program “id” as an administrator".
 - **shell 3 / mobile-kit 4, icons of one size to the eye**: done in the tablet layout's dock (`appicon.even`), for icons of the KiteOS theme only, at most 12 % larger or smaller and never cut off. Measured over 21 icons at 36 px: what an icon
   fills to the eye differs by 2 % now, 9 % before. The taskbar's 24 px icons are left alone: they are drawn on the pixel grid at that size, another size would blur them. Not in Start and Task view for the same reason (42 px).
+- **shell 10a, an alarm's sound does not hold up its card**: done (`kiteapps/clockring.py`): the card is asked for first, the sound 0.25 s later, also when no shell is there. Tested on a private bus with a sound that takes half a second to
+  make: the old order rang first. GStreamer's first start after a restart was not measured on a laptop.
