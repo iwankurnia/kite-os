@@ -790,10 +790,12 @@ class Prompt:
         self.people = people_from(req.identities, uid)
         self.person = self.people[0] if self.people else None
         try:
-            me = pwd.getpwuid(uid).pw_name
+            self.me = pwd.getpwuid(uid).pw_name
         except KeyError:
-            me = None
-        self.wait = tries.Wait(lambda: tries.left(self.person["name"], "polkit-1", me), self.say_error, self.wait_over)
+            self.me = None
+        self.asked = False           # PAM has asked for something in this conversation
+        self.retry = 0
+        self.wait = tries.Wait(lambda: tries.left(self.person["name"], "polkit-1", self.me), self.say_error, self.wait_over)
         pid = req.details.get("polkit.subject-pid")
         self.index = desktop_index(data_dirs())
         self.app = app_from_chain(read_chain(pid), self.index, focused_app)
@@ -1039,6 +1041,7 @@ class Prompt:
             self.entry.set_sensitive(False)
             return
         self.entry.set_sensitive(True)
+        self.asked = False
         write_skip(skip if self.methods else [])
         if tried and self.choice != "password":
             self.bio_kind = self.choice if self.choice in tried else tried[0]
@@ -1054,12 +1057,21 @@ class Prompt:
         self.session.connect("completed", self.on_completed)
         self.session.initiate()
 
+    def begin_again(self):
+        self.retry = 0
+        self.error.hide()
+        self.begin()
+        return False
+
     def wait_over(self):
         self.error.hide()
         self.begin()
 
     def end_session(self):
         self.wait.stop()
+        if self.retry:
+            GLib.source_remove(self.retry)
+            self.retry = 0
         if self.session is not None:
             session, self.session = self.session, None
             try:
@@ -1070,7 +1082,7 @@ class Prompt:
     def on_request(self, session, prompt, echo_on):
         if session is not self.session:
             return
-        self.waiting = True
+        self.waiting = self.asked = True
         self.entry.set_visibility(bool(echo_on))
         self.entry.set_placeholder_text(prompt_label(prompt))
         if self.mode == "bio" and self.bio_state != "failed":
@@ -1223,6 +1235,11 @@ class Prompt:
         if self.methods:
             self.choice = "password"
         self.set_checking(False)
+        if not self.asked and tries.left(self.person["name"], "polkit-1", self.me) == 0:
+            # Refused before anything was asked: not again and again as fast as the computer can.
+            self.say_error("The password cannot be checked just now. Trying again.")
+            self.retry = GLib.timeout_add_seconds(3, self.begin_again)
+            return
         self.say_error(WRONG)       # (begin() says so when the next one has to wait)
         self.entry.set_text("")
         self.entry.get_style_context().add_class("error")

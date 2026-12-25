@@ -28,3 +28,14 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
 - **shell 4, permission questions as KiteOS's cards**: done (`kiteshell/access.py`, `kiteos-portals.conf` Access=kite;gtk). One card at a time, the keyboard is on "Don’t allow", a click beside the card is no answer (the portal keeps a "no" for good),
   an app can take its question back, the portal's extra choices show. Seen light and dark with questions made by hand over D-Bus; Debian's xdg-desktop-portal in the desk chose it ("Using kite.portal for ...Access"). **Not tried: a real Flatpak.**
   A question in the first seconds of a session, before the shell has its name on the bus, is refused, as the lesson says.
+- **shell 2, guessing a password is slowed down**: done and switched on. `kite-password-guard` (a shell script) round pam_unix by three `pam-auth-update` profiles; four free, then 30 s, 1, 2, 5, at most 15 minutes, forgotten after a day.
+  - The phone's version could lock somebody out: an error in the script (missing, not runnable, killed) refused. Here only the script's *success* means "wait", every other end lets PAM go on.
+  - Counts: the lock screen's belongs to the person; root's programs keep one per service and per other account that asked. So nonsense at sudo, su, ssh or in somebody else's administrator question holds up neither the lock nor the login screen.
+  - Ctrl+C or Escape while the password is asked is not counted (pam_userdb without a database tells a typed password from none), nor is a name that does not exist.
+  - Screens: lock, login and the administrator's question count down; other people can be chosen on the login page meanwhile. **Found on the way**: the login page and the administrator's question began again at once at every "no"; with any PAM that refuses
+    before it asks, that was a loop at full speed. They wait 3 s now (seen in the desk).
+  - Proved: `tests/test-password-guard.sh`, real PAM and real accounts in a container, 68 checks, in `tests/run-all.sh` (among them the script gone, broken, killed, not runnable, no clock, full disk, junk in its files; removal puts common-auth back
+    byte for byte). By hand in a clean Debian 13: real `sudo` (three tries are three, Ctrl+C six times is none) and `sshd`. Seen in the desk: the three screens. **Not tried**: greetd's own service and polkit's own helper (both imitated by their
+    PAM service and real user id), a laptop.
+  - Limits, said in the script: it slows a person at a keyboard, not a program that already runs as the owner; tries made at the same moment are all let in. Each password check logs one line "must-wait failed: exit code 1" (that is pam_exec's way to say "go on").
+  - Not a fault: a PAM configuration changed by hand is left alone by pam-auth-update, and then nothing is slowed down.

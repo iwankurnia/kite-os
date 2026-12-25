@@ -374,6 +374,15 @@ stay on the open driver (Debian 13 has no driver for them).
   is done, neither NVIDIA's driver nor the open one drives the chip.
 - Every kernel update builds the driver again (about a minute).
 
+## Wrong passwords
+
+Four wrong passwords in a row cost nothing. After the fifth the next try waits
+30 seconds, and longer after each further one, 15 minutes at most; the screen
+says how long, also after a restart. The right password ends it, and a day
+later it is forgotten. The lock screen, the login screen, `sudo` and remote
+sign-in count for themselves, so nobody who types nonsense at one of them
+shuts you out of another. A finger or your face still works meanwhile.
+
 ## Signing in with a finger or your face
 
 Both are extra ways in: **your password always works everywhere**. Nothing is

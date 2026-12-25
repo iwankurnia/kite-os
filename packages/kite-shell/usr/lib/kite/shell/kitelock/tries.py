@@ -6,7 +6,7 @@ so instead of "That password is not right". No GTK.
     tries.left(name)                   s the lock screen has to wait (0: type)
     tries.left(name, "greetd")         the login screen
     tries.left(name, "polkit-1", me)   the administrator's question that ME was asked
-    tries.words(75)                    "Too many wrong passwords. Try again in 2 minutes."
+    tries.words(75)                    "Too many wrong passwords. Try again in 2 minutes." (two lines)
     tries.next_change(75)              s until words() say something else
 
 Anything that cannot be read is no wait: PAM has the last word anyway.
@@ -53,7 +53,7 @@ def words(seconds):
     else:
         minutes = (seconds + 59) // 60
         span = "a minute" if minutes == 1 else "%d minutes" % minutes
-    return "Too many wrong passwords. Try again in %s." % span
+    return "Too many wrong passwords.\nTry again in %s." % span
 
 
 def next_change(seconds):
