@@ -47,6 +47,7 @@ scrolling.
     python3 -m kiteshell.start      run it alone (testing) as the application
                                     org.kiteos.Shell.Test.Start, opened once
 """
+import errno
 import json
 import os
 import re
@@ -128,6 +129,7 @@ BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
 SEARCH_HINT = "Search apps, files, or type >command…"
 BADGE_ROOM = 8          # px either side of a tile's icon: a badge stands half out past its corner
 WAIT_MS = 120           # typing has paused: the words are looked for
+FILES_MS = 400          # an Enter waits so long for the files, when there is nothing else but the web
 ARROWS = {"Up": "up", "KP_Up": "up", "Down": "down", "KP_Down": "down",
           "Left": "left", "KP_Left": "left", "Right": "right", "KP_Right": "right"}
 # The pinned section title's frosted pill (owner, 2026-12-12: "make the pills
@@ -212,9 +214,6 @@ def frosted_backdrop(cr, source, x, y, width, height, radius, base=None, cache=N
 
 
 _start = None
-
-
-_start = None
 _css_loaded = False
 
 
@@ -263,6 +262,9 @@ def _make_start(app):
             self.watch = None            # the compositor's events while open
             self.busy = 0                # a menu, popover or drag is open: losing focus is not "outside"
             self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target" ...}
+            self.held = startdata.Held() # Enter or Space held down is one press
+            self.waiting = 0             # Enter was pressed; the files' answer may still bring what it means
+            self.unsaved = False         # the person was told that nothing can be written
             self.drag_keys = None        # Escape, heard from the compositor while something is dragged
             self.hold_timer = 0
             self.aside = 0
@@ -289,7 +291,7 @@ def _make_start(app):
             self.load(first_run=True)
             self.watch_notes()
             self.build()
-            self.searcher = filesearch.Searcher(filesearch.TrackerBackend(), self.results.on_files)
+            self.searcher = filesearch.Searcher(filesearch.TrackerBackend(), self.on_files)
             # An app installed or removed (a .desktop file added, changed or
             # deleted) shows in the drawer without a restart.
             self.monitor = Gio.AppInfoMonitor.get()
@@ -467,6 +469,7 @@ def _make_start(app):
                 return
             self.is_open = False
             self.cancel_drag()
+            self.stop_waiting()
             self.searcher.stop()
             from . import autohide
             autohide.hold("start", False)
@@ -490,7 +493,7 @@ def _make_start(app):
             self.unwatch_outside()
             self.stop_animation()
             self.cancel_drag()
-            for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed", "scroll_timer"):
+            for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed", "scroll_timer", "waiting"):
                 if getattr(self, name):
                     GLib.source_remove(getattr(self, name))
                     setattr(self, name, 0)
@@ -534,7 +537,12 @@ def _make_start(app):
             self.settings_ids = {a["id"] for a in self.shown if classify(a) == "settings"}
             self.count_notes()
             old = load_config() if first_run else self.cfg
-            self.cfg = sync_config(old, self.apps)
+            try:
+                self.cfg = sync_config(old, self.apps)
+            except Exception as e:           # what is written there is not to be understood: never no Start for that
+                print("kiteshell.start: start.json: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+                startdata.set_aside()
+                old, self.cfg = None, sync_config(None, self.apps)
             if self.cfg != old:
                 self.save()
 
@@ -602,8 +610,24 @@ def _make_start(app):
         def save(self):
             try:
                 save_config(self.cfg)
+                self.unsaved = False
             except OSError as e:
                 print("kiteshell.start: cannot save: %s" % e, file=sys.stderr)
+                if not self.unsaved:         # once, until it works again
+                    self.unsaved = True
+                    self.tell("Start's arrangement could not be saved", "The disk is full" if e.errno == errno.ENOSPC else e.strerror or str(e))
+
+        def tell(self, title, body):
+            """A notification."""
+            name = "org.freedesktop.Notifications"
+            hints = {"desktop-entry": GLib.Variant("s", "kite-settings")}
+            try:
+                Gio.bus_get_sync(Gio.BusType.SESSION, None).call(
+                    name, "/org/freedesktop/Notifications", name, "Notify",
+                    GLib.Variant("(susssasa{sv}i)", ("Start", 0, "dialog-warning-symbolic", title, body, [], hints, -1)),
+                    None, Gio.DBusCallFlags.NONE, -1, None, None)
+            except GLib.Error as e:
+                print("kiteshell.start: %s" % e.message, file=sys.stderr)
 
         def busy_add(self, n):
             self.busy = max(0, self.busy + n)
@@ -652,7 +676,6 @@ def _make_start(app):
             return True
 
         # ------------------------------------------------------- window --
-        # ------------------------------------------------------- window --
         def build(self):
             win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False)
             win.set_title("KiteOS Start")
@@ -678,6 +701,7 @@ def _make_start(app):
             win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
             win.connect("delete-event", lambda *_: self.close() or True)
             win.connect("key-press-event", self.on_key)
+            win.connect("key-release-event", lambda _w, e: self.held.lift(e.keyval) and False)
             win.connect("button-press-event", self.on_press)
             win.connect("focus-out-event", self.on_focus_out)
             win.connect("notify::is-active", self.on_active)
@@ -702,6 +726,7 @@ def _make_start(app):
             self.card = card
             settings = Gtk.Settings.get_default()
             settings.connect("notify::gtk-theme-name", lambda *_: self.on_theme())
+            settings.connect("notify::gtk-xft-dpi", lambda *_: None if self.is_open else self.prepare_later(300))
             self.on_theme()
             from . import autohide
             autohide.taken_changed.append(self.fit_room)
@@ -962,7 +987,6 @@ def _make_start(app):
             return False
 
         @staticmethod
-        @staticmethod
         def heading(text, after_section=False):
             # A heading under another section stands clear of that section's apps.
             # (the first heading's text sits where the pinned one does)
@@ -974,6 +998,7 @@ def _make_start(app):
         def on_words(self, _entry):
             """The words changed: looked for once typing pauses."""
             text = self.entry.get_text()
+            self.stop_waiting()
             self.hint.set_visible(not text)
             self.show_keys()
             if self.typed:
@@ -1059,10 +1084,14 @@ def _make_start(app):
                 self.close()
             elif kind == "kill":
                 self.results.kill(item)
+            elif kind == "write":
+                self.set_words(">" + value)
+            elif kind == "power":
+                self.foot.open_power()
             elif kind == "forget":
                 self.forget_command()
             elif kind == "more-apps":
-                self.results.more = True
+                self.results.more += startresults.MORE_APPS
                 self.results.show(self.entry.get_text())
             elif kind == "page":
                 self.open_settings(value, item.what[2])
@@ -1081,8 +1110,31 @@ def _make_start(app):
             if self.shown_text != self.entry.get_text():
                 self.refresh()
             best = self.results.best if self.results.get_visible() else None
-            if best is not None and best.get_sensitive():       # never a file of the last search
+            if best is not None and best.what[0] == "web" and self.results.files_text != self.entry.get_text():
+                # only the web so far, but the files' answer is on its way: they come first
+                if not self.waiting:
+                    self.waiting = GLib.timeout_add(FILES_MS, self.waited)
+            elif best is not None and best.get_sensitive():       # never a file of the last search
                 self.activate(best)
+
+        def on_files(self, text, found):
+            """The files' answer; an Enter may be waiting for it."""
+            self.results.on_files(text, found)
+            if self.waiting and text == self.entry.get_text():
+                self.stop_waiting()
+                self.waited()
+
+        def waited(self):
+            self.waiting = 0
+            best = self.results.best
+            if self.is_open and best is not None and best.get_sensitive():
+                self.activate(best)
+            return False
+
+        def stop_waiting(self):
+            if self.waiting:
+                GLib.source_remove(self.waiting)
+                self.waiting = 0
 
         def launch(self, app_id, uris=(), close=True):
             """Start the app. GLib starts it through a short-lived middle
@@ -1137,13 +1189,26 @@ def _make_start(app):
                 print("kiteshell.start: %s" % e.message, file=sys.stderr)
             self.close()
 
-        def open_file(self, path):
-            """The file with its default app; a folder in Files."""
-            if os.path.isdir(path) and GLib.find_program_in_path("kite-files"):
-                self.spawn(["kite-files", path], "kite-files")
-                self.close()
-                return
-            self.open_uri(Gio.File.new_for_path(path).get_uri())
+        def open_file(self, path, otherwise=None):
+            """The file with its default app; a folder in Files (OTHERWISE when
+            PATH is gone). Which of the two is asked without waiting: a network
+            drive may not answer."""
+            place = Gio.File.new_for_path(path)
+
+            def answer(_file, result):
+                try:
+                    folder = place.query_info_finish(result).get_file_type() == Gio.FileType.DIRECTORY
+                except GLib.Error:
+                    folder = False
+                    if otherwise:
+                        self.open_file(otherwise)
+                        return
+                if folder and GLib.find_program_in_path("kite-files"):
+                    self.spawn(["kite-files", path], "kite-files")
+                else:
+                    self.open_uri(place.get_uri())
+            place.query_info_async("standard::type", Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT, None, answer)
+            self.close()
 
         def open_location(self, path):
             """Files on the file's folder with the file selected."""
@@ -1652,6 +1717,8 @@ def _make_start(app):
             if event.state & Gdk.ModifierType.MOD1_MASK:
                 return False
             enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter)
+            if (enter or key == Gdk.KEY_space) and self.held.press(key, event.time) and (enter or isinstance(focus, Gtk.Button)):
+                return True                  # held down: one press, never the answer to a question it made
             quiet = enter and event.state & Gdk.ModifierType.CONTROL_MASK
             # Done here, not by the entry's key binding: bindings are matched
             # by key code, and a virtual keyboard (wtype, on-screen keyboards)
@@ -1763,8 +1830,9 @@ def _make_start(app):
             open folder, All Apps, the letters, each button of the foot. In a
             command it writes out the first program."""
             focus = self.window.get_focus()
-            completion = getattr(self.results, "completion", None)
-            if focus is self.entry and not back and completion and startcommands.command_of(self.entry.get_text()):
+            command = startcommands.command_of(self.entry.get_text())
+            completion = startcommands.completion(command, self.results.programs) if command else None      # of what is written now
+            if focus is self.entry and not back and completion:
                 self.set_words(">" + completion + " ")
                 return True
             stops = [w for w, _r in self.stops()]

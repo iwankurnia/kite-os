@@ -84,16 +84,66 @@ def quiet_argv(command, shell=None):
     return [shell or user_shell(), "-c", command]
 
 
+def one_line(command, most=600):
+    """COMMAND to be looked at: its line breaks as signs, and not a whole file
+    that was pasted."""
+    text = re.sub(r"\s*\n\s*", " ↵ ", command.strip())
+    return text if len(text) <= most else text[:most] + "…"
+
+
+# What switches the computer off, wipes or deletes: never offered to a search,
+# and after ">" only written out, so that it runs when somebody typed it.
+RISKY = re.compile(r"(?:poweroff|reboot|halt|shutdown|telinit|init|mkfs(?:\..+)?|mke2fs|mkswap|mkntfs|mkdosfs|mkudffs|mkexfatfs|dd|wipefs|blkdiscard"
+                   r"|[cs]?fdisk|c?gdisk|sgdisk|parted|partprobe|lvremove|vgremove|pvremove|cryptsetup|shred|rm|rmdir|unlink|srm|truncate"
+                   r"|userdel|groupdel|deluser|delgroup)")
+BEFORE = {"sudo", "doas", "env", "nice", "nohup", "time", "exec", "command", "pkexec", "setsid"}
+
+
+def risky(command):
+    """Does COMMAND (any part of it) begin with a program of RISKY?"""
+    for part in re.split(r"[;&|\n(]+", command):
+        words = part.split()
+        while words and (words[0] in BEFORE or words[0].startswith("-") or re.match(r"\w+=", words[0])):
+            if words.pop(0) in ("-u", "-g", "-n") and words:        # sudo -u NAME, nice -n 5
+                words.pop(0)
+        if words and (RISKY.fullmatch(os.path.basename(words[0])) or re.match(
+                r"systemctl\s(?:.*\s)?(?:poweroff|reboot|halt|kexec|suspend|hibernate)\b", " ".join(words))):
+            return True
+    return False
+
+
+# ------------------------------------------------------------- the power menu --
+# The entries of the Power menu (startfoot.POWER) and what they are called too.
+POWER = {"Power": ("power", "power menu"),
+         "Lock": ("lock", "lock screen", "lock the screen"),
+         "Sleep": ("sleep", "suspend"),
+         "Hibernate": ("hibernate",),
+         "Restart": ("restart", "reboot"),
+         "Shut down": ("shut down", "shutdown", "power off", "poweroff", "turn off", "switch off"),
+         "Sign out": ("sign out", "log out", "logout")}
+
+
+def power_entries(query):
+    """Those QUERY is the beginning of (three letters of it at least)."""
+    q = " ".join(query.casefold().split())
+    return [name for name, words in POWER.items() if len(q) > 2 and any(w.startswith(q) for w in words)]
+
+
 # ---------------------------------------------------------------- the history --
+SECRET = re.compile(r"\b(?:mysql|mariadb)\w*\b.*\s-p\S|\bsshpass\s+-p|\bcurl\b.*\s(?:-u|--user)\s*\S+:\S|://[^/\s:@]+:[^/\s@]+@|\bauthorization\b|\bbearer\s"
+                    r"|--(?:password|passwd|pass|passphrase|token|secret)\s+\S"
+                    r"|(?:password|passwd|passphrase|\bpass|secret|token|api[_-]?key|access[_-]?key)\s*[=:]\s*\S", re.I)
+
+
 def history(cfg):
     kept = cfg.get("commands")
-    return [c for c in kept if isinstance(c, str) and c.strip()][:KEEP] if isinstance(kept, list) else []
+    return [c for c in kept if isinstance(c, str) and c.strip() and not SECRET.search(c)][:KEEP] if isinstance(kept, list) else []
 
 
 def remember(cfg, command):
     """COMMAND first in the history. One that begins with a space is left out,
-    as shells do."""
-    if not command.strip() or command[:1].isspace():
+    as shells do, and one with a password or a key written in it."""
+    if not command.strip() or command[:1].isspace() or SECRET.search(command):
         return cfg
     return dict(cfg, commands=([command] + [c for c in history(cfg) if c != command])[:KEEP])
 
@@ -132,6 +182,13 @@ class Programs:
             return []
         found = [n for n in self.read() if n.startswith(word)]
         return sorted(found, key=lambda n: (n != word, len(n), n))[:limit]
+
+
+def completion(command, programs):
+    """What Tab writes out while the first word is typed: that word when it is a
+    program itself, else the first program that begins so; None without one."""
+    first = suggestions(command, programs, [], 1)[0]
+    return first[0] if first else None
 
 
 def suggestions(command, programs, kept, limit=6):

@@ -278,6 +278,11 @@ window.kite-start-window {
     background-origin: border-box;
     box-shadow: inset 0 1px @start_tile_shine, 0 2px 6px @shell_shadow_near;
 }
+/* not what Enter opens: no edge */
+.kite-start .best-card.plain { background-image: none; }
+.kite-start .best-card button.result.best { background-color: transparent; }
+.kite-start .best-card button.result.sure { background-color: alpha(@error_color, 0.14); }
+.kite-start .list-note { margin: 0 9px 8px; font-size: 9pt; color: @start_quiet; }
 .kite-start button.best-top { margin: 2px 3px 2px 6px; padding: 7px 9px 7px 0; }
 .kite-start button.best-top.best { background-color: transparent; }
 .kite-start button.best-top.hover { background-color: alpha(@theme_fg_color, 0.05); }
@@ -397,6 +402,8 @@ popover.kite-start-popover button.menu-row:active { background-color: alpha(@the
 .kite-start.solid .search-box,
 .kite-start.solid button.card,
 .kite-start.solid .best-card { background-color: @theme_base_color; border-color: @theme_fg_color; }
+.kite-start.solid button.card.open { border-color: @theme_selected_bg_color; box-shadow: inset 0 0 0 2px @theme_selected_bg_color; }
+.kite-start.solid .list-note,
 .kite-start.solid .result-where, .kite-start.solid .result-facts, .kite-start.solid .letter,
 .kite-start.solid .hint, .kite-start.solid .folder-note, .kite-start.solid .folder-count { color: @theme_fg_color; }
 

@@ -106,13 +106,12 @@ class Foot(Gtk.EventBox):
         image.set_pixel_size(16)
         line.pack_start(image, False, False, 0)
         line.pack_start(Gtk.Label(label="Downloads"), False, False, 0)
-        return self.plain(line, "Downloads folder", lambda _b: self.start.open_file(self.downloads_folder()),
+        return self.plain(line, "Downloads folder", lambda _b: self.start.open_file(self.downloads_folder(), os.path.expanduser("~")),
                           "foot-part")
 
     @staticmethod
     def downloads_folder():
-        found = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
-        return found if found and os.path.isdir(found) else os.path.expanduser("~")
+        return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or os.path.expanduser("~")
 
     def usage(self):
         # always as wide as with two figures each: nothing beside it moves as they change
@@ -145,7 +144,12 @@ class Foot(Gtk.EventBox):
         pop.connect("show", lambda *_: (self.start.busy_add(1), self.ask_logind()))
         pop.connect("closed", lambda *_: self.start.busy_add(-1))
         power.set_popover(pop)
+        self.power_button = power
         return power
+
+    def open_power(self):
+        """The Power menu, from a search: it does nothing by itself."""
+        self.power_button.set_active(True)
 
     @staticmethod
     def menu_row(words, icon, do):

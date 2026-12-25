@@ -12,6 +12,10 @@ start.json (an older KiteOS reads it too and leaves out what it does not know):
     pinned    the cards on top: desktop ids and "folder:NAME"
     foot      what the foot shows (kiteshell/startfoot.py)
     commands  the commands last run with ">" (kiteshell/startcommands.py)
+    pins_made the first pins were chosen for this person (with_pins)
+
+An older KiteOS keeps the first four and leaves out the rest as it writes: after
+going back and coming again, Pinned is made as the first time.
 """
 import datetime
 import json
@@ -112,23 +116,73 @@ def fkey(name):
 
 
 def load_config(path=None):
+    """What is written down; None when there is nothing, or nothing that can be
+    read (that file is set aside)."""
     try:
-        with open(path or CONFIG) as f:
+        with open(path or CONFIG, encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data.get("order"), list) and isinstance(data.get("folders"), dict):
-            return data
-    except (OSError, ValueError, AttributeError):
+    except OSError:
+        return None
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict) or not (isinstance(data.get("order"), list) or isinstance(data.get("folders"), dict)):
+        set_aside(path)
+        return None
+    return clean(data)
+
+
+def set_aside(path=None):
+    """A start.json that nothing can be made of becomes start.json.bad: Start
+    begins afresh, and what was in it can still be looked up."""
+    path = path or CONFIG
+    try:
+        os.replace(path, path + ".bad")
+    except OSError:
         pass
-    return None
+
+
+def _strings(value):
+    """The strings of the list VALUE, each once; [] for anything else."""
+    return list(dict.fromkeys(v for v in value if isinstance(v, str) and v)) if isinstance(value, list) else []
+
+
+def clean(data):
+    """DATA without what does not belong in it (written by hand, or damaged):
+    only strings in the lists, lists in the folders, an app in one folder."""
+    out = dict(data)
+    folders, placed = {}, set()
+    for name, members in (data["folders"] if isinstance(data.get("folders"), dict) else {}).items():
+        if name.strip() and isinstance(members, list):
+            folders[name] = [i for i in _strings(members) if i not in placed and not i.startswith("folder:")]
+            placed.update(folders[name])
+    out["folders"] = folders
+    out["order"] = [k for k in _strings(data.get("order")) if k not in placed]
+    for name in ("known", "recent", "pinned", "foot", "commands"):
+        if name in data:
+            if isinstance(data[name], list):
+                out[name] = _strings(data[name])
+            else:
+                del out[name]
+    return out
 
 
 def save_config(data, path=None):
+    """Written beside it and put in its place whole. For the person's eyes only:
+    the last commands are in it."""
     path = path or CONFIG
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, path)
+    try:
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            json.dump(data, f, indent=1)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)                      # a full disk: no half of it stays
+        except OSError:
+            pass
+        raise
 
 
 def default_favourites(installed):
@@ -169,9 +223,9 @@ def sync_config(cfg, apps, favourites=None):
             if members:
                 folders[name] = [a["id"] for a in members]
         cfg = {"order": first + [a["id"] for a in loose] + [fkey(n) for n in folders],
-               "folders": folders, "known": ids, "recent": [], "pinned": first[:COLUMNS]}
+               "folders": folders, "known": ids, "recent": [], "pinned": first[:COLUMNS], "pins_made": True}
         return tidy(cfg)
-    cfg = with_pins(cfg, default_favourites({a["id"] for a in apps}) if favourites is None else favourites)
+    cfg = with_pins(cfg, set(ids))
     order = list(cfg.get("order", []))
     folders = {n: list(v) for n, v in cfg.get("folders", {}).items()}
     pinned = list(cfg["pinned"])
@@ -200,17 +254,19 @@ def sync_config(cfg, apps, favourites=None):
                      recent=[i for i in cfg.get("recent", []) if i in live]))
 
 
-def with_pins(cfg, favourites=()):
-    """CFG with its list of pins. The first time: the folders the person made,
-    as they stood among the apps before, and FAVOURITES as far as the first
-    row has room."""
+def with_pins(cfg, have=()):
+    """CFG with its list of pins. The first time (a start.json of an older
+    KiteOS): the folders the person made, then the apps that led their
+    arrangement, those of them in HAVE, as far as the first row has room."""
     pins = cfg.get("pinned")
     if isinstance(pins, list):
-        clean = [k for n, k in enumerate(pins) if isinstance(k, str) and k and k not in pins[:n]]
-        return cfg if clean == pins else dict(cfg, pinned=clean)
+        return cfg if cfg.get("pins_made") else dict(cfg, pins_made=True)
+    if cfg.get("pins_made"):
+        return dict(cfg, pinned=[])
     own = [k for k in cfg.get("order", []) if k.startswith("folder:") and k[7:] in cfg.get("folders", {})
            and k[7:] not in FOLDERS + (OLD_SETTINGS_FOLDER,)]
-    return dict(cfg, pinned=own + list(favourites)[:max(0, COLUMNS - len(own))])
+    apps = [k for k in cfg.get("order", []) if k in have]
+    return dict(cfg, pinned=own + apps[:max(0, COLUMNS - len(own))], pins_made=True)
 
 
 def tidy(cfg):
@@ -557,6 +613,41 @@ def foot_with(cfg, name, on):
     return dict(cfg, foot=[n for n in FOOT if (on if n == name else n in foot(cfg))])
 
 
+# ------------------------------------------------------- a question, a held key --
+class Ask:
+    """"Press again to ...": the second press counts only once the question has
+    stood there long enough to be read, so a double click is not an answer."""
+    READ_S = 0.6
+
+    def __init__(self):
+        self.since = None
+
+    def press(self, now=None):
+        """True when this press is the answer; False when it asks."""
+        now = time.monotonic() if now is None else now
+        if self.since is None:
+            self.since = now
+        return now - self.since >= self.READ_S
+
+
+class Held:
+    """Tells the repeats of a key that is held down from presses (GTK 3 does not)."""
+    REPEAT_MS = 700         # a lift may have gone to another window: after so long it is a new press
+
+    def __init__(self):
+        self.key, self.time = None, 0
+
+    def press(self, key, time_ms):
+        """True for a repeat."""
+        again = key == self.key and 0 <= time_ms - self.time < self.REPEAT_MS
+        self.key, self.time = key, time_ms
+        return again
+
+    def lift(self, key):
+        if key == self.key:
+            self.key = None
+
+
 # ---------------------------------------------------------------- notifications --
 def note_key(text):
     """A desktop id or a notification's desktop-entry as one key: lower
@@ -623,6 +714,12 @@ def search(apps, query, settings_ids):
         ranked.append((rank, natural_key(name), a["id"]))
     ids = [i for _, _, i in sorted(ranked)]
     return [i for i in ids if i not in settings_ids], [i for i in ids if i in settings_ids]
+
+
+def begins(name, query):
+    """Does NAME, or a word of it, begin with QUERY?"""
+    q, name = query.strip().lower(), name.lower()
+    return name.startswith(q) or any(w.startswith(q) for w in name.replace("-", " ").split())
 
 
 def drop_zone(x, width, into_allowed):
