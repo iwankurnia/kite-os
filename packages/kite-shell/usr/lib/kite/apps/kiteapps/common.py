@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 UI_DIR = os.environ.get("KITE_UI_DIR", "/usr/lib/kite/ui")
+SHELL_DIR = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
 APPS_CSS = os.environ.get("KITE_APPS_CSS", "/usr/share/kite/apps/apps.css")
 
 
@@ -18,6 +19,31 @@ def use_toolkit():
     """Put the shared toolkit on the import path (call before `import kiteui`)."""
     if UI_DIR not in sys.path:
         sys.path.insert(0, UI_DIR)
+
+
+def _appscope():
+    if SHELL_DIR not in sys.path:
+        sys.path.append(SHELL_DIR)
+    try:
+        from kiteshell import appscope
+    except Exception:                           # noqa: BLE001 - not installed: apps start all the same
+        return None
+    return appscope
+
+
+def launch_context(widget):
+    """For Gio's app.launch(): each app started gets a scope of its own, as
+    from Start. Else it counts as a part of the app it was opened from (its
+    memory, and what ends when that one is ended)."""
+    context = widget.get_display().get_app_launch_context()
+    scope = _appscope()
+    return scope.hook(context) if scope is not None else context
+
+
+def own_scope(pid, app):
+    """The same for process PID, started without Gio; APP names it."""
+    scope = _appscope()
+    return scope.move(pid, app) if scope is not None else False
 
 
 def write_new(choose, write):

@@ -236,7 +236,9 @@ class Follow:
         self.drag_watch = None   # kite-place's drag reports
         self.dragged = None      # (x, y) while the window is dragged, output-local
         self.ids = [window.connect("map-event", lambda *_a: self.start()),
-                    window.connect("unmap-event", lambda *_a: self.stop())]
+                    window.connect("unmap-event", lambda *_a: self.stop()),
+                    # a window that is destroyed gets no unmap-event any more
+                    window.connect("destroy", lambda *_a: self.stop())]
         if window.get_mapped():
             self.start()
 

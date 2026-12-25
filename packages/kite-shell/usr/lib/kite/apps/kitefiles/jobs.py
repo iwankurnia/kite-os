@@ -14,8 +14,9 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
+from kiteapps import awake  # noqa: E402
 
-from . import engine, names, trash  # noqa: E402
+from . import dialogs, engine, names, trash  # noqa: E402
 
 
 def _ask_on_main(fn, *args):
@@ -64,6 +65,7 @@ class JobManager:
         self.dock = dock
         self.jobs = []
         self.timer = 0
+        self.awake = None
 
     # ------------------------------------------------------------ helpers --
     def _start(self, title, icon, work, progress, cancel, done, verb):
@@ -79,6 +81,8 @@ class JobManager:
             try:
                 result = work()
                 error = None
+            except engine.Cancelled:                     # the person's own wish: nothing to say
+                result, error = None, None
             except Exception as e:                       # shown, never lost
                 result, error = None, e
             GLib.idle_add(self._finished, rec, result, error, done)
@@ -90,6 +94,8 @@ class JobManager:
     def _show_card(self, rec):
         if rec in self.jobs and not rec["shown"]:
             rec["shown"] = True
+            if self.awake is None:          # one that takes time: no sleep for being idle meanwhile
+                self.awake = awake.Work("Files", rec["card"].title.get_text())
             self.dock.pack_start(rec["card"], False, False, 0)
             rec["card"].show_all()
             self.dock.show()
@@ -124,6 +130,10 @@ class JobManager:
             card.bar.pulse()
             card.detail.set_text("Getting ready…")
             return
+        if p.phase == "writing":
+            card.bar.pulse()
+            card.detail.set_text("Writing the last of it to the drive. Leave it in until this is gone.")
+            return
         card.bar.set_fraction(p.fraction())
         now = time.monotonic()
         samples = rec["samples"]
@@ -147,6 +157,9 @@ class JobManager:
     def _finished(self, rec, result, error, done):
         if rec in self.jobs:
             self.jobs.remove(rec)
+        if not self.jobs and self.awake is not None:
+            self.awake.done()
+            self.awake = None
         card = rec["card"]
         if card.get_parent() is not None:
             self.dock.remove(card)
@@ -155,6 +168,8 @@ class JobManager:
             self.dock.hide()
         if error is not None:
             kiteui.message(self.window, "Could not %s" % rec["verb"], str(error), error=True)
+        elif result is not None and getattr(result, "trouble", ""):
+            kiteui.message(self.window, "Could not %s" % rec["verb"], result.trouble, error=True)
         elif result is not None and getattr(result, "failed", None):
             failed = result.failed
             lines = ["• %s: %s" % (names.base(p), m) for p, m in failed[:8]]
@@ -275,7 +290,8 @@ def _items(paths):
 
 def _past(verb):
     return {"copy": "copied", "move": "moved", "delete": "deleted",
-            "move to the Trash": "moved to the Trash"}.get(verb, verb + "ed")
+            "move to the Trash": "moved to the Trash", "restore": "put back",
+            "empty the Trash": "deleted"}.get(verb, verb + "ed")
 
 
 class ConflictDialog(Gtk.Dialog):
@@ -291,10 +307,7 @@ class ConflictDialog(Gtk.Dialog):
         self.c = c
         self.set_default_size(520, -1)
         self.set_resizable(False)
-        area = self.get_content_area()
-        area.set_spacing(14)
-        for m in ("top", "bottom", "start", "end"):
-            getattr(area, "set_margin_" + m)(20)
+        area = dialogs.column(self, 520, 14)
 
         folder = names.base(c.folder) or names.shown(c.folder)
         what = "folder" if c.dst_is_dir else "file"

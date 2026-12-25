@@ -156,7 +156,7 @@ class Desk:
         child = subprocess.Popen(["setsid", "--", "nice", "-n", "12"] + cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         with open(self.dir + "/pid", "w") as f:
             f.write(str(child.pid))
-        end = time.monotonic() + 30
+        end = time.monotonic() + 120           # a busy computer with several desks
         while time.monotonic() < end:
             if os.path.exists(self.run + "/ready"):
                 print("desk %s is up (%s, scale %s, %s)" % (self.name, o.size, o.scale, o.theme))

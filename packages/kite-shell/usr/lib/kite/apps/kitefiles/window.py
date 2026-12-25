@@ -28,6 +28,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
+from kiteapps import common  # noqa: E402
 
 from . import archive, dialogs, drivetools, engine, jobs, names, openwith, places, properties, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
 from .computer import ComputerView, home_and_folders  # noqa: E402
@@ -81,12 +82,14 @@ class Page:
         self.view.sort_key, self.view.sort_desc, self.view.show_hidden = sort_key, sort_desc, hidden
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.banner_revealer = Gtk.Revealer(transition_duration=120)
-        banner = Gtk.Box(spacing=12)
-        kiteui.add_class(banner, "kite-banner", "kite-files-banner")
         self.banner_label = kiteui.label("", wrap=True)
-        banner.pack_start(self.banner_label, True, True, 0)
+        # GTK asks how tall the narrowest window would have to be, and makes this one that tall: with
+        # room for two letters beside the buttons, the Trash's words made it taller than the screen
+        self.banner_label.set_width_chars(24)
         self.banner_buttons = Gtk.Box(spacing=8)
-        banner.pack_end(self.banner_buttons, False, False, 0)
+        banner = Gtk.Box()                  # draws the note's colour, which a Reflow does not
+        kiteui.add_class(banner, "kite-banner", "kite-files-banner")
+        banner.pack_start(kiteui.Reflow(self.banner_label, self.banner_buttons), True, True, 0)
         self.banner_revealer.add(banner)
         self.box.pack_start(self.banner_revealer, False, False, 0)
         self.box.pack_start(self.view, True, True, 0)
@@ -122,6 +125,7 @@ class Page:
         for b in buttons:
             self.banner_buttons.pack_start(b, False, False, 0)
         self.banner_buttons.show_all()
+        self.banner_buttons.set_visible(bool(buttons))
         self.banner_revealer.set_reveal_child(True)
 
     def stop_special(self):
@@ -341,7 +345,8 @@ class FilesWindow(kiteui.Window):
             "wallpaper": self.set_wallpaper, "extract-here": self.extract_here, "extract-to": self.extract_to,
             "compress": self.compress, "bookmark": self.bookmark, "search": self.start_search,
             "location": self.edit_path, "show-contents": self.archive_contents,
-            "open-folder": self.open_containing_folder, "close": self.close,
+            "open-folder": self.open_containing_folder,
+            "close": lambda: self.close(),      # not the method itself: PyGObject hides it from the collector, for good
             "start-selecting": lambda: self.set_select_mode(True),
             "done-selecting": lambda: self.set_select_mode(False),
         }
@@ -425,6 +430,7 @@ class FilesWindow(kiteui.Window):
         v.connect("loaded", mine(lambda *_: self._selection_changed()))
         v.connect("dropped", lambda _v, paths, folder, op: self._drop_transfer(op, paths, folder))
         v.connect("failed", mine(lambda _v, msg: self._load_failed(msg)))
+        v.connect("gone", lambda _v, folder: self._folder_gone(page, folder))
 
     def select_tab(self, tab):
         if tab is None or tab is self.tab:
@@ -654,6 +660,15 @@ class FilesWindow(kiteui.Window):
         if self.page is not None and not isinstance(self.get_focus(), Gtk.Entry):
             self.view.widget.grab_focus()
         return False
+
+    def _folder_gone(self, page, folder):
+        """What a tab shows was deleted, renamed or went with its drive: the
+        tab goes to what is left of the way there, or Home."""
+        if page.tab.page is not page or page.tab.location != folder:
+            return
+        up = places.nearest(folder) or HOME
+        if self._go_in(page.tab, up):
+            page.banner("“%s” is no longer there." % names.base(folder))
 
     def _load_failed(self, message):
         kiteui.message(self, "Could not open this folder", message, error=True)
@@ -1249,6 +1264,8 @@ class FilesWindow(kiteui.Window):
             mode = layouts[base]
             self.activate_action("view", GLib.Variant.new_string(mode))
             return True
+        if mods & (ctrl | alt):
+            key = Gdk.keyval_to_lower(key)          # Caps Lock makes Ctrl+L a "L"
         # Keys that always work.
         table = {
             (K.KEY_l, ctrl): self.edit_path, (K.KEY_d, alt): self.edit_path, (K.KEY_F4, 0): self.edit_path,
@@ -1516,7 +1533,7 @@ class FilesWindow(kiteui.Window):
 
     def _launch(self, app, paths):
         files = [Gio.File.new_for_path(p) for p in paths]
-        ctx = self.get_display().get_app_launch_context()
+        ctx = common.launch_context(self)
         try:
             if app.supports_files() or not app.supports_uris():
                 app.launch(files, ctx)
@@ -1604,7 +1621,7 @@ class FilesWindow(kiteui.Window):
         self.remember(undo.Record("rename", [(old, target)]), "Renamed “%s”" % names.base(old),
                       banner=False)
         if self.view.folder == os.path.dirname(old):
-            self.view.remove_entry(old)
+            self.view.remove_entries([old])
             self.view.update_entry(Entry(target))
             self.view.select_paths([target])
 
@@ -1647,7 +1664,7 @@ class FilesWindow(kiteui.Window):
             self.paste(into=entries[0].path)
 
     def _after_transfer(self, result, error, clear_cut=False, op="copy"):
-        if clear_cut and result is not None and not result.cancelled:
+        if clear_cut and result is not None and not result.cancelled and not result.trouble:
             self.app.clipboard.clear()
         if result is not None and (result.pairs or result.replaced or result.emptied):
             self.remember(undo.Record(op, result.pairs, result.emptied), undo.transfer_words(op, result),
@@ -1679,9 +1696,7 @@ class FilesWindow(kiteui.Window):
         def done(res, err):
             if res is None:
                 return
-            for p in paths:
-                if not os.path.lexists(p):
-                    view.remove_entry(p)
+            view.remove_entries([p for p in paths if not os.path.lexists(p)])
             view._show_page()
             if self.page is not None:
                 self._update_header()
@@ -1729,7 +1744,8 @@ class FilesWindow(kiteui.Window):
             if failed:
                 kiteui.message(self, "Some things could not be put back",
                                "\n".join("%s: %s" % (names.base(p), m) for p, m in failed[:6]), error=True)
-            self.status.set_text("Undone: %s" % record.label()[5:])
+            if result and not failed:
+                self.status.set_text("Undone: %s" % record.label()[5:])
             if self.page is not None and self.is_folder():
                 self.reload()
                 if back:
@@ -1755,13 +1771,13 @@ class FilesWindow(kiteui.Window):
 
         def done(res, err):
             for item in items:
+                if os.path.lexists(item.path):      # stopped, or it could not go: still in the Trash,
+                    continue                        # with where it came from
                 try:
                     os.unlink(item.info)
                 except OSError:
                     pass
-            for p in paths:
-                if not os.path.lexists(p):
-                    view.remove_entry(p)
+            view.remove_entries([p for p in paths if not os.path.lexists(p)])
             view._show_page()
             if self.page is not None:
                 self._update_header()
@@ -1847,9 +1863,10 @@ class FilesWindow(kiteui.Window):
         full = exe or openwith.pick_terminal(shutil.which)
         if full:
             try:
-                subprocess.Popen(openwith.terminal_argv(full, folder), cwd=folder, start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
+                proc = subprocess.Popen(openwith.terminal_argv(full, folder), cwd=folder, start_new_session=True,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+                common.own_scope(proc.pid, os.path.basename(full))
                 return
             except OSError:
                 pass

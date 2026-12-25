@@ -210,3 +210,18 @@ def test_a_password_does_not_go_into_the_bookmarks():
     # one that an older KiteOS wrote goes too, as the address and as a name
     assert names.parse_bookmarks("smb://me:secret@nas/share smb://me:secret@nas/share\n") == [
         ("smb://me@nas/share", "smb://me@nas/share")]
+
+
+def test_a_new_file_goes_where_sorting_would_put_it():
+    import random
+    rnd = random.Random(3)
+    entries = [E(name="%s %d%s" % (rnd.choice(("Photo", "photo", "Été", "zebra", "10")), rnd.randrange(40), x),
+                 is_dir=rnd.random() < 0.2, size=rnd.randrange(5), mtime=rnd.randrange(5), ctime=0,
+                 type_name=rnd.choice("abc")) for x in "abcdefgh" for _ in range(8)]
+    for key in names.SORT_KEYS:
+        for descending in (False, True):
+            order = []
+            for e in entries:
+                order.insert(names.place_for(e, order, key, descending), e)
+            want = names.sort_entries(entries, key, descending)
+            assert [(e.name, e.is_dir, e.size) for e in order] == [(e.name, e.is_dir, e.size) for e in want], key

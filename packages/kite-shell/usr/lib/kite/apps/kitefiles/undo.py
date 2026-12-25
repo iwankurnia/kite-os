@@ -107,7 +107,7 @@ class Record:
             return (engine.MERGE if inside and engine.MERGE in clash.choices else engine.KEEP), False
         res = engine.Job("move", [moved], folder, ask_conflict=ask).run()
         if not res.ok or not res.created:
-            raise OSError(5, "Could not move it back", moved)
+            raise OSError(res.trouble or (res.failed[0][1] if res.failed else "It could not be moved back."))
         made = res.created[0]
         if made not in (source, target) and not os.path.lexists(target):
             engine.rename_noreplace(made, target)
