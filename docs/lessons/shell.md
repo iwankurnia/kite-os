@@ -35,8 +35,9 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
   - Screens: lock, login and the administrator's question count down; other people can be chosen on the login page meanwhile. **Found on the way**: the login page and the administrator's question began again at once at every "no"; with any PAM that refuses
     before it asks, that was a loop at full speed. They wait 3 s now (seen in the desk).
   - Proved: `tests/test-password-guard.sh`, real PAM and real accounts in a container, 68 checks, in `tests/run-all.sh` (among them the script gone, broken, killed, not runnable, no clock, full disk, junk in its files; removal puts common-auth back
-    byte for byte). By hand in a clean Debian 13: real `sudo` (three tries are three, Ctrl+C six times is none) and `sshd`. Seen in the desk: the three screens. **Not tried**: greetd's own service and polkit's own helper (both imitated by their
-    PAM service and real user id), a laptop.
+    byte for byte). By hand in a clean Debian 13: real `sudo` (three tries are three, Ctrl+C six times is none) and `sshd`. The package itself, installed over 2026.12.19 in a container: PAM's files as meant with KiteOS's own greetd service,
+    a second install changes nothing, removal restores them. Seen in the desk: the three screens. **Not tried**: greetd and polkit's helper as running programs, a laptop. An older kite-shell put back (`kite-update --previous`) leaves the lines in
+    common-auth without their script: PAM goes on, nothing is slowed down.
   - Limits, said in the script: it slows a person at a keyboard, not a program that already runs as the owner; tries made at the same moment are all let in. Each password check logs one line "must-wait failed: exit code 1" (that is pam_exec's way to say "go on").
   - Not a fault: a PAM configuration changed by hand is left alone by pam-auth-update, and then nothing is slowed down.
 - **shell 1, answer a message from its notification**: done (`kiteshell/notify.py`, `replybox.py`, `clock.py`): a Reply button on the card and, an hour later, in the list; the capability `inline-reply` and the signal `NotificationReplied` (KDE's; Chromium and Telegram use them).
