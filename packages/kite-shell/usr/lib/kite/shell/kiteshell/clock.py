@@ -1457,7 +1457,8 @@ def _make_calendar(app):
             return self.swipeable(box, note.get("id"))
 
         def typed_in(self, row):
-            focus = self.window.get_focus() if self.window is not None else None
+            window = row.get_toplevel()
+            focus = window.get_focus() if isinstance(window, Gtk.Window) else None
             return isinstance(focus, Gtk.Entry) and focus.is_ancestor(row)
 
         def start_reply(self, note, text, row, focus=True):
@@ -1466,6 +1467,7 @@ def _make_calendar(app):
             note_id, drafts = note.get("id"), self.server.drafts
 
             def send(said):
+                field.get_toplevel().set_focus(None)        # the row may change now
                 self.server.reply(note_id, said)
                 if self.shade:
                     self.close()

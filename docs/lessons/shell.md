@@ -39,3 +39,11 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
     PAM service and real user id), a laptop.
   - Limits, said in the script: it slows a person at a keyboard, not a program that already runs as the owner; tries made at the same moment are all let in. Each password check logs one line "must-wait failed: exit code 1" (that is pam_exec's way to say "go on").
   - Not a fault: a PAM configuration changed by hand is left alone by pam-auth-update, and then nothing is slowed down.
+- **shell 1, answer a message from its notification**: done (`kiteshell/notify.py`, `replybox.py`, `clock.py`): a Reply button on the card and, an hour later, in the list; the capability `inline-reply` and the signal `NotificationReplied` (KDE's; Chromium and Telegram use them).
+  - `NotificationClosed`: only a message that takes an answer stays alive for its sender when its card goes; it hears the end when it is answered, opened, deleted or withdrawn. Every other sender hears it as before (tested on a private bus), an alarm rings and falls
+    silent as before (seen with Clock's own ring).
+  - Keyboard: the card asks for it firmly once and gives it up at a click elsewhere; a card never takes it by itself. Enter sends, Escape gives up, a message that changes meanwhile keeps what was typed, what was begun on a card goes on in the list.
+  - When the app ends, Reply goes from the list. After a restart of the shell too (the sender does not know the new server).
+  - Seen in the desk, light and dark, desktop and tablet layout, with the keyboard and with the on-screen keyboard's keys, with a made-up chat app. **Not tried: Telegram, a web app in Brave** (no network and no accounts in the desk). WhatsApp's web page asks for no answer
+    field, so its notifications do not get one; that is the page's choice.
+  - **Found on the way**: a click on any button of a card also counted as a click on the card: "Mute" also opened the app (seen with the old code: ActionInvoked "mute", then "default"). Mended, test_a_buttons_click_is_not_a_click_on_the_card_too.

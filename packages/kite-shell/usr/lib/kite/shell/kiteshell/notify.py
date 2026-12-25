@@ -1703,14 +1703,14 @@ def _make_server(app):
             self.win = win
             return win
 
-        def draw_shadows(self, _win, cr):
+        def draw_shadows(self, win, cr):
             """The soft shadow under each card, painted before the cards. A
             card sits in a revealer, which clips what it holds, so a shadow
             of the card's own would be cut off at the card's edge; this one
             follows the revealer (the part of the card that shows while it
             slides in). Painted when the window is, never on a timer."""
-            if self.box is None:
-                return False
+            if self.box is None or not Gtk.cairo_should_draw_window(cr, win.get_window()):
+                return False                        # (the drop under a finger's text cursor has a window of its own)
             for revealer in self.box.get_children():
                 if not revealer.get_mapped():
                     continue
