@@ -30,15 +30,17 @@ from .page import BasePage  # noqa: E402
 
 APP_ID = "org.kiteos.Settings"
 CSS = os.environ.get("KITE_SETTINGS_CSS", "/usr/share/kite/shell/settings.css")
-USAGE = """kite-settings [PAGE]
+USAGE = """kite-settings [PAGE [ROW]]
 
-Open KiteOS Settings, on PAGE when one is named. A window that is already
+Open KiteOS Settings, on PAGE when one is named, at its ROW (Start's search). A window that is already
 open is raised and shown on that page.
 
 Pages: %s
 
   -h, --help    this text
   --list        the page ids, one per line"""
+
+JUMP_MS = 350
 
 
 def log(text):
@@ -501,20 +503,28 @@ class Settings(kiteui.Application):
             command_line.printerr_literal("kite-settings: there is no page called %s (pages: %s)\n"
                                           % (page, ", ".join(PAGES)))
             page = None
-        self.open(page)
+        self.open(page, args[1] if page and len(args) > 1 else None)
         return 0
 
-    def open(self, page):
+    def open(self, page, row=None):
         if self.window is None:
             self.window = SettingsWindow(self)
             self.window.connect("destroy", self.on_destroyed)
         if page:
             self.window.show_page(page)
+            if row:
+                # a window just made is laid out, and the page filled in, a moment later
+                GLib.timeout_add(JUMP_MS, self.jump, page, row)
         self.window.show_first()
         self.window.present()
         if self.window.get_focus() is self.window.search:
             selected = self.window.sidebar.get_selected_row()
             (selected or self.window.sidebar).grab_focus()
+
+    def jump(self, page, row):
+        if self.window is not None and self.window.current == page:
+            self.window.jump_to(self.window.pages[page], row)
+        return False
 
     def on_destroyed(self, *_):
         self.window = None

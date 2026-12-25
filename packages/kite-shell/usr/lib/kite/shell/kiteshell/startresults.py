@@ -20,6 +20,7 @@ from .startkit import Item, chip, clear, kiteui, label, mark, style, symbol  # n
 
 BEST_ICON = 38
 LINE_ICON = 22
+SIGN = 20               # px of a one-colour sign in that room: a size they are drawn for
 MOST_APPS = 4           # under the best match, until "more" is asked for
 MOST_SETTINGS = 3
 RECENT_FILES = 2        # "Open Recent" chips
@@ -178,7 +179,7 @@ class Results(Gtk.Box):
             self.ask_running(app)
 
     def sign(self, name):
-        image = symbol(name, 18)
+        image = symbol(name, SIGN)
         image.set_size_request(LINE_ICON, LINE_ICON)
         return image
 
@@ -278,7 +279,7 @@ class Results(Gtk.Box):
         if app is not None and self.table:
             for command, words, argv, alone in startcommands.actions(self.table, app["exec"], GLib.find_program_in_path):
                 if not (alone and pids):
-                    rows.append(self.line(s.named_icon(None, LINE_ICON, "system-run-symbolic"), ">" + command, words,
+                    rows.append(self.line(self.sign("media-playback-start-symbolic"), ">" + command, words,
                                           ("start", argv, app["id"]), words.replace("Start", "")))
         if rows:
             self.section(self.actions, "Commands & Actions")
@@ -404,10 +405,11 @@ class Results(Gtk.Box):
     def file_sign(ctype):
         gicon = Gio.content_type_get_symbolic_icon(ctype) if ctype else None
         theme = Gtk.IconTheme.get_default()
-        if gicon is None or theme.lookup_by_gicon(gicon, LINE_ICON, Gtk.IconLookupFlags.FORCE_SIZE) is None:
+        if gicon is None or theme.lookup_by_gicon(gicon, SIGN, Gtk.IconLookupFlags.FORCE_SIZE) is None:
             gicon = Gio.ThemedIcon.new("text-x-generic-symbolic")
         image = Gtk.Image.new_from_gicon(gicon, Gtk.IconSize.DND)
-        image.set_pixel_size(LINE_ICON)
+        image.set_pixel_size(SIGN)
+        image.set_size_request(LINE_ICON, LINE_ICON)
         return image
 
     # ------------------------------------------------------------------ a command --

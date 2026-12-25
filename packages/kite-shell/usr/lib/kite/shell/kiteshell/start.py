@@ -856,12 +856,8 @@ def _make_start(app):
             """The app KEY's icon as a picture SIZE px large."""
             return self.icons.image(self.by_id[key], size, self.window.get_scale_factor() if self.window is not None else 1)
 
-        def named_icon(self, name, size, instead=None):
-            """An app's coloured icon by NAME; INSTEAD: a symbol of the same size."""
-            if instead is not None:
-                image = startkit.symbol(instead, size - 4)
-                image.set_size_request(size, size)
-                return image
+        def named_icon(self, name, size):
+            """An app's coloured icon by NAME."""
             return startkit.symbol(name, size)
 
         # ---- the section's title pinned at the top while its apps scroll ----

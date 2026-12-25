@@ -541,7 +541,7 @@ def ago(mtime, now=None):
 
 def cpu_ticks(text):
     """(busy, all) of /proc/stat's first line, as Task Manager counts them."""
-    n = [int(x) for x in text.split("\n", 1)[0].split()[1:9]]
+    n = [int(x) for x in text.partition("\n")[0].split()[1:9]]
     return (sum(n) - n[3] - n[4], sum(n)) if len(n) >= 5 else (0, 0)
 
 
@@ -655,30 +655,11 @@ FOLDER_COLUMNS = 4      # an open folder is at most this many apps across ...
 FOLDER_ROWS = 2         # ... and this many rows; past that, pages of that size (owner's picture, 2026-12-25)
 
 
-def folder_grid(count, columns=FOLDER_COLUMNS, rows=FOLDER_ROWS):
-    """An open folder's size for COUNT apps: (columns, rows, paged). It
-    grows a row at a time: 1 to 4 apps are one row of that many, 5 to 8 are
-    2 rows of 4. Past COLUMNS x ROWS it stays that size and turns pages of
-    COLUMNS x ROWS (folder_pages). An empty folder is one cell."""
+def folder_size(count):
+    """An open folder of COUNT apps: (pages, rows of each). One row for up to
+    four, two for more; past eight it turns pages of eight."""
     count = max(1, count)
-    need = -(-count // columns)
-    return min(count, columns), min(need, rows), need > rows
-
-
-def folder_pages(count, columns=FOLDER_COLUMNS, rows_per_page=FOLDER_ROWS):
-    """A paged folder of COUNT apps: (pages, empty rows to add at the end so
-    that the last page, too, starts at a whole page). ROWS_PER_PAGE is less
-    than FOLDER_ROWS only when the drawer is too short for them all (large
-    text, a small screen)."""
-    columns, rows_per_page = max(1, columns), max(1, rows_per_page)
-    rows = max(1, -(-count // columns))
-    pages = -(-rows // rows_per_page)
-    return pages, pages * rows_per_page - rows
-
-
-def page_of(index, columns=FOLDER_COLUMNS, rows_per_page=FOLDER_ROWS):
-    """The page the app at INDEX (0-based, in the folder's order) is on."""
-    return max(0, index) // (max(1, columns) * max(1, rows_per_page))
+    return -(-count // (FOLDER_COLUMNS * FOLDER_ROWS)), min(-(-count // FOLDER_COLUMNS), FOLDER_ROWS)
 
 
 def wheel_flip(total, delta, locked, step=1.0):

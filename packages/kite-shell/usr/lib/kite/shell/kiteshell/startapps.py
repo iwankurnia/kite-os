@@ -434,7 +434,7 @@ class Pane(Gtk.Revealer):
     # ---- pages ----
     @property
     def pages(self):
-        return max(1, -(-len(self.cells.keys) // self.per))
+        return startdata.folder_size(len(self.cells.keys))[0]
 
     def show_page(self, page):
         self.page = max(0, min(page, self.pages - 1))
@@ -443,7 +443,7 @@ class Pane(Gtk.Revealer):
         for n, item in enumerate(self.cells.shown_items()):
             item.number.set_text(str(n + 1))
         blank = self.pages > 1
-        rows = -(-min(len(self.cells.keys), self.per) // startdata.FOLDER_COLUMNS)
+        rows = startdata.folder_size(len(self.cells.keys))[1]
         height = max([i.get_preferred_height()[1] for i in self.cells.shown_items()] or [0])
         # the last page is as high as the others: nothing under the folder jumps
         self.cells.set_size_request(-1, rows * height + (rows - 1) * 6 if blank else -1)
