@@ -97,7 +97,7 @@ def make_app():
     gi.require_version("GstPbutils", "1.0")
     from gi.repository import Gdk, Gio, GLib, Gst, GstPbutils, Gtk, Pango
 
-    from kiteapps import awake
+    from kiteapps import awake, menus
 
     Gst.init(None)
     prefer_hardware(Gst)
@@ -351,22 +351,7 @@ def make_app():
             pop = Gtk.Popover()
             kiteui.add_class(pop, "kite-menu", "kite-video-menu")
             pop.set_position(Gtk.PositionType.TOP)
-            pop.connect("show", lambda p: (fill(p), GLib.idle_add(first, p)))
-
-            def first(p):                            # the keyboard is in the menu, on what is chosen
-                chosen = []
-
-                def look(w):
-                    if isinstance(w, Gtk.ModelButton) and w.get_property("active"):
-                        chosen.append(w)
-                    elif isinstance(w, Gtk.Container):
-                        w.forall(look)
-                look(p)
-                if chosen:
-                    chosen[0].grab_focus()
-                else:
-                    p.child_focus(Gtk.DirectionType.TAB_FORWARD)
-                return False
+            pop.connect("show", lambda p: (fill(p), GLib.idle_add(menus.focus_first, p)))
             pop.connect("closed", lambda *_: self._poke())
             b.set_popover(pop)
             return b
@@ -551,15 +536,7 @@ def make_app():
             b.set_property("text", text)
             b.set_property("active", active)
             b.connect("clicked", lambda w: (w.get_ancestor(Gtk.Popover).popdown(), handler()))
-
-            def shorten(w):                          # a subtitle file's name, a track's title: any length
-                if isinstance(w, Gtk.Label):
-                    kiteui.short_words(w, 40)
-                    if w.get_ellipsize() != Pango.EllipsizeMode.NONE:
-                        w.set_ellipsize(Pango.EllipsizeMode.MIDDLE)     # they often differ at the end only
-                elif isinstance(w, Gtk.Container):
-                    w.forall(shorten)
-            shorten(b)
+            menus.shorten(b)
             box.pack_start(b, False, False, 0)
 
         def _menu_box(self, pop):
@@ -1014,7 +991,7 @@ def make_app():
 
         def _key(self, _w, event):
             if self._menu_open():
-                return False                         # the arrows, Space and Escape are the menu's
+                return False                         # the arrows, Enter and Escape are the menu's
             key = Gdk.keyval_to_lower(event.keyval)
             if key != Gdk.KEY_Escape:
                 self._poke()                         # a key brings the controls back, as a move does

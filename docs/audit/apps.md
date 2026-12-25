@@ -61,3 +61,30 @@ Worktree `~/Project/Personal/kite-os-wt/audit-apps`, branch `claude/audit-apps`.
 - The list went back to its top when a song was added to the folder. Delete in the play queue lost its place after one song.
 - The songs' menu (Play next, Add to queue) opens with the Menu key and Shift+F10. A folder without music says so. Clear is grey for an empty queue.
 - Songs whose names are no UTF-8 stopped the library.
+
+## Sound Recorder (done)
+
+- Space did nothing at first, although Record has the focus. A recording that cannot be played says so (it looked paused).
+- The list of recordings was made anew about once a second while one was recorded. A folder that cannot be made kept the window from opening; a
+  full disk stopped a recording before it began, now GStreamer's own words come.
+
+## Camera (done)
+
+- The settings menu could not be used by keyboard since it scrolls (`kiteapps/menus.py`, shared with Video). Long camera names are cut in the middle.
+- Photos are turned and mirrored beside the window (a 12 MP photo held it up). "Record sound" has one name for on and off.
+
+## Screenshot (done)
+
+- "Window": the windows were asked for when the window opened, held it up each time, and had moved when they were to be picked. Asked for when they
+  are needed, beside the window. Copy does not hold the window up. A picture is whole on the disk before it has its name.
+
+## Preview (reading, writing, names; looked)
+
+- Sharp where GTK's scale is 2. Saving over a picture is on the disk before the old one goes; a link stays a link. Resizing to more than fits in the
+  memory is refused. A name that is no UTF-8 no longer keeps its folder from opening. The note after exporting wraps.
+- Left: saving and copying a photo render on the main loop (0.5 to 1 s at 12 MP).
+
+## Paint (reading, writing, names; looked)
+
+- A read-only picture was written over; it is refused, as in Preview. On the disk before the old one goes; a link stays a link.
+- The ribbon's group names go in a low window (the shadow was counted as height). Long names in Recent are cut.

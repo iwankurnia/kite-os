@@ -2,6 +2,7 @@
 Save, Undo, Redo (as Windows 11 Paint's), the ribbon, the text tool's bar,
 the canvas and the status bar; opening, saving, printing, the clipboard and
 the unsaved-changes question."""
+import errno
 import os
 import tempfile
 
@@ -16,13 +17,14 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 import kiteui  # noqa: E402
 
 from kiteapps import common, imglist  # noqa: E402
+from kitefiles import names  # noqa: E402
 
 from . import canvas as canvas_mod  # noqa: E402
 from . import core, dialogs, raster, ribbon  # noqa: E402
 
 PRGNAME = "kite-paint"
 DEFAULT_SIZE = (1120, 760)
-LABELS_FROM = 520                   # px of window height from which the ribbon names its groups
+LABELS_FROM = 480                   # px under the title bar from which the ribbon names its groups
 NARROW_MENUS = 560                  # px: below this File, Edit and View fold into one menu
 
 
@@ -73,7 +75,13 @@ def load_picture(path):
 
 
 def write_picture(pb, path, fmt, quality):
-    """Write PB to PATH through a file beside it, renamed into place."""
+    """Write PB to PATH through a file beside it, renamed into place once it is
+    on the disk. A link stays one (what it leads to is written), and a file marked
+    read-only stays as it is: the rename would not have asked."""
+    path = os.path.realpath(path)
+    if os.path.exists(path) and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, "The file is read-only. Save it under another name, or change that in its "
+                              "Properties in Files.", path)
     folder = os.path.dirname(os.path.abspath(path)) or "."
     fd, tmp = tempfile.mkstemp(prefix=".kite-paint-", suffix=os.path.splitext(path)[1], dir=folder)
     os.close(fd)
@@ -84,6 +92,8 @@ def write_picture(pb, path, fmt, quality):
             os.chmod(tmp, os.stat(path).st_mode & 0o7777)
         except OSError:
             os.chmod(tmp, 0o644)
+        with open(tmp, "rb") as f:
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -92,7 +102,7 @@ def write_picture(pb, path, fmt, quality):
 
 
 def _message(e):
-    return getattr(e, "message", None) or str(e)
+    return getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)
 
 
 class PaintWindow(kiteui.Window):
@@ -123,7 +133,7 @@ class PaintWindow(kiteui.Window):
         body.pack_start(self.status, False, False, 0)
         self.add(body)
         self.labels_shown = None
-        self.connect("size-allocate", self._allocated)
+        body.connect("size-allocate", self._allocated)      # (the window's own has its shadow in it)
         self.connect("delete-event", self._delete)
         self._actions()
         self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
@@ -143,7 +153,7 @@ class PaintWindow(kiteui.Window):
             item = Gtk.MenuItem()
             item.connect("activate", lambda *_: callback())
         row = Gtk.Box(spacing=16)
-        row.pack_start(kiteui.label(text), True, True, 0)
+        row.pack_start(kiteui.short_words(kiteui.label(text), 48), True, True, 0)       # a recent picture's name
         if hint:
             row.pack_end(kiteui.label(hint, "kite-muted", "kite-menu-key"), False, False, 0)
         item.add(row)
@@ -167,7 +177,7 @@ class PaintWindow(kiteui.Window):
                 sub.remove(child)
             files = core.recent_files_shown(self.s["recent_files"])
             for p in files:
-                self._menu_item(sub, os.path.basename(p), lambda p=p: self.open_path(p))
+                self._menu_item(sub, names.base(p), lambda p=p: self.open_path(p))
             if not files:
                 empty = self._menu_item(sub, "No recent pictures", lambda: None)
                 empty.set_sensitive(False)
@@ -707,7 +717,7 @@ class PaintWindow(kiteui.Window):
         return path if answer == Gtk.ResponseType.OK else None
 
     def _load_then(self, path, then):
-        self.say("Opening %s…" % os.path.basename(path))
+        self.say("Opening %s…" % names.base(path))
 
         def done(pb):
             self.say("")
@@ -715,7 +725,7 @@ class PaintWindow(kiteui.Window):
 
         def failed(e):
             self.say("")
-            kiteui.message(self, "Paint cannot read “%s”" % os.path.basename(path), _message(e), error=True)
+            kiteui.message(self, "Paint cannot read “%s”" % names.base(path), _message(e), error=True)
             return False
         kiteui.run_async(lambda: load_picture(path), done, failed)
 
@@ -727,7 +737,7 @@ class PaintWindow(kiteui.Window):
         """Ask about unsaved changes, then THEN() unless the person stayed."""
         self.canvas.commit_pending()
         dirty = self.canvas.dirty()
-        answer = dialogs.ask_save(self, os.path.basename(self.path) if self.path else "Untitled") if dirty else None
+        answer = dialogs.ask_save(self, names.base(self.path) if self.path else "Untitled") if dirty else None
         choice = core.close_choice(dirty, answer)
         if choice == "go":
             then()
@@ -888,7 +898,7 @@ class PaintWindow(kiteui.Window):
             self.saving = False
             self.close_after_save = False
             self.say("")
-            kiteui.message(self, "Paint could not save “%s”" % os.path.basename(path), _message(e), error=True)
+            kiteui.message(self, "Paint could not save “%s”" % names.base(path), _message(e), error=True)
             return False
         kiteui.run_async(lambda: write_picture(pb, path, fmt, quality), done, failed)
 
@@ -919,7 +929,7 @@ class PaintWindow(kiteui.Window):
         if export:
             op.set_export_filename(export)
         op.set_n_pages(1)
-        op.set_job_name(os.path.basename(self.path) if self.path else "Untitled")
+        op.set_job_name(names.base(self.path) if self.path else "Untitled")
         op.set_unit(Gtk.Unit.POINTS)
 
         def draw(_op, ctx, _page):
