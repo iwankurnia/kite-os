@@ -3186,6 +3186,7 @@ class AppCentre:
         self.bg(collect_kiteos_updates, self.show_kiteos_updates)
         if asked and not self.busy and os.path.exists(KS_REFRESH):      # (a task that runs has apt's lists locked)
             self.up_sys_text.set_text("Fetching the newest app lists…")
+            self.up_all.set_sensitive(False)        # it would find apt's lists locked
             self.bg(fetch_lists, lambda came: (self.bg(collect_system_updates, self.show_system_updates,
                                                        came is not True), False)[1])
         else:
@@ -3490,7 +3491,8 @@ class AppCentre:
                                   else "No updates waiting")
         if old_lists:
             self.up_sys_text.set_text(self.up_sys_text.get_text() + ", by the app lists already here. The newest ones "
-                                      "could not all be fetched: check that you are online.")
+                                      "could not all be fetched: check that you are online, "
+                                      "or try again in a few minutes if another update is running.")
         self.up_counts["apt"] = len(rows)
         self.up_all.set_sensitive(any(self.up_counts.values()))
         apps = {a["pkg"]: a for a in (self.overview or {}).get("apps") or []}

@@ -127,8 +127,8 @@ def new_timer(seconds, name=""):
 
 
 def spare_path():
-    """Where the settings are kept while the disk is full: in memory, until the
-    computer is switched off. Alarms and timers go on without room."""
+    """Where the settings are kept while the disk is full: in memory, until
+    signing out. Alarms and timers go on without room."""
     folder = os.environ.get("XDG_RUNTIME_DIR")
     return os.path.join(folder, "kite", "clock.json") if folder else None
 

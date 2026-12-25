@@ -529,3 +529,29 @@ def test_ending_a_container_goes_through_its_engine(machines, monkeypatch):
     title, text = kt.machines_question(g)
     assert title == "End 3 containers and 1 virtual machine?" and "web" in text and "is lost" in text
     assert kt.machines_question(dict(g, machines=[])) is None
+
+
+def test_ending_the_row_leaves_roots_containers_alone(machines, monkeypatch):
+    """Without a way into root's Docker its container's processes stay, though
+    one of them runs under this account's number (1000 is common in images)."""
+    kt = load()
+    monkeypatch.setattr(kt.os, "access", lambda *_: False)
+    proc = os.environ["KITE_PROC"]
+    mk(proc, 703, "node", 701, 1000, "", ["node", "server.js"])
+    cgroup(proc, 703, "0::/system.slice/docker-%s.scope" % DOCK)
+    pids = kt.endable_pids(groups(kt)["Containers and virtual machines"])
+    assert not {701, 702, 703} & set(pids)
+    assert {600, 611, 801} <= set(pids)
+    assert kt.endable_pids({"pids": [5, 6]}) == [5, 6]
+
+
+def test_a_process_that_only_calls_itself_conmon(machines, tmp_path):
+    """Its word for a container's number is not passed on to an engine, and a
+    pipe in the place of Podman's list does not hold the window."""
+    kt = load()
+    proc = os.environ["KITE_PROC"]
+    mk(proc, 710, "conmon", 40, 1000, "/usr/bin/conmon", ["/usr/bin/conmon", "-c", "--all", "-n", "web"])
+    g = groups(kt)["Containers and virtual machines"]
+    assert 710 in g["loose"] and not any("--all" in (m["stop"] or []) for m in g["machines"])
+    os.mkfifo(str(tmp_path / "containers.json"))
+    assert kt.container_image("d4" * 32, str(tmp_path / ("d4" * 32) / "userdata")) == ""

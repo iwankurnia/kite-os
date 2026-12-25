@@ -1514,6 +1514,8 @@ class Desktop:
                 src, message = result.failed[0]
                 self.tell("Could not %s “%s”" % ("move" if op == "move" else "copy", os.path.basename(src)),
                           message)
+            elif result.trouble:            # no room, a drive that went: the whole of it, not one file
+                self.tell("Could not %s" % ("move" if op == "move" else "copy"), result.trouble)
             self.schedule_rescan()
             return False
         threading.Thread(target=work, name="desktop-copy", daemon=True).start()

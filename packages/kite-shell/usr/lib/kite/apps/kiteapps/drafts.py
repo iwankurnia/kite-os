@@ -37,7 +37,8 @@ class Draft:
             return
         try:
             os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
-            common.save_json(self.file, {"path": path, "text": text, "encoding": encoding, "newline": newline})
+            common.save_json(self.file, {"path": path, "text": text, "encoding": encoding, "newline": newline},
+                             sync=True)
         except OSError as e:
             print("kite-text: the draft is not kept: %s" % e)
         if turn != self.turn:
@@ -70,5 +71,8 @@ def left():
                                       "encoding": str(data.get("encoding") or "utf-8"),
                                       "newline": data["newline"] if data.get("newline") in ("\n", "\r\n", "\r") else "\n"}))
         else:
-            Draft(file).drop()
+            try:                    # it may be the only copy of somebody's words: out of the way, not gone
+                os.replace(file, file + ".bad")
+            except OSError:
+                pass
     return out

@@ -89,3 +89,13 @@ def test_a_pasted_number_with_thousands_and_pi():
     for text in ("1,23", "1,2345", "1.234,5", ",123"):
         with pytest.raises(CalcError):
             evaluate(text)
+
+
+def test_a_decimal_comma_is_never_taken_for_thousands(monkeypatch):
+    for text in ("0,125+1", "0,500*2"):
+        with pytest.raises(CalcError):
+            evaluate(text)
+    from kiteapps import calcparse
+    monkeypatch.setattr(calcparse.locale, "localeconv", lambda: {"decimal_point": ","})
+    with pytest.raises(CalcError):              # 1.25 there, not 1250
+        evaluate("1,250")

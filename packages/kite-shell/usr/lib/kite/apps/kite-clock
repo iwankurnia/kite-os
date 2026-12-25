@@ -155,6 +155,16 @@ def make_app():
             self.reload_id = 0
             self.monitor = Gio.File.new_for_path(self.path).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
             self.monitor.connect("changed", self._changed)
+            # with a full disk a ring writes there what it changed (an alarm that rang once is off)
+            spare = cd.spare_path()
+            try:                                # (GLib looks again and again for a folder that is not there)
+                os.makedirs(os.path.dirname(spare or self.path), exist_ok=True)
+            except OSError:
+                spare = None
+            self.spare_monitor = Gio.File.new_for_path(spare).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None) \
+                if spare else None
+            if spare:
+                self.spare_monitor.connect("changed", self._changed)
             self.twelve = clockring.twelve_hours()
             # every systemctl and systemd-run call, one after another (a timer's
             # cancel before its next start's schedule), off the main loop
@@ -1165,7 +1175,7 @@ def make_app():
         def on_save(self):
             why = self.store.unsaved
             self.unsaved.get_children()[0].set_text(
-                "Changes cannot be saved: %s. They are kept until the computer is switched off." % why if why else "")
+                "Changes cannot be saved: %s. They are kept until you sign out." % why if why else "")
             self.unsaved.set_visible(bool(why))
 
         def on_store(self, what):
