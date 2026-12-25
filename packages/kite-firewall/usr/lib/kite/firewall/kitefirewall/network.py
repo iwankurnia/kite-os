@@ -6,6 +6,8 @@ import subprocess
 from . import config
 
 NMCLI = os.environ.get("KITE_NMCLI", "nmcli") if config._TESTING else "nmcli"
+# NetworkManager makes this folder when it starts and leaves it there.
+NM_RUN = os.environ.get("KITE_NM_RUN", "/run/NetworkManager") if config._TESTING else "/run/NetworkManager"
 # Connection types that are networks a person chooses to join; the rest
 # (loopback, bridges, tun of containers) are not listed on the Networks page.
 NETWORK_TYPES = {
@@ -47,21 +49,32 @@ def _nmcli(*args, timeout=10):
     return [split_terse(line) for line in res.stdout.splitlines() if line]
 
 
+def _names(*which):
+    """{uuid: name}, asked for apart from everything the rules are made of: a name is an
+    access point's own word for itself, and a line end in one would read as one more
+    connection, of a trusted network."""
+    out = {}
+    for row in _nmcli("-f", "UUID,NAME", "connection", "show", *which) or ():
+        if len(row) >= 2 and config.valid_uuid(row[0]):
+            out.setdefault(row[0], ":".join(row[1:]))
+    return out
+
+
 def saved():
     """[{uuid, name, kind, timestamp}] of the saved networks, newest first;
     None when NetworkManager cannot be asked."""
-    rows = _nmcli("-f", "UUID,TYPE,TIMESTAMP,NAME", "connection", "show")
+    rows = _nmcli("-f", "UUID,TYPE,TIMESTAMP", "connection", "show")
     if rows is None:
         return None
-    out = []
+    out, names = [], _names()
     for row in rows:
-        if len(row) < 4:
+        if len(row) < 3:
             continue
-        uuid, ctype, stamp, name = row[0], row[1], row[2], ":".join(row[3:])
+        uuid, ctype, stamp = row[:3]
         kind = NETWORK_TYPES.get(ctype)
         if kind is None or not config.valid_uuid(uuid):
             continue
-        out.append({"uuid": uuid, "name": name, "kind": kind,
+        out.append({"uuid": uuid, "name": names.get(uuid) or ctype, "kind": kind,
                     "timestamp": int(stamp) if stamp.isdigit() else 0})
     out.sort(key=lambda n: -n["timestamp"])
     return out
@@ -78,19 +91,23 @@ def is_shared(uuid):
 
 
 def active():
-    """[{uuid, name, kind, device}] of the connections in use, or None."""
-    rows = _nmcli("-f", "UUID,TYPE,DEVICE,NAME", "connection", "show", "--active")
+    """[{uuid, name, kind, device}] of the connections in use, or None. At start-up
+    the rules load before NetworkManager runs, and the login waits for them: there
+    is nobody to ask then (its dispatcher runs the helper again with each network)."""
+    if not os.path.isdir(NM_RUN):
+        return []
+    rows = _nmcli("-f", "UUID,TYPE,DEVICE", "connection", "show", "--active")
     if rows is None:
         return None
-    out = []
+    out, names = [], _names("--active") if rows else {}
     for row in rows:
-        if len(row) < 4:
+        if len(row) < 3:
             continue
-        uuid, ctype, device, name = row[0], row[1], row[2], ":".join(row[3:])
+        uuid, ctype, device = row[:3]
         kind = NETWORK_TYPES.get(ctype)
         if kind is None or not device or not config.valid_uuid(uuid):
             continue
-        out.append({"uuid": uuid, "name": name, "kind": kind, "device": device})
+        out.append({"uuid": uuid, "name": names.get(uuid) or device, "kind": kind, "device": device})
     return out
 
 

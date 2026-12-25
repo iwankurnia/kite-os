@@ -45,7 +45,7 @@ HOTSPOT_IFACE = "kiteap0"
 # the Miracast display connects to the Wi-Fi Display control port.
 P2P_IFACES = "p2p-*"
 WFD_RTSP_PORT = 7236
-_IFNAME = re.compile(r"^[A-Za-z0-9._@:+-]{1,15}$")
+_IFNAME = re.compile(r"[A-Za-z0-9._@:+-]{1,15}")
 
 ICMP_ALWAYS = "destination-unreachable, time-exceeded, parameter-problem"
 ICMPV6_ALWAYS = ("destination-unreachable, packet-too-big, time-exceeded, parameter-problem, "
@@ -54,7 +54,7 @@ ICMPV6_ALWAYS = ("destination-unreachable, packet-too-big, time-exceeded, parame
 
 
 def valid_ifname(name):
-    return bool(_IFNAME.match(str(name)))
+    return bool(_IFNAME.fullmatch(str(name)))
 
 
 def _ports(item):
