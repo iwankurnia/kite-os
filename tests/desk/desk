@@ -3,7 +3,7 @@
 itself. Nothing is installed and nothing reaches the desktop in use.
 
     desk up NAME [--size 1366x768] [--scale 1] [--theme light|dark] [--text 1.25]
-                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE]     (--app: a bare compositor with one program)
+                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE] [--bind DIR[:WHERE]]     (--app: a bare compositor with one program)
     desk down NAME | desk list | desk log NAME [WORDS]
     desk run NAME COMMAND ...           a program inside, in the background
     desk sh NAME 'COMMAND'              the same, waited for, with what it prints
@@ -129,6 +129,9 @@ class Desk:
             cmd += ["--dev-bind", "/dev/dri", "/dev/dri"]
         if TOOLS:
             cmd += ["--ro-bind", TOOLS, "/tools"]
+        for pair in o.bind or ():               # a folder of a test's own, writable, at the same place or at WHERE
+            src, _, dst = pair.partition(":")
+            cmd += ["--bind", src, dst or src]
         run = "/run/user/%d" % os.getuid()
         env = {"HOME": os.path.expanduser("~"), "USER": os.environ.get("USER", "kite"), "LOGNAME": os.environ.get("USER", "kite"),
                "PATH": "/usr/bin:/usr/sbin:/bin", "SHELL": "/bin/bash",
@@ -484,6 +487,7 @@ def main():
         p.add_argument("--standalone", action="store_true", help="each app in a process of its own (KITE_APPHOST=0)")
         p.add_argument("--set", action="append", help="KEY=VALUE for kite-shell-config set kite-shell")
         p.add_argument("--env", action="append")
+        p.add_argument("--bind", action="append", help="DIR[:WHERE], a folder of this computer in the desk (a test's engine socket)")
         desk.up(p.parse_args(rest))
     elif verb == "down":
         desk.down()
