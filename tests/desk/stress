@@ -25,7 +25,7 @@ desk_module = importlib.util.module_from_spec(spec)
 loader.exec_module(desk_module)
 
 APPS = ["kite-files", "kite-settings", "kite-calc", "kite-clock", "kite-text Documents/notes.txt", "kite-paint", "kite-music", "kite-tasks", "kite-terminal",
-        "kite-screenshot-app", "kite-fonts", "kite-preview Pictures/Kites.jpg", "kite-recorder", "kite-video", "kite-app-centre", "kite-notes"]
+        "kite-screenshot-app", "kite-fonts", "kite-preview Pictures/Kites.jpg", "kite-recorder", "kite-video", "kite-app-centre", "kite-notes", "kite-machines", "kite-firewall"]
 KEYS = {"shell": ["super+s", "super+a", "super+n", "super+tab", "super+v", "super+dot", "super+p", "super+d", "escape", "ctrl+super+d", "ctrl+super+left",
                   "ctrl+super+right", "ctrl+super+f4", "alt+tab", "super+left", "super+right", "super+up", "super+down", "super"],
         "apps": ["tab", "tab", "tab", "shift+tab", "enter", "space", "escape", "down", "up", "left", "right", "pagedown", "home", "end", "ctrl+t", "ctrl+n", "ctrl+w",
