@@ -9,7 +9,10 @@
 #   kite-storage status
 #   kite-storage setup DEVICE [--format] [--label NAME]
 #   kite-storage install [--app-ext] [--data-ext] [--user USER]
-#                        [--reinstall] [--allow-downgrades] PKG|FILE.deb...
+#                        [--reinstall] [--allow-downgrades]
+#                        [--expect-sha256 SUM] PKG|FILE.deb...
+#                                           (a file only if root's own copy of it
+#                                            is the one App Centre asked about)
 #   kite-storage move-app PKG...            kite-storage restore-app PKG...
 #   kite-storage move-data PKG --user USER  kite-storage restore-data PKG --user USER
 #   kite-storage move-dir DIR [--user USER] kite-storage restore-dir DIR
@@ -17,6 +20,8 @@
 #   kite-storage verify [--repair] [--quiet]
 #   kite-storage update                     (apt full-upgrade, then removes what
 #                                            it left over and old kernels)
+#   kite-storage refresh                    (fetch the lists of apps and updates;
+#                                            nothing is installed)
 #   kite-storage remove PKG...              (apt remove, with what only they
 #                                            needed; settings are kept)
 #   kite-storage qt-parts                   (what the Qt apps here still lack)
@@ -44,6 +49,7 @@ STATE=$STATE_DIR/moved.tsv
 APPS_DB=${KITE_APPS_DB:-/usr/share/kite/storage/apps}
 DESKTOP_OVERRIDES=${KITE_DESKTOP_OVERRIDES:-/usr/local/share/applications}
 UDEV_RULE=/etc/udev/rules.d/90-kite-storage.rules
+FSTAB=${KITE_FSTAB:-/etc/fstab}
 MIN_DIR_MIB=${KITE_MIN_DIR_MIB:-2}
 QUIET=0
 
@@ -60,13 +66,46 @@ log()  { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
 warn() { printf '%s: warning: %s\n' "$PROG" "$*" >&2; }
 die()  { printf '%s: error: %s\n' "$PROG" "$*" >&2; exit 1; }
 # Settings changed under /etc are kept when a package brings a new version,
-# instead of dpkg asking (App Centre has no terminal to answer in).
-DPKG_KEEP=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+# instead of dpkg asking (App Centre has no terminal to answer in). Another
+# installation that runs (the nightly security updates) is waited for.
+DPKG_KEEP=(-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 need_root() { [ "$(id -u)" -eq 0 ] || die "this needs root (run it with sudo, or use App Centre)"; }
+
+# From here on this run ends its work whatever happens to the program that
+# started it (App Centre crashes, the person signs out): apt and dpkg stop in the
+# middle of unpacking when nobody reads what they print, and signing out ends
+# everything in the session. A scope of its own in place of the session's, and
+# somebody who goes on reading.
+keep_going() {
+    local scope=kite-storage-$$.scope _
+    [ "$(id -u)" -eq 0 ] || return 0
+    if [ -d /run/systemd/system ] && command -v busctl >/dev/null &&
+        busctl --quiet call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
+            StartTransientUnit 'ssa(sv)a(sa(sv))' "$scope" fail 1 PIDs au 1 $$ 0 >/dev/null 2>&1; then
+        for _ in 1 2 3 4 5 6 7 8 9 10; do       # what is started now has to start in it
+            grep -q "$scope" "/proc/$$/cgroup" && break
+            sleep 0.1
+        done
+    fi
+    if [ -p /dev/stdout ] && [ /dev/stdout -ef /dev/stderr ]; then
+        exec > >(exec tee -p /dev/null) 2>&1
+    fi
+}
 
 # Directories that belong to many packages and must never be moved as a whole.
 SHARED_DIRS_RE='^/(opt|usr|usr/lib|usr/lib64|usr/lib/x86_64-linux-gnu|usr/libexec|usr/share|usr/local|usr/bin|usr/sbin|etc|var|var/lib)$'
 SHARED_NAMES_RE='^/usr/(share|lib|lib/x86_64-linux-gnu)/(doc|man|info|locale|icons|pixmaps|applications|mime|metainfo|appdata|menu|bash-completion|zsh|fish|fonts|dbus-1|polkit-1|glib-2\.0|gtk-[0-9.]+|gtk-doc|lintian|help|sounds|themes|thumbnailers|X11|alsa|systemd|udev|tmpfiles\.d|sysusers\.d|sysctl\.d|modules-load\.d|binfmt\.d|python3|python3\.[0-9]+|perl5|perl|girepository-1\.0|gdk-pixbuf-2\.0|gstreamer-1\.0|gio|dri|vdpau|debug|pkgconfig|cmake|mozilla|xdg-desktop-portal|gnome-shell|kservices5|kservices6|plasma|qt5|qt6|vulkan|apparmor|apparmor\.d|initramfs-tools|kernel|firmware|modules|grub|ca-certificates|keyrings|bug|common-licenses)$'
+
+# FILE gets what comes in, in one step: a power cut leaves the old or the new
+# one, never half of it (without its fstab a computer does not start).
+replace_file() {
+    local tmp
+    tmp=$(mktemp "$1.XXXXXX")
+    cat > "$tmp"
+    chmod --reference="$1" "$tmp"
+    sync "$tmp"
+    mv "$tmp" "$1"
+}
 
 # ------------------------------------------------------------ state file --
 # One line per moved directory:  kind <TAB> pkg <TAB> user|- <TAB> original <TAB> external
@@ -78,11 +117,7 @@ state_add() {
 }
 state_del() {
     [ -f "$STATE" ] || return 0
-    local tmp
-    tmp=$(mktemp)
-    awk -F'\t' -v o="$1" '$4 != o' "$STATE" > "$tmp"
-    cat "$tmp" > "$STATE"
-    rm -f "$tmp"
+    awk -F'\t' -v o="$1" '$4 != o' "$STATE" | replace_file "$STATE"
 }
 state_lines() { [ -f "$STATE" ] && cat "$STATE" || true; }
 
@@ -107,6 +142,11 @@ require_ext() {
         ext_ready || die "the external disk is not connected (expected at $EXT_MOUNT)"
     fi
 }
+
+# nosuid, nodev: whoever has the disk in another computer can put a program on it
+# that would run as root here.
+OLD_MOUNT_OPTIONS=defaults,noatime,nofail,x-systemd.device-timeout=5s
+MOUNT_OPTIONS=defaults,nosuid,nodev,noatime,nofail,x-systemd.device-timeout=5s
 
 # Name of the disk (e.g. mmcblk0) that holds the running system: the disk at
 # the bottom of the stack, so also through an encrypted (dm-crypt) or LVM root,
@@ -164,8 +204,9 @@ dir_mib() { du -sxm "$1" 2>/dev/null | awk '{print $1}'; }
 copy_verified() {
     local src=$1 dst=$2
     mkdir -p "$(dirname "$dst")"
-    cp -a --reflink=auto "$src" "$dst"
-    if ! diff -rq --no-dereference "$src" "$dst" >/dev/null 2>&1; then
+    # (the original goes after this: the copy has to be on the disk, not in memory)
+    if ! cp -a --reflink=auto "$src" "$dst" || ! sync -f "$dst" ||
+        ! diff -rq --no-dereference "$src" "$dst" >/dev/null 2>&1; then
         rm -rf "$dst"
         die "copy of $src did not verify — nothing was changed"
     fi
@@ -253,8 +294,35 @@ candidates_for() {
         [ "$other" = 0 ] || continue
         found=$(dir_mib "$path")
         (( found >= MIN_DIR_MIB )) || continue
+        needs_setuid "$path" && continue
         printf '%s\t%s\n' "$path" "$found"
     done
+}
+
+# True for a folder with programs that run as another user (setuid): the
+# external disk is mounted nosuid, so they would stop working there
+# (VirtualBox). Chromium's sandbox is no such case: it uses the kernel's
+# namespaces instead.
+needs_setuid() {
+    [ -n "$(find "$1" -xdev -type f -perm /6000 ! -name '*sandbox*' -print -quit 2>/dev/null)" ]
+}
+
+# A disk set up before 2026-12-25 was mounted without nosuid and nodev. Its line
+# in fstab gets them (from the next start), once, if it is still the line setup
+# wrote and nothing moved to the disk needs a setuid program.
+harden_mount() {
+    local done=$STATE_DIR/nosuid line new kind pkg user orig ext
+    [ ! -e "$done" ] && ext_ready || return 0
+    line="UUID=$EXT_UUID $EXT_MOUNT $EXT_FSTYPE $OLD_MOUNT_OPTIONS 0 2"
+    if grep -qxF "$line" "$FSTAB" 2>/dev/null; then
+        while IFS=$'\t' read -r kind pkg user orig ext; do
+            if [ "$kind" = app ] && needs_setuid "$ext"; then return 0; fi
+        done < <(state_lines)
+        new="UUID=$EXT_UUID $EXT_MOUNT $EXT_FSTYPE $MOUNT_OPTIONS 0 2"
+        awk -v old="$line" -v new="$new" '$0 == old { $0 = new } { print }' "$FSTAB" | replace_file "$FSTAB"
+    fi
+    mkdir -p "$STATE_DIR"
+    : > "$done"
 }
 
 # Related packages to move along with PKG (e.g. gimp -> gimp-data).
@@ -451,12 +519,10 @@ cmd_setup() {
     # Unmount any desktop auto-mount, then mount at our fixed place.
     while read -r m; do umount "$m" || true; done < <(findmnt -n -o TARGET -S "UUID=$uuid" || true)
     mkdir -p "$EXT_MOUNT"
-    local tmp
-    tmp=$(mktemp)
-    awk -v m="$EXT_MOUNT" '$2 != m' /etc/fstab > "$tmp"
-    printf 'UUID=%s %s %s defaults,noatime,nofail,x-systemd.device-timeout=5s 0 2\n' "$uuid" "$EXT_MOUNT" "$fstype" >> "$tmp"
-    cat "$tmp" > /etc/fstab
-    rm -f "$tmp"
+    {
+        awk -v m="$EXT_MOUNT" '$2 != m' "$FSTAB"
+        printf 'UUID=%s %s %s %s 0 2\n' "$uuid" "$EXT_MOUNT" "$fstype" "$MOUNT_OPTIONS"
+    } | replace_file "$FSTAB"
     systemctl daemon-reload 2>/dev/null || true
     mount "$EXT_MOUNT"
 
@@ -573,7 +639,7 @@ cmd_install() {
     # pkgs: what apt installs (package names or .deb files); names: the
     # package names, for moving to the external disk. A .deb file (opened in
     # Files) is copied to a folder apt's sandbox user can read.
-    local app_ext=0 data_ext=0 user pkgs=() names=() extra=() debdir="" f
+    local app_ext=0 data_ext=0 user pkgs=() names=() extra=() debdir="" f sum="" auto=()
     user=$(parse_user)
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -581,28 +647,38 @@ cmd_install() {
             --data-ext) data_ext=1 ;;
             --user) shift; user=${1:?} ;;
             --reinstall|--allow-downgrades) extra+=("$1") ;;
+            --expect-sha256) shift; sum=${1:?} ;;
             -*) die "unknown option: $1" ;;
             *.deb)
                 [ -f "$1" ] || die "no such file: $1"
-                f=$(dpkg-deb -f "$1" Package 2>/dev/null) || die "not a package file: $1"
-                [ -n "$f" ] || die "not a package file: $1"
                 if [ -z "$debdir" ]; then
-                    debdir=$(mktemp -d)
-                    chmod 755 "$debdir"
+                    debdir=$(mktemp -d -p "${KITE_DEB_TMP:-/var/tmp}" kite-deb.XXXXXX)     # (/tmp is memory)
+                    # shellcheck disable=SC2064
+                    trap "rm -rf '$debdir'" EXIT
                 fi
-                cp -- "$1" "$debdir/$f.deb"
+                # Everything is read from root's own copy, still in a folder nobody else
+                # can open: the file lies where other programs may write (Downloads).
+                chmod 700 "$debdir"
+                cp -- "$1" "$debdir/file"
+                [ -z "$sum" ] || [ "$(sha256sum < "$debdir/file" | cut -d' ' -f1)" = "$sum" ] ||
+                    die "$1 is not installed: it has changed since you were asked about it"
+                f=$(dpkg-deb -f "$debdir/file" Package 2>/dev/null) || die "not a package file: $1"
+                [[ "$f" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || die "not a package file: $1"
+                mv "$debdir/file" "$debdir/$f.deb"
                 chmod 644 "$debdir/$f.deb"
+                chmod 755 "$debdir"
                 pkgs+=("$debdir/$f.deb")
                 names+=("$f") ;;
-            *) pkgs+=("$1"); names+=("$1") ;;
+            *)
+                pkgs+=("$1"); names+=("$1")
+                # one update from App Centre's list: naming it must not make a library "wanted" for good
+                if pkg_installed "$1" && [ -n "$(apt-mark showauto "$1" 2>/dev/null)" ]; then auto+=("$1"); fi ;;
         esac
         shift
     done
     (( ${#pkgs[@]} > 0 )) || die "which package(s)?"
     if (( app_ext || data_ext )); then require_ext; fi
     if (( data_ext )) && [ -z "$user" ]; then die "--data-ext needs --user USER"; fi
-    # shellcheck disable=SC2064
-    [ -n "$debdir" ] && trap "rm -rf '$debdir'" EXIT
 
     local aptopts=()
     if ext_ready; then
@@ -637,7 +713,7 @@ cmd_install() {
     if ext_ready; then apt-get "${aptopts[@]}" clean || true; fi
     # They are there for Qt, which recommends them: apt may take them away
     # with the last Qt app.
-    if (( ${#parts[@]} > 0 )); then apt-mark auto "${parts[@]}" >/dev/null || true; fi
+    if (( ${#parts[@]} + ${#auto[@]} > 0 )); then apt-mark auto "${parts[@]}" "${auto[@]}" >/dev/null || true; fi
 
     local p
     if (( app_ext )); then
@@ -767,7 +843,8 @@ cmd_verify() {
             warn "$orig is a real folder again (was on the external disk)"
             rc=1
             if (( repair )) && ext_ready; then
-                rm -rf "$ext"
+                # (a person's own folder is kept beside it, relocate_dir: the files may be only there)
+                [ "$kind" != app ] || rm -rf "$ext"
                 relocate_dir "$orig" "$ext"
             fi
         elif [ ! -e "$orig" ]; then
@@ -775,6 +852,7 @@ cmd_verify() {
             rc=1
         fi
     done <<< "$(state_lines)"
+    if (( repair )) && [ "$(id -u)" -eq 0 ]; then harden_mount; fi
     return $rc
 }
 
@@ -842,6 +920,13 @@ clear_unneeded() {
     mapfile -t kernels < <(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' "${kernels[@]}" 2>/dev/null |
         awk '$1 == "rc" { print $2 }')
     (( ${#kernels[@]} == 0 )) || DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" -y purge "${kernels[@]}"
+}
+
+# App Centre's "Check for updates". Fails when a list could not be fetched
+# (apt alone only warns and says all is well).
+cmd_refresh() {
+    need_root
+    apt-get -q -o APT::Update::Error-Mode=any update
 }
 
 cmd_update() {
@@ -1069,6 +1154,10 @@ main() {
     local cmd=${1:-status}
     [ $# -gt 0 ] && shift
     case "$cmd" in
+        setup|install|qt-parts|move-*|restore-*|update|remove|flatpak-install|flatpak-remove|flatpak-update|flatpak-clean)
+            keep_going ;;
+    esac
+    case "$cmd" in
         status) cmd_status ;;
         setup) cmd_setup "$@" ;;
         install) cmd_install "$@" ;;
@@ -1081,6 +1170,7 @@ main() {
         restore-dir) cmd_restore_dir "$@" ;;
         candidates) cmd_candidates "$@" ;;
         verify) cmd_verify "$@" ;;
+        refresh) cmd_refresh ;;
         update) cmd_update ;;
         remove) cmd_remove "$@" ;;
         apt-pre-install) cmd_apt_pre_install ;;
