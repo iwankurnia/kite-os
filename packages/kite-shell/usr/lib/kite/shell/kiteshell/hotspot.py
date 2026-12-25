@@ -417,8 +417,9 @@ def parse_station_dump(text):
 
 def parse_event(line, iface):
     """("new" | "del", MAC) from a line of `iw event` about IFACE, else None.
-    The line reads "kiteap0 (phy #0): new station aa:bb:cc:dd:ee:ff"."""
-    m = re.match(r"^(?:\d+\.\d+:\s*)?(\S+)\s.*?\b(new|del) station ([0-9a-fA-F:]{17})", line or "")
+    The line reads "kiteap0: new station aa:bb:cc:dd:ee:ff" (tests/wifi, iw 6.9), or
+    has " (phy #0)" after the name: iw writes that when the kernel sends the card's number too."""
+    m = re.match(r"^(?:\d+\.\d+:\s*)?(\S+?):?\s.*?\b(new|del) station ([0-9a-fA-F:]{17})", line or "")
     if not m or m.group(1) != iface:
         return None
     return m.group(2), m.group(3).lower()
