@@ -15,6 +15,7 @@ request: nothing runs while idle).
         "switched-off"; e.can_start is True when start(name) may help;
         e.fuse is True when use_fuse_storage() would fix it)
     start(name)            start the engine's socket (podman.socket), in a thread
+    restart()              the same anew (its running containers go on)
     use_fuse_storage()     Podman's storage through fuse-overlayfs (home on overlayfs)
     socket_for(name)       where that engine's socket is (may not exist)
 
@@ -169,6 +170,18 @@ def start(name="podman"):
     if out.returncode != 0:
         return (out.stdout or "").strip() or "systemctl failed."
     return None
+
+
+def restart():
+    """Podman's API service and its socket anew (containers run on: each has a process of its own).
+    None, or the words of what went wrong."""
+    if os.environ.get("KITE_MACHINES_NO_ENGINES") != "1" and shutil.which("systemctl"):
+        try:
+            subprocess.run(["systemctl", "--user", "stop", "podman.service", "podman.socket"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        except (OSError, subprocess.SubprocessError) as e:
+            return str(e)
+    return start("podman")
 
 
 def podman_failure():
@@ -658,13 +671,13 @@ class Client:
     # ---- files in and out (tar) ----
     def archive_get(self, ident, path, take, box=None):
         """The tar of PATH in the container, running or not: TAKE(file object) reads it."""
-        self._tar("/containers/%s/archive" % _q(ident), {"path": path}, take, box)
+        self._read("/containers/%s/archive" % _q(ident), {"path": path}, take, box)
 
     def archive_put(self, ident, folder, tar, timeout=600):
         """Unpack TAR (bytes, or an open file) into FOLDER in the container."""
         self.upload("PUT", "/containers/%s/archive" % _q(ident), {"path": folder}, tar, timeout)
 
-    def _tar(self, path, query, take, box=None):
+    def _read(self, path, query, take, box=None):
         stream = Stream(self, "GET", path, query)
         if box is not None:
             box.append(stream)
@@ -690,7 +703,7 @@ class Client:
             if box[-1].closed:                  # stopped: the end of the data is not the end of the file
                 raise EngineError("Stopped.")
         try:
-            self._tar(path, query, take, box)
+            self._read(path, query, take, box)
             os.replace(part, target)
         finally:
             if os.path.exists(part):
@@ -891,7 +904,12 @@ class Client:
     def events(self, on_event, on_end=None, filters=None):
         return self._json_stream("GET", "/events", {"filters": filters or None}, None, on_event, on_end)
 
-    def stats(self, ident, on_stats, on_end=None):
+    def stats(self, ident, on_stats, on_end=None, interval=2):
+        """One container's samples: containers.one_numbers reads them. (Podman's Docker-like answer comes
+        every 5 s only, so its own is asked.)"""
+        if self.name == "podman":
+            return self._json_stream("GET", LIBPOD + "/containers/stats",
+                                     {"stream": True, "interval": interval, "containers": ident}, None, on_stats, on_end)
         return self._json_stream("GET", "/containers/%s/stats" % _q(ident), {"stream": True}, None,
                                  on_stats, on_end)
 
@@ -919,6 +937,11 @@ class Client:
         query = {"stdout": True, "stderr": True, "follow": follow, "timestamps": timestamps,
                  "tail": "all" if tail is None else tail, "since": since}
         return self.stream("GET", "/containers/%s/logs" % _q(ident), query, None, on_data, on_end)
+
+    def log_whole(self, ident, take, timestamps=False, box=None):
+        """Every line there is, once: TAKE(file object) reads it (as logs()' bytes)."""
+        self._read("/containers/%s/logs" % _q(ident), {"stdout": True, "stderr": True, "follow": False, "tail": "all",
+                                                       "timestamps": timestamps}, take, box)
 
     @staticmethod
     def _pull_query(ref):
@@ -1066,6 +1089,10 @@ def merge_libpod_ports(rows, native):
         for key in ("StartedAt", "ExitedAt", "ExitCode"):     # unix times: words that never go stale
             if isinstance(n.get(key), int) and key not in row:
                 row[key] = n[key]
+        if n.get("Status") in ("healthy", "unhealthy", "starting"):         # its health check, not its state
+            row["Health"] = n["Status"]
+        if isinstance(n.get("Restarts"), int):
+            row["Restarts"] = n["Restarts"]
         if any((p or {}).get("PublicPort") for p in row.get("Ports") or []):
             continue
         ports = []

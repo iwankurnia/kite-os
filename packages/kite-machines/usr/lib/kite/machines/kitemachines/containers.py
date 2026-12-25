@@ -76,6 +76,11 @@ def _first(labels, keys):
     return None
 
 
+# Ports of databases, queues, mail and the like: a browser cannot do anything with them
+NOT_WEB = {21, 22, 23, 25, 53, 110, 143, 389, 465, 587, 636, 993, 995, 1433, 1521, 1883, 2181, 2379, 3306, 3389, 4222, 5432,
+           5433, 5671, 5672, 5900, 6379, 6380, 8883, 9042, 9092, 11211, 26257, 27017, 33060, 50051}
+
+
 def port_links(ports):
     """Published ports, one per host port and protocol (Docker lists the
     IPv4 and IPv6 binding of each): [{"host": 8080, "container": 80,
@@ -101,7 +106,7 @@ def port_links(ports):
             continue
         seen.add(key)
         url = None
-        if proto == "tcp":
+        if proto == "tcp" and inner not in NOT_WEB:
             where = "localhost" if ip in ("", "0.0.0.0", "::", "127.0.0.1", "::1") else ip
             if ":" in where:
                 where = "[%s]" % where
@@ -168,6 +173,8 @@ def _exit_code(api, state):
 
 
 def _health(api):
+    if api.get("Health"):
+        return api["Health"]
     match = re.search(r"\((health: )?(healthy|unhealthy|starting)\)", api.get("Status") or "")
     return match.group(2) if match else None
 
@@ -238,6 +245,7 @@ def container_row(api, now=None):
         "started": _start_of(api, now),
         "exit_code": _exit_code(api, state),
         "health": _health(api),
+        "restarts": api.get("Restarts") or 0,
         "command": " ".join(api["Command"]) if isinstance(api.get("Command"), list) else api.get("Command") or "",
     }
 
@@ -402,6 +410,10 @@ def stats_numbers(sample, previous=None):
            "net_rx": rx, "net_tx": tx, "blk_read": br, "blk_write": bw,
            "pids": (sample.get("pids_stats") or {}).get("current") or 0,
            "_cpu_total": total, "_cpu_system": system, "_time": _sample_time(sample)}
+    return with_rates(out, previous)
+
+
+def with_rates(out, previous):
     for key in ("net_rx", "net_tx", "blk_read", "blk_write"):
         rate = 0.0
         if previous:
@@ -411,6 +423,18 @@ def stats_numbers(sample, previous=None):
             rate = max(0.0, (out[key] - previous.get(key, 0)) / span)
         out[key + "_rate"] = rate
     return out
+
+
+def one_numbers(sample, previous=None):
+    """stats_numbers for either engine's sample (client.stats)."""
+    if "Stats" not in sample:
+        return stats_numbers(sample, previous)
+    for s in sample.get("Stats") or []:
+        out = libpod_stats({"Stats": [s]})[s.get("ContainerID") or ""]
+        out.update(cpus=0, mem_percent=out["mem"] / out["mem_limit"] * 100.0 if out["mem_limit"] else 0.0,
+                   _time=(s.get("SystemNano") or 0) / 1e9 or time.time())
+        return with_rates(out, previous)
+    return None
 
 
 def libpod_stats(report):
@@ -645,10 +669,18 @@ def parse_volume(spec):
     return source, dest, read_only
 
 
-def run_body(image, ports=(), env=(), volumes=(), restart="no", command="", tty=False, home=None):
+def run_body(image, ports=(), env=(), volumes=(), restart="no", command="", tty=False, home=None, memory=0, cpus=0,
+             network="", workdir="", user="", remove=False, read_only=False):
     """The body of POST /containers/create for the Run dialog. PORTS are
     parse_port tuples, ENV (key, value) pairs, VOLUMES parse_volume tuples,
-    COMMAND a shell-like string (split as the shell would)."""
+    COMMAND a shell-like string (split as the shell would), MEMORY in bytes
+    and CPUS a number (0: no limit)."""
+    if workdir and not workdir.startswith("/"):
+        raise ValueError("The working folder must start with /.")
+    if network == "host" and ports:
+        raise ValueError("On this computer's own network every port of the container is open already: remove the ports.")
+    if remove and restart not in ("", "no"):
+        raise ValueError("A container that is deleted when it stops cannot be started again: choose one of the two.")
     body = {"Image": image, "Tty": bool(tty), "OpenStdin": bool(tty), "AttachStdout": False,
             "AttachStderr": False}
     if command:
@@ -680,6 +712,20 @@ def run_body(image, ports=(), env=(), volumes=(), restart="no", command="", tty=
         host["RestartPolicy"] = {"Name": restart}
         if restart == "on-failure":
             host["RestartPolicy"]["MaximumRetryCount"] = 5
+    if memory:
+        host.update(Memory=int(memory), MemorySwap=int(memory) * 2)
+    if cpus:
+        host["NanoCpus"] = int(cpus * 1e9)
+    if network:
+        host["NetworkMode"] = network
+    if remove:
+        host["AutoRemove"] = True
+    if read_only:
+        host["ReadonlyRootfs"] = True
+    if workdir:
+        body["WorkingDir"] = workdir
+    if user:
+        body["User"] = user
     if host:
         body["HostConfig"] = host
     return body

@@ -85,7 +85,7 @@ def make_app():
     class MachinesWindow(kiteui.Window):
         def __init__(self, app):
             super().__init__(application=app, title="Machines",
-                             default_size=kiteui.fit_to_screen(1100, 720))
+                             default_size=kiteui.fit_to_screen(1180, 760))
             self.set_icon_name("kite-machines")
             kiteui.add_class(self, "kite-machines")
             self.ctx = context_mod.Context(app, self)
@@ -118,6 +118,11 @@ def make_app():
             self.sidebar.connect("row-selected", self.on_row_selected)
             side.pack_start(self.sidebar, True, True, 0)
             self.settings_list.set_margin_bottom(12)
+            from kitemachines import ui_foot
+            foot = ui_foot.Foot(self.ctx)
+            foot.set_margin_bottom(8)
+            side.pack_end(foot, False, False, 0)
+            self.settings_list.set_margin_bottom(0)
             side.pack_end(self.settings_list, False, False, 0)
 
             self.stack = Gtk.Stack()

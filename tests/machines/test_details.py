@@ -59,7 +59,8 @@ def test_attention():
     def row(state, **api):
         return containers.container_row(dict({"Id": "web" * 4, "Names": ["/web"], "State": state}, **api))
     dies = [event("die") for _ in range(4)]
-    assert details.attention([row("running")], dies)[0][1].startswith("Stopped and started again 4 times")
+    assert details.attention([row("running", StartedAt=5)], dies, now=9000) == []       # it has run for long since
+    assert details.attention([row("running", StartedAt=8900)], dies, now=9000)[0][1].startswith("Stopped and started again 4 times")
     assert details.attention([row("exited", ExitCode=3)], [])[0][1] == "Stopped with exit code 3"
     assert details.attention([row("exited", ExitCode=0), row("exited", ExitCode=137), row("running")], []) == []
     assert details.attention([row("running", Status="Up 2 minutes (unhealthy)")], [])[0][1] == "Its health check fails"

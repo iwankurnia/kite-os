@@ -211,7 +211,7 @@ def inspect_groups(info, cpus_here=0):
         nets = [("Mode", host.get("NetworkMode"))]
     group("Networks", nets)
     limits = limits_of(info, cpus_here)
-    group("Limits", [("Memory", util.size(limits["memory"]) if limits["memory"] else "No limit"),
+    group("Limits", [("Memory", util.memory(limits["memory"]) if limits["memory"] else "No limit"),
                      ("Processors", "%g" % limits["cpus"] if limits["cpus"] else "No limit"),
                      ("Processes", "At most %d" % host["PidsLimit"] if (host.get("PidsLimit") or 0) > 0 else ""),
                      ("Rights", "Privileged" if host.get("Privileged") else ""),
@@ -313,9 +313,11 @@ def activity(events, limit=8, hidden=()):
     return out
 
 
-def attention(rows, events):
+def attention(rows, events, now=None):
     """Containers somebody should look at: [(row, words)]. One that ends with an error and is started
     again and again, one that stopped with an error, one that says it is not healthy."""
+    import time
+    now = now or time.time()
     ends = {}
     for e in events or []:
         if (e.get("Type") or "container") == "container" and (e.get("Action") or "").split(":")[0] in ("die", "died"):
@@ -323,7 +325,7 @@ def attention(rows, events):
             ends[ident] = ends.get(ident, 0) + 1
     out = []
     for row in rows:
-        times = ends.get(row["id"], 0)
+        times = ends.get(row["id"], 0) if now - row["started"] < 600 else 0
         if times >= 3 and row["kind"] in ("running", "busy"):
             out.append((row, "Stopped and started again %d times in the last day" % times))
         elif row["health"] == "unhealthy":

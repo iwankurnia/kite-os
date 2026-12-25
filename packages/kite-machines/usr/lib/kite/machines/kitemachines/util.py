@@ -1,6 +1,7 @@
 """Small shared helpers for Machines (no GTK).
 
     size(n)                  "1.4 GB" (decimal, as Files and Docker Desktop)
+    memory(n)                "512 MB" (of 1024: memory, not disks)
     ago(when, now)           "3 min ago", "2 days ago"
     duration(seconds)        "3 hours" (for "Up 3 hours")
     short_id(id)             the first 12 characters of a container/image id
@@ -22,6 +23,16 @@ def size(n):
                 return "%d B" % n
             return ("%.1f %s" % (n, unit)) if n < 10 else ("%d %s" % (round(n), unit))
         n /= 1000.0
+    return ""
+
+
+def memory(n):
+    """Memory as computers count it (1 GB is 1024 MB), so a limit of 64 MB reads "64 MB"."""
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return "%d B" % n if unit == "B" else "%.1f %s" % (n, unit) if n < 9.95 and n != int(n) else "%d %s" % (round(n), unit)
+        n /= 1024.0
     return ""
 
 

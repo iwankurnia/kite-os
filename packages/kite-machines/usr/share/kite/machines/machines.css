@@ -21,3 +21,8 @@
 .kite-machines-summaries > flowboxchild { padding: 0; }      /* in line with the cards below */
 .kite-machines-card-title { font-weight: 600; font-size: 11pt; }
 .kite-machines-big { font-size: 15pt; font-weight: 600; margin-top: 4px; }
+
+/* the engine at the foot of the side bar */
+button.kite-machines-foot { margin: 0 8px; padding: 6px 8px; border: none; background-color: transparent; box-shadow: none; font-weight: normal; }
+button.kite-machines-foot:hover { background-color: @kite_fill_hover; }
+.kite-machines-foot-title { font-weight: 500; }
