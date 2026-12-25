@@ -99,7 +99,7 @@ THINGS = (          # name, what is done in one round, whose memory, and limits 
     ("Quick settings", "quick_settings", "/shell/kite-shell"),
     ("the calendar", "calendar", "/shell/kite-shell"),
     ("Start", "start", "/shell/kite-shell"),
-    ("a folder in Start", "start_folder", "/shell/kite-shell"),
+    ("a folder in Start", "start_folder", "/shell/kite-shell", {"given_kb": 40}),       # 14, 37, 16, 22, then -3: full after 40 openings
 )
 
 
