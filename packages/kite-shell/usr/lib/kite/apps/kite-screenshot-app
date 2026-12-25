@@ -297,7 +297,9 @@ def make_app():
             self.delay = 0
             self.temp = None          # the picture just taken (not yet saved)
             self.saved_path = None
-            self.windows = None       # which there are to pick (None: not known yet)
+            self.windows = None       # which there are to pick (None: nobody can say)
+            self.looking = False      # ... or not yet
+            self.own_height = 0       # the height this window gave itself (fit_page)
             # the recording
             self.session = screenrec.Session(self._spawn)
             self.notice = RecordingNotice(self.stop_recording, self.present)
@@ -483,12 +485,12 @@ def make_app():
         def set_mode(self, mode):
             self.mode = mode
             if mode == "window":
-                self.windows = None
+                self.looking = True
                 kiteui.run_async(shots.list_windows, self.windows_found)
             self.show_mode()
 
         def windows_found(self, windows):
-            self.windows = windows
+            self.windows, self.looking = windows, False
             if self.mode == "window" and not self.closed:
                 self.show_mode()
 
@@ -503,12 +505,33 @@ def make_app():
             missing = screenrec.tools_missing(mode) if video else shots.tools_missing()
             self.warning_label.set_text(screenrec.missing_text(missing, video))
             self.warning.set_visible(bool(missing))
-            no_windows = mode == "window" and not self.windows
-            self.window_note.set_visible(no_windows and self.windows is not None)
+            no_windows = mode == "window" and (self.looking or not self.windows)
+            self.window_note.get_children()[0].set_text(
+                "No other window is open on this desktop." if self.windows is not None else
+                "Window mode needs the KiteOS compositor; it cannot list windows here.")
+            self.window_note.set_visible(no_windows and not self.looking)
             self.take_button.set_visible(not video)
             self.record_button.set_visible(video)
             self.take_button.set_sensitive(not missing and not no_windows)
             self.record_button.set_sensitive(not missing and not no_windows and not self.session.active)
+            GLib.idle_add(self.fit_page)
+
+        def fit_page(self):
+            """A row or a note more (Video has Sound): the window grows with
+            the page, so that its button is not below the edge. Not once
+            somebody has given the window a height of their own."""
+            width, height = self.get_size()
+            if not self.get_mapped() or self.is_maximized() or self.stack.get_visible_child_name() != "capture" or \
+                    (self.own_height and height != self.own_height):
+                return False
+            need = self.stack.get_visible_child().get_child().get_child().get_preferred_height_for_width(
+                self.stack.get_allocated_width())[1]
+            more = need - self.stack.get_allocated_height()
+            if more > 0:
+                height = kiteui.fit_to_screen(width, height + more, self)[1]
+                self.resize(width, height)
+            self.own_height = height
+            return False
 
         def on_back_key(self, _w, event):
             alt = event.state & Gdk.ModifierType.MOD1_MASK

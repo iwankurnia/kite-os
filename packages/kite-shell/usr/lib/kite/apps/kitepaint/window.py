@@ -410,6 +410,7 @@ class PaintWindow(kiteui.Window):
         plus.connect("clicked", lambda *_: self.canvas.zoom_in())
         self.zoom_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.001)
         self.zoom_scale.set_draw_value(False)
+        self.zoom_scale.get_accessible().set_name("Zoom")
         self.zoom_scale.set_size_request(120, -1)
         self.zoom_scale.connect("value-changed", self._zoom_slid)
         slider_box.pack_start(minus, False, False, 0)

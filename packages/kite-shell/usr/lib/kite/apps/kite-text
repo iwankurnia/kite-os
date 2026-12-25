@@ -171,6 +171,7 @@ def make_app():
             self.view = view = GtkSource.View(buffer=self.buffer)
             kiteui.add_class(view, "kite-editor")
             view.set_monospace(True)
+            view.get_accessible().set_name("Text")
             view.set_auto_indent(True)
             view.set_indent_on_tab(True)
             view.set_smart_home_end(GtkSource.SmartHomeEndType.BEFORE)

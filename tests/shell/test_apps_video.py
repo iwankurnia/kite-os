@@ -198,3 +198,9 @@ def test_control_card_width():
     assert not videodata.controls_narrow(videodata.controls_width(960))
     css = read(SHELL, "usr", "share", "kite", "apps", "video.css")
     assert "margin: 0 %dpx %dpx %dpx" % ((videodata.CONTROLS_MARGIN,) * 3) in css
+
+
+def test_subtitle_files_are_in_the_order_of_their_numbers():
+    names = ["Film.part 10.srt", "Film.part 2.srt", "Film.part 1.srt", "Film.srt"]
+    found = [os.path.basename(p) for p in videodata.find_subtitles("/v/Film.mkv", names)]
+    assert found == ["Film.srt", "Film.part 1.srt", "Film.part 2.srt", "Film.part 10.srt"]

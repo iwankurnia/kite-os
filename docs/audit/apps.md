@@ -51,7 +51,7 @@ Worktree `~/Project/Personal/kite-os-wt/audit-apps`, branch `claude/audit-apps`.
 - A film that falls back from GL to drawing with the processor goes on as it was to begin: it plays, from where it was left.
 - Subtitles, sound track and volume can be reached by keyboard, and the arrows and Escape work in their menus (they changed the volume).
 - Many subtitle files made their menu taller than the window, long names wider: it scrolls, names are cut in the middle.
-- "Resource not found." and "Could not determine type of stream.": in words that say what it is. Names that are no UTF-8 play.
+- Subtitle files are in the order 1, 2, 10. "Resource not found." and "Could not determine type of stream.": in words that say what it is. Names that are no UTF-8 play.
 
 ## Music (done)
 
@@ -77,6 +77,7 @@ Worktree `~/Project/Personal/kite-os-wt/audit-apps`, branch `claude/audit-apps`.
 
 - "Window": the windows were asked for when the window opened, held it up each time, and had moved when they were to be picked. Asked for when they
   are needed, beside the window. Copy does not hold the window up. A picture is whole on the disk before it has its name.
+- With no other window open it said that the compositor was missing. The window grows with its page (Video, a note): the button was below the edge.
 
 ## Preview (reading, writing, names; looked)
 

@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from kitefiles import names
 
-from kiteapps import common
+from kiteapps import common, imglist
 
 APP_ID = "org.kiteos.Video"
 DESKTOP_ID = "kite-video"                    # kite-video.desktop; also the Wayland app id
@@ -77,7 +77,7 @@ def find_subtitles(video, names=None):
         elif low.startswith(low_base + ".") and len(low) > len(low_base) + 1:
             tagged.append(name)
     order = sorted(exact, key=lambda n: SUBTITLE_EXTS.index(os.path.splitext(n)[1].lower())) + \
-        sorted(tagged, key=str.lower)
+        sorted(tagged, key=imglist.natural_key)
     return [os.path.join(folder, n) for n in order]
 
 
