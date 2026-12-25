@@ -108,7 +108,7 @@ class Desk:
                    "set": o.set or [], "tools": bool(TOOLS)}
         cmd += ["/usr/bin/python3", "/desk/inside.py", json.dumps(choices)]
         log = open(self.dir + "/log", "w")
-        child = subprocess.Popen(["setsid", "--"] + cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+        child = subprocess.Popen(["setsid", "--", "nice", "-n", "12"] + cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         with open(self.dir + "/pid", "w") as f:
             f.write(str(child.pid))
         end = time.monotonic() + 30
