@@ -478,6 +478,8 @@ def main():
     if not rest:
         fail("which desk?")
     desk, rest = Desk(rest[0]), rest[1:]
+    if desk.name.startswith("-"):                    # "desk up --help" made a desk of that name
+        fail("a desk's name comes first: desk %s NAME ..." % verb)
     if verb not in ("up", "down"):
         if not os.path.exists(desk.dir + "/pid"):
             fail("%s is not up (one that is not used for %d s gives way to others): desk up %s" % (desk.name, IDLE, desk.name))
