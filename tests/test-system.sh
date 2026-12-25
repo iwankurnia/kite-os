@@ -1610,6 +1610,21 @@ check "kite-chromebook purge keeps UCM backups still to restore" test -e "$T/mnt
 rm "$T/mnt/var/lib/kite/chromebook/ucm-files.list"; mnt "$T/mnt/cb-postrm" purge
 check "kite-chromebook purge removes its state folder" test ! -e "$T/mnt/var/lib/kite/chromebook"
 
+LM=$REPO/packages/kite-system
+check "Brave's Memory Saver is at its most eager on 4 GB or less, and only there: a link to a file that is made at such a start" bash -c \
+    "grep -q '^ConditionMemory=<4608M' '$LM/usr/lib/systemd/system/kite-low-memory.service' && grep -q ' /run/kite/brave-memory.json\$' '$LM/usr/lib/systemd/system/kite-low-memory.service' && grep -q 'ln -sfn /run/kite/brave-memory.json /etc/brave/policies/managed/kite-memory.json' '$LM/DEBIAN/postinst' && [ \"\$(tr -d ' \n' < '$LM/usr/share/kite/brave/low-memory.json')\" = '{\"MemorySaverModeSavings\":2}' ] && ! grep -q MemorySaverModeSavings '$REPO/packages/kite-shell/etc/brave/policies/managed/kite.json'"
+MR=$REPO/packages/kite-system/usr/lib/udev/rules.d/90-kite-modem.rules
+check "ModemManager comes with KiteOS and is started by a modem, not by the start" bash -c \
+    "grep -q '^ modemmanager, ' '$REPO/packages/kite-system/DEBIAN/control' && [ \"\$(grep -c 'systemctl --no-block start ModemManager.service' '$MR')\" = 2 ]"
+M=$T/modem; mkdir -p "$M/bin" "$M/dev"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$M" > "$M/bin/systemctl"; chmod +x "$M/bin/systemctl"
+{ echo "MODEM_MARK=$M/kite/modem-by-hardware"; sed -n '/^modem_by_hardware() {/,/^}/p' "$SP/postinst" | sed "s#/dev/#$M/dev/#g; s#/run/systemd/system#$M#"; echo modem_by_hardware; } > "$M/once"
+modem() { : > "$M/calls"; PATH="$M/bin:$PATH" sh -e "$M/once" && tr '\n' ';' < "$M/calls"; }
+check "taken out of the start once, and stopped where there is no modem" test "$(modem)" = "disable ModemManager.service;--no-block stop ModemManager.service;"
+check "who enables it by hand keeps it" test "$(modem)" = ""
+rm -rf "$M/kite"; touch "$M/dev/cdc-wdm0"
+check "with a modem it goes on running" test "$(modem)" = "disable ModemManager.service;"
+
 echo "== kite-app-centre (App Centre helpers; no GTK or display needed)"
 AC=$REPO/packages/kite-storage/usr/bin/kite-app-centre
 ac_py() { KITE_NO_GTK=1 python3 - "$AC" <<PYEOF
