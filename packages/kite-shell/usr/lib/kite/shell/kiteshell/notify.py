@@ -62,6 +62,17 @@ notification closed. The file is read at start and again when its Gio file
 monitor says it changed; the shell writes it only when an app it has not
 seen before sends its first notification.
 
+Answering (the capability "inline-reply", as KDE has it; Chromium's web apps
+and Telegram use it): a notification with the action "inline-reply" has a
+Reply button on its card and in the list; what is typed goes to its sender as
+the signal NotificationReplied. An app that has heard NotificationClosed takes
+no answer any more, so such a notification, and only such a one, stays alive
+for its sender when its card goes: it hears the end when it is answered,
+opened, deleted or withdrawn (Notifications.alive). Every other sender hears
+it when the card goes, as before. history() has "reply" ({"hint", "send"}: the
+sender's words) while an answer would still arrive, else None;
+notify.server().reply(id, text) sends one.
+
 A burst (A2-20): when two or more notifications of one app would wait for a
 place on screen, they wait as one card instead, "5 new notifications from
 Chat", which grows as more come and opens the notification list when
@@ -116,7 +127,7 @@ from . import feedback
 BUS_NAME = "org.freedesktop.Notifications"
 OBJECT_PATH = "/org/freedesktop/Notifications"
 SPEC_VERSION = "1.2"
-CAPABILITIES = ("body", "body-markup", "actions", "icon-static", "persistence")
+CAPABILITIES = ("body", "body-markup", "actions", "icon-static", "persistence", "inline-reply")
 SERVER_INFO = ("kite-shell", "KiteOS", "2.0", SPEC_VERSION)
 
 SHOW_MAX = 3
@@ -141,6 +152,7 @@ FILE_HINT = "x-kite-file"
 # Into the list without a card or a sound (owner, 2026-12-15: the phone's
 # notifications that were already in its tray when it connected), and when it
 # happened (Unix seconds; the sender's own time, so the list says "2 h ago")
+REPLY = "inline-reply"    # the action of a message that takes an answer
 QUIET_HINT = "x-kite-quiet"
 TIME_HINT = "x-kite-time"
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
@@ -256,10 +268,11 @@ def text_xalign(text):
 
 def parse_actions(actions):
     """The Notify call's flat list [key, label, key, label ...]:
-    (is there a "default" action, [(key, label)] of the others)."""
+    (is there a "default" action, [(key, label)] of the others). Answering
+    (REPLY) is not among them: it needs a field, not only a button."""
     pairs = [(actions[i], actions[i + 1]) for i in range(0, len(actions) - 1, 2)]
     has_default = any(key == "default" for key, _ in pairs)
-    return has_default, [(key, label) for key, label in pairs if key != "default" and label]
+    return has_default, [(key, label) for key, label in pairs if key not in ("default", REPLY) and label]
 
 
 def timeout_ms(expire_timeout, urgency):
@@ -374,7 +387,8 @@ class Note:
 
     def __init__(self, app="", summary="", body="", icon="", actions=(), urgency=NORMAL,
                  expire=-1, image=None, image_path="", desktop_entry="", resident=False,
-                 transient=False, tag="", value=None, when=None, file="", quiet=False, category=""):
+                 transient=False, tag="", value=None, when=None, file="", quiet=False, category="",
+                 sender="", reply_hint="", reply_send=""):
         self.id = 0
         self.app = app
         self.summary = summary
@@ -392,6 +406,9 @@ class Note:
         self.value = value                    # 0-100: a bar under the text
         self.file = file                      # x-kite-file: the shell opens it itself
         self.quiet = quiet                    # x-kite-quiet: the list only, no card
+        self.sender = sender                  # its name on the bus
+        # {"hint", "send"}: it takes an answer (the empty field's words, the button's); else None
+        self.reply = {"hint": reply_hint, "send": reply_send} if REPLY in self.actions[::2] else None
         # an alarm or a call: its sender rings until the card is answered or closed
         self.ringing = urgency >= CRITICAL and category.startswith(("x-kite.clock", "call"))
         self.count = 0                        # > 0: a summary card for this many (a burst)
@@ -412,6 +429,7 @@ class Note:
                 "image": self.image_path or None, "pixbuf": None,
                 "desktop_entry": self.desktop_entry, "urgency": self.urgency,
                 "file": self.file, "resident": self.resident, "read": False, "opened": False,
+                "reply": self.reply, "sender": self.sender,
                 # the names of the first version, kept for whoever reads them
                 "app": self.app, "icon": self.image_path or self.icon}
 
@@ -788,6 +806,10 @@ INTERFACE_XML = """
       <arg type="u" name="id"/>
       <arg type="s" name="action_key"/>
     </signal>
+    <signal name="NotificationReplied">
+      <arg type="u" name="id"/>
+      <arg type="s" name="text"/>
+    </signal>
   </interface>
 </node>
 """
@@ -1011,6 +1033,7 @@ def _make_server(app):
             self.event.connect("leave-notify-event", self.on_leave)
             self.event.connect("button-release-event", self.on_click)
             self.revealer.add(self.event)
+            self.answer = None                # the field, while an answer is typed
             self.swiped = False
             self.swipe = Gtk.GestureDrag.new(self.event)
             self.swipe.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -1053,6 +1076,8 @@ def _make_server(app):
 
         def fill(self):
             note = self.note
+            typed = self.answer.entry.get_text() if self.answer is not None else None
+            self.answer = None
             old = self.event.get_child()
             if old is not None:
                 self.event.remove(old)
@@ -1127,9 +1152,17 @@ def _make_server(app):
                 card.pack_start(bar, False, False, 0)
 
             _default, others = parse_actions(note.actions)
-            if others:
-                row = Buttons(spacing=8, halign=Gtk.Align.END)
+            self.row = None
+            if others or note.reply is not None:
+                row = self.row = Buttons(spacing=8, halign=Gtk.Align.END)
                 row.get_style_context().add_class("actions")
+                if note.reply is not None:
+                    button = Gtk.Button(label="Reply", can_focus=False)
+                    button.get_style_context().add_class("pill")
+                    button.get_style_context().add_class("action")
+                    # (after the click: the button is hidden by it, and the card took the rest for a click of its own)
+                    button.connect("clicked", lambda _b: GLib.idle_add(self.start_reply, self.owner.drafts.get(note.id, "")))
+                    row.pack_start(button, False, False, 0)
                 for key, text_ in others:
                     button = Gtk.Button(can_focus=False)
                     lab = Gtk.Label(label=text_, ellipsize=Pango.EllipsizeMode.END, max_width_chars=16)
@@ -1143,6 +1176,39 @@ def _make_server(app):
             card.show_all()
             self.event.add(card)
             self.card = card
+            if typed is not None:
+                if note.reply is not None:
+                    self.start_reply(typed)     # the next message came while the answer to the last is typed
+                else:
+                    self.owner.typing(False)
+
+        # ---- an answer ----
+        def start_reply(self, text=""):
+            """The field in the buttons' place. No time runs for this card
+            until it is sent or given up."""
+            from . import replybox
+            note = self.note
+            if self.answer is not None or self.owner.cards.get(note.id) is not self:
+                return
+            self.stop_timer()
+            self.answer = replybox.make(note.reply, note.summary, text, lambda said: self.owner.reply(note.id, said),
+                                        self.stop_reply)
+            self.row.hide()
+            self.card.pack_start(self.answer, False, False, 0)
+            self.answer.show_all()
+            self.owner.typing(True)
+            self.answer.entry.grab_focus_without_selecting()
+
+        def stop_reply(self):
+            """Given up (Escape): the buttons again."""
+            answer, self.answer = self.answer, None
+            if answer is None:
+                return
+            self.owner.drafts.pop(self.note.id, None)
+            answer.destroy()
+            self.row.show()
+            self.owner.typing(False)
+            self.start_timer()
 
         @staticmethod
         def label(text, lines, width):
@@ -1166,7 +1232,7 @@ def _make_server(app):
         def start_timer(self, ms=None):
             self.stop_timer()
             ms = self.note.timeout if ms is None else ms
-            if ms is None:
+            if ms is None or self.answer is not None:
                 return
             if self.owner.paused:
                 self.left = ms
@@ -1251,6 +1317,15 @@ def _make_server(app):
             if self.swiped:
                 self.swiped = False
                 return True                         # the end of a swipe, not a click
+            under = Gtk.get_event_widget(event)
+            while under is not None and under is not self.event:
+                if isinstance(under, (Gtk.Button, Gtk.Entry)):
+                    return True                     # GTK hands a button's click on: "Mute" also opened the app
+                under = under.get_parent()
+            if self.answer is not None and event.button == 1:
+                self.owner.typing(True)
+                self.answer.entry.grab_focus_without_selecting()
+                return True                         # beside the field: go on typing
             if event.button == 1:
                 self.owner.invoke(self.note.id, "default")
             elif event.button in (2, 3):
@@ -1284,6 +1359,10 @@ def _make_server(app):
             self.connection = None
             self.registration = 0
             self.owner_id = 0
+            self.alive = {}                   # id -> its sender: the card has gone, an answer still arrives
+            self.senders = {}                 # sender -> the watch that says when it leaves the bus
+            self.drafts = {}                  # id -> an answer begun on a card that went
+            self.connect("history-changed", lambda *_a: self.sweep())
             action = Gio.SimpleAction.new_stateful("do-not-disturb", None,
                                                    GLib.Variant.new_boolean(self.store.dnd))
             action.connect("activate", lambda a, _p: a.change_state(
@@ -1381,6 +1460,9 @@ def _make_server(app):
                 self.registration = 0
             for card in self.cards.values():
                 card.stop_timer()
+            for watch in self.senders.values():
+                Gio.bus_unwatch_name(watch)
+            self.senders, self.alive = {}, {}
             if self.hide_due:
                 GLib.source_remove(self.hide_due)
                 self.hide_due = 0
@@ -1389,12 +1471,14 @@ def _make_server(app):
             if win is not None:
                 win.destroy()
 
-        def on_call(self, _conn, _sender, _path, _iface, method, params, invocation):
+        def on_call(self, _conn, sender, _path, _iface, method, params, invocation):
             try:
                 if method == "Notify":
-                    invocation.return_value(GLib.Variant("(u)", (self.notify(params),)))
+                    invocation.return_value(GLib.Variant("(u)", (self.notify(params, sender),)))
                 elif method == "CloseNotification":
-                    self.close(params.get_child_value(0).get_uint32(), CLOSED)
+                    note_id = params.get_child_value(0).get_uint32()
+                    self.close(note_id, CLOSED)
+                    self.end(note_id, CLOSED)
                     invocation.return_value(None)
                 elif method == "GetCapabilities":
                     invocation.return_value(GLib.Variant("(as)", (list(CAPABILITIES),)))
@@ -1414,7 +1498,94 @@ def _make_server(app):
             except GLib.Error as e:
                 print("kiteshell.notify: %s" % e.message, file=sys.stderr)
 
-        def notify(self, params):
+        # ---- answers ----
+        def keep_alive(self, note_id):
+            """The card of NOTE_ID has gone or never came up. True when its
+            sender is not told yet, because it takes an answer from the list."""
+            rec = self.store.past_record(note_id)
+            if rec is None or not rec.get("reply") or not rec.get("sender") or finished(rec):
+                return False
+            sender = self.alive[note_id] = rec["sender"]
+            if sender not in self.senders:
+                self.senders[sender] = Gio.bus_watch_name_on_connection(
+                    self.connection, sender, Gio.BusNameWatcherFlags.NONE, None, self.sender_gone)
+            return True
+
+        def end(self, note_id, reason=None):
+            """Over for its sender too, if it was kept alive; it is told REASON."""
+            sender = self.alive.pop(note_id, None)
+            if sender is None:
+                return
+            if sender not in self.alive.values():
+                Gio.bus_unwatch_name(self.senders.pop(sender))
+            if reason is not None:
+                self.emit_closed(note_id, reason)
+
+        def sweep(self):
+            """What is no longer in the list is over for its sender."""
+            kept = {r["id"] for r in self.store.past}
+            for note_id in [i for i in self.alive if i not in kept]:
+                self.end(note_id, DISMISSED)
+            for note_id in [i for i in self.drafts if i not in kept]:
+                del self.drafts[note_id]
+
+        def sender_gone(self, _bus, name):
+            """The app ended: nobody takes an answer any more (the list shows no Reply)."""
+            gone = [i for i, sender in self.alive.items() if sender == name]
+            for note_id in gone:
+                self.end(note_id)
+            if gone:
+                self.emit("history-changed")
+
+        def takes_answer(self, note_id):
+            note = self.store.find(note_id)
+            return note.reply is not None if note is not None else note_id in self.alive
+
+        def reply(self, note_id, text):
+            """TEXT to the sender of NOTE_ID, as an answer; whether it went."""
+            text = (text or "").strip()
+            if not text or not self.takes_answer(note_id):
+                return False
+            self.drafts.pop(note_id, None)
+            self.emit_dbus("NotificationReplied", GLib.Variant("(us)", (note_id, text)))
+            note = self.store.find(note_id)
+            rec = self.store.past_record(note_id) or {}
+            if note is not None and note.resident and note_id in self.cards:
+                self.cards[note_id].stop_reply()
+            elif not rec.get("resident"):
+                card = self.cards.get(note_id)
+                if card is not None and card.answer is not None:
+                    card.answer.entry.set_text("")          # sent: no draft of it is kept (close)
+                self.close(note_id, DISMISSED)
+                self.end(note_id, DISMISSED)
+            self.opened(note_id)
+            return True
+
+        def typing(self, on):
+            """The cards' window has the keyboard while an answer is typed, and
+            only then: a card never takes it from the app in front. Asked for
+            firmly once, then a click elsewhere takes it away again."""
+            win = self.win
+            if win is None or not GtkLayerShell.is_supported():
+                return
+            win.set_accept_focus(bool(on))
+            modes = GtkLayerShell.KeyboardMode
+            if not on:
+                GtkLayerShell.set_keyboard_mode(win, modes.NONE)
+                return
+            if win.is_active():
+                return
+            GtkLayerShell.set_keyboard_mode(win, modes.EXCLUSIVE)
+
+            def over(*_a):
+                win.disconnect(got)
+                GLib.source_remove(late)
+                if any(card.answer is not None for card in self.cards.values()):
+                    GtkLayerShell.set_keyboard_mode(win, modes.ON_DEMAND)
+            got = win.connect("notify::is-active", over)
+            late = GLib.timeout_add(1000, over)
+
+        def notify(self, params, sender=""):
             app_name, replaces_id, app_icon, summary, body = (params.get_child_value(i) for i in range(5))
             actions = params.get_child_value(5).get_strv()
             hints = params.get_child_value(6)
@@ -1430,7 +1601,9 @@ def _make_server(app):
                         tag=hint_text(hints, "x-canonical-private-synchronous", "x-dunst-stack-tag"),
                         value=hint_number(hints, "value"), file=hint_text(hints, FILE_HINT),
                         quiet=hint_bool(hints, QUIET_HINT), when=hint_time(hints),
-                        category=hint_text(hints, "category"))
+                        category=hint_text(hints, "category"), sender=sender or "",
+                        reply_hint=hint_text(hints, "x-kde-reply-placeholder-text"),
+                        reply_send=hint_text(hints, "x-kde-reply-submit-button-text"))
             key = notifyprefs.app_key(note.app, note.desktop_entry)
             if key:
                 self.remember_app(key, note.icon or note.desktop_entry)
@@ -1440,6 +1613,7 @@ def _make_server(app):
                 GLib.idle_add(self.emit_closed, note_id, EXPIRED)
                 return note_id
             what = self.store.add(note, replaces_id.get_uint32())
+            self.end(note.id)                   # (changed by its sender while it was only in the list: it is up again)
             rec = self.store.past_record(note.id)
             if rec is not None:
                 rec["pixbuf"] = history_pixbuf(note.image) if note.image is not None else \
@@ -1461,14 +1635,15 @@ def _make_server(app):
                     card.note = summary
                     card.fill()
                     card.start_timer()
-            elif what == "silent":
+            elif what == "silent" and not self.keep_alive(note.id):
                 # Do not disturb or a quiet one: kept in the history, and over for the sender.
                 GLib.idle_add(self.emit_closed, note.id, EXPIRED)
             if what in ("summarised", "queued"):
                 # Folded into a burst card: over for the sender (as with Do
                 # not disturb); it is in the list.
                 for note_id in self.store.absorbed:
-                    GLib.idle_add(self.emit_closed, note_id, EXPIRED)
+                    if not self.keep_alive(note_id):
+                        GLib.idle_add(self.emit_closed, note_id, EXPIRED)
                 self.store.absorbed = []
             event = feedback_event(what, note)
             if event:
@@ -1704,6 +1879,12 @@ def _make_server(app):
             card = self.cards.pop(note_id, None)
             if card is not None:
                 card.stop_timer()
+                if card.answer is not None:
+                    typed = card.answer.entry.get_text()
+                    if typed.strip():
+                        self.drafts[note_id] = typed        # goes on in the list
+                    card.answer = None
+                    self.typing(False)
                 revealer = card.revealer
                 if revealer.get_mapped():
                     revealer.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
@@ -1712,8 +1893,9 @@ def _make_server(app):
                     revealer.set_reveal_child(False)
                 else:
                     self.drop(revealer)
-            if not note.count:
-                self.emit_closed(note_id, reason)       # a summary card is ours, not a sender's
+            # (a summary card is ours, not a sender's)
+            if not note.count and not (reason == EXPIRED and self.keep_alive(note_id)):
+                self.emit_closed(note_id, reason)
             for nxt in promoted:
                 self.put(nxt)
             if not self.cards:
@@ -1894,7 +2076,11 @@ def _make_server(app):
             save_dnd(self.store.dnd)
 
         def history(self):
-            return self.store.history()
+            records = self.store.history()
+            for rec in records:
+                if rec.get("reply") and not self.takes_answer(rec["id"]):
+                    rec["reply"] = None
+            return records
 
         def clear_history(self):
             if self.store.past:
@@ -1915,6 +2101,8 @@ def _make_server(app):
                 self.emit("history-changed")
 
         def opened(self, note_id):
+            if not (self.store.past_record(note_id) or {}).get("resident"):
+                self.end(note_id, DISMISSED)
             if self.store.mark_opened(note_id):
                 self.emit("history-changed")
 
