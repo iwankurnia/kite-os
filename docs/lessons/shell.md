@@ -16,3 +16,6 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
   nothing else (seen in the sandbox: the key was not typed, a tap on Power did not press it). While dark the power button only lights it. The brightness is kept in a file, so a login screen that ends in the dark leaves the next one its light.
   Not on while a finger, face or password is looked at. **Only a laptop can show**: the backlight really going off and on, the power button in the dark. An external monitor stays on, black: cage has no way to switch a screen off
   (it would need `wlr-output-power-management` in kite-cage: compositor's).
+- **image 1, buttons above the on-screen keyboard**: was there (302b936b; `Screen.fit_keyboard`, setup's `lift_corners`). Seen again: the login page with the keys up, scale changed to 1.5 and back while they show; the lock screen is the same class,
+  setup's page was tested in the audit (`test_the_card_fits_every_screen`).
+- **system 14, the hotspot beside a connected modem**: done (`kiteshell/hotspot.py`, "spare"), also for a phone's internet by Bluetooth. **Only a laptop with a modem can show it.**
