@@ -12,7 +12,7 @@ Each: is it seen where it will land, does the panel or list scroll at its edges,
 | Pinned | the middle of another pinned app | a new folder of the two, which opens or can be named |
 | Pinned | the middle of a pinned folder; an open folder's panel | goes into it, at that place |
 | Pinned | All Apps, Recent | taken off Pinned (the app stays installed), or nothing: one of the two, always the same, and seen before the drop |
-| All Apps, Recent | Pinned: between two, on an app, on a folder, on the empty rest of a row | pinned there; folder; into the folder. With ten pins: says why it does not go |
+| All Apps, Recent | Pinned: between two, on an app, on a folder, on the empty rest of a row | pinned there; folder; into the folder. There is no limit to pins (owner: "there is no limit for pinned apps"): with 40 of them too, and the page scrolls while something is held at its edge |
 | All Apps | an open folder's panel | into it |
 | All Apps | elsewhere in All Apps | nothing (it is by the alphabet) |
 | an open folder | another place in it, its other pages | arranged; the page turns when held at the edge |
@@ -31,7 +31,8 @@ the foot (name, picture, CPU and RAM, Settings, Power), the empty card, the sear
 
 ## Looks and use
 Beside the pictures; light, dark, high contrast; text 100, 125, 150 %; 1366x768, 1920x1080 at 125 %, 1280x720 at 150 %, 1024x600; tablet layout; on-screen keyboard; the foot against the old Start's sizes (owner: "the bottom section icon size and
-font size should stay as before"); a folder opens directly under the row of its tile (owner). Every control by mouse, keyboard and finger, with a name for a screen reader. Long and odd names, 0, 5 and 300 apps, ten pins, folders with 1, 8, 9 and 40 apps.
+font size should stay as before"); a folder opens directly under the row of its tile (owner). Every control by mouse, keyboard and finger, with a name for a screen reader; CPU and RAM opens Task Manager by each of them (owner).
+Tiles and an open folder are a little see-through over the blurred wallpaper (owner), and their words keep 4.5 : 1 on a dark, a bright and a busy one. Long and odd names, 0, 5 and 300 apps, 0, 6, 40 and 100 pins, folders with 1, 8, 9 and 40 apps.
 
 ## Truth and safety
 An empty, an old (2.1.87) and a damaged start.json; an older shell reading the new one; `>` runs exactly what was typed and only on Enter; `>kill` ends only the person's own processes of that app and asks first; an app installed or removed while Start is open; notifications' badges.
