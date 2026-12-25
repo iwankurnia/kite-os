@@ -354,7 +354,7 @@ def bar_css(m):
     if m["height"] == HEIGHT:
         return ""
     soft = m["soft"]
-    v = dict(m, time=9 * soft, date=8.5 * soft, count=6.5 * soft, dot=int(round(12 * soft)),
+    v = dict(m, time=9 * soft, date=9 * soft, count=6.5 * soft, dot=int(round(12 * soft)),
              bell=m["glyph"] + 8, tray=int(round(32 * soft)), more=int(round(28 * soft)),
              running=int(round(16 * m["mark"])), elsewhere=int(round(6 * m["mark"])),
              focused=int(round(20 * m["mark"])))
@@ -1185,7 +1185,7 @@ class Panel:
             fake.button.time = event.time
             fake.button.device = event.get_device()
             self.drop_keys()
-            focus.emit("button-press-event", fake.button)
+            focus.emit("button-press-event", fake)      # (fake.button is refused: no menu came)
             return True
         return False
 
@@ -1391,7 +1391,12 @@ class Panel:
         except wf.Error as e:
             print("kiteshell.panel: keyboard layout: %s" % e)
             return
-        self.layout_watch = wf.Watch(self.on_layout_event, method="kite-keyboard/watch")
+        self.layout_watch = wf.Watch(self.on_layout_event, method="kite-keyboard/watch", again=self.layout_again)
+
+    def layout_again(self):
+        from . import wf
+        self.layout_state = wf.call("kite-keyboard/state")
+        self.show_layouts()
 
     def on_layout_event(self, event):
         if event.get("event") == "kite-keyboard/changed":
@@ -1687,7 +1692,7 @@ class Panel:
         if mode in ("overlap", "maximized"):
             from . import wf
             if self.cover_watch is None:
-                self.cover_watch = wf.Watch(lambda _e: self.cover_soon(), COVER_EVENTS)
+                self.cover_watch = wf.Watch(lambda _e: self.cover_soon(), COVER_EVENTS, again=self.cover_soon)
             self.cover_soon()
         else:
             if self.cover_watch is not None:

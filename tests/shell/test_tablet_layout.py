@@ -414,7 +414,7 @@ def test_no_shadow_under_a_maximised_window():
     check = source[source.index("    def check_fill"):source.index("    def show_shadow")]
     assert "autohide.focused(" in check and "autohide.fills(view, output)" in check
     assert "self.shadow.set_visible(not self.filled and not self.revealed())" in source
-    assert "wf.Watch(lambda _e: self.fill_soon(), panel_module.COVER_EVENTS)" in source
+    assert "wf.Watch(lambda _e: self.fill_soon(), panel_module.COVER_EVENTS, again=self.fill_soon)" in source
     assert "self.fill_watch.close()" in source                         # stops with the bar
 
 

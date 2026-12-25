@@ -230,7 +230,9 @@ class Desktop:
         self.host = None               # the monitor the icons are on
         self.host_window = None
         self.other_areas = {}          # monitor -> picture area (right-click there)
-        self.cell = data.cell_size(self.settings["size"])
+        self.text_scale = 1.0
+        self.watch_text_size()
+        self.cell = data.cell_size(self.settings["size"], self.text_scale)
         self.px = data.icon_px(self.settings["size"])
 
         self.build()
@@ -652,9 +654,31 @@ class Desktop:
         self.area.queue_draw()
 
     def apply_size(self):
-        self.cell = data.cell_size(self.settings["size"])
+        self.cell = data.cell_size(self.settings["size"], self.text_scale)
         self.px = data.icon_px(self.settings["size"])
         self.forget_icons()
+
+    def watch_text_size(self):
+        """The names follow Settings' text size, as every window's words do."""
+        settings = Gtk.Settings.get_default()
+
+        def read(*_a):
+            dpi = settings.get_property("gtk-xft-dpi")
+            scale = dpi / 1024.0 / 96 if dpi > 0 else 1.0
+            if scale == self.text_scale:
+                return
+            self.text_scale = scale
+            if _a:
+                self.apply_size()
+                self.relayout()
+        settings.connect("notify::gtk-xft-dpi", read)
+        read()
+
+    def font(self, name=FONT):
+        """The names' font in pixels: the same drawn and measured."""
+        font = Pango.FontDescription.from_string(name)
+        font.set_absolute_size(font.get_size() * 96 / 72.0 * self.text_scale)
+        return font
 
     # -------------------------------------------------------------- icons --
     def forget_icons(self):
@@ -739,7 +763,7 @@ class Desktop:
 
     def text_layout(self, cr, text, width, lines):
         layout = PangoCairo.create_layout(cr)
-        layout.set_font_description(Pango.FontDescription.from_string(FONT))
+        layout.set_font_description(self.font())
         layout.set_alignment(Pango.Alignment.CENTER)
         layout.set_width(width * Pango.SCALE)
         layout.set_wrap(Pango.WrapMode.WORD_CHAR)
@@ -920,7 +944,7 @@ class Desktop:
         if len(self.selected) == 1 and ident in self.selected:
             return False                   # its whole name is on screen already
         layout = self.area.create_pango_layout(item.label)
-        layout.set_font_description(Pango.FontDescription.from_string(FONT))
+        layout.set_font_description(self.font())
         layout.set_width((rect[2] - 6) * Pango.SCALE)
         layout.set_wrap(Pango.WrapMode.WORD_CHAR)
         layout.set_ellipsize(Pango.EllipsizeMode.END)
@@ -1551,12 +1575,21 @@ class Desktop:
         threading.Thread(target=work, name="desktop-delete", daemon=True).start()
 
     # ----------------------------------------------------------- dialogs --
+    @staticmethod
+    def wrap_dialog(dialog):
+        """A long file name without a space made the dialog wider than the screen."""
+        from . import tips
+        for label in dialog.get_message_area().get_children():
+            if isinstance(label, Gtk.Label):
+                tips.long_words(label)
+
     def tell(self, title, text):
         dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
                                    text=names.shown(title), secondary_text=text)
         dialog.set_title("Desktop")
         dialog.set_position(Gtk.WindowPosition.CENTER)
         dialog.connect("response", lambda d, _r: d.destroy())
+        self.wrap_dialog(dialog)
         dialog.show_all()
 
     def ask(self, title, text, yes, destructive=False):
@@ -1564,6 +1597,7 @@ class Desktop:
         dialog.set_title("Desktop")
         dialog.set_position(Gtk.WindowPosition.CENTER)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        self.wrap_dialog(dialog)
         button = dialog.add_button(yes, Gtk.ResponseType.OK)
         button.get_style_context().add_class("destructive-action" if destructive else "suggested-action")
         dialog.set_default_response(Gtk.ResponseType.CANCEL if destructive else Gtk.ResponseType.OK)

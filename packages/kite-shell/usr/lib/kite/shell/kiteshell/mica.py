@@ -246,10 +246,15 @@ class Follow:
         from . import wf
         self.refresh()
         if self.watch is None:
-            self.watch = wf.Watch(self.on_event, EVENTS)
+            self.watch = wf.Watch(self.on_event, EVENTS, again=self.refresh)
         if self.drag_watch is None:
-            self.drag_watch = wf.Watch(self.on_drag, method=DRAG_WATCH)
+            self.drag_watch = wf.Watch(self.on_drag, method=DRAG_WATCH, again=self.drag_again)
         return False
+
+    def drag_again(self):
+        """The drag's end may have been lost with the old connection."""
+        self.dragged = None
+        self.refresh()
 
     def pause(self):
         """Stop following window events but keep the drag reports: a window

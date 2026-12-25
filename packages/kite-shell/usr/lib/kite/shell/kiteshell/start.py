@@ -1547,8 +1547,7 @@ def _make_start(app):
                 t.pack_start(image if ghost else self.badged(image, [key]), False, False, 0)
                 name = self.by_id[key]["name"]
             lab = Gtk.Label(label=name, max_width_chars=11, justify=Gtk.Justification.CENTER)
-            lab.set_line_wrap(True)                    # long names take two lines, then "…"
-            lab.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            tips.long_words(lab)                       # long names take two lines, then "…"
             lab.set_lines(2)
             lab.set_ellipsize(Pango.EllipsizeMode.END)
             t.pack_start(lab, False, False, 0)
@@ -1849,11 +1848,12 @@ def _make_start(app):
             image.set_valign(Gtk.Align.CENTER)
             line.pack_start(image, False, False, 0)
             words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
-            name = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+            # (their own width counts for nothing: a long name or search made Start wider)
+            name = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=1)
             words.pack_start(style(name, "result-title"), False, False, 0)
             row.title_label = name
             if subtitle:
-                where = Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.START)
+                where = Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.START, max_width_chars=1)
                 words.pack_start(style(where, "result-where"), False, False, 0)
             line.pack_start(words, True, True, 0)
             ev = Gtk.EventBox()
@@ -1953,7 +1953,7 @@ def _make_start(app):
                 self.open_uri(filesearch.web_search_url(value))
 
         def on_result_button(self, row, event):
-            if event.button != 3 or row.what[0] != "file":
+            if event is not None and event.button != 3 or row.what[0] != "file":
                 return False
             path = row.what[1]
             menu = style(Gtk.Menu(), "kite-menu")
@@ -1966,8 +1966,7 @@ def _make_start(app):
             menu.show_all()
             self.busy_add(1)
             menu.connect("deactivate", lambda *_: self.busy_add(-1))
-            menu.attach_to_widget(row)
-            menu.popup_at_pointer(event)
+            self.show_menu(menu, row, event)
             return True
 
         def open_uri(self, uri):
@@ -2427,6 +2426,8 @@ def _make_start(app):
                     self.fpage_of = self.folder          # same folder, same page
                 self.cfg = cfg
                 self.save()
+            elif self.title.get_text() != self.folder:
+                self.title.set_text(self.folder)         # no name, or another folder's: as it was
             return False
 
         def changed(self):
@@ -2570,7 +2571,7 @@ def _make_start(app):
 
         # ---------------------------------------------------- right-click --
         def on_button(self, widget, event):
-            if event.button != 3 or widget.where == "phone":
+            if event is not None and event.button != 3 or widget.where == "phone":
                 return False
             kind, key = widget.kite
             if kind == "app" and classify(self.by_id[key]) == "phone":
@@ -2608,9 +2609,18 @@ def _make_start(app):
             menu.show_all()
             self.busy_add(1)
             menu.connect("deactivate", lambda *_: self.busy_add(-1))
-            menu.attach_to_widget(widget)
-            menu.popup_at_pointer(event)
+            self.show_menu(menu, widget, event)
             return True
+
+        @staticmethod
+        def show_menu(menu, widget, event):
+            """At the pointer, or under WIDGET when a key asked for it (no EVENT)."""
+            menu.attach_to_widget(widget)
+            if event is not None:
+                menu.popup_at_pointer(event)
+            else:
+                menu.popup_at_widget(widget, Gdk.Gravity.SOUTH, Gdk.Gravity.NORTH, None)
+                menu.select_first(False)
 
         def do(self, change):
             self.cfg = change()
@@ -2636,6 +2646,13 @@ def _make_start(app):
             if event.keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down, Gdk.KEY_Up, Gdk.KEY_KP_Up) \
                     and self.folder is None and self.arrow(event.keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down)):
                 return True
+            if event.keyval == Gdk.KEY_Menu or (event.keyval == Gdk.KEY_F10 and
+                                                event.state & Gdk.ModifierType.SHIFT_MASK):
+                focus = self.window.get_focus()
+                if isinstance(focus, Gtk.FlowBoxChild):
+                    return self.on_button(focus.get_child(), None)
+                if isinstance(focus, Gtk.ListBoxRow):
+                    return self.on_result_button(focus, None)
             # Typing anywhere searches (it closes an open folder).
             if not self.entry.has_focus() and not self.title.has_focus() \
                     and event.string and event.string.isprintable():

@@ -817,7 +817,8 @@ class Taskbar:
             from . import wf
             self.peek = "kite-peek/show" in wf.methods()
             if self.peek and self.peek_watch is None:
-                self.peek_watch = wf.Watch(self.on_peek_event, method="kite-peek/watch")
+                self.peek_watch = wf.Watch(self.on_peek_event, method="kite-peek/watch",
+                                           again=lambda: self.set_peek_for(None))
         return self.peek
 
     def hover(self, item):
@@ -825,8 +826,9 @@ class Taskbar:
         PEEK_DELAY_MS, or at once when it is already up (moving along the bar)."""
         from gi.repository import GLib
         self.cancel_hover()
-        if not self.has_peek():
-            return
+        view = getattr(self.app, "parts", {}).get("taskview")
+        if getattr(view, "open", False) or not self.has_peek():
+            return                              # (Task view shows every window already)
         if self.peek_for is not None:
             self.show_peek(item)
         else:
@@ -1025,7 +1027,8 @@ class AppButton:
         if icon is None:
             for window in self.all_windows():
                 try:
-                    icon = window.get_gicon()
+                    # (without one of its own the library gives an outline of a window)
+                    icon = None if window.icon_is_fallback() else window.get_gicon()
                 except Exception:
                     icon = None
                 if icon is not None:
@@ -1440,7 +1443,7 @@ class AppButton:
             menu.append(Gtk.SeparatorMenuItem())
         if self.info is not None:
             # First the app itself (its own icon): a new window, or open it.
-            item = self.menu_row("New window" if windows else "Open %s" % self.name(),
+            item = self.menu_row("New window" if windows else "Open %s" % short(self.name()),
                                  gicon=appicon.of(self.info))
             item.connect("activate", lambda _i: self.launch(new_window=True))
             menu.append(item)

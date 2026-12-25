@@ -292,6 +292,7 @@ def set_tip(button, text):
     """A bar button's tooltip, kept aside while its card is open."""
     from .tips import wrap
     text = wrap(text)
+    button.get_accessible().set_name(text or "")
     if button.get_style_context().has_class("open"):
         button.kite_tip = text
     else:
@@ -316,6 +317,7 @@ class Popup:
             # No tooltip over its own open card (A1-14): kept aside, back
             # when the card closes.
             anchor.kite_tip = anchor.get_tooltip_text()
+            anchor.get_accessible().set_name(anchor.kite_tip or "")      # the button's only words
             anchor.get_style_context().add_class("open")
             anchor.set_tooltip_text(None)
             anchor.trigger_tooltip_query()

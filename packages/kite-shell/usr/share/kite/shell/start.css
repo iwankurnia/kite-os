@@ -66,7 +66,9 @@ window.kite-start-window {
     background-clip: border-box;
 }
 .kite-start entry.search image { color: alpha(@theme_fg_color, 0.55); }
-.kite-start .hint { color: alpha(@theme_fg_color, 0.50); }
+/* no dashed line where a long search goes on past the field's edge */
+.kite-start entry.search undershoot.left, .kite-start entry.search undershoot.right { background: none; }
+.kite-start .hint { color: alpha(@theme_fg_color, 0.66); }
 
 /* Section labels: small and muted. */
 .kite-start .heading {
@@ -74,7 +76,7 @@ window.kite-start-window {
     font-weight: 700;
     color: alpha(@theme_fg_color, 0.70);
 }
-.kite-start .empty { color: alpha(@theme_fg_color, 0.55); }
+.kite-start .empty { color: alpha(@theme_fg_color, 0.70); }
 /* the section's title pinned at the top while its apps scroll (start.py): a
  * frosted glass pill. start.py paints the apps under it blurred
  * (frosted_backdrop); this is the tint over them, with the drawer's glass edge
@@ -145,7 +147,7 @@ window.kite-start-window {
     -gtk-outline-radius: 4px;
 }
 .kite-start .result-title { color: @theme_fg_color; }
-.kite-start .result-where { font-size: 9pt; color: alpha(@theme_fg_color, 0.58); }
+.kite-start .result-where { font-size: 9pt; color: alpha(@theme_fg_color, 0.70); }
 
 .kite-start .tile.ghost { opacity: 0.45; }
 /* The apps with notifications in the list (owner, 2026-12-15): how many, on

@@ -809,7 +809,7 @@ class Prompt:
         gi.require_version("Gtk", "3.0")
         from gi.repository import Gtk
         from . import app as shell_app
-        from . import sysdialog
+        from . import sysdialog, tips
         req = self.req
         sysdialog.load_style()
         shell_app.load_styles((STYLE,), os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell"))
@@ -924,7 +924,7 @@ class Prompt:
         if req.message:
             lines.append(("Message", req.message))
         for label, value in lines:
-            line = Gtk.Label(xalign=0, wrap=True, max_width_chars=52, selectable=False)
+            line = tips.long_words(Gtk.Label(xalign=0, max_width_chars=52))     # a path is one long word
             line.set_markup("<b>%s</b>  %s" % (GLib.markup_escape_text(label), GLib.markup_escape_text(value)))
             line.get_style_context().add_class("kite-polkit-detail")
             more.pack_start(line, False, False, 0)
@@ -991,12 +991,14 @@ class Prompt:
     def person_row(self, person):
         from gi.repository import Gtk, Pango
         from kitelock import people as kpeople
+        from . import tips
         row = Gtk.Box(spacing=10)
         row.get_style_context().add_class("kite-polkit-person")
         path = kpeople.picture(kpeople.Person(person["name"], person["full_name"], person["uid"],
                                               person["home"], None))
         row.pack_start(avatar(path, 28), False, False, 0)
         name = Gtk.Label(label=person["full_name"], xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        tips.when_cut(name, name)
         row.pack_start(name, True, True, 0)
         if person["me"]:
             you = Gtk.Label(label="You", xalign=1)

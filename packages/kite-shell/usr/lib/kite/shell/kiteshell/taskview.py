@@ -519,7 +519,7 @@ class TaskView:
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", handler)
             app.add_action(action)
-        self.watch = wf.Watch(self.on_event, EVENTS)
+        self.watch = wf.Watch(self.on_event, EVENTS, again=self.model.changed)
         GLib.idle_add(self.first_sync)
 
     # ---- the compositor ----
@@ -532,7 +532,17 @@ class TaskView:
 
     def listen(self):
         if self.overview is None or getattr(self.overview, "sock", None) is None:
-            self.overview = wf.Watch(self.on_overview, method=PLUGIN + "watch")
+            self.overview = wf.Watch(self.on_overview, method=PLUGIN + "watch", again=self.look_again)
+
+    def look_again(self):
+        """After a cut connection: the desktops as they are now, and Task view
+        put away when it closed unheard."""
+        state = self.ask("state")
+        if state is None:
+            return
+        self.model.on_plan(state)
+        if self.open and state.get("state") in ("closing", "closed"):
+            self.on_overview({"event": "kite-overview", "state": "closed"})
 
     def ask(self, method, data=None):
         """One call to the plug-in: its answer, or None."""
@@ -676,6 +686,9 @@ class TaskView:
         self.for_start = ""
         if not self.open:
             self.open = True
+            bar = getattr((getattr(self.app, "parts", None) or {}).get("panel"), "taskbar", None)
+            if bar is not None:
+                bar.hide_peek(now=True)    # a preview lay over the windows it shows
             room = self.hold_bar(True)
             if room:                       # (a gesture opened it: it knows nothing of the bar)
                 self.ask("room", {"lift": room, "saving": battery_saver()})
