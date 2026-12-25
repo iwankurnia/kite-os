@@ -488,7 +488,7 @@ class TerminalView(Gtk.Box):
     def __init__(self, detail):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.detail = detail
-        self.term = None
+        self.term, self.mark = None, ""
         self.child_running = False
         self.stack = Gtk.Stack(hhomogeneous=False)
         self.pack_start(self.stack, True, True, 0)
@@ -568,7 +568,8 @@ class TerminalView(Gtk.Box):
             return
         self.ended_bar.set_reveal_child(False)
         client = self.detail.client
-        argv = client.exec_argv(self.detail.ident)
+        self.mark = "%d-%d" % (os.getpid(), GLib.get_monotonic_time())
+        argv = client.exec_argv(self.detail.ident, mark=self.mark)
         env = ["%s=%s" % kv for kv in client.cli_env().items() if kv[0] not in ("TERM", "COLORTERM")]
         self.term.reset(True, True)
         self.child_running = True
@@ -587,6 +588,9 @@ class TerminalView(Gtk.Box):
 
     def close(self):
         if self.term is not None:
+            if self.child_running and self.detail.running():
+                self.detail.client.end_terminal(self.detail.ident, self.mark)
+            self.child_running = False
             self.term.destroy()                 # the pty closes: the exec gets SIGHUP
             self.term = None
 

@@ -860,14 +860,26 @@ class Client:
             env.setdefault("PODMAN_COMPOSE_WARNING_LOGS", "false")
         return env
 
-    def exec_argv(self, ident, shell=None):
+    def exec_argv(self, ident, shell=None, mark=""):
         if shell:
             command = [shell]
         else:
             command = ["sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"]
         # Podman through the socket the window uses, not a storage of its own idea
         engine = ["--url", self.host_uri] if self.cli() == "podman" else []
-        return [self.cli()] + engine + ["exec", "-it", "-e", "TERM=xterm-256color", ident] + command
+        return [self.cli()] + engine + ["exec", "-it", "-e", "TERM=xterm-256color"] + (
+            ["-e", "KITE_TERMINAL=" + mark] if mark else []) + [ident] + command
+
+    def end_terminal(self, ident, mark):
+        """End the shell exec_argv(mark=MARK) started, and what it runs. Neither engine does that when the terminal
+        goes: the shell stayed in the container for ever. A process of its own, as the app may be closing."""
+        engine = ["--url", self.host_uri] if self.cli() == "podman" else []
+        script = 'for p in /proc/[0-9]*; do grep -qs "KITE_TERMINAL=$1" "$p/environ" && kill -HUP "${p#/proc/}"; done'
+        try:
+            subprocess.Popen([self.cli()] + engine + ["exec", ident, "sh", "-c", script, "sh", mark], env=self.cli_env(),
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
 
     # ---- streams ----
     def stream(self, method, path, query=None, body=None, on_data=None, on_end=None, headers=None):

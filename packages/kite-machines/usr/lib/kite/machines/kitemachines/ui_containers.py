@@ -762,6 +762,11 @@ class ContainersPage(EnginePage):
         if self.detail is not None:
             self.detail.hidden()
 
+    def closing(self):
+        """The window closes: a terminal's shell does not stay in the container."""
+        if self.detail is not None:
+            self.detail.close()
+
     def event_seen(self, event):
         if self.detail is not None:
             self.detail.on_event(event)

@@ -272,6 +272,8 @@ def make_app():
         def on_delete(self, *_):
             if self.current:
                 self._call(self.pages.get(self.current), "hidden")
+            for page in self.pages.values():
+                self._call(page, "closing")
             return False
 
         # ---- toast ----

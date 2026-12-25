@@ -322,6 +322,8 @@ def test_exec_argv_and_env(tmp):
     argv = client.exec_argv("abc")
     assert argv[:3] == ["docker", "exec", "-it"] and "abc" in argv
     assert argv[-3:-1] == ["sh", "-c"] and "bash" in argv[-1]
+    marked = client.exec_argv("abc", mark="7-1")
+    assert marked[marked.index("abc") - 1] == "KITE_TERMINAL=7-1"       # end_terminal finds the shell by it
     env = client.cli_env()
     assert env["DOCKER_HOST"] == "unix://" + os.path.join(tmp, "d.sock")
 

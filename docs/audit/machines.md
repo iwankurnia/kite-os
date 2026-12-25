@@ -59,6 +59,8 @@ Docker Desktop's side is from its manual (docs.docker.com/desktop, read on 25 De
 
 ## Broken before, mended
 - **The terminal did not go to the engine the window shows**: `podman exec` looked in Podman's usual storage, whatever socket was used.
+- **Every terminal that was closed left its shell running in the container** (both engines do so when their command goes): the shell has a mark
+  now, and closing the terminal, the page or the window ends what carries it. Tried with `podman --url` and `docker`.
 - **Limits**: see docs/MACHINES.md; the engine turns "no limit" into 1 % of a processor. Never shipped, found while building.
 - What the engine said in `error` was shown as "The engine failed." (a push that is refused).
 - An answer without a length (a command run in a container) could not be stopped and had no time limit.
