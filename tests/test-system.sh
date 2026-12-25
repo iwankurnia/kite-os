@@ -1452,7 +1452,7 @@ out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_B
       sh "$RA" --id org.kiteos.Test-App.desktop -- sh -c 'echo "pid=$$ oom=$(cat /proc/self/oom_score_adj)"' 2>&1)
 pid=${out#pid=}; pid=${pid%% *}
 check "kite-run-app: asks the user manager for app-kite-<escaped id>-<pid>.scope in app.slice holding this very process, then runs the app" bash -c \
-    "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'StartTransientUnit ssa(sv)a(sa(sv)) app-kite-org.kiteos.Test\\x2dApp-$pid.scope fail 4 PIDs au 1 $pid Slice s app.slice CollectMode s inactive-or-failed'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
+    "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'StartTransientUnit ssa(sv)a(sa(sv)) app-kite-org.kiteos.Test\\x2dApp-$pid.scope fail 5 PIDs au 1 $pid Slice s app.slice CollectMode s inactive-or-failed OOMPolicy s continue'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
 check "kite-run-app: the app's out-of-memory score is raised to 200" bash -c "printf '%s' \"\$1\" | grep -q 'oom=200'" _ "$out"
 rm -f "$T/ra/busctl.args"
 out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" sh "$RA" sh -c 'echo ran' 2>&1)
