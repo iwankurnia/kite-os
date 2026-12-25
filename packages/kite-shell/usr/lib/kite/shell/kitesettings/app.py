@@ -518,7 +518,9 @@ class Settings(kiteui.Application):
                 GLib.timeout_add(JUMP_MS, self.jump, page, row)
         self.window.show_first()
         self.window.present()
-        if self.window.get_focus() is self.window.search:
+        focus = self.window.get_focus()
+        if focus is self.window.search or focus is not None and focus.get_parent() is self.window.sidebar:
+            # (the row of the page before kept the keyboard's ring when another program asked for a page)
             selected = self.window.sidebar.get_selected_row()
             (selected or self.window.sidebar).grab_focus()
 
