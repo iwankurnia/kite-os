@@ -39,3 +39,47 @@ An empty, an old (2.1.87) and a damaged start.json; an older shell reading the n
 
 ## Speed and battery
 Opening, typing, unfolding and scrolling with `desk frames`; nothing at all while closed (strace or `/proc/PID/stat` over a minute); `desk check`, `desk long`, `desk log Traceback`; `tests/desk/stress NAME --only shell`.
+
+# Gone through (25 December 2026, tests/desk, 1366x768; mouse, then a finger with stipc/touch, then keys)
+
+After each step start.json, the screen, what is left behind (a faint card, a mark, a timer, "busy") and the next drag were looked at; after a run Start was closed and opened, and the shell started again.
+
+## Drag and drop
+| From, to | |
+|---|---|
+| Pinned: same row, other row, past the last | works. Mended: let go over the title or beside the cards after they had made way, it sprang back; now it stays where it was shown |
+| Pinned onto an app | works: a new folder, opened. Mended: from an open folder the new one did not open |
+| Pinned onto a folder, held on it, into its panel at a place | works. Mended: an app dropped on the folder it is in went to its end |
+| Pinned onto Recent, All Apps | always unpinned, and said before. Mended: the words stood at All Apps also over Recent, and stayed there over the foot, the search box and the desktop, where nothing happens |
+| All Apps, Recent to Pinned: between, onto an app, a folder, the rest of a row, nothing pinned, 60 pins | works; with 60 pins and 299 apps the page scrolls to the top in 7 s. Mended: the faint card stayed above when one went back down; "Drag an app here" lights up now |
+| All Apps to an open folder; to All Apps | into it, at the place; nothing |
+| Open folder: within, next page | works. An app put before the first of page 2 is the last of page 1 (one has left page 1): left, it is the place asked for |
+| Open folder to Pinned | works. Mended: of a folder of two, the app left behind went to the end of the cards instead of the folder's place |
+| Open folder to Recent, All Apps, its own row | out of it; its own row and card: nothing (mended, it took it out) |
+| Open folder held over another folder until that opens | **mended: the app was lost to the drag, nothing dropped, and Start no longer closed by itself afterwards** |
+| Folder along the cards, onto a folder, held on one, into its own panel, from its row to Pinned | works; never a folder in a folder |
+| To the taskbar, desktop, foot, search box, A to Z | nothing, and the pointer says so |
+| A search result, a file | cannot be dragged, as before |
+| Escape during a drag | **mended: cancels.** The compositor tells Start of the key through a binding that lives as long as the drag. (Gtk.drag_cancel is not used: after it wlroots 0.18 gives no window the pointer until the next click. Files' finger backstop uses it: view.py `_drag_begin`) |
+| Start closed, an app installed or removed in a drag; from the badge; two drags at once; past others only; 299 apps | works. Mended: closed in a drag, Start thought for ever that one was going on |
+| A finger | held half a second, then dragged: everywhere as the mouse; up and down scrolls. **Mended: a quick slide sideways dragged the app under it instead of turning the folder's page** (kitetouch's rule: first hold, then drag) |
+
+## Right click, Menu key, Shift+F10, a held finger
+Menus on: card, folder card, recent, app in a folder, the folder's head and ground, app and folder in All Apps, best match, further app, file, command, program, the foot, the search box. None where there is nothing to choose: letters, A to Z, titles, empty places, a page of Settings, the web, `>kill`, a power entry.
+All on the screen, also at the lower edge; Escape closes the menu only; the keyboard is back at its item; the item is marked. Mended: the menu of a card had smaller words than the others.
+**Every entry pressed once**: Pin, Unpin (Start, taskbar), Add to folder, Move out of folder, Edit launcher, Uninstall in App Centre (opens Installed), Open, Close, Rename, Launch all, Remove folder, Downloads, Processor and memory, file: Open (a file, a folder), Open file location, Copy path;
+command: Run in Terminal, Run without a window, Write it in the search box, Remove from the last commands; an app's own New Window; Insert Emoji. All did what they say.
+**Mended: Escape while a folder is renamed kept what had been typed.** A name that is taken leaves the old one, without a word: left.
+
+## By mouse, key and finger
+**Mended: in the Power menu the arrow keys and Tab walked out into the apps behind it, and Escape closed Start.** Tab skipped Recent: mended. CPU and RAM opens Task Manager by all three. `desk check` finds nothing without a name.
+
+## The second auditor's 17
+1. Enter runs nothing that was not typed after ">": mended (startresults.NOT_BY_ENTER, startcommands.risky, power_entries). "power", "restart", "shut down", "sleep", "lock", "sign out" stand first and open the Power menu, unless an app's name begins so. A risky command among the last ones or the programs is written out by a click, not run.
+2. Questions count after 600 ms, held keys are one press (startdata.Ask, Held): mended. 3. Edge and "Enter" follow what Enter means: mended.
+4, 6. start.json: what does not belong is left out one by one; what cannot be read becomes start.json.bad: mended. 5. The first pins come from the person's own order, once (`pins_made`): mended.
+7. Enter waits up to 400 ms for the files when only the web is there: mended. 8. Tab: mended. 9. Mode 0600, the hint, no secrets: mended. 10. Recent files on the thread, a file's kind asked without waiting: mended. 11. The sentence: corrected.
+12. Three lines: mended. 13. No break in a word that is only a little too long; one of which "…" would show under 60 % is still broken: mended. 14. High contrast: mended. 15. 50 at a time: mended. 16. Full disk: told once, no .tmp: mended. 17. Leftovers: gone.
+
+## Not tried
+A real touch screen and the on-screen keyboard (the rig brings none up), a second monitor, a real indexer, a really full disk (the error was made), a screen reader by ear (the names were read).

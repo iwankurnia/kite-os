@@ -261,7 +261,7 @@ class Pane(Gtk.Revealer):
         super().__init__(transition_duration=UNFOLD_MS,
                          transition_type=motion.revealer(Gtk.RevealerTransitionType.SLIDE_DOWN))
         self.home, self.start, self.name, self.holder = home, home.start, name, holder
-        self.folding = False
+        self.folding = self.naming = False
         self.page, self.wheel = 0, {"total": 0.0, "locked": False, "time": 0}
         self.edge = [0, 0]              # the timer that turns the page under a held app, and the way
         s = self.start
@@ -439,14 +439,16 @@ class Pane(Gtk.Revealer):
     def edit(self):
         self.title.hide()
         self.pencil.hide()
+        self.naming = True
         self.entry.show()
         self.entry.set_text(self.name)
         self.entry.grab_focus()
 
     def rename(self, keep):
         """The name in the field is taken (KEEP) or left as it was."""
-        if not self.entry.get_visible():
+        if not self.naming:
             return False
+        self.naming = False             # first: hiding the field takes its focus, which asks here again, to keep it
         self.entry.hide()
         self.title.show()
         self.pencil.show()

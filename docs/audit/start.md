@@ -74,8 +74,7 @@ With 100 pins: opening 12 to 38 ms, scrolling 3.4 ms a frame (worst 18), an app 
 - Light on flower, nightfall and kites, dark on kites-dark, dunes and flower, each as it opens, with a folder and in a search: `desk check` finds no pale words. 1366x768, text 125 %, 1280x720 at 150 %, tablet layout, high contrast.
 - `stress --only shell`: seeds 31, 41 (light) and 42 (dark, tablet layout, 125 %), 51 (light), 52 (dark) and 61 after the last change: no program ended, no traceback.
 
-## Left for the audit
-- **Escape while something is dragged** does not cancel: the compositor keeps the keyboard during a drag, Start never sees the key (as before). Letting go outside Start does cancel.
+## Left for the audit (gone through since: start-audit.md)
 - Not looked at: 1920x1080 at 125 %, 1024x600, text 150 %, folders of 40 apps, 300 apps, a damaged start.json in the running shell, Launch All and each app's own actions one by one, "Uninstall in App Centre…".
 - On the device only: a finger's long press and drag, the on-screen keyboard under the search box (the rig has no touch screen that brings it up), a real indexer, the Chromebook's speed.
 - `can_uninstall` opens App Centre's Installed page, not the app itself: App Centre has no option for that.

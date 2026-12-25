@@ -1721,7 +1721,7 @@ def _make_start(app):
             menu.show_all()
             self.busy_add(1)
             menu.connect("deactivate", lambda *_: self.busy_add(-1))
-            menu.attach_to_widget(widget)
+            menu.attach_to_widget(self.card)       # not to WIDGET: the words would take the size of a card's name
             if event is not None:
                 menu.popup_at_pointer(event)
             else:
@@ -1737,6 +1737,12 @@ def _make_start(app):
             key, focus = event.keyval, self.window.get_focus()
             pane = self.home.pane
             naming = pane is not None and focus is not None and focus is pane.entry
+            enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter)
+            if (enter or key == Gdk.KEY_space) and self.held.press(key, event.time) and (enter or isinstance(focus, Gtk.Button)):
+                return True                  # held down: one press, never the answer to a question it made
+            if self.foot.power_button.get_active():
+                self.foot.power_key(key, ARROWS.get(Gdk.keyval_name(key)), enter)
+                return True
             if key == Gdk.KEY_Escape:
                 # The folder's name as it was, then the folder, then Start,
                 # search text or not (it is cleared for the next opening anyway).
@@ -1752,9 +1758,6 @@ def _make_start(app):
                 return False
             if event.state & Gdk.ModifierType.MOD1_MASK:
                 return False
-            enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter)
-            if (enter or key == Gdk.KEY_space) and self.held.press(key, event.time) and (enter or isinstance(focus, Gtk.Button)):
-                return True                  # held down: one press, never the answer to a question it made
             quiet = enter and event.state & Gdk.ModifierType.CONTROL_MASK
             # Done here, not by the entry's key binding: bindings are matched
             # by key code, and a virtual keyboard (wtype, on-screen keyboards)
@@ -1863,7 +1866,7 @@ def _make_start(app):
 
         def on_tab(self, back):
             """Tab goes from part to part: the search box, the pinned apps, the
-            open folder, All Apps, the letters, each button of the foot. In a
+            open folder, Recent, All Apps, the letters, each button of the foot. In a
             command it writes out the first program."""
             focus = self.window.get_focus()
             command = startcommands.command_of(self.entry.get_text())
@@ -1880,6 +1883,7 @@ def _make_start(app):
                 if home.pane is not None:
                     parts.append([w for w in stops if w.is_ancestor(home.pane.cells)])
                     parts += [[w] for w in stops if w.is_ancestor(home.pane) and not w.is_ancestor(home.pane.cells)]
+                parts.append([w for w in stops if w.is_ancestor(home.recent)])
                 parts.append([w for w in stops if (w.is_ancestor(home.list) or w.is_ancestor(home.phones))
                               and not (home.pane is not None and w.is_ancestor(home.pane))])
                 parts.append([home.index])

@@ -10,7 +10,8 @@ import sys
 
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import startdata, tips  # noqa: E402
 from .startkit import kiteui, soft_hover, style, symbol  # noqa: E402
@@ -150,6 +151,19 @@ class Foot(Gtk.EventBox):
     def open_power(self):
         """The Power menu, from a search: it does nothing by itself."""
         self.power_button.set_active(True)
+
+    def power_key(self, key, way, enter):
+        """A key while the Power menu is open: it stays in the menu."""
+        rows = [b for b in self.power_rows.values() if b.get_visible()]
+        at = next((n for n, b in enumerate(rows) if b.is_focus()), None)
+        back = key == Gdk.KEY_ISO_Left_Tab or way == "up"
+        if key == Gdk.KEY_Escape:
+            self.power_button.set_active(False)
+        elif enter or key == Gdk.KEY_space:
+            if at is not None:
+                rows[at].clicked()
+        elif back or way == "down" or key == Gdk.KEY_Tab:
+            rows[(at + (-1 if back else 1)) % len(rows) if at is not None else -1 if back else 0].grab_focus()
 
     @staticmethod
     def menu_row(words, icon, do):
