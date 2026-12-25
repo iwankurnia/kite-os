@@ -81,6 +81,11 @@ if O["sound"]:
 shell_ini = ["[kite-shell]", "theme_mode = %s" % O["theme"]] + [s.replace("=", " = ", 1) for s in O["set"]]
 with open(HOME + "/.config/kite/shell.ini", "w") as f:
     f.write("\n".join(shell_ini) + "\n")
+if O.get("damage"):
+    for name in ("shell.ini", "wayfire.ini", "look.ini", "desktop.json", "start.json", "accent", "accent-colour", "scale", "scale-wayland",
+                 "idle.conf", "nightlight.conf", "shortcuts.json", "keys", "locale.conf", "notify.json", "headphones.conf", "taskbar.json"):
+        with open(HOME + "/.config/kite/" + name, "wb") as f:
+            f.write({"junk": b"\xff\xfe{[kite\n= \x80\n[]\n]", "nuls": b"\0" * 200, "empty": b""}[O["damage"]])
 env.update(WLR_HEADLESS_OUTPUTS="1")
 if O["app"]:
     with open("/tmp/wayfire.ini", "w") as f:

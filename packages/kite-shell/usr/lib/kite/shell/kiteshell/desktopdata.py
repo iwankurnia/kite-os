@@ -73,7 +73,7 @@ def desktop_dir(home=None, config_home=None):
     home = home or os.path.expanduser("~")
     config_home = config_home or os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
     try:
-        with open(os.path.join(config_home, "user-dirs.dirs"), encoding="utf-8") as f:
+        with open(os.path.join(config_home, "user-dirs.dirs"), encoding="utf-8", errors="replace") as f:
             found = names.parse_user_dirs(f.read(), home).get("DESKTOP")
         if found:
             return found
