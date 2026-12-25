@@ -426,8 +426,7 @@ def value_label(text=""):
     """A value shown at the right of a row (read-only, can be copied)."""
     label = kiteui.label(text, "kite-muted", selectable=True, xalign=1.0)
     label.set_halign(Gtk.Align.END)
-    label.set_line_wrap(True)
-    label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)      # a name without a space as well
+    kiteui.wrap_words(label)
     label.set_max_width_chars(36)
     label.set_justify(Gtk.Justification.RIGHT)
     return label
