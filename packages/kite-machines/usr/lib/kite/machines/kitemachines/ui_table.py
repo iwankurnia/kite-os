@@ -311,25 +311,31 @@ class Table(Gtk.Box):
                 rows[0].grab_focus()
 
     def arrange(self):
-        """Groups stay in the order they came in; their first item (a head) stays first."""
-        groups, order = {}, []
+        """By the chosen column. A group (a project: its head, then its members) stands where its head
+        belongs among the others, and is sorted within itself."""
+        units, groups = [], {}
         for item in getattr(self, "items", ()):
-            if item.group not in groups:
-                groups[item.group] = []
-                order.append(item.group)
-            groups[item.group].append(item)
+            if item.group is None:
+                units.append([item])
+            elif item.group in groups:
+                groups[item.group].append(item)
+            else:
+                groups[item.group] = [item]
+                units.append(groups[item.group])
 
         def value(item):
             v = item.sort.get(self.sort_key, item.sort.get("name", ""))
             return (1, v) if isinstance(v, str) else (0, v)
+
+        def name(item):
+            return str(item.sort.get("name", "")).lower()
+
+        def ordered(items, of=lambda i: i):
+            return sorted(sorted(items, key=lambda i: name(of(i))), key=lambda i: value(of(i)), reverse=self.down)
         n, self.order = 0, {}
-        for group in order:
-            members = groups[group]
-            head = [i for i in members if i.sort.get("head")]
-            rest = [i for i in members if not i.sort.get("head")]
-            rest.sort(key=lambda i: str(i.sort.get("name", "")).lower())
-            rest.sort(key=value, reverse=self.down)
-            for item in head + rest:
+        for unit in ordered(units, lambda u: next((i for i in u if i.sort.get("head")), u[0])):
+            head = [i for i in unit if i.sort.get("head")]
+            for item in head + ordered([i for i in unit if not i.sort.get("head")]):
                 self.order[item.id] = n
                 n += 1
         self.list.invalidate_sort()

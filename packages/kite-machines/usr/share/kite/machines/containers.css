@@ -72,5 +72,4 @@ button.kite-machines-follow { box-shadow: 0 2px 8px alpha(black, 0.20); }
 .kite-machines-number { font-size: 13pt; font-weight: 600; }
 button.kite-machines-example { padding: 12px 14px; font-weight: normal; }
 button.kite-machines-example:hover { background-color: @kite_fill; }
-.kite-machines-more > title { padding: 4px 0; font-weight: 500; }
 .kite-machines-fact { padding: 6px 14px; min-height: 28px; }

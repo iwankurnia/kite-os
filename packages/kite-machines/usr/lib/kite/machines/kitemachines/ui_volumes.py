@@ -417,7 +417,7 @@ class VolumeDetail(DetailPage):
         self.row = row
         created = containers.parse_time(row["created"])
         self.subtitle.set_text(" · ".join(x for x in (util.size(row["size"]), "In use" if row["used_by"] else "Unused",
-                                                      "made " + util.ago(created) if created else "", row["driver"]) if x))
+                                                      "made " + util.ago(created) if created else "", row["driver"] if row["driver"] != "local" else "") if x))
         used = []
         for c in getattr(self.page, "containers", ()):
             for m in c.get("Mounts") or []:

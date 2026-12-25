@@ -145,6 +145,36 @@ class ListField(Gtk.Box):
 
 
 # ------------------------------------------------------------------ dialog --
+class MoreOptions(Gtk.Box):
+    """The rarer fields, behind one button (a Gtk.Expander answers only on its words)."""
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.button = Gtk.ToggleButton()
+        kiteui.add_class(self.button, "kite-pill", "flat", "compact")
+        line = Gtk.Box(spacing=8)
+        self.arrow = kiteui.icon_image("pan-end-symbolic")
+        line.pack_start(self.arrow, False, False, 0)
+        line.pack_start(Gtk.Label(label="More options"), False, False, 0)
+        self.button.add(line)
+        self.button.set_halign(Gtk.Align.START)
+        self.button.connect("toggled", self.on_toggled)
+        self.pack_start(self.button, False, False, 0)
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self.box.set_margin_top(10)
+        self.reveal = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN, transition_duration=120)
+        self.reveal.add(self.box)
+        self.pack_start(self.reveal, False, False, 0)
+
+    def on_toggled(self, button):
+        self.reveal.set_reveal_child(button.get_active())
+        self.arrow.set_from_icon_name("pan-down-symbolic" if button.get_active() else "pan-end-symbolic", Gtk.IconSize.BUTTON)
+        self.arrow.set_pixel_size(16)
+
+    def set_expanded(self, on):
+        self.button.set_active(on)
+
+
 def made_up_password():
     """For an example's database: letters and digits only, so it fits every address and shell."""
     import secrets
@@ -213,11 +243,8 @@ def run_dialog(ctx, client, image="", preset=None):
     field(form, "Volumes and folders", volumes,
           "A volume's name or a folder of yours, then the folder in the container. Add :ro for read only.")
     prefs = ctx.prefs
-    more = Gtk.Expander(label="More options")
-    kiteui.add_class(more, "kite-machines-more")
-    options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-    options.set_margin_top(12)
-    more.add(options)
+    more = MoreOptions()
+    options = more.box
     form.pack_start(more, False, False, 0)
     command = text_entry("", "The image's own command when empty", mono=True)
     field(options, "Command", command)
@@ -269,6 +296,7 @@ def run_dialog(ctx, client, image="", preset=None):
     area.pack_start(scroller, True, True, 0)
     error.set_margin_start(22)                  # under the form, not at its end: it is seen wherever the form stands
     error.set_margin_end(22)
+    error.set_margin_top(8)
     error.set_margin_bottom(10)
     area.pack_start(error, False, False, 0)
     dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
@@ -416,5 +444,6 @@ def run_dialog(ctx, client, image="", preset=None):
     if not image and not preset:
         ports.add_line()
     dialog.show_all()
+    image_entry.select_region(0, 0)
     (name_entry if image else image_entry).grab_focus()
     return dialog

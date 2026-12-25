@@ -1,5 +1,6 @@
-"""Machines > Settings: the container engine and the docker command, start
-at sign-in, Battery saver, and what the computer can run.
+"""Machines > Settings: the container engine and the docker command, what a
+new container may take, registries, start at sign-in, Battery saver, and
+what the computer can run.
 
 Every switch acts at once (Windows 11's Settings): user units are enabled or
 disabled with `systemctl --user` in the background; nothing here needs a
@@ -17,7 +18,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import dockerctx, util  # noqa: E402
+from . import dockerctx, registries, util  # noqa: E402
 
 POWER_PATH_UNIT = "kite-machines-power.path"
 RESTART_UNIT = "podman-restart.service"
@@ -100,6 +101,8 @@ class SettingsPage(Gtk.Box):
                 "kvm": kvm_state(),
                 "docker": docker_engine_present(),
                 "versions": self.versions(),
+                "logins": registries.logins(),
+                "mirror": registries.mirror(),
             }
         self.ctx.run(read, self.fill, lambda e: (setattr(self, "building", False), self.ctx.toast(str(e))))
 
@@ -151,6 +154,35 @@ class SettingsPage(Gtk.Box):
                                 "Containers set to restart always or unless stopped start again", control=signin))
         children.append(card)
 
+        # -- new containers --
+        from .ui_container_more import cpu_choice, memory_choice
+        children.append(kiteui.section_label("New containers"))
+        card = kiteui.Card()
+        memory = memory_choice(int(prefs.get("run_memory") or 0))
+        memory.connect("changed", lambda c: self.on_default("run_memory", int(c.get_active_id())))
+        card.add_row(kiteui.Row("Memory", "The most a container may take when it is run here; the Run dialog can say otherwise", control=memory))
+        cpu = cpu_choice(float(prefs.get("run_cpus") or 0), os.cpu_count() or 1)
+        cpu.connect("changed", lambda c: self.on_default("run_cpus", float(c.get_active_id())))
+        card.add_row(kiteui.Row("Processors", None, control=cpu))
+        children.append(card)
+
+        # -- registries --
+        children.append(kiteui.section_label("Registries"))
+        card = kiteui.Card()
+        for registry, user in state["logins"]:
+            out = kiteui.pill_button("Sign out")
+            out.connect("clicked", lambda _b, r=registry: self.on_sign_out(r))
+            card.add_row(kiteui.Row("Docker Hub" if registry == "docker.io" else registry, "Signed in%s" % (" as " + user if user else ""), control=out))
+        sign_in = kiteui.pill_button("Sign in…")
+        sign_in.connect("clicked", lambda _b: self.on_sign_in())
+        card.add_row(kiteui.Row("Sign in to a registry", "For images that are not public, and to push yours. It opens a terminal "
+                                "with docker login: Machines never sees the password", control=sign_in))
+        if prefs.get("engine", "podman") == "podman":
+            change = kiteui.pill_button("Change…")
+            change.connect("clicked", lambda _b: self.on_mirror(state["mirror"]))
+            card.add_row(kiteui.Row("A mirror for Docker Hub", state["mirror"] or "None: images come from Docker Hub itself", control=change))
+        children.append(card)
+
         # -- battery --
         children.append(kiteui.section_label("Battery saver"))
         card = kiteui.Card()
@@ -168,14 +200,16 @@ class SettingsPage(Gtk.Box):
         usable, words = state["kvm"]
         card.add_row(kiteui.Row("Hardware virtualisation", words,
                                 icon="emblem-ok-symbolic" if usable else "dialog-warning-symbolic"))
-        self.storage_row = kiteui.Row("Container storage", "Measuring…")
+        free = kiteui.pill_button("Free up space…")
+        free.connect("clicked", lambda _b: self.ctx.show_page("overview", action="clean"))
+        self.storage_row = kiteui.Row("Container storage", "Measuring…", control=free)
         card.add_row(self.storage_row)
         versions = state["versions"]
         if versions:
             card.add_row(kiteui.Row("Versions", ", ".join("%s %s" % kv for kv in versions.items())))
         children.append(card)
 
-        self.body = kiteui.page(*children, width=860)
+        self.body = kiteui.page(*children, width=980)
         self.pack_start(self.body, True, True, 0)
         self.body.show_all()
         kiteui.focus_at(self.body, place)
@@ -192,6 +226,48 @@ class SettingsPage(Gtk.Box):
         self.ctx.run(lambda: folder_size(path), done)
 
     # ---- actions ----
+    def on_default(self, key, value):
+        self.ctx.prefs[key] = value
+        self.ctx.save_prefs()
+
+    def on_sign_in(self):
+        registry = kiteui.ask_text(self.ctx.window, "Sign in to a registry", "Its address, such as ghcr.io. Empty: Docker Hub.",
+                                   ok="Open the terminal", placeholder="Docker Hub")
+        if registry is None:
+            return
+        registry = registry.strip()
+        if registry and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*(:\d+)?(/[A-Za-z0-9._/-]+)?", registry):
+            self.ctx.toast("%s is not a registry's address." % registry)
+            return
+        try:
+            env = self.ctx.containers().cli_env()
+            subprocess.Popen(["kite-terminal", "--hold", "-T", "Sign in", "-e", "docker", "login"] + ([registry] if registry else []),
+                             env=env, start_new_session=True)
+        except Exception as e:                  # noqa: BLE001 (no engine, no terminal: said)
+            self.ctx.toast("Could not open it: %s" % e)
+
+    def on_sign_out(self, registry):
+        if kiteui.confirm(self.ctx.window, "Sign out of %s?" % ("Docker Hub" if registry == "docker.io" else registry),
+                          "The docker command and Machines forget the account.", ok="Sign out"):
+            try:
+                registries.logout(registry)
+            except OSError as e:
+                self.ctx.toast("Could not sign out: %s" % e.strerror)
+            self.build()
+
+    def on_mirror(self, now):
+        text = kiteui.ask_text(self.ctx.window, "A mirror for Docker Hub", "Images of Docker Hub are looked for there first, such as "
+                               "mirror.gcr.io or one of your company's. Empty: no mirror.", value=now, ok="Save", placeholder="mirror.gcr.io")
+        if text is None:
+            return
+        try:
+            registries.set_mirror(text)
+        except ValueError as e:
+            self.ctx.toast(str(e))
+        except OSError as e:
+            self.ctx.toast("Could not save it: %s" % e.strerror)
+        self.build()
+
     def on_engine(self, combo):
         engine = combo.get_active_id()
         if not engine or engine == self.ctx.prefs.get("engine"):

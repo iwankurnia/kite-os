@@ -269,7 +269,15 @@ class ContainerFiles:
         with tarfile.open(fileobj=out, mode="w") as tar:
             for info, data in members:
                 tar.addfile(info, io.BytesIO(data))
-        self.client.archive_put(self.ident, folder, out.getvalue())
+        try:
+            self.client.archive_put(self.ident, folder, out.getvalue())
+        except engine.EngineError as e:
+            if "resource busy" in str(e):
+                raise engine.EngineError("%s cannot be written from here: the engine puts it there itself (as hosts, hostname and "
+                                         "resolv.conf), or it is a file of this computer." % posixpath.join(folder, members[0][0].name)) from None
+            if "read-only" in str(e).lower():
+                raise engine.EngineError("That folder is read only in the container.") from None
+            raise
         self.forget()
 
     def make_folder(self, path):

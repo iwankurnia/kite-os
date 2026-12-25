@@ -1097,8 +1097,7 @@ def merge_libpod_ports(rows, native):
             row["Health"] = n["Status"]
         if isinstance(n.get("Restarts"), int):
             row["Restarts"] = n["Restarts"]
-        if any((p or {}).get("PublicPort") for p in row.get("Ports") or []):
-            continue
+        there = [p for p in row.get("Ports") or [] if (p or {}).get("PublicPort")]
         ports = []
         for p in n.get("Ports") or []:
             host, inner = p.get("host_port") or 0, p.get("container_port") or 0
@@ -1107,7 +1106,7 @@ def merge_libpod_ports(rows, native):
             for i in range(max(1, int(p.get("range") or 1))):
                 ports.append({"PublicPort": host + i, "PrivatePort": inner + i,
                               "Type": p.get("protocol") or "tcp", "IP": p.get("host_ip") or ""})
-        if ports:
+        if len(ports) > len(there):             # (of several, the compat list may name one)
             row["Ports"] = ports
     return rows
 

@@ -42,6 +42,10 @@ def pull_dialog(ctx, client, ref="", done=None):
     status = kiteui.label("", "kite-muted", wrap=True)
     status.set_no_show_all(True)
     box.pack_start(status, False, False, 0)
+    hub = kiteui.pill_button("Search Docker Hub…", icon="system-search-symbolic")
+    hub.set_halign(Gtk.Align.START)
+    hub.connect("clicked", lambda _b: (dialog.response(Gtk.ResponseType.CANCEL), search_dialog(ctx, client)))
+    box.pack_start(hub, False, False, 0)
     dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
     pull = dialog.add_button("Pull", Gtk.ResponseType.OK)
     kiteui.add_class(pull, "suggested-action")
@@ -74,6 +78,7 @@ def pull_dialog(ctx, client, ref="", done=None):
             return
         error.hide()
         entry.set_sensitive(False)
+        hub.hide()
         pull.set_sensitive(False)
         progress.set_fraction(0)
         progress.show()
@@ -112,6 +117,7 @@ def pull_dialog(ctx, client, ref="", done=None):
                 error.set_text(problem)
                 error.show()
                 entry.set_sensitive(True)
+                hub.show()
                 pull.set_sensitive(True)
                 return False
             short = containers._short_image(name)
@@ -332,16 +338,15 @@ class ImagesPage(EnginePage):
         columns.connect("clicked", self.table.columns_menu)
         pull = kiteui.pill_button("Pull an image", icon="kite-machines-pull-symbolic", suggested=True)
         pull.connect("clicked", lambda *_: self.pull())
-        hub = kiteui.pill_button("Search Docker Hub", icon="system-search-symbolic")
-        hub.connect("clicked", lambda *_: self.hub())
         more = kiteui.round_button("view-more-symbolic", "More", flat=False)
         more.connect("clicked", lambda b: menu_at(b, [
+            ("Search Docker Hub…", self.hub, True, "system-search-symbolic"),
             ("Build an image…", lambda: self.ctx.show_page("builds", action="new"), True, "kite-machines-build-symbolic"),
             ("Import from a file…", self.load_file, True, "document-open-symbolic"),
             None,
             ("Remove unused…", self.prune, True, "kite-machines-clean-symbolic")]))
         main, self.main = self.main, list_box
-        self.build_frame("Images", self.subtitle, toolbar(self.search, self.filter, columns, hub, more, pull))
+        self.build_frame("Images", self.subtitle, toolbar(self.search, self.filter, columns, more, pull))
         self.main = main
         self.body.set_spacing(12)
         self.bulk = BulkBar(self, (("save", "Save to a file", "document-save-symbolic"), ("delete", "Delete", "user-trash-symbolic")))

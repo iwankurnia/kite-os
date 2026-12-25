@@ -821,6 +821,10 @@ class ContainersPage(EnginePage):
         self.ctx.tell(cpu=details.totals(numbers)["cpu"], mem=details.totals(numbers)["mem"])
         if self.table.sort_key in ("cpu", "mem"):
             for item in getattr(self.table, "items", ()):
+                if item.sort.get("head"):
+                    cpu, mem = shared.get(item.group, (-1, -1))
+                    item.sort.update(cpu=cpu, mem=mem)
+                    continue
                 n = numbers.get(item.id)
                 item.sort.update(cpu=n["cpu"] if n else -1, mem=n["mem"] if n else -1)
             self.table.arrange()
@@ -858,7 +862,7 @@ class ContainersPage(EnginePage):
                 sig = (collapsed, group["running"], group["total"], group["working_dir"],
                        any(m["id"] in self.busy for m in group["containers"]))
                 items.append(Item("project:" + project, sig, lambda _i, g=group, c=collapsed: project_line(self, self.table, g, c),
-                                  group=project, sort={"head": True, "name": project}))
+                                  group=project, sort=dict(self.shared(group), head=True, name=project.lower())))
                 if collapsed:
                     continue
             for row in group["containers"]:
@@ -870,6 +874,12 @@ class ContainersPage(EnginePage):
                 items.append(Item(row["id"], sig, lambda _i, r=row, p=bool(project): container_line(self, self.table, r, p),
                                   group=project, sort=sort))
         self.table.set_rows(items)              # (what a search hides loses its tick: nobody sees it)
+
+    def shared(self, group):
+        """What a project's line is sorted by: what its containers take together."""
+        numbers = [self.numbers[m["id"]] for m in group["containers"] if m["id"] in self.numbers]
+        return {"cpu": sum(n["cpu"] for n in numbers) if numbers else -1, "mem": sum(n["mem"] for n in numbers) if numbers else -1,
+                "started": max(m["started"] for m in group["containers"]), "image": "", "short_id": "", "ports": 0}
 
     def rows_of(self, idents):
         idents = set(idents)
