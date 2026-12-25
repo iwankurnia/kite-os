@@ -9,6 +9,8 @@ Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 
 ## The phone's lessons (0.5.43, 2026-12-26)
 
+- `kite-touchpad`: a short tap is no right click because the compositor was busy: the lift that is already there is heard before a still finger counts as held (docs/lessons/shell.md, shell 8).
+
 What the phone project (kite-os-phone) learnt about the compositor, brought here: `docs/lessons/compositor.md`.
 
 - **A press of the power button lights a dark screen here and now** (`kite-power-key`, `light()`), whoever darkened it and whatever else

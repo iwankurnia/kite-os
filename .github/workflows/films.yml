@@ -7,7 +7,7 @@ name: Films of the compositor
 # speed. Publishes nothing.
 on:
   push:
-    branches: [main, claude/lessons-compositor]
+    branches: [main]
     paths:
       - 'compositor/**'
       - 'patches/wayfire/**'
