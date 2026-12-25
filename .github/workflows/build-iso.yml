@@ -100,7 +100,9 @@ jobs:
           # version, 3~bpo13) as "." (3.bpo13): name the files that way
           # first, so kite-packages.sha256 lists the names kite-update gets.
           for f in kite-*~*.deb; do [ -e "$f" ] && mv -v "$f" "${f//\~/.}"; done
-          sha256sum kite-*.deb | tee kite-packages.sha256
+          # The release's name stands in it, so that a signature is good for this
+          # release only (docs/SIGNED-RELEASES.md).
+          { echo "# $GITHUB_REPOSITORY $TAG"; sha256sum kite-*.deb; } | tee kite-packages.sha256
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --prerelease --latest=false \
               --title "KiteOS ${TAG#v}" --generate-notes || true
