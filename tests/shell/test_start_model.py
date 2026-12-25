@@ -161,11 +161,6 @@ def test_tidy():
     assert start.tidy(dup)["order"] == ["b"]                              # never a second copy
 
 
-def test_grid():
-    cfg = {"order": ["a", fkey("F"), "gone", fkey("Missing")], "folders": {"F": ["b", "c"]}}
-    assert start.grid([{"id": "a"}, {"id": "b"}], cfg) == [("app", "a"), ("folder", "F")]
-
-
 # ---------------------------------------------------------------- folders --
 def test_make_and_fill_folder():
     cfg = {"order": ["a", "b", "c"], "folders": {}}
@@ -194,17 +189,15 @@ def test_remove_from_folder_goes_after_it():
     assert out["order"] == ["x", fkey("F"), "b", "y"] and out["folders"]["F"] == ["a", "c"]
 
 
-def test_commit_drop():
-    cfg = {"order": ["a", fkey("F"), "b"], "folders": {"F": ["c", "d", "e"]}}
-    # within All apps: the live order wins
-    out = start.commit_drop(cfg, "b", None, None, ["b", "a", fkey("F")])
-    assert out["order"] == ["b", "a", fkey("F")]
-    # out of the folder into All apps
-    out = start.commit_drop(cfg, "d", "F", None, ["a", "d", fkey("F"), "b"])
-    assert out["order"] == ["a", "d", fkey("F"), "b"] and out["folders"]["F"] == ["c", "e"]
-    # from All apps into a folder, at a place
-    out = start.commit_drop(cfg, "a", None, "F", ["c", "a", "d", "e"])
+def test_place_in_folder():
+    cfg = {"order": ["a", fkey("F"), "b"], "folders": {"F": ["c", "d", "e"], "G": ["g", "h", "i"]}}
+    # from All Apps into a folder, at a place
+    out = data.place_in_folder(cfg, "a", "F", ["c", "a", "d", "e"])
     assert out["folders"]["F"] == ["c", "a", "d", "e"] and "a" not in out["order"]
+    # within the folder, and out of another one
+    assert data.place_in_folder(cfg, "e", "F", ["e", "c", "d"])["folders"]["F"] == ["e", "c", "d"]
+    out = data.place_in_folder(cfg, "g", "F", ["c", "d", "e", "g"])
+    assert out["folders"] == {"F": ["c", "d", "e", "g"], "G": ["h", "i"]}
 
 
 def test_move_item_and_drop_zone():
@@ -221,11 +214,10 @@ def test_move_item_and_drop_zone():
 # ------------------------------------------------------------- open folder --
 def test_folder_size_follows_its_apps():
     """An open folder fits its apps: one row of up to 4, then rows of 4, up
-    to 3 rows; past 12 it stays 3 x 4 and turns pages (owner, 2026-12-03)."""
-    assert (start.FOLDER_COLUMNS, start.FOLDER_ROWS) == (4, 3)
+    to 2 rows; past 8 it turns pages (owner's picture, 2026-12-25)."""
+    assert (data.FOLDER_COLUMNS, data.FOLDER_ROWS) == (4, 2)
     expect = {0: (1, 1, False), 1: (1, 1, False), 2: (2, 1, False), 3: (3, 1, False),
-              4: (4, 1, False), 5: (4, 2, False), 8: (4, 2, False), 9: (4, 3, False),
-              12: (4, 3, False), 13: (4, 3, True), 25: (4, 3, True), 200: (4, 3, True)}
+              4: (4, 1, False), 5: (4, 2, False), 8: (4, 2, False), 9: (4, 2, True), 200: (4, 2, True)}
     for count, size in expect.items():
         assert start.folder_grid(count) == size, count
     # the two limits are the only numbers: 4 rows of 3 would be one change

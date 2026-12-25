@@ -25,6 +25,10 @@
 /* start.css: the drawer's glass edge (its tint follows @theme_bg_color by itself) */
 @define-color start_glass_edge alpha(white, 0.14);
 @define-color start_glass_shine alpha(white, 0.05);
+@define-color start_tile alpha(white, 0.06);
+@define-color start_tile_strong alpha(white, 0.08);
+@define-color start_line alpha(white, 0.10);
+@define-color start_line_strong alpha(white, 0.20);
 /* shell.css and notify.css: the pop-ups' and notifications' glass edge */
 @define-color shell_glass_edge alpha(white, 0.14);
 @define-color shell_glass_shine alpha(white, 0.05);
