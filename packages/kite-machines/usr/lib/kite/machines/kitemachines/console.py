@@ -153,7 +153,8 @@ class ConsoleWindow(kiteui.Window):
         self.state_thumb = ui_vms.Thumb(384, 240)
         self.state_thumb.set_halign(Gtk.Align.CENTER)
         box.pack_start(self.state_thumb, False, False, 0)
-        self.state_title = kiteui.label("", "kite-machines-task-title", xalign=0.5)
+        self.state_title = kiteui.label("", "kite-machines-task-title", wrap=True, xalign=0.5)
+        self.state_title.set_justify(Gtk.Justification.CENTER)
         self.state_title.set_halign(Gtk.Align.CENTER)
         box.pack_start(self.state_title, False, False, 0)
         self.state_text = kiteui.label("", "kite-muted", wrap=True, xalign=0.5)
@@ -250,7 +251,7 @@ class ConsoleWindow(kiteui.Window):
 
     def refresh_state(self):
         def work():
-            return self.manager.state(self.name)
+            return (self.manager or self.ctx.vms()).state(self.name)
 
         def failed(error):
             self.show_state("The screen cannot open", ui_vms.words(error))
@@ -308,6 +309,7 @@ class ConsoleWindow(kiteui.Window):
         def failed(error):
             if not self.closing:
                 self.note(ui_vms.words(error), 6)
+                self.refresh_state()            # "Starting…" does not stay for ever
             return False
         self.ctx.run(go, done, failed)
 

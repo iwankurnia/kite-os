@@ -160,7 +160,7 @@ class EnginePage(Gtk.Box):
         button = None
         if getattr(error, "fuse", False):
             # the home folder is on overlayfs (a live session): Podman needs fuse-overlayfs
-            button = Gtk.Box(spacing=8)
+            button = kiteui.Wrap(spacing=8)
             fuse = kiteui.pill_button("Use FUSE storage", suggested=True)
             fuse.set_tooltip_text("Podman then layers images with fuse-overlayfs "
                                   "(~/.config/containers/storage.conf)")
@@ -706,7 +706,7 @@ class ContainersPage(EnginePage):
             return
         self.signature = signature
         adj = self.scroller.get_vadjustment()
-        where = adj.get_value()
+        where, place = adj.get_value(), kiteui.focus_place(self.body)
         self.clear_body()
         if not self.rows:
             self.body.pack_start(self.empty(), True, True, 0)
@@ -729,10 +729,11 @@ class ContainersPage(EnginePage):
                     card.add_row(ContainerRow(self, row))
             self.body.pack_start(card, False, False, 0)
         self.body.show_all()
+        kiteui.focus_at(self.body, place)
         GLib.idle_add(lambda: (adj.set_value(min(where, adj.get_upper() - adj.get_page_size())), False)[1])
 
     def empty(self):
-        buttons = Gtk.Box(spacing=8)
+        buttons = kiteui.Wrap(spacing=8)
         buttons.set_halign(Gtk.Align.CENTER)
         try_it = kiteui.pill_button("Try nginx, a web server", suggested=True)
         try_it.connect("clicked", lambda b: self.try_nginx(b))

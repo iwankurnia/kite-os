@@ -53,3 +53,14 @@ Worktree `../audit-extras`, branch `claude/audit-extras`. Each fault in one line
 - Dialogs were taller than a small screen with large text: their fields scroll. The pen's note wraps.
 - A picture in a notebook from somebody else that says it is 60,000 px across is not opened (all memory otherwise).
 - Menus opened with the keyboard stood at the pointer (`kiteui.popup_menu`, shared).
+
+## Machines (kite-machines): code done, looks still to do on the desk
+- Switches in Settings stayed on when systemd or the docker command refused; 3D acceleration too: they go back, with the reason.
+- After every change lists, buttons and settings were made anew and the keyboard's place was lost (Containers, Images, Volumes, a machine's buttons and settings, Overview).
+- Start, Pause and the others took a second click while the first still ran ("already running"): they wait.
+- The screen window said "Starting…" for ever when the machine could not start.
+- Reasons vanished after 4 seconds however long: up to 20 by length.
+- A log without line ends grew in memory without bound: 2 million characters at most.
+- "Clean up" had no title and no margins; its long lines, the Overview's four buttons, empty pages' buttons and a job's page held a narrow window wide.
+- Settings stayed marked in the side bar beside the page opened next.
+- "Timestamps" and "Wrap lines" are tool bar toggles with one name for both states: right as they are (rule 6). The log and the details have names for a screen reader.

@@ -116,6 +116,7 @@ class VolumesPage(EnginePage):
         if signature == self.signature and self.body.get_children():
             return
         self.signature = signature
+        place = kiteui.focus_place(self.body)
         self.clear_body()
         if not self.rows:
             create = kiteui.pill_button("Create a volume", suggested=True)
@@ -134,6 +135,7 @@ class VolumesPage(EnginePage):
                 card.add_row(VolumeRow(self, row))
             self.body.pack_start(card, False, False, 0)
         self.body.show_all()
+        kiteui.focus_at(self.body, place)
 
     # ---- actions ----
     def folder(self, row):

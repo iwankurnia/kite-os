@@ -33,7 +33,8 @@ except (ValueError, ImportError):
 TABS = (("logs", "Logs"), ("terminal", "Terminal"), ("stats", "Stats"), ("inspect", "Inspect"),
         ("mounts", "Mounts"))
 LOG_TAIL = 2000          # lines asked for when the log opens
-LOG_CAP = 5000           # lines kept in the view (memory stays bounded)
+LOG_CAP = 5000           # lines kept in the view (memory stays bounded) ...
+LOG_CHARS = 2000000      # ... and characters: a program may write for ever without a line end
 SEARCH_CAP = 2000        # matches highlighted at most
 # Lines coloured by what they say, whichever stream they came on (nginx and
 # many others write ordinary notices to stderr, so stderr itself is no sign)
@@ -51,8 +52,9 @@ def theme_colour(widget, name, fallback):
     return rgba
 
 
-def text_view():
+def text_view(name):
     view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+    view.get_accessible().set_name(name)
     kiteui.add_class(view, "kite-mono", "kite-machines-log")
     view.set_left_margin(12)
     view.set_right_margin(12)
@@ -199,7 +201,7 @@ class LogsView(Gtk.Box):
         buttons.pack_start(copy, False, False, 0)
         buttons.pack_start(clear, False, False, 0)
         self.pack_start(toolbar(bar, self.state, self.timestamps, self.wrap, buttons), False, False, 0)
-        self.view = text_view()
+        self.view = text_view("Log")
         self.view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         buf = self.view.get_buffer()
         # created in this order so a line with both words is red (later tags win)
@@ -313,9 +315,11 @@ class LogsView(Gtk.Box):
             for match in pattern.finditer(text):
                 buf.apply_tag(tag_, buf.get_iter_at_offset(start_offset + match.start()),
                               buf.get_iter_at_offset(start_offset + match.end()))
-        lines = buf.get_line_count()
-        if lines > LOG_CAP:
-            cut = buf.get_iter_at_line(lines - LOG_CAP)
+        lines, chars = buf.get_line_count(), buf.get_char_count()
+        if lines > LOG_CAP or chars > LOG_CHARS:
+            cut = buf.get_iter_at_line(max(0, lines - LOG_CAP))
+            if chars - cut.get_offset() > LOG_CHARS:
+                cut = buf.get_iter_at_offset(chars - LOG_CHARS * 3 // 4)
             removed = cut.get_offset()
             buf.delete(buf.get_start_iter(), cut)
             start_offset = max(0, start_offset - removed)
@@ -659,7 +663,7 @@ class InspectView(Gtk.Box):
         bar.pack_start(count, False, False, 0)
         bar.pack_end(copy, False, False, 0)
         self.pack_start(bar, False, False, 0)
-        self.view = text_view()
+        self.view = text_view("Everything the engine knows of the container")
         self.finder = Finder(self.view, entry, count)
         self.pack_start(framed(self.view), True, True, 0)
         self.shown_text = None

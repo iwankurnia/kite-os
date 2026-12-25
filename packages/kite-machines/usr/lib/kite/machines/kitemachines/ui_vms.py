@@ -249,7 +249,8 @@ class Tile(Gtk.FlowBoxChild):
         icon, tip = primary_look(vm["state"])
         self.button.get_child().set_from_icon_name(icon, Gtk.IconSize.BUTTON)
         self.button.set_tooltip_text(tip)
-        self.button.set_sensitive(vm["state"] not in ("saving", "stopping", "starting"))
+        self.button.set_sensitive(vm["state"] not in ("saving", "stopping", "starting") and
+                                  vm["name"] not in self.page.busy_names)
         self.set_tooltip_text(None)
 
 
@@ -610,8 +611,9 @@ class VmsPage(Gtk.Box):
                 self.ctx.open_console(name)
         self.act(name, lambda m: m.start(name), after=after)
 
-    def act(self, name, work, done_words=None, after=None):
-        """WORK(manager) in a thread; a toast with what went wrong."""
+    def act(self, name, work, done_words=None, after=None, refused=None):
+        """WORK(manager) in a thread; a toast with what went wrong (then REFUSED()).
+        The machine's buttons wait meanwhile: a second click is no second start."""
         manager = self.manager
 
         def run():
@@ -628,9 +630,15 @@ class VmsPage(Gtk.Box):
         def failed(error):
             self.busy_names.discard(name)
             self.ctx.toast(words(error))
+            if refused is not None:
+                refused()
             self.queue_refresh(50)
             return False
         self.busy_names.add(name)
+        if name in self.tiles:
+            self.tiles[name].button.set_sensitive(False)
+        if self.detail is not None and self.detail.name == name:
+            self.detail.buttons.set_sensitive(False)
         self.ctx.run(run, done, failed)
 
     def machine_menu(self, widget, vm):
@@ -982,6 +990,8 @@ class DetailView(Gtk.Box):
             self.load_snapshots()
 
     def fill_buttons(self, vm):
+        place = kiteui.focus_place(self.buttons)
+        self.buttons.set_sensitive(vm["name"] not in self.page.busy_names)
         for child in self.buttons.get_children():
             self.buttons.remove(child)
             child.destroy()
@@ -1020,6 +1030,7 @@ class DetailView(Gtk.Box):
             if state == "stopping":
                 button("Force off", "system-shutdown-symbolic", lambda: page.force_off(name))
         self.buttons.show_all()
+        kiteui.focus_at(self.buttons, place)
         notes = {
             "suspended": "Saved to disk: it starts where it left off.",
             "paused": "Paused: it uses memory but no processor time.",
@@ -1165,9 +1176,6 @@ class TaskView(Gtk.Box):
         self.done = False
         self.last = 0.0
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_valign(Gtk.Align.CENTER)
-        box.set_halign(Gtk.Align.CENTER)
-        box.set_size_request(min(420, PAGE_WIDTH), -1)
         box.pack_start(kiteui.label(title, "kite-machines-task-title", wrap=True), False, False, 0)
         self.bar = Gtk.ProgressBar()
         box.pack_start(self.bar, False, False, 0)
@@ -1178,9 +1186,9 @@ class TaskView(Gtk.Box):
             cancel.set_halign(Gtk.Align.END)
             cancel.connect("clicked", lambda _b: self.cancel())
             box.pack_start(cancel, False, False, 0)
-        box.set_margin_start(24)
-        box.set_margin_end(24)
-        self.pack_start(box, True, True, 0)
+        holder = kiteui.page(box, width=420, scroll=False)
+        holder.set_valign(Gtk.Align.CENTER)
+        self.pack_start(holder, True, True, 0)
 
     def progress(self, fraction, text=None):
         """From any thread."""
