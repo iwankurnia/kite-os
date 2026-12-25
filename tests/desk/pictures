@@ -99,7 +99,7 @@ SCREENS = [
     shell("quick-networks", ("sh", "kite-shell-action quick-settings"), ("click", "Choose a network")),
     shell("quick-devices", ("sh", "kite-shell-action quick-settings"), ("click", "Choose a device")),
     shell("quick-sound", ("sh", "kite-shell-action quick-settings"), ("click", "Sound output")),
-    shell("quick-mode", ("sh", "kite-shell-action quick-settings"), ("click", "Choose a mode")),
+    shell("quick-layout", ("sh", "kite-shell-action quick-settings"), ("click", "Choose a layout")),
     shell("power-menu", ("sh", "kite-shell-action power-menu")),
     shell("clipboard", ("sh", "kite-shell-action clipboard")),
     shell("emoji", ("sh", "kite-shell-action emoji")),

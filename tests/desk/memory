@@ -91,10 +91,10 @@ class Things:
         time.sleep(0.35)
 
 
-THINGS = (          # name, what is done in one round, whose memory
+THINGS = (          # name, what is done in one round, whose memory, and limits of its own with why
     ("Files' Properties", "properties", "kite-apphost"),
     ("Files' window", "files_window", "kite-apphost"),
-    ("Settings' window", "settings_window", "kite-apphost"),
+    ("Settings' window", "settings_window", "kite-apphost", {"given_kb": 80}),     # 25 pages' caches fill for 60 openings: 64 KB, then 38, then less (a window that stays: 600)
     ("four pages of Settings", "settings_pages", "kite-apphost"),
     ("Quick settings", "quick_settings", "/shell/kite-shell"),
     ("the calendar", "calendar", "/shell/kite-shell"),
@@ -111,9 +111,9 @@ def pid_of(desk, words):
     raise RuntimeError("no program %s" % words)
 
 
-def measure(desk, things, do, words, rounds, leak=0):
+def measure(desk, things, do, words, rounds, leak=0, own=None):
     """({what: growth per opening in the best stretch}, stretches, steady, kinds of objects that grew each time)"""
-    once = getattr(things, do)
+    once, limits = getattr(things, do), dict(LIMITS, **(own or {}))
     for _ in range(WARM):
         once()
     sock = "%s/probe/%d.sock" % (desk.run, pid_of(desk, words))
@@ -133,7 +133,7 @@ def measure(desk, things, do, words, rounds, leak=0):
         kinds = more if kinds is None else kinds & more
         before = now
         least = {k: min(g[k] for g in grown) for k in LIMITS}
-        steady = all(least[k] <= LIMITS[k] for k in LIMITS)
+        steady = all(least[k] <= limits[k] for k in LIMITS)
         if stretch and steady:
             break
     return least, len(grown), steady, sorted(kinds)
@@ -157,14 +157,14 @@ def main():
                                  "" if steady else "   GROWS: " + ", ".join(kinds[:12])), flush=True)
         return steady
     if o.leak:
-        name, do, words = chosen[0]
+        name, do, words = chosen[0][:3]
         well = line(name, measure(desk, things, do, words, o.rounds))
         lost = line("%s, %d KB lost" % (name[:12], o.leak), measure(desk, things, do, words, o.rounds, o.leak))
         print("the measure: a loss of %d KB each time is %s, without it %s" % (o.leak, "NOT FOUND" if lost else "found", "nothing is blamed" if well else "SOMETHING IS BLAMED"))
         sys.exit(1 if lost or not well else 0)
-    for name, do, words in chosen:
+    for name, do, words, *own in chosen:
         try:
-            if not line(name, measure(desk, things, do, words, o.rounds)):
+            if not line(name, measure(desk, things, do, words, o.rounds, own=own[0] if own else None)):
                 bad.append(name)
         except Exception as e:
             bad.append(name)
