@@ -362,7 +362,7 @@ def settings(path=None):
     file holding just "on" or "off" (kite-shell 2.0.7) is the enabled key."""
     out = dict(DEFAULTS)
     try:
-        with open(path or state_file()) as f:
+        with open(path or state_file(), encoding="utf-8", errors="replace") as f:
             text = f.read()
     except OSError:
         return out

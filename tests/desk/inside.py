@@ -83,6 +83,13 @@ shell_ini = ["[kite-shell]", "theme_mode = %s" % O["theme"]] + [s.replace("=", "
 shell_ini += ["", "[output:HEADLESS-1]", "mode = %sx%s@60000" % (W, H), "scale = %s" % O["scale"]]
 with open(HOME + "/.config/kite/shell.ini", "w") as f:
     f.write("\n".join(shell_ini) + "\n")
+if O.get("damage"):
+    for name in ("shell.ini", "wayfire.ini", "look.ini", "desktop.json", "start.json", "accent", "accent-colour", "scale", "scale-wayland",
+                 "idle.conf", "nightlight.conf", "shortcuts.json", "keys", "locale.conf", "taskbar.json", "notifications.conf",
+                 "display.conf", "buttons.conf", "autobrightness.json", "backup.json", "cast.json", "screen-places.json", "lid-output.json",
+                 "display-off.json", "only-screen.json", "rotate.json", "phones.json", "bluetooth-used.json", "headphones.conf"):
+        with open(HOME + "/.config/kite/" + name, "wb") as f:
+            f.write({"junk": b"\xff\xfe{[kite\n= \x80\n[]\n]", "nuls": b"\0" * 200, "empty": b""}[O["damage"]])
 env.update(WLR_HEADLESS_OUTPUTS="1")
 if O["app"]:
     with open("/tmp/wayfire.ini", "w") as f:
@@ -100,13 +107,20 @@ env.update(WAYLAND_DISPLAY="wayland-1", XDG_CURRENT_DESKTOP="KiteOS", XDG_SESSIO
            WAYFIRE_SOCKET=RUN + "/kite-wayfire.socket",
            XDG_DATA_DIRS="/usr/local/share:/usr/share/kite/shell/xdg:/usr/share/kite/xdg:/usr/share",
            XDG_CONFIG_DIRS="/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-config:/etc/xdg")
-subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "%sx%s@60" % (W, H), "--scale", str(O["scale"])], env=env)
+
+
+def screen():
+    subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "%sx%s@60" % (W, H), "--scale", str(O["scale"])], env=env)
+
+
+screen()
 if O["text"] != 1.0:
     subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "text-scaling-factor", str(O["text"])], env=env)
 if not O["app"]:
     wait(lambda: "kite-shell" in subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout and
          os.path.isdir(RUN + "/probe") and os.listdir(RUN + "/probe"), 20, "the shell did not start")
     time.sleep(1.5)
+    screen()                # the session's own settings, read again as the shell starts, put the scale back to 1
 else:
     start(["bash", "-c", O["app"]])
 

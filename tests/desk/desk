@@ -3,7 +3,7 @@
 itself. Nothing is installed and nothing reaches the desktop in use.
 
     desk up NAME [--size 1366x768] [--scale 1] [--theme light|dark] [--text 1.25]
-                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE]     (--app: a bare compositor with one program)
+                 [--app COMMAND] [--no-sound] [--soft] [--set KEY=VALUE] [--home-mb 30] [--damage junk|nuls|empty]     (--app: a bare compositor with one program)
     desk down NAME | desk list | desk log NAME [WORDS]
     desk run NAME COMMAND ...           a program inside, in the background
     desk sh NAME 'COMMAND'              the same, waited for, with what it prints
@@ -122,7 +122,7 @@ class Desk:
                 "--symlink", "usr/lib64", "/lib64", "--ro-bind", "/etc", "/etc", "--ro-bind", "/var", "/var", "--ro-bind", "/sys", "/sys",
                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/run", "--dir", "/run/user", "--bind", self.run, "/run/user/%d" % os.getuid(),
                 "--bind", self.dir + "/tmp", "/tmp", "--tmpfs", "/home", "--bind", self.dir + "/home", os.path.expanduser("~"),
-                "--ro-bind", HERE, "/desk", "--tmpfs", "/dev/shm", "--dir", "/run/kite"]
+                "--ro-bind", HERE, "/desk", "--ro-bind", REPO + "/tests", "/tests", "--tmpfs", "/dev/shm", "--dir", "/run/kite"]
         if os.path.isdir("/opt"):
             cmd += ["--ro-bind", "/opt", "/opt"]
         if os.path.isdir("/dev/dri"):
@@ -149,7 +149,10 @@ class Desk:
         cmd += ["--clearenv"]
         for key, value in env.items():
             cmd += ["--setenv", key, value]
-        choices = {"size": o.size, "scale": o.scale, "theme": o.theme, "text": o.text, "app": o.app, "sound": not o.no_sound,
+        if o.home_mb:               # a small disk of its own, to fill (desk log then has no ~/.local/state)
+            at = cmd.index(self.dir + "/home")
+            cmd[at - 1:at + 2] = ["--size", str(o.home_mb << 20), "--tmpfs", os.path.expanduser("~")]
+        choices = {"damage": o.damage, "size": o.size, "scale": o.scale, "theme": o.theme, "text": o.text, "app": o.app, "sound": not o.no_sound,
                    "set": o.set or [], "tools": bool(TOOLS)}
         cmd += ["/usr/bin/python3", "/desk/inside.py", json.dumps(choices)]
         log = open(self.dir + "/log", "w")
@@ -319,8 +322,11 @@ class Desk:
                     if base is g and best[0].get("role") == "desktop-environment":
                         spot = (g["x"], g["y"])
                     mine.remove(best[0])
+                elif "kl-window" in w["widgets"][0]["classes"]:     # a lock surface fills the screen, and the compositor lists no view for it
+                    spot = (0, 0)
                 out.append((pid, w, spot))
-        return out
+        locked = [o for o in out if o[2] and "kl-window" in o[1]["widgets"][0]["classes"]]
+        return locked or out            # nothing else can be seen or reached while the screen is locked
 
     def find(self, words):
         """The middle of the control with WORDS (its text, name or tooltip) on the screen."""
@@ -484,6 +490,8 @@ def main():
         p.add_argument("--standalone", action="store_true", help="each app in a process of its own (KITE_APPHOST=0)")
         p.add_argument("--set", action="append", help="KEY=VALUE for kite-shell-config set kite-shell")
         p.add_argument("--env", action="append")
+        p.add_argument("--home-mb", type=int, help="the home on a disk of so many MB")
+        p.add_argument("--damage", choices=("junk", "nuls", "empty"), help="every settings file is damaged like that")
         desk.up(p.parse_args(rest))
     elif verb == "down":
         desk.down()

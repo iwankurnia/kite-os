@@ -505,7 +505,7 @@ def pam_text(folder=None):
     methods in it)."""
     folder = folder or os.environ.get("KITE_PAM_DIR", "/etc/pam.d")
     try:
-        with open(os.path.join(folder, PAM_SERVICE), encoding="utf-8") as f:
+        with open(os.path.join(folder, PAM_SERVICE), encoding="utf-8", errors="replace") as f:
             return f.read()
     except OSError:
         return ""

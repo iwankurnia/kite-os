@@ -563,7 +563,7 @@ def read_excludes(path):
     """The patterns of an exclude file: blank lines and # comments dropped."""
     out = []
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 line = line.rstrip("\n")
                 if line.strip() and not line.lstrip().startswith("#"):
