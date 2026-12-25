@@ -28,6 +28,7 @@ from . import engine, names, places
 PART = re.compile(r"^\.(?P<name>.*)" + re.escape(engine.PART) + r"[0-9a-f]{6}$", re.S)
 KEPT_DAYS = 30              # one whose drive never came back
 _state = {"leaving": False}
+_taken = set()              # the notes somebody has just answered here
 
 
 def folder():
@@ -41,10 +42,25 @@ def leaving():
     _state["leaving"] = True
 
 
+def take(entry):
+    """ENTRY is being answered: no other window offers it meanwhile. False
+    when somebody was quicker."""
+    if entry.path in _taken or not os.path.exists(entry.path):
+        return False
+    _taken.add(entry.path)
+    return True
+
+
+def give_back(entry):
+    """The answer came to nothing: it is offered again."""
+    _taken.discard(entry.path)
+
+
 class Entry:
-    def __init__(self, path, op, sources, dest, point="/", started=0):
+    def __init__(self, path, op, sources, dest, point="/", started=0, there=()):
         self.path, self.op, self.sources, self.dest = path, op, sources, dest
         self.point, self.started = point, started
+        self.there = set(there)     # names of the sources that DEST had already before this began
 
 
 # ------------------------------------------------------------ written down --
@@ -76,14 +92,21 @@ def _at_once(op, sources, dest):
         return False
 
 
-def begin(op, sources, dest):
+def begin(op, sources, dest, instead=None):
     """Write it down; the file's path, or None when even that failed (a full
-    disk must not keep anybody from moving things off it)."""
+    disk must not keep anybody from moving things off it). What INSTEAD, the
+    one this goes on with, did not find there is this copy's own as well."""
     dest = os.path.abspath(dest)
-    data = {"op": op, "sources": [os.path.abspath(s) for s in sources], "dest": dest,
+    names_ = [os.path.basename(os.path.abspath(s)) for s in sources]
+    there = [n for n in names_ if os.path.lexists(os.path.join(dest, n)) and (instead is None or n in instead.there)]
+    data = {"op": op, "sources": [os.path.abspath(s) for s in sources], "dest": dest, "there": there,
             "point": places.mount_of(dest)[0], "pid": os.getpid(), "born": _born(os.getpid()),
-            "boot": _boot(), "started": int(time.time())}
+            "boot": _boot(), "started": instead.started if instead is not None else int(time.time())}
     path = os.path.join(folder(), "copy-%s.json" % secrets.token_hex(6))
+    return path if _write(path, data) else None
+
+
+def _write(path, data):
     try:
         os.makedirs(folder(), mode=0o700, exist_ok=True)
         with open(path + ".new", "w", encoding="ascii") as f:       # (json writes odd bytes as \\udcXX)
@@ -96,11 +119,21 @@ def begin(op, sources, dest):
             os.fsync(fd)                # its name too
         finally:
             os.close(fd)
-        return path
+        return True
     except OSError:
         end(path + ".new")
         end(path)
-        return None
+        return False
+
+
+def _let_go(ticket):
+    """Nobody works on TICKET any more, and it is not over."""
+    try:
+        with open(ticket, encoding="ascii") as f:
+            data = json.load(f)
+        _write(ticket, dict(data, born=None))
+    except (OSError, ValueError, TypeError):
+        pass
 
 
 def end(ticket):
@@ -114,18 +147,32 @@ def end(ticket):
 def written(op, sources, dest, run, instead=None):
     """RUN() with the job written down until it is over. INSTEAD: the entry
     this one continues, crossed out once this one is written."""
-    ticket = None if dest is None or _at_once(op, sources, dest) else begin(op, sources, dest)
-    if instead is not None and (ticket or dest is None):
-        end(instead.path)
-    result = None
     try:
-        result = run()
-        if instead is not None and not ticket:      # (that could not be written down: the old one held till here)
+        if instead is not None:
+            clean(instead)
+        ticket = None if dest is None or _at_once(op, sources, dest) else begin(op, sources, dest, instead)
+        if instead is not None and ticket:          # (else the old one holds till the end)
             end(instead.path)
-        return result
+        over = True
+        try:
+            result = run()
+            # Not over: stopped by the end of the session, a drive that was pulled out (it may come back),
+            # or one that went on and had no room (there may be some later).
+            if _state["leaving"] and result.cancelled:
+                over = False
+            elif result.trouble and (result.unplugged or instead is not None):
+                over = False
+                if ticket:
+                    _let_go(ticket)
+            return result
+        finally:
+            if over:
+                end(ticket)
+                if instead is not None:
+                    end(instead.path)
     finally:
-        if not (_state["leaving"] and (result is None or result.cancelled)):
-            end(ticket)
+        if instead is not None:
+            give_back(instead)
 
 
 # ------------------------------------------------------------ and read again --
@@ -149,7 +196,8 @@ def _entries():
         try:
             with open(path, encoding="ascii") as f:
                 data = json.load(f)
-            entry = Entry(path, data["op"], data["sources"], data["dest"], data["point"], int(data["started"]))
+            entry = Entry(path, data["op"], data["sources"], data["dest"], data["point"], int(data["started"]),
+                          data.get("there", ()))
             good = entry.op in ("copy", "move") and entry.sources and isinstance(entry.sources, list) and \
                 all(isinstance(p, str) and p.startswith("/") for p in entry.sources + [entry.dest, entry.point])
             working = data["boot"] == _boot() and data["born"] is not None and _born(int(data["pid"])) == data["born"]
@@ -174,7 +222,7 @@ def interrupted():
     here waits for it; a move with nothing left to move was in fact over."""
     out = []
     for entry, working in _entries():
-        if working:
+        if working or entry.path in _taken:
             continue
         if not (os.path.isdir(entry.dest) and places.mount_of(entry.dest)[0] == entry.point):
             here = False                # the drive is away (its empty mount point is not the drive)
@@ -206,17 +254,20 @@ def answer(entry, ask, cancel=None):
     chosen = {}         # "do the same for the others", kept here: the engine would use it for our own files too
 
     def ask_conflict(clash):
-        if clash.kind == "folder":
+        # A folder that was there before this copy is asked about, as the copy itself did: the answer may
+        # have been to keep both. Any other is the copy's own.
+        if clash.kind == "folder" and not (clash.folder == entry.dest and clash.name in entry.there):
             return engine.MERGE, False
-        if clash.kind == "file" and abs(clash.src_mtime - clash.dst_mtime) < 2.1:       # (FAT: to two seconds)
+        if clash.kind == "file":
+            same_time = abs(clash.src_mtime - clash.dst_mtime) < 2.1                    # (FAT: to two seconds)
             whole = cut = False
-            if clash.dst_size <= clash.src_size:
+            if clash.dst_size == clash.src_size or same_time and clash.dst_size < clash.src_size:
                 whole, cut = _compare(clash.src, clash.dst, cancel)
             if whole and entry.op == "copy":
-                return engine.SKIP, False           # it is there
+                return engine.SKIP, False           # it is there (some drives and all links keep no time)
             # The same name, size and time are no proof that the words are there: a stick that lost its
             # power may have a file's name and nothing in it. A move takes its source away, so after another whole copy.
-            if whole or cut or _made_since(clash.dst, entry.started):
+            if whole or same_time and (cut or _made_since(clash.dst, entry.started)):
                 return engine.REPLACE, False
         reply = chosen.get(clash.kind, chosen.get("*"))
         if reply in clash.choices:
@@ -241,6 +292,8 @@ def _compare(source, copy, cancel=None):
     it and then nothing, or only zeros)."""
     begun = True
     try:
+        if os.path.islink(source) or os.path.islink(copy):      # a link is its words, not what they lead to
+            return os.path.islink(source) and os.path.islink(copy) and os.readlink(source) == os.readlink(copy), False
         with open(source, "rb") as a, open(copy, "rb") as b:
             while True:
                 if cancel is not None and cancel.is_set():
@@ -282,7 +335,8 @@ def clean(entry):
             return
         for name in listed:
             found = PART.match(name)
-            if not found or (wanted is not None and found.group("name") not in wanted):
+            if not found or (wanted is not None and found.group("name") not in wanted and
+                             names.without_number(found.group("name")) not in wanted):      # (keep both)
                 continue
             path = os.path.join(where, name)
             try:

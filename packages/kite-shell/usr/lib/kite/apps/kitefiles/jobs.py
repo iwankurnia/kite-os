@@ -211,11 +211,12 @@ class JobManager:
     # -------------------------------------------------------------- jobs ---
     def transfer(self, op, sources, dest, done=None, instead=None):
         """Copy or move SOURCES into DEST (None: Duplicate). INSTEAD: the
-        interrupted one (journal.Entry) that goes on with this."""
+        interrupted one (journal.Entry) that goes on with this. False when it
+        cannot even begin (said why)."""
         why = engine.check_sources(op, sources, dest)
         if why:
             kiteui.message(self.window, "Cannot %s" % op, why, error=True)
-            return
+            return False
         cancel = threading.Event()
 
         def ask(clash):
@@ -230,12 +231,8 @@ class JobManager:
         if dest is None:
             title = "Duplicating %s" % count
         icon = "folder-move-symbolic" if op == "move" else "edit-copy-symbolic"
-
-        def work():
-            if instead is not None:
-                journal.clean(instead)
-            return journal.written(op, sources, dest, job.run, instead)
-        self._start(title, icon, work, job.progress, cancel, done, op)
+        self._start(title, icon, lambda: journal.written(op, sources, dest, job.run, instead), job.progress, cancel, done, op)
+        return True
 
     def delete(self, paths, done=None):
         cancel = threading.Event()

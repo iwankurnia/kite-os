@@ -132,6 +132,10 @@ def test_clipboard_formats():
     assert names.parse_clipboard("hello world") == (None, [])
     assert names.parse_clipboard("/etc/hosts") == ("copy", ["/etc/hosts"])
     assert names.parse_clipboard("") == (None, [])
+    # words on a web page may look like Files' own list: never moved, and the window asks for them so
+    assert names.parse_clipboard(g, plain=True) == ("copy", paths)
+    with open(os.path.join(os.path.dirname(names.__file__), "clipboard.py")) as f:
+        assert "parse_clipboard(text or \"\", plain=True)" in f.read()
 
 
 def test_bookmarks():

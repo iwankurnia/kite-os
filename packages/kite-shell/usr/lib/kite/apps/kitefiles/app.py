@@ -64,6 +64,8 @@ class FilesApp(kiteui.Application):
         self.clipboard = None
         self.volumes = None
         self.undos = []                   # what Ctrl+Z takes back, the last one at the end (window.remember)
+        self.undoing = False
+        self.undo_next = []               # (window, record): asked for while another is being reversed
         self.properties_only = False
         self.skip_activate = False        # `--search` on its own: no extra home window
         nw = Gio.SimpleAction.new("new-window", None)

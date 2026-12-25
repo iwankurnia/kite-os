@@ -311,6 +311,16 @@ def numbered_name(name, n, is_dir=False):
     return "%s (%d)%s" % (stem, n, ext)
 
 
+def without_number(name):
+    """'Invoice (2).pdf' -> 'Invoice.pdf': the name a kept-both one began as."""
+    for is_dir in (False, True):
+        stem, ext = split_ext(name, is_dir)
+        m = _NUMBERED.match(stem)
+        if m:
+            return m.group(1) + ext
+    return name
+
+
 def free_name(name, exists, is_dir=False, start=2):
     """NAME if EXISTS(NAME) is false, else the first free 'NAME (n)'."""
     if not exists(name):
@@ -453,9 +463,10 @@ def clipboard_uri_list(paths):
     return "".join(path_to_uri(p) + "\r\n" for p in paths)
 
 
-def parse_clipboard(text):
+def parse_clipboard(text, plain=False):
     """('copy' | 'cut', [paths]) from either format, or plain text paths;
-    (None, []) when it is not a list of files."""
+    (None, []) when it is not a list of files. PLAIN: words, which come from
+    anywhere, a web page too: what they name is copied, never moved."""
     if not text:
         return None, []
     lines = [l.strip() for l in text.replace("\r\n", "\n").split("\n")]
@@ -463,6 +474,8 @@ def parse_clipboard(text):
     op = "copy"
     if lines and lines[0] in ("copy", "cut"):
         op = lines.pop(0)
+        if plain:
+            op = "copy"
     paths = []
     for line in lines:
         if line.startswith("file://"):
