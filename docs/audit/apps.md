@@ -17,3 +17,25 @@ Worktree `~/Project/Personal/kite-os-wt/audit-apps`, branch `claude/audit-apps`.
 - Space on Lap or Reset of the stopwatch started or paused it instead.
 - An alarm or timer changed in the dialog while another one rang: the change was lost.
 - Number boxes in dialogs had a ring round both + and −. Day letters on the accent's tint are 4.5 : 1. A switch is named by its alarm.
+
+## Calculator (done)
+
+- After "=", a number was put behind the answer (5 + 3 =, then 2: "82"). It begins a new sum; + − × ÷ go on with the answer.
+- History: too narrow, too tall or cut, by chance; its size fits the answers now, and its first answer has the keyboard.
+- π typed or pasted was "Unknown word"; 1,234.50 pasted was an error. + − × ÷ are 4.5 : 1 in light mode.
+
+## Fonts (done)
+
+- Several fonts with long names held the window at 468 px and more (the choice in the title bar). A caret blinked in the font's name.
+- "Install" came back for a font that had just been uninstalled, and failed.
+
+## Text Editor (done)
+
+- Ctrl+S while a file was still being read wrote it empty. The page cannot be typed in, or saved, until the text is there.
+- Unsaved text is kept 3 s after the last change (`kiteapps/drafts.py`) and offered again after a crash, a power cut or a sign-out. Closing asks as before.
+- A file deleted by another program: "Saving will write it again" with a grey Save, and closing lost it. It counts as changed now.
+- Find in a long text held the window up for seconds with each letter; it looks beside it now. "-1 matches", "1 matches". Matches are in the accent's tint.
+- Opening a long text (8 MB) froze every window of the app for 5 to 13 s: slices of 200,000 letters, at most 0.15 s each.
+- A character that Latin-1 has not: the file was written as UTF-8, the status line went on saying Latin-1.
+- Switches in the menu of another window showed the old state. A broken text.json kept the app from opening.
+- Not mended: one line of some 100,000 letters is slow to move in (GTK lays the whole line out).

@@ -59,24 +59,27 @@ def read_text(path):
 
 
 def encode(text, encoding, newline):
+    """(bytes, the encoding they are in): UTF-8 when ENCODING has not every
+    character of TEXT."""
     if newline != "\n":
         text = text.replace("\n", newline)
     try:
-        return text.encode(encoding)
-    except UnicodeEncodeError:
-        return text.encode("utf-8")
+        return text.encode(encoding), encoding
+    except (UnicodeEncodeError, LookupError):
+        return text.encode("utf-8", "surrogatepass"), "utf-8"
 
 
 def write_text(path, text, encoding="utf-8", newline="\n"):
     """Save TEXT to PATH safely (temporary file, fsync, rename; permissions
     kept; a symlink is followed so the link survives). A file that is marked
-    read-only stays as it is: the rename would not have asked."""
+    read-only stays as it is: the rename would not have asked. Returns the
+    encoding it was written in."""
     target = os.path.realpath(path)
     if os.path.exists(target) and not os.access(target, os.W_OK):
         raise PermissionError(errno.EACCES, "The file is read-only. Save it under another name, or change that in its "
                               "Properties in Files.", path)
     folder = os.path.dirname(target) or "."
-    data = encode(text, encoding, newline)
+    data, encoding = encode(text, encoding, newline)
     fd, tmp = tempfile.mkstemp(prefix=".kite-save-", dir=folder)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -99,6 +102,7 @@ def write_text(path, text, encoding="utf-8", newline="\n"):
         except OSError:
             pass
         raise
+    return encoding
 
 
 def _umask():
