@@ -295,6 +295,7 @@ def _make_start(app):
                 action.connect("activate", handler)
                 application.add_action(action)
             load_css()
+            self.unread = False              # start.json is there but could not be read
             self.load(first_run=True)
             self.watch_notes()
             self.build()
@@ -543,7 +544,13 @@ def _make_start(app):
             self.shown = visible(self.apps)
             self.settings_ids = {a["id"] for a in self.shown if classify(a) == "settings"}
             self.count_notes()
-            old = load_config() if first_run else self.cfg
+            old = self.cfg if not first_run and not self.unread else None
+            if old is None:
+                try:
+                    old, self.unread = load_config(), False
+                except OSError as e:         # it is there, but cannot be read now: not a first run, so nothing is written over it
+                    print("kiteshell.start: cannot read start.json: %s" % e, file=sys.stderr)
+                    self.unread = True
             try:
                 self.cfg = sync_config(old, self.apps)
             except Exception as e:           # what is written there is not to be understood: never no Start for that
@@ -615,6 +622,8 @@ def _make_start(app):
                 self.home.update()
 
         def save(self):
+            if self.unread:
+                return
             try:
                 save_config(self.cfg)
                 self.unsaved = False
@@ -1123,12 +1132,19 @@ def _make_start(app):
             if self.shown_text != self.entry.get_text():
                 self.refresh()
             best = self.results.best if self.results.get_visible() else None
-            if best is not None and best.what[0] == "web" and self.results.files_text != self.entry.get_text():
-                # only the web so far, but the files' answer is on its way: they come first
+            if (best is None or best.what[0] == "web") and self.files_coming():
+                # only the web so far (or a file of the letters before, greyed), but
+                # the files' answer is on its way: they come first
                 if not self.waiting:
                     self.waiting = GLib.timeout_add(FILES_MS, self.waited)
             elif best is not None and best.get_sensitive():       # never a file of the last search
                 self.activate(best)
+
+        def files_coming(self):
+            """The files for the words in the box are still being looked for."""
+            words = self.entry.get_text()
+            return bool(words.strip()) and self.results.get_visible() and startcommands.command_of(words) is None \
+                and self.results.files_text != words
 
         def on_files(self, text, found):
             """The files' answer; an Enter may be waiting for it."""

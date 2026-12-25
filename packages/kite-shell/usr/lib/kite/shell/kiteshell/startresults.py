@@ -166,6 +166,11 @@ class Results(Gtk.Box):
         self.cards.append((item, card, enter))
         return card
 
+    def page_line(self, p):
+        """A page (or a row of one) of Settings."""
+        return self.line(self.sign(p["icon"]), p["title"], "Settings › %s" % p["under"] if p["under"] else "Settings",
+                         ("page", p["page"], p["row"]))
+
     # --------------------------------------------------------------- a search --
     def show_search(self, text):
         s = self.start
@@ -182,6 +187,16 @@ class Results(Gtk.Box):
             for row in power:
                 self.pack_start(row, False, False, 0)
             power, first = [], []
+        words = text.strip().lower().replace("wi-fi", "wifi")
+        pages = self.pages.search(words, MOST_SETTINGS) if self.pages is not None and len(words) > 1 else []
+        page = startdata.page_before(pages, s.by_id[first[0]], words) if first else None
+        if page is not None:
+            # "bluetooth" is Settings' page, not the app that only has the word among its keywords
+            pages.remove(page)
+            self.section(self, "Best Match")
+            self.lead = self.page_line(page)
+            self.pack_start(self.card_of(self.lead, self.lead.get_child()), False, False, 0)
+            first = []
         if first:
             app = s.by_id[first[0]]
             best = [i for i in best if i != app["id"]]
@@ -204,9 +219,7 @@ class Results(Gtk.Box):
         self.pack_start(self.actions, False, False, 0)
         self.fill_actions()
         rows = [self.app_line(i) for i in settings[:MOST_SETTINGS]]
-        rows += [self.line(self.sign(p["icon"]), p["title"], "Settings › %s" % p["under"] if p["under"] else "Settings",
-                           ("page", p["page"], p["row"]))
-                 for p in (self.pages.search(text, MOST_SETTINGS) if self.pages is not None and len(text.strip()) > 1 else [])]
+        rows += [self.page_line(p) for p in pages]
         if rows:
             self.section(self, "Settings")
             for row in rows[:MOST_SETTINGS + 1]:

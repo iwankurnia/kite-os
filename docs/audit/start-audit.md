@@ -89,3 +89,8 @@ Not Start: the **desktop**, and as old as its dragging. It came again with seed 
 close (the Python stack: `desktop.py`, `on_motion`, `drag_begin_with_coordinates`). GTK 3 takes the surface a drag starts from out of "the window under the pointer" (`gdk_wayland_drag_context_manage_dnd`); when a window comes or goes at that
 instant there is none, the compositor is handed nothing, and libwayland ends the program: "Error 22 dispatching to Wayland display". `kitetouch.pointer_nowhere()` asks the same question first, `kitetouch.safe_drag()` does it for every widget
 GTK lets drag by itself (Start, taskbar, tabs, Files, Preview, Phone). Proof: the situation forced in the desk, with the guard the shell lives, without it the shell ends. `tests/shell/test_safe_drag.py` names any drag that is not guarded.
+
+## The second look (26 December, 00:45): the 17 are gone, four small ones mended
+By the auditor who found them, on the merged code: nothing left that holds the release. Mended after it: an Enter pressed while the files of the earlier letters are still on show waits for the new answer; the Power menu opened by a word
+has no row focused ("shut", Enter, Enter locked the screen); a page of Settings goes before an app that only has the word among its keywords ("bluetooth", "wifi", "sound"); a start.json that cannot be read just now is no first run and is not written over.
+Not tried by either: a finger on glass, a hanging network drive, two screens.

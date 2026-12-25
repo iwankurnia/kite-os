@@ -117,11 +117,12 @@ def fkey(name):
 
 def load_config(path=None):
     """What is written down; None when there is nothing, or nothing that can be
-    read (that file is set aside)."""
+    read (that file is set aside). OSError when it is there but the disk, or its
+    rights, do not let it be read: that is no first run."""
     try:
         with open(path or CONFIG, encoding="utf-8") as f:
             data = json.load(f)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     except (ValueError, RecursionError):
         data = None
@@ -720,6 +721,20 @@ def begins(name, query):
     """Does NAME, or a word of it, begin with QUERY?"""
     q, name = query.strip().lower(), name.lower()
     return name.startswith(q) or any(w.startswith(q) for w in name.replace("-", " ").split())
+
+
+def page_before(pages, app, query):
+    """The page of Settings (startpages.Index.search) that Enter means before
+    APP, the best app for QUERY, or None. It is when a page is called just that
+    ("sound"), or when a title has the word and the app only its keywords do
+    ("bluetooth"). Never a row of a page: "update" is not the firmware's."""
+    q = query.strip().lower()
+    name = "%s %s" % (app["name"].lower(), app.get("generic", "").lower())
+    exact = next((p for p in pages if not p["row"] and p["title"].lower() == q), None)
+    if exact is not None and app["name"].lower() != q:
+        return exact
+    titled = any(begins(p["title"].replace("-", ""), q) for p in pages)
+    return pages[0] if titled and q not in name and not pages[0]["row"] else None
 
 
 def drop_zone(x, width, into_allowed):

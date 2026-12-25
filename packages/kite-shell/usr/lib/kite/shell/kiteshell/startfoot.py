@@ -142,7 +142,8 @@ class Foot(Gtk.EventBox):
             items.pack_start(b, False, False, 0)
         items.show_all()
         pop.add(items)
-        pop.connect("show", lambda *_: (self.start.busy_add(1), self.ask_logind()))
+        # no row has the focus until an arrow key or Tab: "shut", Enter, Enter would lock the screen
+        pop.connect("show", lambda *_: (self.start.busy_add(1), self.ask_logind(), self.start.window.set_focus(None)))
         pop.connect("closed", lambda *_: self.start.busy_add(-1))
         power.set_popover(pop)
         self.power_button = power

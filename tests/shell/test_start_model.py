@@ -291,3 +291,32 @@ def test_search_natural_order():
     apps = [app("b%d" % n, "Brave %d" % n) for n in (108, 18, 8, 188, 1)]
     best, _ = data.search(apps, "brave", set())
     assert best == ids("b1", "b8", "b18", "b108", "b188")
+
+
+def test_a_page_of_settings_goes_before_an_app_that_only_has_the_word_among_its_keywords():
+    from kiteshell import startdata
+
+    def page(title, row=None):
+        return {"page": title.lower(), "row": row, "title": title}
+    drivers = {"name": "Drivers", "generic": "", "keywords": ["bluetooth", "wifi"]}
+    before = startdata.page_before
+    assert before([page("Bluetooth"), page("Bluetooth", "power")], drivers, "bluetooth")["row"] is None
+    assert before([page("Network"), page("Drivers"), page("Restart Wi-Fi", "wifi")], drivers, "wifi")["title"] == "Network"
+    assert before([page("Network")], drivers, "internet") is None                       # no title has it: the app stays
+    assert before([page("Sound")], {"name": "Sound Recorder"}, "sound")["title"] == "Sound"
+    assert before([page("Drivers")], drivers, "drivers") is None
+    assert before([page("Default browser", "web")], {"name": "Brave", "generic": "Web Browser"}, "browser") is None
+    assert before([page("Check for updates", "check")], drivers, "update") is None
+    assert before([], drivers, "wifi") is None
+
+
+def test_an_arrangement_that_cannot_be_read_is_no_first_run(tmp_path):
+    """A disk or rights error is not a missing file: Start must not write its
+    first arrangement over it."""
+    import pytest
+    from kiteshell import startdata
+    assert startdata.load_config(str(tmp_path / "none.json")) is None
+    (tmp_path / "folder.json").mkdir()
+    with pytest.raises(OSError):
+        startdata.load_config(str(tmp_path / "folder.json"))
+    assert (tmp_path / "folder.json").is_dir()
