@@ -980,6 +980,14 @@ def _make_start(app):
                 self.searcher.request(wanted)
             return False
 
+        def keep_place(self, value):
+            """The list was made again: back to where it stood once it is laid out."""
+            def put():
+                adj = self.scroll.get_vadjustment()
+                adj.set_value(min(value, max(0, adj.get_upper() - adj.get_page_size())))
+                return False
+            GLib.idle_add(put, priority=GLib.PRIORITY_LOW)
+
         def scroll_to(self, widget):
             """WIDGET at the top, under the pinned title."""
             spot = widget.translate_coordinates(self.area, 0, 0)

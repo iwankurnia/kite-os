@@ -83,6 +83,7 @@ class Home(Gtk.Box):
         wanted = {"cards": (base, cards, members), "recent": (base, recent), "rows": (base, rows), "phones": (base, phones)}
         if wanted == self.drawn and opened is None:
             return
+        page, place = self.pane.page if self.pane is not None else 0, s.scroll.get_vadjustment().get_value()
         if self.pane is not None:
             self.drop_pane()
         if wanted["cards"] != self.drawn.get("cards"):
@@ -100,6 +101,9 @@ class Home(Gtk.Box):
         self.drawn = wanted
         if opened is not None and opened in cfg["folders"]:
             self.open_folder(opened, animate=False)
+            if self.pane is not None and page:
+                self.pane.show_page(page)
+            s.keep_place(place)
 
     def fill_rows(self, groups):
         self.letters = {}
@@ -263,6 +267,8 @@ class Pane(Gtk.Revealer):
         card.pack_start(self.head(), False, False, 0)
         self.cells = Cells(startdata.FOLDER_COLUMNS, 8, 6)
         self.cells.most = self.per
+        self.cells.set_valign(Gtk.Align.START)
+        self.high = None                # px of a page, once there are several
         self.cells.fill([self.cell(i) for i in self.members])
         card.pack_start(self.cells, False, False, 0)
         self.dots = style(Gtk.Box(halign=Gtk.Align.CENTER), "page-dots")
@@ -452,15 +458,17 @@ class Pane(Gtk.Revealer):
         return startdata.folder_size(len(self.cells.keys))[0]
 
     def show_page(self, page):
+        blank = self.pages > 1
+        if blank and self.high is None:
+            # the last page is as high as the first: nothing under the folder jumps
+            self.cells.first = 0
+            self.cells.arrange()
+            width = max(200, self.home.cards.get_allocated_width() - 22)         # less the card's padding
+            self.high = self.cells.get_preferred_height_for_width(width)[1]
+        self.cells.set_size_request(-1, self.high if blank else -1)
         self.page = max(0, min(page, self.pages - 1))
         self.cells.first = self.page * self.per
         self.cells.arrange()
-        blank = self.pages > 1
-        rows = startdata.folder_size(len(self.cells.keys))[1]
-        height = max([i.get_preferred_height()[1] for i in self.cells.shown_items()] or [0])
-        # the last page is as high as the others: nothing under the folder jumps
-        self.cells.set_size_request(-1, rows * height + (rows - 1) * self.cells.line_gap if blank else -1)
-        self.cells.set_valign(Gtk.Align.START)
         self.note.set_text("Page %d of %d  •  Press Esc to close" % (self.page + 1, self.pages) if blank
                            else "Press Esc to close")
         clear(self.dots)

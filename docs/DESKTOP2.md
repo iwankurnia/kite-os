@@ -456,7 +456,17 @@ desktop:
   into kite-shell; everything XFCE or X11 goes, with the XFCE packages in the
   ISO lists (work package H, done last).
 - **Start is part of the shell process** (`kiteshell/start.py`, action
-  `start` of org.kiteos.Shell; `/usr/bin/kite-start` just calls it). **Alt+Tab
+  `start` of org.kiteos.Shell; `/usr/bin/kite-start` just calls it). Since
+  25 December 2026 it has the look of the owner's pictures (`docs/audit/start.md`:
+  his words, each part, what was decided): a search field with ">" for commands,
+  pinned cards, the four apps used last, All Apps by the alphabet in two columns
+  with an index, folders that unfold in place, a search with the best match and its
+  actions, processor and memory in the foot. The window, keys and drag and drop are
+  in `start.py`; the parts in `startapps.py`, `startresults.py`, `startfoot.py` on
+  `startkit.py`; what needs no screen in `startdata.py`, `startcommands.py`
+  (programs, history, ending an app, `start-commands.json`) and `startpages.py`
+  (Settings' pages, read from their files). `start.json` gained `pinned`, `foot`
+  and `commands`. **Alt+Tab
   and Task view are the compositor's** (`switcher` and `scale`, with live
   pictures of the windows, which no client can get in this Wayfire), opened
   from the keyboard, the taskbar's Task view button and three-finger swipes.
@@ -556,8 +566,8 @@ Start's canvas, and the current KiteOS desktop.
   | Calculator key | 52 px | 6 px |
   | Banner, wallpaper and login-background thumbnail | 40 to 86 px | 6 px |
   | Picture tile round a thumbnail (thumbnail 6 + 4 px padding) | about 95 px | 10 px |
-  | Start app tile (hover and selection fill) | about 90 px | 8 px |
-  | Start folder icon (2 x 2 icons) | 47 px | 6 px |
+  | Start: a pinned card, a row, a search result | 33 to 97 px | 6 px |
+  | Start: search field, an open folder | 36 px, any | 8 px |
   | Card, list frame, menu, pop-over, dialog, notification card, window top, Image Viewer dock | any | 8 px |
   | Tooltip | 26 to 40 px | 5 px |
   | Task Manager graph (drawn) | any | height ÷ 8, 3 to 8 px |
@@ -570,7 +580,7 @@ Start's canvas, and the current KiteOS desktop.
   | Status tag, small label (`kite-chip`, `kite-tag`: "Needed", zoom "100 %", App Centre badges, Drivers states, lock battery) | 24 to 40 px | pill |
   | Counter (`kite-badge`, accent fill) | 18 px | pill |
   | Volume and brightness pop-up | 42 px | pill (a capsule, as Windows 11's) |
-  | Start's search field (`entry.kite-search-bar` for any other standalone search) | 36 px | pill |
+  | A standalone search field (`entry.kite-search-bar`; Start's own has 8 px since 2026-12-25) | 36 px | pill |
   | Search field of a page or a find bar (Settings, Task Manager, Text Editor, App Centre) | 28 to 36 px | 4 to 5 px, a field like any other, as in Windows 11's Settings and Notepad |
 - **Type**: Inter. Page titles large and bold (the family's "expressive"
   headline: 24 to 28 px), section labels small and muted, body 10 pt.
