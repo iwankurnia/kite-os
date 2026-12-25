@@ -79,7 +79,7 @@ def make_app():
     gi.require_version("GstVideo", "1.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, GstVideo, Gtk, Pango
 
-    from kiteapps import awake
+    from kiteapps import awake, menus
 
     Gst.init(None)
     common.use_toolkit()
@@ -951,26 +951,24 @@ def make_app():
                     self._show_note("The photo could not be taken: %s." % (err or "no picture"))
                     return
                 shutter_feedback()
-                if turns:
-                    pixbuf = pixbuf.rotate_simple(cd.pixbuf_turn(turns))
-                if mirror:
-                    pixbuf = pixbuf.flip(True)
-
                 there = threading.Event()
                 self.saving.add(there)
 
                 def save():
                     try:
                         os.makedirs(folder, exist_ok=True)
-                        return common.write_new(
+                        photo = pixbuf.rotate_simple(cd.pixbuf_turn(turns)) if turns else pixbuf
+                        photo = photo.flip(True) if mirror else photo
+                        path = common.write_new(
                             lambda: cd.capture_path(folder, cd.PHOTO),
-                            lambda tmp: pixbuf.savev(tmp, "jpeg", ["quality"], [str(cd.JPEG_QUALITY)]))
+                            lambda tmp: photo.savev(tmp, "jpeg", ["quality"], [str(cd.JPEG_QUALITY)]))
+                        return path, smaller(photo)
                     finally:
                         there.set()
                         self.saving.discard(there)
 
-                def saved(path):
-                    self._set_last(path, pixbuf)
+                def saved(found):
+                    self._set_last(*found)
 
                 def failed(e):
                     self._show_note("The photo could not be saved: %s." % (getattr(e, "message", None) or e))
@@ -1244,7 +1242,6 @@ def make_app():
             (ctx.add_class if on else ctx.remove_class)("kite-camera-on")
             self.mic_button.get_child().set_from_icon_name(
                 "audio-input-microphone-symbolic" if on else "microphone-disabled-symbolic", Gtk.IconSize.BUTTON)
-            self.mic_button.set_tooltip_text("Record sound: on" if on else "Record sound: off")
 
         def toggle_mirror(self):
             if self.count_id or self.recording:
@@ -1434,13 +1431,7 @@ def make_app():
 
         def _set_last(self, path, pixbuf):
             self.last_path = path
-            if pixbuf is not None:
-                w, h = pixbuf.get_width(), pixbuf.get_height()
-                k = 96.0 / max(1, min(w, h))
-                if k < 1:
-                    pixbuf = pixbuf.scale_simple(max(1, int(w * k)), max(1, int(h * k)),
-                                                 GdkPixbuf.InterpType.BILINEAR)
-            self.last_pixbuf = pixbuf
+            self.last_pixbuf = smaller(pixbuf) if pixbuf is not None else None
             video = cd.capture_kind(path) == cd.VIDEO
             self.thumb.set_tooltip_text("Open the last video" if video else "Open the last photo")
             self.thumb.show()
@@ -1537,6 +1528,7 @@ def make_app():
                 b.set_property("active", active)
                 b.set_sensitive(sensitive)
                 b.connect("clicked", lambda *_: (pop.popdown(), handler()))
+                menus.shorten(b)
                 box.pack_start(b, False, False, 0)
 
             def sep():
@@ -1644,9 +1636,7 @@ def make_app():
             its items, Space and Enter press one, Escape closes it. Done here
             because the window does not move focus into an open popover under
             Wayfire; nothing behind the menu sees these keys."""
-            box = pop.get_child()
-            items = [b for b in (box.get_children() if box else [])
-                     if isinstance(b, Gtk.ModelButton) and b.get_sensitive()]
+            items = menus.items(pop)
             if key == Gdk.KEY_Escape or not items:
                 return False
             cur = next((i for i, b in enumerate(items) if b.has_focus()), None)
@@ -1694,6 +1684,13 @@ def make_app():
                 if sid:
                     GLib.source_remove(sid)
             self.note_id = self.finish_id = 0
+
+    def smaller(pixbuf):
+        """PIXBUF for the button with the last photo."""
+        w, h = pixbuf.get_width(), pixbuf.get_height()
+        k = 96.0 / max(1, min(w, h))
+        return pixbuf if k >= 1 else pixbuf.scale_simple(max(1, int(w * k)), max(1, int(h * k)),
+                                                         GdkPixbuf.InterpType.BILINEAR)
 
     def to_pixbuf(sample):
         """A camera frame as a GdkPixbuf (RGB), in a worker thread."""

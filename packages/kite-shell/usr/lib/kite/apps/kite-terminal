@@ -170,7 +170,8 @@ def main(argv):
 
         def cwd(self):
             try:
-                return os.readlink("/proc/%d/cwd" % self.pid)
+                folder = os.readlink("/proc/%d/cwd" % self.pid)
+                return folder if os.path.isdir(folder) else None        # deleted meanwhile: no shell starts there
             except (OSError, TypeError):
                 return None
 
@@ -208,6 +209,8 @@ def main(argv):
             bar.pack_start(self.find_entry, False, False, 0)
             bar.pack_start(prev, False, False, 0)
             bar.pack_start(nxt, False, False, 0)
+            self.find_note = kiteui.label("", "kite-muted", "kite-small")
+            bar.pack_start(self.find_note, False, False, 0)
             bar.pack_end(close, False, False, 0)
             bar.show_all()
             bar.set_no_show_all(True)
@@ -224,11 +227,13 @@ def main(argv):
             self.find_entry.select_region(0, -1)
 
         def hide_find(self):
+            self.find_bar.hide()
             self.term.search_set_regex(None, 0)
             self.term.grab_focus()
 
         def find(self, forward):
             text = self.find_entry.get_text()
+            self.find_note.set_text("")
             if not text:
                 self.term.search_set_regex(None, 0)
                 return
@@ -236,10 +241,8 @@ def main(argv):
                                              PCRE2_MULTILINE | PCRE2_CASELESS)
             self.term.search_set_regex(regex, 0)
             self.term.search_set_wrap_around(True)
-            if forward:
-                self.term.search_find_next()
-            else:
-                self.term.search_find_previous()
+            if not (self.term.search_find_next() if forward else self.term.search_find_previous()):
+                self.find_note.set_text("No matches")
 
     class TermWindow(kiteui.Window):
         def __init__(self, app, opts):
@@ -494,6 +497,8 @@ def main(argv):
                 if not kiteui.confirm(self, "Close this tab?",
                                       "A program is still running in it. Closing the tab will stop it.",
                                       ok="Close tab", destructive=True):
+                    return
+                if tab not in self.model.tabs:      # it ended by itself while the question was there
                     return
             self.model.close(self.model.index(tab))
             self.pages.remove(tab)

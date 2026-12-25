@@ -81,3 +81,11 @@ def test_format(value, want):
 def test_to_display():
     assert to_display("2*3/4-1") == "2×3÷4−1"
     assert to_display("sqrt(4)") == "√(4)"
+
+
+def test_a_pasted_number_with_thousands_and_pi():
+    assert evaluate("1,234,567.5+1") == Decimal("1234568.5")
+    assert str(evaluate("2π"))[:6] == "6.2831"
+    for text in ("1,23", "1,2345", "1.234,5", ",123"):
+        with pytest.raises(CalcError):
+            evaluate(text)

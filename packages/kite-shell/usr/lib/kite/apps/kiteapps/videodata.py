@@ -12,7 +12,9 @@ import os
 import time
 from urllib.parse import quote
 
-from kiteapps import common
+from kitefiles import names
+
+from kiteapps import common, imglist
 
 APP_ID = "org.kiteos.Video"
 DESKTOP_ID = "kite-video"                    # kite-video.desktop; also the Wayland app id
@@ -75,7 +77,7 @@ def find_subtitles(video, names=None):
         elif low.startswith(low_base + ".") and len(low) > len(low_base) + 1:
             tagged.append(name)
     order = sorted(exact, key=lambda n: SUBTITLE_EXTS.index(os.path.splitext(n)[1].lower())) + \
-        sorted(tagged, key=str.lower)
+        sorted(tagged, key=imglist.natural_key)
     return [os.path.join(folder, n) for n in order]
 
 
@@ -86,9 +88,8 @@ def subtitle_label(video, sub):
     tag = stem[len(base) + 1:] if stem.lower().startswith(base.lower() + ".") else ""
     if tag:
         parts = [p for p in tag.split(".") if p]
-        names = [language_name(p) or p for p in parts]
-        return "%s (file)" % " · ".join(names)
-    return os.path.basename(sub)
+        return "%s (file)" % " · ".join(language_name(p) or names.shown(p) for p in parts)
+    return names.base(sub)
 
 
 def track_label(kind, number, tags=None):
@@ -237,8 +238,8 @@ def mpris_metadata(path, duration_s=None, title=None):
     """The Metadata the shell's now-playing card reads (kiteshell/mpris.py)."""
     meta = {"mpris:trackid": TRACK_ID}
     if path:
-        meta["xesam:title"] = title or os.path.splitext(os.path.basename(path))[0]
-        meta["xesam:url"] = "file://" + quote(os.path.abspath(path))
+        meta["xesam:title"] = title or names.shown(os.path.splitext(os.path.basename(path))[0])
+        meta["xesam:url"] = "file://" + quote(os.fsencode(os.path.abspath(path)))
     if duration_s:
         meta["mpris:length"] = int(duration_s * 1000000)
     return meta
