@@ -21,3 +21,5 @@
   - An error was cut to one line beside the buttons; it wraps. "Larger text" left out the titles, the explanations and the errors (px sizes).
   - "Looking for networks…" stayed for ever where there is none. The eye in the password box did not change. Escape leaves a chooser.
   - "Ticked ones suit this computer" beside switches: "The ones switched on ...".
+- Installer (new installations only: it is on the ISO): on a low or narrow screen the card covered Restart and Shut down or left the screen; it keeps
+  its place, the side scrolls, words follow the text size. `KITE_WALK_SIZE=853x480` for tests/installer-app/walk.py.
