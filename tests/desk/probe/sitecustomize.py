@@ -91,9 +91,11 @@ def install():
             w, h = window.get_allocated_width(), window.get_allocated_height()
             describe(window, window, [0, 0, w, h], out, -1)
             focus = window.get_focus()
+            # a window's own shadow is in its allocation and its minimum, not in the size it is given
+            shade = [w - window.get_size()[0], h - window.get_size()[1]] if window.get_window_type() == Gtk.WindowType.TOPLEVEL else [0, 0]
             found.append({"title": title, "width": w, "height": h, "active": window.is_active(),
                           "class": type(window).__name__, "kind": window.get_window_type().value_nick,
-                          "min": [window.get_preferred_width()[0], window.get_preferred_height()[0]],
+                          "min": [window.get_preferred_width()[0] - max(0, shade[0]), window.get_preferred_height()[0] - max(0, shade[1])],
                           "id": hash(window), "focus": "%s %s" % (type(focus).__name__, (focus.get_accessible().get_name() or "")) if focus else None,
                           "widgets": out})
         return {"pid": os.getpid(), "windows": found}

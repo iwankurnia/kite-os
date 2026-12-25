@@ -620,3 +620,59 @@ def test_the_clock_uses_the_shells_feedback_client(monkeypatch):
     assert fb is not None and fb.app_id == "org.kiteos.Clock"
     ring = open(os.path.join(APPS, "kiteapps", "clockring.py"), encoding="utf-8").read()
     assert 'fb.end(state["buzz"])' in ring and "buzz(fb, kind, seconds, state)" in ring
+
+
+# ---- a ring when the computer is not well ----
+def test_the_day_summer_time_begins_has_a_line_of_its_own(monkeypatch):
+    eve = at(LONDON, 2026, 3, 27, 12, 0)
+    assert cd.skipped(cd.new_alarm(1, 30), eve, LONDON, 30) == ["2026-03-29 02:30:00"]
+    assert cd.skipped(cd.new_alarm(1, 30, days=[0]), eve, LONDON, 30) == []          # the 29th is a Sunday
+    assert cd.skipped(cd.new_alarm(2, 30), eve, LONDON, 30) == []
+    assert cd.skipped(cd.new_alarm(1, 30), eve, JAKARTA) == []
+    monkeypatch.setenv("TZ", "Europe/London")
+    text = cd.timer_text(cd.new_alarm(1, 30))
+    assert text.count("OnCalendar=") >= 2 and "OnCalendar=*-*-* 01:30:00\n" in text
+
+
+def full_disk(monkeypatch, folder):
+    real = cd.common.save_json
+
+    def save_json(path, data):
+        if path.startswith(str(folder)):
+            raise OSError(28, "No space left on device")
+        real(path, data)
+    monkeypatch.setattr(cd.common, "save_json", save_json)
+    return lambda: monkeypatch.setattr(cd.common, "save_json", real)
+
+
+def test_without_room_the_settings_are_kept_in_memory(sandbox, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(sandbox / "run"))
+    data = cd.load()
+    cd.save(data)
+    room_again = full_disk(monkeypatch, sandbox / "config")
+    data["alarms"] = [cd.new_alarm(6, 45, "Flight")]
+    with pytest.raises(OSError):
+        cd.save(data)
+    assert [a["name"] for a in cd.load()["alarms"]] == ["Flight"]
+    room_again()
+    cd.save(data)
+    assert not os.path.exists(cd.spare_path())
+    assert [a["name"] for a in cd.load()["alarms"]] == ["Flight"]
+
+
+def test_an_alarm_rings_with_a_full_disk(sandbox, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(sandbox / "run"))
+    now = datetime.datetime.now(cd.local_zone())
+    alarm = cd.new_alarm(now.hour, now.minute, "Flight")
+    cd.save(dict(cd.load(), alarms=[alarm]))
+    full_disk(monkeypatch, sandbox / "config")
+    rung = []
+    monkeypatch.setattr(clockring, "ring", lambda kind, item_id, plan, answered: rung.append(plan["verdict"]) or 0)
+    monkeypatch.setattr(cd, "sync_units", lambda *a, **k: pytest.fail("no room for units either"))
+    assert clockring.main(["alarm", alarm["id"]]) == 0 and rung == ["ring"]
+
+
+def test_the_sound_does_not_wait_for_the_shell():
+    source = open(os.path.join(APPS, "kiteapps", "clockring.py"), encoding="utf-8").read()
+    got = source[source.index("def name_got"):]
+    assert got.index("Sound(plan") < got.index("bus_watch_name_on_connection")
