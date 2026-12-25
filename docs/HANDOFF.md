@@ -5493,3 +5493,20 @@ Found by the audit of KiteOS on the phone (kite-os-phone, `docs/desktop-lessons/
   VM, 100 files: 524 writes before, 39 now. syncfs also writes out what other programs have waiting for that drive. Copying is as it was. Nothing new runs.
 - **Only a real card can tell:** whether it keeps what it says it has written when it is pulled out at once (cheap ones may not), how long the last write takes on a slow one, and exFAT and NTFS sticks (read in the
   source, not tried).
+
+## The other fourteen faults of the phone's audit (2026-12-25, for KiteOS 2026.12.18: kite-shell 2.1.87, kite-notes 1.1.4)
+
+Owner: "yes, fix all of them, then release", about the rest of the list in kite-os-phone, `docs/desktop-lessons/apps.md`, section 8. The phone's changes were taken over where they fit; what is
+different here:
+- **Archives** (`kitefiles/archive.py`): what stays free is 200 MB or a twentieth of what is free, whichever is less. The phone's plain 200 MB would have refused every archive on a small stick.
+- **Names that are no UTF-8:** a Gtk.ListStore takes no such path, so the first one stopped the whole folder. `names.row_path()` / `path_of_row()` carry any bytes through COL_PATH; everything shown goes
+  through `names.shown()` or `names.base()`. In Rename and Properties the field holds the name as shown, and left alone it renames nothing. `desktop.py` (`Item.label`) had the same fault.
+- **"²":** `isdigit()` is true for it and `int()` refuses it. The same line stood in `kiteapps/imglist.py` (Preview's list) and `kiteshell/filesearch.py` (Start), mended too.
+- **Recordings** (`screenrec.rescue()`, asked once as Screenshot opens): a piece that a program still has open is left alone (`in_use()`, /proc). Its age says nothing: wf-recorder writes only when the picture changes.
+- **Passwords in addresses:** `read_bookmarks()` also cleans the file that 2026.12.16 and 2026.12.17 may have written.
+- **Music:** songs without an album that had been given a common cover are left out of the saved library once, so only they are read again (`_borrowed_art()`). A long scan is shown and kept every 15 s.
+- **Not taken over:** the phone's own JPEG cache of small pictures, its fsync at each write of a notebook page, "changed by another app" in Text Editor.
+- **Tried** in headless windows of their own (cage, a private home and bus): Files, Properties, Rename, Trash and the clipboard with such names; Text Editor's two cases; Preview with a PNG of 60,000 x 60,000 (78 MB at
+  its peak); Screenshot with a recording that was cut off; Music's scan; two photos in one second from Camera's test picture. Each new test fails on the code before.
+- **Battery:** nothing new runs. Music saves its library every 15 s while a long scan lasts.
+- **Not tried:** a real old card, a real camera, a recording cut off by a real crash, the desktop itself with such a name.
