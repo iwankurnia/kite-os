@@ -66,3 +66,33 @@ def short_id(ident):
 
 def plural(n, word, words=None):
     return "%d %s" % (n, word if n == 1 else (words or word + "s"))
+
+
+class Pattern:
+    """A regular expression from somebody's keyboard, whatever the case. GLib's
+    (PCRE), not Python's: it gives up on one that would take for ever
+    ("(a+)+$"), where Python's holds the whole window. ValueError with words."""
+
+    def __init__(self, text):
+        from gi.repository import GLib
+        self.no_start = GLib.RegexMatchFlags.NOTBOL
+        try:
+            self.regex = GLib.Regex.new(text, GLib.RegexCompileFlags.CASELESS, 0)
+        except GLib.Error:
+            raise ValueError("Not a pattern") from None
+
+    def found(self, line):
+        """[(first, last)] in LINE, in characters; empty matches are left out."""
+        out, at = [], 0
+        while at < len(line):
+            # (not match_full(): from Python it gets a wrong length and reads past the line)
+            hit, info = self.regex.match(line[at:], self.no_start if at else 0)
+            if not hit:
+                break
+            _ok, first, last = info.fetch_pos(0)            # in bytes
+            rest = line[at:].encode("utf-8", "replace")
+            first, last = (at + len(rest[:n].decode("utf-8", "replace")) for n in (first, last))
+            if last > first:
+                out.append((first, last))
+            at = max(last, at + 1)
+        return out

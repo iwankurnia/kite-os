@@ -1,5 +1,5 @@
-"""Undo for Files (A4-8): the last Move to the Trash, rename, move or copy,
-reversed with Ctrl+Z (or the Undo button on the notice), as Windows'
+"""Undo for Files (A4-8): each Move to the Trash, rename, move or copy, the last
+one first and up to STEPS of them, reversed with Ctrl+Z (or the Undo button on the notice), as Windows'
 File Explorer does. No GTK here, so it is tested without a screen.
 
     record = undo.Record("rename", [(old, new)])
@@ -21,6 +21,7 @@ import os
 
 from . import engine, names, trash
 
+STEPS = 30
 KINDS = ("trash", "rename", "move", "copy")
 
 

@@ -163,9 +163,9 @@ class ShareBar(Gtk.DrawingArea):
         super().__init__()
         self.os_name, self.total, self.kite = os_name, total, 0
         self.set_size_request(-1, 44)
-        windows = "windows" in (os_name or "").lower()
         self.other = Gdk.RGBA()
-        self.other.parse("#3a7bd5" if windows else "#5d6b7a")
+        # grey, whatever it is: Windows' blue was nearly the accent's own beside it
+        self.other.parse("#5d6b7a")
         self.connect("draw", self.draw)
 
     def set_kite(self, size):

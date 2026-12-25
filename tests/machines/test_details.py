@@ -77,3 +77,32 @@ def test_examples_fill_the_run_form():
             containers.parse_volume(volume)
         for pair in e.get("env", ()):
             containers.parse_env(pair)
+
+
+def test_many_of_one_kind_are_one_line():
+    def event(n, action="remove", kind="container"):
+        return {"Type": kind, "Action": action, "time": 1000 + n, "Actor": {"ID": "id%d" % n, "Attributes": {"name": "box%d" % n}}}
+    said = details.activity([event(n) for n in range(7)] + [event(8, "start"), event(9, "start")], 30)
+    lines = [a["words"] for a in details.joined(said)]
+    assert lines[:2] == ["box9 " + said[0]["words"].split(" ", 1)[1], "box8 " + said[1]["words"].split(" ", 1)[1]]
+    assert lines[2:] == ["7 containers were deleted"]
+    assert details.joined([]) == []
+    volumes = details.joined(details.activity([event(n, "create", "volume") for n in range(3)], 30))
+    assert [a["words"] for a in volumes] == ["3 volumes were made"]
+
+
+def test_a_pattern_from_the_keyboard():
+    import time
+    import pytest
+    from kitemachines import util
+    find = util.Pattern("err(or)?|wärn").found
+    for line, words in (("an Error, WÄRN err", ["Error", "WÄRN", "err"]), ("ü€𝄞 Error, WÄRN", ["Error", "WÄRN"]),
+                        ("plain ERROR", ["ERROR"]), ("", []), ("nothing", []), ("errerr", ["err", "err"])):
+        assert [line[a:b] for a, b in find(line)] == words
+    assert util.Pattern("^a").found("aaa") == [(0, 1)]
+    with pytest.raises(ValueError, match="Not a pattern"):
+        util.Pattern("(")
+    assert util.Pattern("x*").found("abc") == []
+    begun = time.monotonic()                    # one that takes for ever: it gives up
+    util.Pattern("(a+)+$").found("a" * 3000 + "!")
+    assert time.monotonic() - begun < 5

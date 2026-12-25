@@ -3640,11 +3640,11 @@ class AppCentre:
                                          "to the external disk and linked back.")
             if where is None:
                 return
+        elif state == "none":                # there is no other place: nothing to ask
+            where = (False, False)
         else:
-            why = ("No external disk is set up" if state == "none"
-                   else "The external disk is not connected")
-            r = self.ask("%s, so <b>%s</b> will be installed on the internal disk.\n"
-                         "You can move it later." % (why, esc(name)),
+            r = self.ask("The external disk is not connected, so <b>%s</b> will be installed on the internal disk.\n"
+                         "You can move it later." % esc(name),
                          [("Cancel", 1, None), ("Install", 0, "suggested-action")])
             if r != 0:
                 return

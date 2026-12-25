@@ -836,6 +836,11 @@ def make_app():
             self.conn_card.add_row(kiteui.Row(
                 "Connect by address", "On the phone: Developer options > Wireless debugging > "
                 "IP address & Port", control=addr))
+            self.link_setting = Gtk.Switch()
+            self.link_setting.connect("notify::active", self.on_switch, "link")
+            self.conn_card.add_row(kiteui.Row(
+                "Phone link", "Off: this computer leaves the phone alone. Quick settings has this switch too.",
+                control=self.link_setting))
             self.cable_switch = Gtk.Switch()
             self.cable_switch.connect("notify::active", self.on_switch, "prefer_cable")
             self.conn_card.add_row(kiteui.Row(
@@ -959,6 +964,7 @@ def make_app():
             self.updating = True
             self.screen_switch.set_active(bool(conf.get("screen_off")))
             self.sound_switch.set_active(conf.get("sound", True))
+            self.link_setting.set_active(self.link_is_on())
             self.cable_switch.set_active(conf.get("prefer_cable", True))
             self.notes_switch.set_active(conf.get("notifications", True))
             self.clip_switch.set_active(conf.get("clipboard", True))

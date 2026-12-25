@@ -288,6 +288,7 @@ class VmsPage(Gtk.Box):
         self.busy_names = set()
         self.detail = None
         self.view_stack = []
+        self.tasks = []                       # the TaskViews that still work, on show or not
         self.wanted = None                    # open(...) before the list was read
 
         self.stack = Gtk.Stack()
@@ -444,6 +445,9 @@ class VmsPage(Gtk.Box):
         self.flow.connect("child-activated", lambda _f, tile: self.show_detail(tile.vm["name"]))
         self.flow.connect("button-press-event", self.on_flow_press)
         self.flow.connect("popup-menu", self.on_flow_menu_key)
+        self.task_card = kiteui.Card()        # copies, imports and downloads under way
+        self.task_card.set_no_show_all(True)
+        self.body.pack_start(self.task_card, False, False, 0)
         self.body.pack_start(self.flow, False, False, 0)
         self.empty = self.start_here()
         self.empty.set_no_show_all(True)
@@ -756,10 +760,11 @@ class VmsPage(Gtk.Box):
             return m.clone(name, new, progress=lambda f: task.progress(f), cancel=task.cancel_event)
 
         def done(new_name):
-            task.finish()
+            seen = task.finish()
             self.ctx.toast("%s is ready" % new_name)
             self.queue_refresh(50)
-            self.show_detail(new_name)
+            if seen:
+                self.show_detail(new_name)
 
         def failed(error):
             task.finish()
@@ -809,10 +814,11 @@ class VmsPage(Gtk.Box):
                                            cancel=task.cancel_event)
 
             def done(name):
-                task.finish()
+                seen = task.finish()
                 self.ctx.toast("%s was imported" % name)
                 self.queue_refresh(50)
-                self.show_detail(name)
+                if seen:
+                    self.show_detail(name)
 
             def failed(error):
                 task.finish()
@@ -829,6 +835,25 @@ class VmsPage(Gtk.Box):
         self.ctx.run(check, go, refused)
 
     # ---- views inside the page ----
+    def show_tasks(self):
+        """What is being copied, imported or downloaded, above the machines: a
+        click shows it again."""
+        for row in self.task_card.get_children():
+            row.destroy()
+        for task in self.tasks:
+            task.small = Gtk.ProgressBar(valign=Gtk.Align.CENTER, fraction=task.bar.get_fraction())
+            task.small.set_size_request(120, -1)
+            self.task_card.add_row(kiteui.Row(task.title, None, icon="folder-download-symbolic", control=task.small,
+                                              on_activate=lambda t=task: self.show_task(t)))
+        self.task_card.set_no_show_all(False)
+        self.task_card.show_all()
+        self.task_card.set_no_show_all(True)
+        self.task_card.set_visible(bool(self.tasks))
+
+    def show_task(self, task):
+        if task in self.tasks and task not in self.view_stack:
+            self.push(task)
+
     def push(self, view):
         current = self.stack.get_visible_child()
         if current is not None and hasattr(current, "hidden"):
@@ -855,7 +880,7 @@ class VmsPage(Gtk.Box):
                 self.stack.set_visible_child_name("list")
             if view is self.detail:
                 self.detail = None
-            if view is not target:
+            if view is not target and view not in self.tasks:       # one that works goes on, in the list
                 GLib.timeout_add(200, lambda: (view.destroy(), False)[1])
         else:
             self.stack.set_visible_child_name("list")
@@ -866,7 +891,8 @@ class VmsPage(Gtk.Box):
             view = self.view_stack.pop()
             if hasattr(view, "hidden"):
                 view.hidden()
-            GLib.timeout_add(200, lambda v=view: (v.destroy(), False)[1])
+            if view not in self.tasks:
+                GLib.timeout_add(200, lambda v=view: (v.destroy(), False)[1])
         self.detail = None
         self.stack.set_visible_child_name("list")
 
@@ -1215,7 +1241,7 @@ class TaskView(Gtk.Box):
     def __init__(self, page, title, text, cancellable=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         import threading
-        self.page = page
+        self.page, self.title, self.small = page, title, None
         self.cancel_event = threading.Event()
         self.done = False
         self.last = 0.0
@@ -1233,6 +1259,8 @@ class TaskView(Gtk.Box):
         holder = kiteui.page(box, width=420, scroll=False)
         holder.set_valign(Gtk.Align.CENTER)
         self.pack_start(holder, True, True, 0)
+        page.tasks.append(self)
+        page.show_tasks()
 
     def progress(self, fraction, text=None):
         """From any thread."""
@@ -1242,7 +1270,9 @@ class TaskView(Gtk.Box):
 
         def show():
             if not self.done:
-                self.bar.set_fraction(max(0.0, min(1.0, fraction)))
+                for bar in (self.bar, self.small):
+                    if bar is not None:
+                        bar.set_fraction(max(0.0, min(1.0, fraction)))
                 if text:
                     self.text.set_text(text)
             return False
@@ -1253,6 +1283,16 @@ class TaskView(Gtk.Box):
         self.text.set_text("Stopping…")
 
     def finish(self):
+        """It is over. True when it was on show (what it made may be shown then;
+        somebody who went elsewhere stays there)."""
         self.done = True
+        if self in self.page.tasks:
+            self.page.tasks.remove(self)
+            self.page.show_tasks()
         if self.page.view_stack and self.page.view_stack[-1] is self:
             self.page.back()
+            return True
+        if self in self.page.view_stack:
+            self.page.view_stack.remove(self)
+        self.destroy()
+        return False

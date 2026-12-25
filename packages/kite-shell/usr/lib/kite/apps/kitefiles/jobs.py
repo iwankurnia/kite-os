@@ -16,7 +16,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 import kiteui  # noqa: E402
 from kiteapps import awake  # noqa: E402
 
-from . import dialogs, engine, names, trash  # noqa: E402
+from . import dialogs, engine, journal, names, trash  # noqa: E402
 
 
 def _ask_on_main(fn, *args):
@@ -209,15 +209,19 @@ class JobManager:
             rec["cancel"].set()
 
     # -------------------------------------------------------------- jobs ---
-    def transfer(self, op, sources, dest, done=None):
-        """Copy or move SOURCES into DEST (None: Duplicate)."""
+    def transfer(self, op, sources, dest, done=None, instead=None):
+        """Copy or move SOURCES into DEST (None: Duplicate). INSTEAD: the
+        interrupted one (journal.Entry) that goes on with this."""
         why = engine.check_sources(op, sources, dest)
         if why:
             kiteui.message(self.window, "Cannot %s" % op, why, error=True)
             return
         cancel = threading.Event()
+
+        def ask(clash):
+            return _ask_on_main(self._ask_conflict, clash)
         job = engine.Job(op, sources, dest,
-                         ask_conflict=lambda c: _ask_on_main(self._ask_conflict, c),
+                         ask_conflict=journal.answer(instead, ask, cancel) if instead is not None else ask,
                          ask_error=lambda p, m: _ask_on_main(self._ask_error, op, p, m),
                          cancel=cancel)
         where = names.base(dest) if dest else "the same folder"
@@ -226,7 +230,12 @@ class JobManager:
         if dest is None:
             title = "Duplicating %s" % count
         icon = "folder-move-symbolic" if op == "move" else "edit-copy-symbolic"
-        self._start(title, icon, job.run, job.progress, cancel, done, op)
+
+        def work():
+            if instead is not None:
+                journal.clean(instead)
+            return journal.written(op, sources, dest, job.run, instead)
+        self._start(title, icon, work, job.progress, cancel, done, op)
 
     def delete(self, paths, done=None):
         cancel = threading.Event()

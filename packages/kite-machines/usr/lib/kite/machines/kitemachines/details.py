@@ -309,8 +309,33 @@ def activity(events, limit=8, hidden=()):
         if len(out) >= limit:
             continue
         seen[key] = {"when": e.get("time") or (e.get("timeNano") or 0) // 10 ** 9, "words": words, "kind": kind, "look": look,
-                     "id": ident, "name": name, "times": 1}
+                     "id": ident, "name": name, "shown": containers._short_image(name), "times": 1}
         out.append(seen[key])
+    return out
+
+
+def joined(said, least=3):
+    """activity()'s list with LEAST or more of one kind that follow each other as
+    one line: "7 containers were deleted"."""
+    out, i = [], 0
+    while i < len(said):
+        first = said[i]
+        ending = first["words"].replace(first["shown"], "", 1)
+        same = [first]
+        while i + len(same) < len(said):
+            nxt = said[i + len(same)]
+            if nxt["kind"] != first["kind"] or nxt["words"].replace(nxt["shown"], "", 1) != ending:
+                break
+            same.append(nxt)
+        if len(same) >= least and first["shown"] and first["words"].count(first["shown"]):
+            many = "%d %ss " % (len(same), first["kind"])
+            verb = ending.split()
+            verb = verb[1:] if verb[0].lower() == first["kind"] else verb           # "Volume X was made"
+            words = many + " ".join({"was": "were", "is": "are"}.get(w, w) for w in verb)
+            out.append(dict(first, words=words, times=1, id="", name=""))
+        else:
+            out += same
+        i += len(same)
     return out
 
 

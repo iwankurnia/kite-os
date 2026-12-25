@@ -879,6 +879,14 @@ def mode(rest):
 
 
 def main(args):
+    try:
+        return change(args)
+    except OSError as e:                        # a full disk, a home that cannot be written to
+        print("kite-shell-config: the change was not saved: %s" % (e.strerror or e), file=sys.stderr)
+        return 1
+
+
+def change(args):
     if not args or args[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0

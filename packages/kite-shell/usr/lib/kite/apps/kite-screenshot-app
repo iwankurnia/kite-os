@@ -296,7 +296,7 @@ def make_app():
             self.sound = screenrec.DEFAULT_SOUND
             self.delay = 0
             self.temp = None          # the picture just taken (not yet saved)
-            self.saved_path = None
+            self.saved_path, self.copied = None, False
             self.windows = None       # which there are to pick (None: nobody can say)
             self.looking = False      # ... or not yet
             self.own_height = 0       # the height this window gave itself (fit_page)
@@ -571,7 +571,23 @@ def make_app():
                 if self.notice.consumed and self.session.state in (screenrec.RECORDING, screenrec.PAUSED):
                     self.notice.recording()       # its Stop back in the notification list
                 return True
-            return False
+            return not self.may_close()
+
+        def may_close(self):
+            """A picture that was neither saved nor copied: asked about once."""
+            if not self.temp or self.saved_path or self.copied:
+                return True
+            self.present()
+            dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                       text="Save the screenshot?", secondary_text="It has not been saved or copied yet.")
+            dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            dialog.add_button("Don’t save", Gtk.ResponseType.REJECT)
+            kiteui.add_class(dialog.add_button("Save", Gtk.ResponseType.OK), "suggested-action")
+            dialog.set_default_response(Gtk.ResponseType.OK)
+            kiteui.dialog_look(dialog)
+            answer = dialog.run()
+            dialog.destroy()
+            return answer == Gtk.ResponseType.REJECT or (answer == Gtk.ResponseType.OK and self.save() is not None)
 
         def on_destroy(self, *_args):
             # The app or its host is ending: wf-recorder hears SIGINT and
@@ -634,7 +650,7 @@ def make_app():
                 return
             capture_feedback()
             self.drop_temp()
-            self.temp, self.saved_path = path, None
+            self.temp, self.saved_path, self.copied = path, None, False
             # sharp enough for a big window, small enough to keep in memory
             pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 1600, 1600, True)
             full = GdkPixbuf.Pixbuf.get_file_info(path)
@@ -709,6 +725,7 @@ def make_app():
 
             def copied(*_):
                 if self.temp == path:
+                    self.copied = True
                     self.caption.set_text("Copied to the clipboard")
             kiteui.run_async(work, copied, failed)
 

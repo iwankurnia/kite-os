@@ -78,7 +78,10 @@ class Finder:
     """Search with highlight in a TextView: every match tinted, Enter goes
     to the next one."""
 
-    def __init__(self, view, entry, count_label):
+    def __init__(self, view, entry, count_label, pattern=None):
+        """PATTERN: the toggle that takes the words for a regular expression."""
+        self.pattern = pattern
+        self.wrong = ""
         self.view = view
         self.buf = view.get_buffer()
         self.entry = entry
@@ -92,6 +95,8 @@ class Finder:
         entry.connect("activate", lambda *_: self.next(1))
         entry.connect("next-match", lambda *_: self.next(1))
         entry.connect("previous-match", lambda *_: self.next(-1))
+        if pattern is not None:
+            pattern.connect("toggled", lambda *_: self.highlight_all())
 
     def _tint(self, alpha):
         colour = theme_colour(self.view, "theme_selected_bg_color", "#0067c0")
@@ -115,6 +120,8 @@ class Finder:
         text = self.text()
         if not text:
             return 0
+        if self.by_pattern():
+            return self.highlight_pattern(start, end)
         found = 0
         it = start.copy()
         flags = Gtk.TextSearchFlags.CASE_INSENSITIVE | Gtk.TextSearchFlags.TEXT_ONLY
@@ -128,9 +135,62 @@ class Finder:
             it = b
         return found
 
+    # ---- by a regular expression, line by line (util.Pattern) ----
+    def by_pattern(self):
+        return self.pattern is not None and self.pattern.get_active()
+
+    def highlight_pattern(self, start, end):
+        self.wrong = ""
+        try:
+            want = util.Pattern(self.text())
+            found, line = 0, start.copy()
+            line.set_line_offset(0)
+            while found < SEARCH_CAP:
+                stop = line.copy()
+                if not stop.ends_line():
+                    stop.forward_to_line_end()
+                for first, last in want.found(line.get_slice(stop)):
+                    a, b = line.copy(), line.copy()
+                    a.forward_chars(first)
+                    b.forward_chars(last)
+                    self.buf.apply_tag(self.match, a, b)
+                    found += 1
+                if not line.forward_line() or line.compare(end) >= 0:
+                    break
+            return found
+        except ValueError as e:
+            self.wrong = str(e)
+            return 0
+
+    def next_pattern(self, direction, start):
+        """The next marked piece from START: (its start, its end) or None."""
+        at = start.copy()
+        if direction > 0:
+            if not at.starts_tag(self.match) and not at.forward_to_tag_toggle(self.match):
+                return None
+            if not at.starts_tag(self.match) and not at.forward_to_tag_toggle(self.match):
+                return None
+            stop = at.copy()
+            stop.forward_to_tag_toggle(self.match)
+            return (at, stop) if at.starts_tag(self.match) else None
+        if not at.ends_tag(self.match) and not at.backward_to_tag_toggle(self.match):
+            return None
+        if not at.ends_tag(self.match) and not at.backward_to_tag_toggle(self.match):
+            return None
+        first = at.copy()
+        first.backward_to_tag_toggle(self.match)
+        return (first, at) if at.ends_tag(self.match) else None
+
+    def search(self, direction, start, text, flags):
+        if self.by_pattern():
+            return self.next_pattern(direction, start)
+        return start.forward_search(text, flags, None) if direction > 0 else start.backward_search(text, flags, None)
+
     def show_count(self, found):
         if not self.text():
             self.count.set_text("")
+        elif self.by_pattern() and self.wrong:
+            self.count.set_text(self.wrong)
         elif found == 0:
             self.count.set_text("No matches")
         else:
@@ -149,10 +209,10 @@ class Finder:
             start = buf.get_iter_at_mark(self.cursor)
         else:
             start = buf.get_start_iter()
-        hit = start.forward_search(text, flags, None) if direction > 0 else start.backward_search(text, flags, None)
+        hit = self.search(direction, start, text, flags)
         if hit is None:                         # round to the other end
             start = buf.get_start_iter() if direction > 0 else buf.get_end_iter()
-            hit = start.forward_search(text, flags, None) if direction > 0 else start.backward_search(text, flags, None)
+            hit = self.search(direction, start, text, flags)
         if hit is None:
             return
         a, b = hit
@@ -229,6 +289,10 @@ class LogsView(Gtk.Box):
         self.generation = 0
         entry, count = search_bar("Search the log")
         self.entry = entry
+        self.pattern = Gtk.ToggleButton(label=".*")
+        self.pattern.set_tooltip_text("Search by a regular expression, such as error|warn")
+        self.pattern.get_accessible().set_name("Regular expression")
+        kiteui.add_class(self.pattern, "kite-pill", "kite-machines-toggle")
         self.timestamps = Gtk.ToggleButton(label="Timestamps")
         kiteui.add_class(self.timestamps, "kite-pill", "kite-machines-toggle")
         self.timestamps.connect("toggled", lambda *_: self.restart())
@@ -245,6 +309,7 @@ class LogsView(Gtk.Box):
         self.state = kiteui.label("", "kite-muted")
         bar = Gtk.Box(spacing=8)
         bar.pack_start(entry, False, False, 0)
+        bar.pack_start(self.pattern, False, False, 0)
         bar.pack_start(count, False, False, 0)
         buttons = Gtk.Box(spacing=6)
         for button in (copy, save, clear):
@@ -260,7 +325,7 @@ class LogsView(Gtk.Box):
                                                                                 "#9d5d00"))
         self.err_tag = buf.create_tag("error", foreground_rgba=theme_colour(self.view, "kite_danger_text", "#c42b1c"))
         self.link_tag = buf.create_tag("link", underline=Pango.Underline.SINGLE)
-        self.finder = Finder(self.view, entry, count)
+        self.finder = Finder(self.view, entry, count, self.pattern)
         self.view.connect("button-release-event", self.on_click)
         self.connect("key-press-event", self.on_key)
         overlay = Gtk.Overlay()

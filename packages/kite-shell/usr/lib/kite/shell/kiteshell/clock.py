@@ -1194,6 +1194,7 @@ def _make_calendar(app):
 
         # ---- opening and closing ----
         def shown(self):
+            popup.shade_toasts(True)               # the list is on show: cards would say it twice, over it
             try:
                 from . import shellconf
                 shellconf.watch(self.on_choices)
@@ -1250,6 +1251,7 @@ def _make_calendar(app):
             return False
 
         def hidden(self):
+            popup.shade_toasts(False)
             if self.shade_tick:
                 GLib.source_remove(self.shade_tick)
                 self.shade_tick = 0

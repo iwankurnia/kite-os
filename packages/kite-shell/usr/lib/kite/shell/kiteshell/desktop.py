@@ -79,7 +79,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo 
 
 from . import appicon  # noqa: E402
 from . import desktopdata as data  # noqa: E402  (also puts KiteOS Files' modules on the path)
-from kitefiles import engine, names, selectmode, thumbs, trash  # noqa: E402
+from kitefiles import engine, journal, names, selectmode, thumbs, trash  # noqa: E402
 
 # The shared KiteOS UI helpers (kitetouch: the touch rule, the tick box):
 # /usr/lib/kite/ui, or the tree's own ui beside shell/ when run from it.
@@ -1526,7 +1526,7 @@ class Desktop:
         def work():
             job = engine.Job(op, paths, dest, ask_conflict=lambda c: (engine.KEEP, True),
                              ask_error=lambda p, m: engine.SKIP)
-            result = job.run()
+            result = journal.written(op, paths, dest, job.run)     # cut short, it is offered again in Files
             GLib.idle_add(done, result)
 
         def done(result):

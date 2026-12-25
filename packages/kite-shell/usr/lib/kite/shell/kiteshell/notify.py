@@ -374,7 +374,7 @@ class Note:
 
     def __init__(self, app="", summary="", body="", icon="", actions=(), urgency=NORMAL,
                  expire=-1, image=None, image_path="", desktop_entry="", resident=False,
-                 transient=False, tag="", value=None, when=None, file="", quiet=False):
+                 transient=False, tag="", value=None, when=None, file="", quiet=False, category=""):
         self.id = 0
         self.app = app
         self.summary = summary
@@ -392,6 +392,8 @@ class Note:
         self.value = value                    # 0-100: a bar under the text
         self.file = file                      # x-kite-file: the shell opens it itself
         self.quiet = quiet                    # x-kite-quiet: the list only, no card
+        # an alarm or a call: its sender rings until the card is answered or closed
+        self.ringing = urgency >= CRITICAL and category.startswith(("x-kite.clock", "call"))
         self.count = 0                        # > 0: a summary card for this many (a burst)
         self.members = []                     # the ids a summary card stands for
         self.time = time.time() if when is None else when
@@ -1427,7 +1429,8 @@ def _make_server(app):
                         resident=hint_bool(hints, "resident"), transient=hint_bool(hints, "transient"),
                         tag=hint_text(hints, "x-canonical-private-synchronous", "x-dunst-stack-tag"),
                         value=hint_number(hints, "value"), file=hint_text(hints, FILE_HINT),
-                        quiet=hint_bool(hints, QUIET_HINT), when=hint_time(hints))
+                        quiet=hint_bool(hints, QUIET_HINT), when=hint_time(hints),
+                        category=hint_text(hints, "category"))
             key = notifyprefs.app_key(note.app, note.desktop_entry)
             if key:
                 self.remember_app(key, note.icon or note.desktop_entry)
@@ -1561,8 +1564,8 @@ def _make_server(app):
             in front of everything, also over an open quick settings or
             calendar (owner, 2026-12-08: it used to wait unseen until the
             pop-up closed). While the pop-up is open its time waits (start_timer)."""
-            if self.shading:
-                self.close(note.id, EXPIRED)        # in the open shade's list already
+            if self.shading and not self.stays_up(note):
+                self.close(note.id, EXPIRED)        # in the open list already
                 return
             win = self.window()
             from . import autohide
@@ -1658,25 +1661,38 @@ def _make_server(app):
             except Exception as e:
                 print("kiteshell.notify: %s" % e, file=sys.stderr)
 
+        def stays_up(self, note):
+            """One that is not put away for an open list: an alarm that rings
+            (its card going would silence it), and, but for the tablet's
+            shades, what the list does not keep."""
+            return note.ringing or (note.transient and not note.count and not self.top)
+
         def shade(self, on):
-            """kiteshell.popup: a full-screen shade opened (ON) or closed. The
-            cards on screen are put away (they stay in the list it shows) and
-            new ones go straight to the list until it closes."""
+            """kiteshell.popup, kiteshell.clock: a full-screen shade or the
+            list of notifications opened (ON) or closed. The cards on screen
+            are put away (they are in the list) and new ones go straight to
+            the list until it closes."""
             self.shading = bool(on)
             if self.shading:
                 for note_id in list(self.cards):
-                    self.close(note_id, EXPIRED)
+                    note = self.store.find(note_id)
+                    if note is None or not self.stays_up(note):
+                        self.close(note_id, EXPIRED)
 
         def suppress(self, on):
             """kiteshell.popup: a panel pop-up opened (ON) or closed. The
             cards no longer step aside for it (owner, 2026-12-08: they stay
             in front of everything, quick settings and the calendar too);
             only their time stops while one is open, so a card is still
-            there to read when it closes."""
+            there to read when it closes. One that never goes by itself
+            (battery very low) goes into the list then: it lay over the
+            sliders until it was closed."""
             on = bool(on)
             if on == self.suppressed:
                 return
             self.suppressed = on
+            for note in [n for n in self.store.shown if on and n.urgency >= CRITICAL and not n.ringing]:
+                self.close(note.id, EXPIRED)
             self.set_paused()
             if not on and self.cards:
                 self.show_window()

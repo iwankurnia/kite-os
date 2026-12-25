@@ -308,6 +308,17 @@ def make_app():
         pair.add(field("Snooze time", snooze))
         box.pack_start(pair, False, False, 0)
 
+        wake = Gtk.Switch(active=a.get("wake", False), valign=Gtk.Align.CENTER)
+        wake.get_accessible().set_name("Wake the computer for this alarm")
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        words.pack_start(kiteui.label("Wake the computer for this alarm", wrap=True), False, False, 0)
+        words.pack_start(kiteui.label("From sleep, not when it is switched off. Leave the lid open.", "kite-muted",
+                                      "kite-small", wrap=True), False, False, 0)
+        line = Gtk.Box(spacing=12)
+        line.pack_start(words, True, True, 0)
+        line.pack_end(wake, False, False, 0)
+        box.pack_start(line, False, False, 0)
+
         if not new:
             delete = kiteui.pill_button("Delete", icon="edit-delete-symbolic", flat=True)
             delete.set_halign(Gtk.Align.START)
@@ -323,7 +334,7 @@ def make_app():
             a.update(hour=h, minute=minute.get_value_as_int(), name=name.get_text().strip() or "Alarm",
                      days=[i for i, t in enumerate(toggles) if t.get_active()] if repeat.get_active() else [],
                      sound=sound.get_active_id() or cd.DEFAULT_SOUND,
-                     snooze=int(snooze.get_active_id() or cd.DEFAULT_SNOOZE), on=True)
+                     snooze=int(snooze.get_active_id() or cd.DEFAULT_SNOOZE), on=True, wake=wake.get_active())
             d.destroy()
             return a
         d.destroy()
@@ -701,7 +712,7 @@ def make_app():
             body.pack_start(self.empty, False, False, 0)
             note = Gtk.Box(spacing=6)
             note.pack_start(kiteui.icon_image("dialog-information-symbolic"), False, False, 0)
-            note.pack_start(kiteui.label("Alarms ring only while the laptop is awake.", "kite-muted",
+            note.pack_start(kiteui.label("Alarms ring while the computer is awake. One that should wake it has a switch for that.", "kite-muted",
                                          "kite-small", wrap=True), False, False, 0)
             kiteui.add_class(note, "kite-clock-note")
             body.pack_start(note, False, False, 0)

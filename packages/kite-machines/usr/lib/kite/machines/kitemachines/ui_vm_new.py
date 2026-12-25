@@ -130,8 +130,10 @@ class NewVmView(Gtk.Box):
             return osinfo.download(url, dest, progress=on, cancel=task.cancel_event, sha256=digest)
 
         def done(path):
-            task.finish()
-            self.use_iso(path)
+            if task.finish():
+                self.use_iso(path)
+            else:                           # somebody went elsewhere meanwhile
+                self.page.ctx.toast("%s is in Downloads" % os.path.basename(path))
 
         def failed(error):
             task.finish()

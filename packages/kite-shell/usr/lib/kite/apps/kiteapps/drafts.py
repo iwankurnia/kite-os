@@ -1,6 +1,6 @@
 """Text Editor's unsaved text, kept beside the settings while it is typed, so
-that a crash, a power cut or a sign-out does not take it: the next start of
-Text Editor offers it again. No GTK.
+that a crash, a power cut or a sign-out does not take it, and closing the last
+window asks nothing: the next start of Text Editor has it again. No GTK.
 
 One JSON file for each changed document in ~/.local/state/kite/text-drafts,
 readable by its owner only: path (None: never saved), text, encoding, newline.
@@ -33,16 +33,20 @@ class Draft:
         self.turn = 0
 
     def keep(self, turn, path, text, encoding, newline):
+        """True when it is on the disk."""
         if turn != self.turn:
-            return
+            return False
         try:
             os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
             common.save_json(self.file, {"path": path, "text": text, "encoding": encoding, "newline": newline},
                              sync=True)
         except OSError as e:
             print("kite-text: the draft is not kept: %s" % e)
+            return False
         if turn != self.turn:
             self._remove()
+            return False
+        return True
 
     def drop(self):
         self.turn += 1

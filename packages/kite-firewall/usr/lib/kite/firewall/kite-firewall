@@ -541,8 +541,6 @@ def make_app():
         def page_settings(self):
             body = [kiteui.page_title("Settings")]
             card = kiteui.Card()
-            card.add_row(kiteui.Row("Firewall", "Block connections coming in that you have not allowed",
-                                    control=self.switch(self.conf["enabled"], self.set_enabled)))
             card.add_row(kiteui.Row("Tell me when an app is blocked",
                                     "A notification with a button to allow it",
                                     control=self.switch(self.conf["notify"],

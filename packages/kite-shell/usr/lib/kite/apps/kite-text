@@ -271,6 +271,16 @@ def make_app():
         def _kept(self, _result):
             self.draft_busy = False
 
+        def keep_now(self):
+            """Its window closes: kept at once, whatever is still being
+            written of it. False when it could not be."""
+            if self.loading:
+                return False
+            self.forget()
+            self.draft = drafts.Draft()
+            return self.draft.keep(self.draft.turn, self.path, self.buffer.get_text(*self.buffer.get_bounds(), True),
+                                   self.encoding, self.newline)
+
         def forget(self):
             """Saved, thrown away or read again: no draft of it."""
             if self.draft_timer:
@@ -289,7 +299,7 @@ def make_app():
             self.buffer.set_modified(True)
             self.set_language()
             self.watch()
-            self.tell("Text Editor ended before this was saved. Here it is again.")
+            self.tell("This was not saved the last time Text Editor was open. Here it is again.")
 
         def tell(self, words):
             self.banner_text.set_text(words)
@@ -473,7 +483,7 @@ def make_app():
                 a = Gio.SimpleAction.new(name, None)
                 a.connect("activate", lambda _a, _p, f=func: f())
                 self.add_action(a)
-            self.connect("delete-event", lambda *_: not self.close_all())
+            self.connect("delete-event", lambda *_: not self.close_window())
             self.connect("destroy", lambda *_: state["windows"].remove(self) if self in state["windows"] else None)
             state["windows"].append(self)
 
@@ -1004,6 +1014,18 @@ def make_app():
                 self.new_doc()
             else:
                 self.show_current()
+
+        def close_window(self):
+            """Closing the last window asks nothing: what is not saved is
+            there again the next time (as Windows' Notepad does it). Closing
+            one tab, or one window of several, asks as before."""
+            unsaved = [d for d in self.docs() if d.modified() and (d.path or d.buffer.get_char_count())]
+            if any(w is not self for w in state["windows"]) or not all(d.keep_now() for d in unsaved):
+                return self.close_all()
+            for d in self.docs():
+                d.unwatch()
+                d.pouring = None
+            return True
 
         def close_all(self):
             for d in self.docs():

@@ -36,7 +36,7 @@ STYLES = ("shell.css", "notify.css", "start.css")
 # In this order: the wallpaper and the bar are on screen before the rest.
 MODULES = ("wallpaper", "panel", "desktop", "notify", "osd", "start", "gestures", "drives", "refresh", "taskview",
            "power", "battery", "lid", "secrets", "flight", "thememode", "polkitagent", "stickykeys", "hang", "osk",
-           "tablet", "autobright", "updates", "btconnect",
+           "tablet", "autobright", "updates", "btconnect", "unplug",
            "backup")
 MODULES += ("cliphist", "emoji", "screenreader")     # Super+V, Super+., the screen reader (2026-12-19)
 MODULES += ("indexer",)     # Start's file search: the indexer with the session, paused in Battery saver (2026-12-20)

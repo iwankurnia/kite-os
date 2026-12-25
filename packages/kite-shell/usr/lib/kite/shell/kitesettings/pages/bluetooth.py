@@ -529,6 +529,21 @@ class Page(BasePage):
         proxy = obj.get_interface(DEVICE) if obj is not None else None
         return net.bluetooth_name(self.props(proxy)) if proxy is not None else "the device"
 
+    asking = False
+
+    def withdraw(self):
+        for top in Gtk.Window.list_toplevels():
+            if self.asking and isinstance(top, Gtk.Dialog) and top.get_transient_for() is self.window:
+                top.response(Gtk.ResponseType.CANCEL)
+
+    def ask(self, question, *args, **named):
+        """One of kiteui's questions for a device; withdraw() takes it away."""
+        self.asking = True
+        try:
+            return question(self.window, *args, **named)
+        finally:
+            self.asking = False
+
     def on_agent_call(self, _bus, _sender, _path, _iface, method, params, invocation):
         args = params.unpack()
         name = self.device_name(args[0]) if args else "the device"
@@ -537,18 +552,18 @@ class Page(BasePage):
             invocation.return_dbus_error("org.bluez.Error.Rejected", "Rejected")
 
         if method == "RequestConfirmation":
-            if kiteui.confirm(self.window, "Pair with “%s”?" % name,
+            if self.ask(kiteui.confirm, "Pair with “%s”?" % name,
                               "Check that the device shows this code: %06d" % args[1], ok="Pair"):
                 invocation.return_value(None)
             else:
                 reject()
         elif method == "RequestAuthorization":
-            if kiteui.confirm(self.window, "Pair with “%s”?" % name, ok="Pair"):
+            if self.ask(kiteui.confirm, "Pair with “%s”?" % name, ok="Pair"):
                 invocation.return_value(None)
             else:
                 reject()
         elif method == "RequestPinCode":
-            code = kiteui.ask_text(self.window, "Code for “%s”" % name,
+            code = self.ask(kiteui.ask_text, "Code for “%s”" % name,
                                    "Type the code the device shows or came with (often 0000 or 1234).",
                                    ok="Pair")
             if code:
@@ -556,7 +571,7 @@ class Page(BasePage):
             else:
                 reject()
         elif method == "RequestPasskey":
-            code = kiteui.ask_text(self.window, "Code for “%s”" % name, "Type the number the device shows.",
+            code = self.ask(kiteui.ask_text, "Code for “%s”" % name, "Type the number the device shows.",
                                    ok="Pair")
             if re.fullmatch(r"[0-9]{1,6}", (code or "").strip()):
                 invocation.return_value(GLib.Variant("(u)", (int(code.strip()),)))
@@ -569,4 +584,6 @@ class Page(BasePage):
             self.say("Type %06d on “%s”, then press Enter on it." % (args[1], name))
             invocation.return_value(None)
         else:                                       # AuthorizeService, Cancel, Release
+            if method in ("Cancel", "Release"):
+                self.withdraw()                     # the device gave up: its question goes
             invocation.return_value(None)

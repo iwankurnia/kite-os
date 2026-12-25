@@ -676,3 +676,10 @@ def test_the_sound_does_not_wait_for_the_shell():
     source = open(os.path.join(APPS, "kiteapps", "clockring.py"), encoding="utf-8").read()
     got = source[source.index("def name_got"):]
     assert got.index("Sound(plan") < got.index("bus_watch_name_on_connection")
+
+
+def test_an_alarm_may_wake_the_computer():
+    a = cd.new_alarm(7, 0, "Early")
+    assert a["wake"] is False and "WakeSystem" not in cd.timer_text(a)
+    text = cd.timer_text(dict(a, wake=True))
+    assert "\nWakeSystem=true\nUnit=" in text and text.count("[Timer]") == 1
