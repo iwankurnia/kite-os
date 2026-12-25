@@ -8,3 +8,5 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
 - **background 5, a cut connection opens again**: was there (`wf.Watch`, `AGAIN_MS`, `again`; tests/shell/test_wf_watch.py).
 - **shell 5, the frost's dark foot**: done (`kiteshell/mica.py`, VERSION 2). Measured: it does happen on a laptop, a 1366 x 768 screen held upright (143 instead of 192 in the last row); the usual lying sizes round the right way. The login page's own frost (`kitelock/wallpaper.py`) is even in all of 63 picture and screen sizes.
 - **shell 9, the administrator's question**: done: "Terminal wants to run the program “id” as an administrator".
+- **shell 3 / mobile-kit 4, icons of one size to the eye**: done in the tablet layout's dock (`appicon.even`), for icons of the KiteOS theme only, at most 12 % larger or smaller and never cut off. Measured over 21 icons at 36 px: what an icon
+  fills to the eye differs by 2 % now, 9 % before. The taskbar's 24 px icons are left alone: they are drawn on the pixel grid at that size, another size would blur them. Not in Start and Task view for the same reason (42 px).

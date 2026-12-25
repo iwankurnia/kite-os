@@ -282,7 +282,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell  # noqa: E402
 
-from . import autohide, oskmodel, popup, shellconf, symbolsize  # noqa: E402
+from . import appicon, autohide, oskmodel, popup, shellconf, symbolsize  # noqa: E402
 
 NAMESPACE = "kite-panel"
 HEIGHT = 40
@@ -498,6 +498,7 @@ class Panel:
         # dock's ring, a hover left as a patch: owner, 2026-12-13).
         self.window.set_app_paintable(True)
         self.window.connect("draw", clear_window)
+        self.window.connect("notify::scale-factor", lambda *_a: self.refresh_group_icons())
         visual = self.window.get_screen().get_rgba_visual()
         if visual is not None:
             self.window.set_visual(visual)
@@ -824,15 +825,17 @@ class Panel:
             self.theme_handler = theme.connect("changed", lambda *_a: self.refresh_group_icons())
         return button
 
-    @staticmethod
-    def set_group_icon(image, names):
+    def set_group_icon(self, image, names):
         size = image.get_pixel_size()           # kept: the bar's or the dock's (size_dock)
-        image.set_from_icon_name(pick_icon(Gtk.IconTheme.get_default(), names), Gtk.IconSize.LARGE_TOOLBAR)
-        image.set_pixel_size(size)
+        appicon.show(image, Gio.ThemedIcon.new(pick_icon(Gtk.IconTheme.get_default(), names)), size, self.dock)
 
     def refresh_group_icons(self):
+        """Another icon theme, or the screen's scale: the dock's icons are pictures, which GTK does not draw anew."""
+        appicon.forget()
         for image, names in self.group_icons:
             self.set_group_icon(image, names)
+        if self.dock and self.taskbar is not None:
+            self.taskbar.show_icons()
 
     def button(self, icon, tip, handler):
         button = Gtk.Button()
@@ -964,9 +967,10 @@ class Panel:
         self.settle_window(extra)                   # shrinks the surface too
         icon = dock_icon if on else bar["icon"]
         if self.taskbar is not None:
-            self.taskbar.set_icon_size(icon)
-        for image, _names in self.group_icons:
+            self.taskbar.set_icon_size(icon, evened=on)
+        for image, names in self.group_icons:
             image.set_pixel_size(icon)
+            self.set_group_icon(image, names)
         if getattr(self, "key_button", None) is not None:
             self.place_key_button()
         self.apply_zone()

@@ -469,14 +469,19 @@ MORE_COLUMNS = 6                # the overflow card's grid
 
 class Taskbar:
     ICON = 24
+    evened = False                              # icons of one size to the eye (appicon.even): in the dock
 
-    def set_icon_size(self, px):
-        """The apps' icon size (the tablet layout's dock draws them larger)."""
-        self.ICON = int(px)
+    def set_icon_size(self, px, evened=False):
+        """The apps' icon size (the tablet layout's dock draws them larger, and
+        EVENED: a round icon no larger to the eye than a narrow one)."""
+        self.ICON, self.evened = int(px), evened
+        self.show_icons()
+
+    def show_icons(self):
+        """All again: another size, icon theme or screen scale."""
         for item in list(self.buttons.values()):
-            image = getattr(item, "image", None)
-            if image is not None:
-                image.set_pixel_size(self.ICON)
+            if hasattr(item, "set_icon"):
+                item.set_icon()
 
     def set_docked(self, on):
         """The tablet layout's dock: a divider between the pinned apps and
@@ -1021,7 +1026,6 @@ class AppButton:
         return "Window"
 
     def set_icon(self):
-        Gtk = self.bar.Gtk
         icon = appicon.of(self.info)
         if icon is None:
             for window in self.all_windows():
@@ -1032,11 +1036,8 @@ class AppButton:
                     icon = None
                 if icon is not None:
                     break
-        if icon is not None:
-            self.image.set_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
-        else:
-            self.image.set_from_icon_name("application-x-executable", Gtk.IconSize.LARGE_TOOLBAR)
-        self.image.set_pixel_size(self.bar.ICON)
+        icon = icon or self.bar.Gio.ThemedIcon.new("application-x-executable")
+        appicon.show(self.image, icon, self.bar.ICON, self.bar.evened)
 
     def set_windows(self, windows, elsewhere=()):
         """WINDOWS on the desktop on screen, ELSEWHERE on the others."""
