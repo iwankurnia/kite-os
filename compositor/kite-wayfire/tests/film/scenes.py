@@ -291,6 +291,36 @@ def x_draws_once(s):
     s.ok("seen each time", seen == n, f"{seen} of {n}")
 
 
+GLOBALS = """
+from pywayland.client import Display
+names = []
+d = Display()
+d.connect()
+d.get_registry().dispatcher["global"] = lambda r, name, interface, version: names.append(interface)
+d.roundtrip()
+print(" ".join(names))
+"""
+
+
+def sandboxed(s):
+    """A program in a sandbox made as Flatpak makes it is not shown what is for the shell, the lock screen and the portals."""
+    def ask(*sandbox):
+        out = subprocess.run([*sandbox, sys.executable, "-B", "-c", GLOBALS], capture_output=True, text=True)
+        s.ok("the program ran", out.returncode == 0, out.stderr[-400:])
+        return set(out.stdout.split())
+    private = ("zwlr_", "zwf_", "ext_session_lock", "zwp_virtual_keyboard", "zwp_input_method", "zwp_input_panel")
+    free = ask()
+    s.ok("a program of the session is shown all", sum(n.startswith(private) for n in free) >= 8, str(sorted(free)))
+    run = os.environ["XDG_RUNTIME_DIR"]
+    with open(os.path.join(s.out, "flatpak-info"), "w") as f:
+        f.write("[Application]\nname=org.example.App\n")
+    shut = ask("bwrap", "--unshare-user", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
+               "--proc", "/proc", "--ro-bind", run, run, "--ro-bind", os.path.join(s.out, "flatpak-info"), "/.flatpak-info")
+    s.ok("one in a sandbox nothing of that", not any(n.startswith(private) for n in shut), str(sorted(shut)))
+    s.ok("and all the rest", {n for n in free if not n.startswith(private)} == shut, str(sorted(free ^ shut)))
+    s.ok("what an app needs is there", {"xdg_wm_base", "wl_seat", "zwp_text_input_manager_v3", "zwp_idle_inhibit_manager_v1"} <= shut)
+
+
 def copies_wait(s):
     """A window that goes on drawing while the screen is dark: the driver does not collect its pictures."""
     pid = subprocess.run(["pgrep", "-x", "wayfire"], capture_output=True, text=True).stdout.split()[0]
@@ -327,7 +357,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [copies_wait, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
+SCENES = [copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
 
 
 def quiet(e):
