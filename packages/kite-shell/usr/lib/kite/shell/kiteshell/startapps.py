@@ -270,7 +270,7 @@ class Pane(Gtk.Revealer):
         card = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=GAP, margin_bottom=UNDER), "folder")
         self.card = card
         ground = Gtk.EventBox(visible_window=False)      # drop on empty space: the folder's end
-        ground.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+        ground.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.TOUCH_MASK)
         ground.connect("scroll-event", self.on_scroll)
         ground.connect("button-press-event", lambda _w, e: e.button == 3 and s.show_entries(s.folder_menu(self.name), ground, e))
         ground.add(card)
@@ -290,9 +290,6 @@ class Pane(Gtk.Revealer):
         self.note = style(Gtk.Label(), "folder-note")
         card.pack_start(self.note, False, False, 0)
         self.connect("notify::child-revealed", self.on_revealed)
-        self.swipe = Gtk.GestureSwipe(widget=ground, touch_only=True)
-        self.swipe.connect("swipe", lambda _g, vx, vy: abs(vx) > 300 and abs(vx) > abs(vy)
-                           and self.show_page(self.page + (1 if vx < 0 else -1)))
         self.show_page(0)
 
     def head(self):

@@ -123,6 +123,9 @@ def ease_out(t):
 # -------------------------------------------------------------------- UI --
 DRAG_EDGE = 30          # px at the list's top and bottom where a held app scrolls it
 ASIDE_MS = 120          # an app held over another's edge this long: the others make way
+HELD_MS = 450           # a finger that moves sooner does not drag: a little less than kitetouch.HOLD_MS
+SLIDE_PX = 6            # and has moved so far: less than GTK's own 8, where its drag begins
+PAGE_PX = 48            # a slide this far turns a folder's page
 HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
 BAR_ROOM = 8            # px the scroll bar keeps at the right (start.css: 4 px and 2 on each side)
 BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
@@ -743,6 +746,12 @@ def _make_start(app):
             area = Gtk.EventBox()          # drop on empty space: out of the row on top, or of a folder
             area.add(self.content)
             self.target(area, "area")
+            area.add_events(Gdk.EventMask.TOUCH_MASK)
+            self.finger = Gtk.GestureDrag(widget=area, touch_only=True)
+            self.finger.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.finger.connect("drag-begin", lambda g, *_: setattr(self, "slide_from", self.touch_time(g)))
+            self.finger.connect("drag-update", self.on_finger_slides)
+            self.finger.connect("drag-end", self.on_finger_slid)
             scroll = Gtk.ScrolledWindow()
             self.quick_scrollbar(scroll)
             scroll.add(area)
@@ -1290,6 +1299,33 @@ def _make_start(app):
             self.cfg = tidy(self.cfg)
             self.save()
             self.home.update()
+
+        # -------------------------------------------------- a finger's slide --
+        def on_finger_slides(self, gesture, dx, dy):
+            """A finger drags only what it has held first (kitetouch's rule, owner
+            2026-12-07): one that moves at once scrolls the list, or
+            sideways turns an open folder's page."""
+            if self.slide_from and abs(dx) > SLIDE_PX and abs(dx) > abs(dy):
+                if self.touch_time(gesture) - self.slide_from < HELD_MS:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self.slide_from = 0
+            elif abs(dy) > SLIDE_PX:
+                self.slide_from = 0
+
+        @staticmethod
+        def touch_time(gesture):
+            """When the finger itself did it: GTK's list holds a press back for a while."""
+            event = gesture.get_last_event(gesture.get_last_updated_sequence())
+            return event.get_time() if event is not None else 0
+
+        def on_finger_slid(self, gesture, dx, dy):
+            pane = self.home.pane
+            if pane is None or pane.pages < 2 or self.drag is not None or abs(dx) < PAGE_PX or abs(dx) < abs(dy):
+                return
+            _ok, _x, y = gesture.get_start_point()
+            spot = pane.translate_coordinates(self.area, 0, 0)
+            if spot is not None and spot[1] <= y < spot[1] + pane.get_allocated_height():
+                pane.show_page(pane.page + (1 if dx < 0 else -1))
 
         # ---------------------------------------------------- drag & drop --
         # From anywhere: into the cards on top, where the others move aside to
