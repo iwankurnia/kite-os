@@ -576,6 +576,7 @@ class VmsPage(Gtk.Box):
         if not self.on_screen or battery_saver():
             self.thumb_source = 0
             return False
+        self.ctx.sampled()
         if self.thumb_busy or self.manager is None:
             return True
         view = self.stack.get_visible_child()

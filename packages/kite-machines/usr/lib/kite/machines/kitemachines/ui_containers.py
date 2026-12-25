@@ -808,6 +808,7 @@ class ContainersPage(EnginePage):
                 self.totals.nothing()
 
     def on_numbers(self, numbers):
+        self.ctx.sampled()
         self.numbers = numbers
         self.totals.take(numbers)
         shared = {}

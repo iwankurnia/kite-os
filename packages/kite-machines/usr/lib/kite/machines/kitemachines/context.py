@@ -10,6 +10,7 @@ own beyond the toast). One Context per main window.
     ctx.vms()                    the virtual machine manager (virt.Manager),
                                  or raises virt.Unavailable
     ctx.show_page(page_id, **kw) go to a page (page.open(**kw) if given)
+    ctx.sampled()                for each new number while something moves: a window nobody sees rests
     ctx.refresh_page()           the page on screen looks again
     ctx.tell(on=True, running=3) the engine's state, for ctx.listeners
     ctx.toast(text, button=None, callback=None)
@@ -96,6 +97,11 @@ class Context:
     # ---- the window ----
     def show_page(self, page_id, **kw):
         self.window.show_page(page_id, **kw)
+
+    def sampled(self):
+        """A page got one more number, picture or line to show: it rests when nobody can see the window."""
+        if self.window is not None:
+            self.window.sampled()
 
     def refresh_page(self):
         """The page on screen looks again (the foot of the side bar did something)."""

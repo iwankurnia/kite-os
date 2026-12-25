@@ -95,6 +95,10 @@ devices, Send keys (Ctrl+Alt+Del …), Full screen.
   the Fujitsu with 4 containers: 7 ms of processor time a second for Podman's
   service and 7 for the app; 1 to 3 ms each on a page without numbers. While a
   build runs and Builds is on screen its log is read every half second.
+  A window that is minimised or on another desktop is not told so on Wayland;
+  it only gets no more frames. After 10 s of numbers without one the page
+  closes its streams, and the first frame opens them again
+  (`MachinesWindow.sampled`).
 - Settings > Battery saver: "Pause virtual machines" and "Stop containers"
   when Battery saver turns on (both off by default), started again when it
   turns off. Done by a user path unit on `/run/kite/power` (systemd's inotify:

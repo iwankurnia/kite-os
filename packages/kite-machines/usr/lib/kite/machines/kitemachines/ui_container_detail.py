@@ -435,6 +435,8 @@ class LogsView(Gtk.Box):
             self.flush_source = 0
         if not parts:
             return False
+        if self.stick:                          # (somebody who reads further up keeps the place)
+            self.detail.ctx.sampled()
         buf = self.view.get_buffer()
         start_offset = buf.get_end_iter().get_offset()
         merged = isinstance(parts[0], tuple)
@@ -754,6 +756,7 @@ class StatsView(Gtk.Box):
         n = containers.one_numbers(sample, self.previous)
         if n is None:
             return False
+        self.detail.ctx.sampled()
         first = self.previous is None
         if not first:
             span = n["_time"] - self.previous["_time"]

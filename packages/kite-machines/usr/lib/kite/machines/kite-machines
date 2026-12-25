@@ -13,6 +13,7 @@ engines only while it is open; nothing of the app runs when it is closed
 """
 import os
 import sys
+import time
 import warnings
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -36,6 +37,7 @@ PAGES = (
     ("vms", "Virtual machines", "kite-machines-vm-symbolic", "ui_vms", "VmsPage"),
     ("settings", "Settings", "preferences-system-symbolic", "settings", "SettingsPage"),
 )
+UNSEEN = 10                     # s without a frame, and the page rests (MachinesWindow.sampled)
 PAGE_IDS = tuple(p[0] for p in PAGES)
 USAGE = """kite-machines [PAGE]
 kite-machines --console NAME
@@ -152,7 +154,9 @@ def make_app():
             self.layout.show_all()
             self.header.show_all()
             # Streams only while the window can be seen (battery first).
+            self.asleep, self.waiting = False, None
             self.connect("window-state-event", self.on_state)
+            self.connect("draw", self.on_drawn)
             self.connect("delete-event", self.on_delete)
 
         def find(self):
@@ -202,6 +206,7 @@ def make_app():
         def show_page(self, page_id, **kw):
             if page_id not in PAGE_IDS:
                 page_id = "overview"
+            self.asleep, self.waiting = False, None
             old = self.pages.get(self.current) if self.current else None
             widget = self.page(page_id)
             if old is not None and old is not widget:
@@ -237,13 +242,32 @@ def make_app():
 
         def on_state(self, _win, event):
             from gi.repository import Gdk
-            if event.changed_mask & Gdk.WindowState.ICONIFIED and self.current:
-                widget = self.pages.get(self.current)
-                if event.new_window_state & Gdk.WindowState.ICONIFIED:
-                    self._call(widget, "hidden")
-                else:
-                    self._call(widget, "shown")
+            if event.changed_mask & Gdk.WindowState.ICONIFIED:
+                self.sleep(bool(event.new_window_state & Gdk.WindowState.ICONIFIED))
             return False
+
+        # Nobody tells a Wayland window that it is minimised, on another desktop or covered: it is only
+        # asked for no more frames. So whoever shows moving numbers calls ctx.sampled() for each: when
+        # nothing has been drawn for ten seconds of them the page rests, and the first frame wakes it.
+        def sampled(self):
+            now = time.monotonic()
+            if self.waiting is None:
+                self.waiting = now
+                self.queue_draw_area(0, 0, 1, 1)
+            elif now - self.waiting > UNSEEN and not self.asleep:
+                self.sleep(True)
+
+        def on_drawn(self, *_args):
+            self.waiting = None
+            if self.asleep:
+                self.asleep = False                 # (at once: a second frame must not wake it again)
+                GLib.idle_add(lambda: (self._call(self.pages.get(self.current), "shown"), False)[1])
+            return False
+
+        def sleep(self, on):
+            if on != self.asleep:
+                self.asleep = on
+                self._call(self.pages.get(self.current), "hidden" if on else "shown")
 
         def on_delete(self, *_):
             if self.current:

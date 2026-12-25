@@ -360,6 +360,7 @@ class OverviewPage(Gtk.Box):
                      lambda e: (button.set_sensitive(True), self.ctx.toast(in_words(e))))
 
     def on_numbers(self, numbers):
+        self.ctx.sampled()
         first = not self.numbers
         self.numbers = numbers
         self.totals.take(numbers)

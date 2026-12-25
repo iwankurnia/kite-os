@@ -291,7 +291,8 @@ def activity(events, limit=8, hidden=()):
         attributes = actor.get("Attributes") or {}
         ident = actor.get("ID") or e.get("id") or ""
         name = attributes.get("network") if kind == "network" else attributes.get("name")
-        if name and name.startswith("/") and kind == "image":      # the engine's own name for the file it came in
+        name = (name or "").strip()             # (Podman calls what it just built " ")
+        if kind == "image" and (name.startswith("/") or action == "build" and not name):      # the engine's own name for the file it came in
             name = "An image"
         name = name or (attributes.get("image") if kind == "image" else "") or util.short_id(ident)
         if name in hidden or any((attributes.get(k) or "") for k in hidden):

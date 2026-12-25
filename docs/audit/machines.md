@@ -68,6 +68,8 @@ Docker Desktop's side is from its manual (docs.docker.com/desktop, read on 25 De
 - Every change made the whole list anew. Lines stay now, with the keyboard, the ticks and the place.
 - Stats came every 5 s, and only for one container.
 - The Overview was read once: a container that started or stopped, or an engine that went away, was not seen until it was opened again.
+- **A minimised window went on asking the engine**: Wayland never tells a window that it is minimised, and the app waited to be told. The page
+  rests now after 10 s in which nothing was drawn, and the first frame wakes it (tried with Wayfire: both streams end, and come back).
 - The first virtual machine's page only named two buttons; it has its ways to begin.
 
 ## Tried for real
@@ -90,6 +92,8 @@ Virtual machines on libvirt's test driver: start, pause, resume, suspend, discar
 ## Asked of the main session
 - kite-machines needs a new version; `artwork/icons/symbols.py` has three more names (columns, network, build).
 - The hover of a card's row (`kite-ui.css`) comes out darker than `kite_fill` says (#e2 on white); the theme's own hover seems to be added.
+
+- Camera and Screenshot (`kite-camera`, `kite-screenshot-app`) also wait for ICONIFIED, which never comes on Wayland: read in the code, not tried.
 
 ## Proposals (the owner's taste)
 - "Lately" could join lines such as "7 containers were deleted".

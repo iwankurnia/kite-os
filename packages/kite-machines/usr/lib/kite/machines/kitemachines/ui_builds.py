@@ -156,6 +156,7 @@ class BuildsPage(EnginePage):
             self.ticker = 0
 
     def tick(self):
+        self.ctx.sampled()
         self.refresh()
         return True
 

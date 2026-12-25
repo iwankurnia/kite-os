@@ -52,6 +52,7 @@ def test_activity_tells_a_crash_loop_once():
     assert [a["words"] for a in said] == ["web stopped (exit code 1)", "web started", "web was made"]
     assert said[0]["times"] == 5 and said[0]["look"] == "bad"
     assert details.activity([event("die", exitCode="137")])[0]["words"] == "web stopped"
+    assert details.activity([event("build", " ", kind="image")])[0]["words"] == "An image was built"
     assert details.activity([event("exec_died"), event("cleanup")]) == []
 
 
