@@ -1052,11 +1052,19 @@ def find_machines(procs):
     return of, about
 
 
+def account(uid):
+    """The name of account UID, "" when there is none (any more)."""
+    import pwd
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return ""
+
+
 def container_stop(cid, watcher):
     """The command that ends container CID as its engine does (so that a
     container that restarts by itself stays ended): the main process is asked,
     and killed after 3 s. As its owner when Task Manager is the administrator's."""
-    import pwd
     stop = ["stop", "-t", "3", cid]
     if tool_name(watcher) != "conmon":
         sock = "/run/docker.sock" if watcher.uid == 0 else "/run/user/%d/docker.sock" % watcher.uid
@@ -1064,7 +1072,7 @@ def container_stop(cid, watcher):
     if os.geteuid() != 0 or watcher.uid == 0:
         return ["podman"] + stop
     run = "/run/user/%d" % watcher.uid
-    return ["runuser", "-u", pwd.getpwuid(watcher.uid).pw_name, "--", "env", "XDG_RUNTIME_DIR=" + run,
+    return ["runuser", "-u", account(watcher.uid), "--", "env", "XDG_RUNTIME_DIR=" + run,
             "DBUS_SESSION_BUS_ADDRESS=unix:path=%s/bus" % run, "podman"] + stop
 
 
@@ -1075,6 +1083,8 @@ def may_stop(watcher, uid, admin):
         return False
     if os.geteuid() == 0 and watcher.uid != 0 and tool_name(watcher) != "conmon":
         return False            # somebody else's word for which socket the administrator should ask
+    if os.geteuid() == 0 and watcher.uid != 0 and not account(watcher.uid):
+        return False            # nobody to ask its engine as
     return admin or watcher.uid == uid or (tool_name(watcher) != "conmon" and os.access("/run/docker.sock", os.W_OK))
 
 

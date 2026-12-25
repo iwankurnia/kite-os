@@ -8,8 +8,9 @@
 #   tests/local/run.sh bash tests/local/each.sh       each suite, going on after a failure
 #   tests/local/run.sh tests/test-notes.sh [ARGUMENT ...]      one of the scripts
 #
-# Without real root (rootless Podman) one check of test-system.sh fails: the score of the
-# out-of-memory killer cannot be lowered ("gets the desktop's score back").
+# Without real root (rootless Podman) two checks fail, as the score of the out-of-memory
+# killer cannot be lowered: "gets the desktop's score back" in test-system.sh and
+# test_a_guard_started_from_an_app_becomes_part_of_the_desktop in tests/shell.
 #
 # The image (kite-tests, about 900 MB) is made at the first run, and anew when the list
 # of packages in the workflow changes. `docker rmi kite-tests` takes it away.

@@ -9,6 +9,7 @@ import socket
 import struct
 import subprocess
 import sys
+import types
 import threading
 
 import pytest
@@ -439,10 +440,13 @@ def conmon(proc, pid, cid, name, bundles, *more):
 
 
 @pytest.fixture
-def machines(world):
+def machines(world, monkeypatch):
     """Podman (rootless, the docker command's too) with two containers, one of
     them a whole desktop; a Docker engine with one; a virtual machine."""
     proc, bundles = os.environ["KITE_PROC"], str(world / "storage" / "overlay-containers")
+    import pwd                      # as root (CI) an engine is asked as its owner: account 1000 is there
+    known = pwd.getpwuid
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: types.SimpleNamespace(pw_name="kite") if uid == 1000 else known(uid))
     os.makedirs(bundles)
     for file, cid, image in (("containers.json", WEB, "docker.io/library/nginx:latest"),
                              ("volatile-containers.json", DB, "localhost/desk:1")):
@@ -555,3 +559,16 @@ def test_a_process_that_only_calls_itself_conmon(machines, tmp_path):
     assert 710 in g["loose"] and not any("--all" in (m["stop"] or []) for m in g["machines"])
     os.mkfifo(str(tmp_path / "containers.json"))
     assert kt.container_image("d4" * 32, str(tmp_path / ("d4" * 32) / "userdata")) == ""
+
+
+def test_a_container_of_an_account_that_is_gone(machines, monkeypatch):
+    """As the administrator: the list is there, that container cannot be ended."""
+    kt = load()
+    import pwd
+
+    def nobody(uid):
+        raise KeyError(uid)
+    monkeypatch.setattr(pwd, "getpwuid", nobody)
+    monkeypatch.setattr(kt.os, "geteuid", lambda: 0)
+    g = groups(kt, admin=True)["Containers and virtual machines"]
+    assert not {m["name"]: m for m in g["machines"]}["web"]["endable"]
