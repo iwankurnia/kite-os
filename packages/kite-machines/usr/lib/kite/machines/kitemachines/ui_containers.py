@@ -95,6 +95,7 @@ class EnginePage(Gtk.Box):
         self.retry_source = 0
         self.generation = 0
         self.start_problem = None
+        self.kept = []                          # the keyboard's place while an action runs (act)
         self.stack = Gtk.Stack(hhomogeneous=False)
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(100)
@@ -298,11 +299,17 @@ class EnginePage(Gtk.Box):
     def act(self, work, done_words=None, widget=None, after=None):
         """WORK() in a thread; a toast with DONE_WORDS (or the error)."""
         if widget is not None:
+            self.kept = kiteui.focus_place(self.body)       # an insensitive button loses the keyboard
             widget.set_sensitive(False)
 
-        def done(result):
+        def ready():
             if widget is not None:
                 widget.set_sensitive(True)
+                if self.kept and widget.get_mapped() and self.ctx.window.get_focus() is None:
+                    widget.grab_focus()
+
+        def done(result):
+            ready()
             if done_words:
                 self.ctx.toast(done_words(result) if callable(done_words) else done_words)
             if after is not None:
@@ -310,12 +317,17 @@ class EnginePage(Gtk.Box):
             self.queue_refresh(100)
 
         def failed(error):
-            if widget is not None:
-                widget.set_sensitive(True)
+            ready()
             self.ctx.toast(words(error))
             self.queue_refresh(100)
             return False
         self.ctx.run(work, done, failed)
+
+    def place(self):
+        """Where the keyboard is in the list (or was, on a button that works now):
+        the list is about to be made again."""
+        kept, self.kept = self.kept, []
+        return kiteui.focus_place(self.body) or (kept if self.ctx.window.get_focus() is None else [])
 
     # ---- layout helpers ----
     def build_frame(self, title, subtitle_label, bar):
@@ -706,7 +718,7 @@ class ContainersPage(EnginePage):
             return
         self.signature = signature
         adj = self.scroller.get_vadjustment()
-        where, place = adj.get_value(), kiteui.focus_place(self.body)
+        where, place = adj.get_value(), self.place()
         self.clear_body()
         if not self.rows:
             self.body.pack_start(self.empty(), True, True, 0)

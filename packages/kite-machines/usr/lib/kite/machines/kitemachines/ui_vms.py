@@ -250,8 +250,7 @@ class Tile(Gtk.FlowBoxChild):
         icon, tip = primary_look(vm["state"])
         self.button.get_child().set_from_icon_name(icon, Gtk.IconSize.BUTTON)
         self.button.set_tooltip_text(tip)
-        self.button.set_sensitive(vm["state"] not in ("saving", "stopping", "starting") and
-                                  vm["name"] not in self.page.busy_names)
+        self.button.set_sensitive(vm["state"] not in ("saving", "stopping", "starting"))
         self.set_tooltip_text(None)
 
 
@@ -613,9 +612,15 @@ class VmsPage(Gtk.Box):
                 self.ctx.open_console(name)
         self.act(name, lambda m: m.start(name), after=after)
 
-    def act(self, name, work, done_words=None, after=None, refused=None):
+    def act(self, name, work, done_words=None, after=None, refused=None, anyway=False):
         """WORK(manager) in a thread; a toast with what went wrong (then REFUSED()).
-        The machine's buttons wait meanwhile: a second click is no second start."""
+        One thing at a time for a machine (a second click is no second start),
+        but for what must always go (ANYWAY: Force off)."""
+        if name in self.busy_names and not anyway:
+            self.ctx.toast("%s is still busy with the last request." % name)
+            if refused is not None:
+                refused()
+            return
         manager = self.manager
 
         def run():
@@ -637,10 +642,6 @@ class VmsPage(Gtk.Box):
             self.queue_refresh(50)
             return False
         self.busy_names.add(name)
-        if name in self.tiles:
-            self.tiles[name].button.set_sensitive(False)
-        if self.detail is not None and self.detail.name == name:
-            self.detail.buttons.set_sensitive(False)
         self.ctx.run(run, done, failed)
 
     def machine_menu(self, widget, vm):
@@ -669,7 +670,7 @@ class VmsPage(Gtk.Box):
         if kiteui.confirm(self.get_toplevel(), "Force %s off?" % name,
                           "Like pulling the plug: anything not saved inside the machine is lost.",
                           ok="Force off", destructive=True):
-            self.act(name, lambda m: m.force_off(name))
+            self.act(name, lambda m: m.force_off(name), anyway=True)
 
     def delete(self, vm):
         name = vm["name"]
@@ -993,7 +994,6 @@ class DetailView(Gtk.Box):
 
     def fill_buttons(self, vm):
         place = kiteui.focus_place(self.buttons)
-        self.buttons.set_sensitive(vm["name"] not in self.page.busy_names)
         for child in self.buttons.get_children():
             self.buttons.remove(child)
             child.destroy()

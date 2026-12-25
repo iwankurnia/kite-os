@@ -87,3 +87,32 @@ def test_a_side_list_is_one_stop_and_opens_nothing_on_the_way():
     window.destroy()
     settle(lambda: False, 50)
     assert (seen, opened) == (["two", "after", "two", "before"], [])
+
+
+def test_a_page_made_again_keeps_the_keyboards_place():
+    window, holder = Gtk.Window(), Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    window.add(holder)
+
+    def fill(count):
+        for child in holder.get_children():
+            child.destroy()
+        for i in range(count):
+            row = Gtk.Box()
+            row.add(Gtk.Label(label="row"))
+            row.add(Gtk.Button(label="x", name="button %d" % i))
+            holder.add(row)
+        window.show_all()
+    fill(4)
+    settle(lambda: window.is_active())
+    holder.get_children()[2].get_children()[1].grab_focus()
+    place = kiteui.focus_place(holder)
+    fill(4)
+    kiteui.focus_at(holder, place)
+    same = window.get_focus().get_name()
+    fill(2)                                     # its row has gone: the last one
+    kiteui.focus_at(holder, place)
+    near = window.get_focus().get_name()
+    elsewhere = kiteui.focus_place(holder.get_children()[0])
+    window.destroy()
+    settle(lambda: False, 50)
+    assert (place, same, near, elsewhere) == ([2, 1], "button 2", "button 1", [])

@@ -116,7 +116,7 @@ class VolumesPage(EnginePage):
         if signature == self.signature and self.body.get_children():
             return
         self.signature = signature
-        place = kiteui.focus_place(self.body)
+        place = self.place()
         self.clear_body()
         if not self.rows:
             create = kiteui.pill_button("Create a volume", suggested=True)
