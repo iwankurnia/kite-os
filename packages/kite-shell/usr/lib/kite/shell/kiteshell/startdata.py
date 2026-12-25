@@ -274,9 +274,10 @@ def make_folder(cfg, app_id, target_id):
 
 
 def add_to_folder(cfg, name, app_id):
-    folders = {n: [i for i in v if i != app_id] for n, v in cfg["folders"].items()}
+    folders = {n: [i for i in v if i != app_id or n == name] for n, v in cfg["folders"].items()}
     order = [k for k in cfg["order"] if k != app_id]
-    folders.setdefault(name, []).append(app_id)
+    if app_id not in folders.setdefault(name, []):      # there already: it keeps its place
+        folders[name].append(app_id)
     if fkey(name) not in order:
         order.append(fkey(name))
     return tidy(_with(cfg, order, folders, cfg.get("pinned", [])))

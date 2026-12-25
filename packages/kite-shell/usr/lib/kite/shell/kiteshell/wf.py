@@ -6,6 +6,7 @@
     peek = wf.Watch(callback, method="kite-peek/watch")     # another plug-in's events
     wf.methods()                            # what the compositor offers
     watch = wf.Watch(callback, events, again=look)          # look() after a connection that was cut
+    keys = wf.Watch(callback, method="command/register-binding", data={"binding": "KEY_ESC"})      # a key, until close()
     watch.close()
 
 `Watch` keeps one connection open and calls `callback(event_dict)` from the
@@ -115,9 +116,10 @@ def methods():
 class Watch:
     """Events from the compositor, delivered in the GLib main loop."""
 
-    def __init__(self, callback, events=None, method="window-rules/events/watch", again=None):
+    def __init__(self, callback, events=None, method="window-rules/events/watch", again=None, data=None):
         self.callback = callback
-        self.events, self.method, self.again = events, method, again
+        self.method, self.again = method, again
+        self.data = data or ({"events": events} if events else {})
         self.sock = None
         self.source = None
         self.tries = 0
@@ -134,7 +136,7 @@ class Watch:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.settimeout(2.0)
             self.sock.connect(path)
-            _send(self.sock, self.method, {"events": self.events} if self.events else {})
+            _send(self.sock, self.method, self.data)
             _receive(self.sock)                      # the "ok" answer
             self.source = GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT,
                                             GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self._ready)

@@ -262,7 +262,8 @@ def _make_start(app):
             self.focus_id = 0
             self.watch = None            # the compositor's events while open
             self.busy = 0                # a menu, popover or drag is open: losing focus is not "outside"
-            self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target"}
+            self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target" ...}
+            self.drag_keys = None        # Escape, heard from the compositor while something is dragged
             self.hold_timer = 0
             self.aside = 0
             self.scroll_timer, self.scroll_way = 0, 0
@@ -465,6 +466,7 @@ def _make_start(app):
             if not self.is_open:
                 return
             self.is_open = False
+            self.cancel_drag()
             self.searcher.stop()
             from . import autohide
             autohide.hold("start", False)
@@ -472,6 +474,7 @@ def _make_start(app):
             self.unwatch_outside()
             self.foot.closed()
             self.home.close_folder(animate=False)
+            self.drag, self.busy = None, 0      # GTK tells no end of a drag whose window is gone
             if by_focus:
                 self.closed_by_focus = time.monotonic()
             if animate and self.window.get_mapped():
@@ -486,6 +489,7 @@ def _make_start(app):
             self.watch_windows(False)
             self.unwatch_outside()
             self.stop_animation()
+            self.cancel_drag()
             for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed", "scroll_timer"):
                 if getattr(self, name):
                     GLib.source_remove(getattr(self, name))
@@ -688,6 +692,7 @@ def _make_start(app):
                 win.connect("notify::is-active", lambda w, *_: print(
                     "kiteshell.start: active=%s" % w.is_active(), flush=True))
             self.window = win
+            self.target(win, "away")
 
             holder = Gtk.Box()
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START,
@@ -1248,28 +1253,58 @@ def _make_start(app):
             widget.connect("drag-leave", self.on_drag_leave)
             widget.connect("drag-data-received", self.on_drop)
 
-        def on_drag_begin(self, item, _ctx):
+        def on_drag_begin(self, item, ctx):
             self.busy_add(1)
-            self.drag = {"src": item.key, "from": item.where, "folder": getattr(item, "folder", None),
-                         "zone": None, "target": None, "made": None, "moved": False, "over": None}
+            # "was": cards or a folder's apps that made way -> their order before
+            self.drag = {"src": item.key, "from": item.where, "folder": getattr(item, "folder", None), "item": item, "ctx": ctx,
+                         "zone": None, "target": None, "made": None, "was": {}, "over": None, "lit": None, "off": False}
             mark(item, "dragged", True)
+            # The compositor keeps the keyboard during a drag, so Start hears of
+            # Escape through a binding that lives as long as the drag.
+            from . import wf
+            self.drag_keys = wf.Watch(lambda _e: self.cancel_drag(), method="command/register-binding",
+                                      data={"binding": "KEY_ESC", "exec-always": True})
 
-        def on_drag_end(self, item, _ctx):
-            """Dropped or not: drawn again as the arrangement now is."""
-            self.busy_add(-1)
+        def cancel_drag(self):
+            """Nothing is dragged any more and nothing changes (Escape, Start
+            closing). GTK and the compositor go on with their part, unseen,
+            until the button is let go: after Gtk.drag_cancel the compositor
+            (wlroots 0.18) gave no window the pointer until the next click."""
+            d = self.drag
+            if d is None or d["off"]:
+                return
+            d["off"] = True
+            self.rest_drag()
+            self.take_back()
+            for widget, name in ((d["item"], "dragged"), (d["lit"], "drop-into")):
+                if widget is not None:
+                    mark(widget, name, False)
+            import cairo
+            Gtk.drag_set_icon_surface(d["ctx"], cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
+
+        def rest_drag(self):
+            """What runs only while something is dragged ends."""
             self.stop_hold()
             self.stop_aside()
             self.stop_scroll()
             self.home.say()
-            pane, d, self.drag = self.home.pane, self.drag, None
-            if pane is not None:
-                pane.stop_edge()
+            if self.drag_keys is not None:
+                self.drag_keys.close()
+                self.drag_keys = None
+            if self.home.pane is not None:
+                self.home.pane.stop_edge()
+
+        def on_drag_end(self, item, _ctx):
+            """Dropped or not: drawn again as the arrangement now is."""
+            self.busy_add(-1)
+            self.rest_drag()
+            d, self.drag = self.drag, None
             mark(item, "dragged", False)
             self.home.drawn.pop("cards", None)
 
             def again():
                 self.home.update()
-                if d is not None and d["made"] in self.cfg["folders"] and self.home.pane is None:
+                if d is not None and d["made"] in self.cfg["folders"] and self.is_open:
                     self.home.open_folder(d["made"])
                 return False
             GLib.idle_add(again)           # not from inside the drag's own signal
@@ -1300,9 +1335,10 @@ def _make_start(app):
             self.scroll_timer, self.scroll_way = 0, 0
 
         def on_drag_motion(self, widget, ctx, x, y, time_):
-            Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
             d, role = self.drag, widget.role
-            if d is None:
+            off = d is None or d["off"]
+            Gdk.drag_status(ctx, 0 if off or role == "away" else Gdk.DragAction.MOVE, time_)
+            if off:
                 return True
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
@@ -1312,14 +1348,19 @@ def _make_start(app):
                 role = "area" if spot is None or y > spot[1] + cards.get_allocated_height() else "beside"
             d["over"] = role
             at = widget.translate_coordinates(self.scroll, x, y)
-            if at is not None:
+            if role == "away":             # Start's foot, its search box, the desktop round it: nothing happens there
+                self.stop_scroll()
+            elif at is not None:
                 self.scroll_edge(at[1])
-            into_folder = role == "row" and widget.what[0] == "folder" and not folder and widget.key != src \
-                and d["folder"] != widget.what[1]
-            out = "" if role not in ("row", "area") or into_folder else \
+            self.take_back(None if role in ("row", "area", "away") else pane.cells if role in ("cell", "pane") else self.home.cards)
+            own = self.own_folder(widget)
+            into_folder = role == "row" and widget.what[0] == "folder" and not folder and not own
+            out = "" if role not in ("row", "area") or into_folder or own else \
                 ": let go to take it out of “%s”" % d["folder"] if d["folder"] is not None else \
                 ": let go to unpin it" if d["from"] == "card" else ""
-            self.home.say(out)
+            top = self.home.all_heading.translate_coordinates(widget, 0, 0)
+            self.home.say(out, top is not None and y < top[1])
+            mark(self.home.none, "drop-into", role == "none")
             if pane is not None:
                 spot = widget.translate_coordinates(pane, x, 0) if role in ("cell", "pane") else None
                 pane.drag_edge(spot[0]) if spot is not None and not folder else pane.stop_edge()
@@ -1331,7 +1372,10 @@ def _make_start(app):
                 zone = "into" if into_folder else None
             else:
                 zone = drop_zone(x, widget.get_allocated_width(), role == "card" and not folder)
+                if zone == "into" and own:
+                    zone = None
             mark(widget, "drop-into", zone == "into")
+            d["lit"] = widget
             key = self.home.cards.keys[-1] if role == "cards" and zone else getattr(widget, "key", None)
             if (d["zone"], d["target"]) != (zone, key):
                 self.stop_aside()
@@ -1344,6 +1388,22 @@ def _make_start(app):
             if zone is not None and not self.aside:
                 self.aside = GLib.timeout_add(ASIDE_MS, self.make_way, widget)
             return True
+
+        def own_folder(self, widget):
+            """Is WIDGET the folder that what is dragged came from?"""
+            return getattr(widget, "what", ("", ""))[:2] == ("folder", self.drag["folder"])
+
+        def take_back(self, but=None):
+            """What made way stands as before, and the faint one is gone: letting
+            go here would not put it there. Not in BUT, where the pointer is."""
+            d = self.drag
+            for cells in [c for c in d["was"] if c is not but]:
+                before = d["was"].pop(cells)
+                ghosts = [cells.items.pop(k) for k in cells.keys if k not in before]
+                cells.keys = before
+                cells.arrange()
+                for ghost in ghosts:
+                    ghost.destroy()
 
         def past_cards(self, x, y):
             """Is this place on the row of cards after the last of them?"""
@@ -1362,17 +1422,18 @@ def _make_start(app):
                 return False
             src = d["src"]
             if widget.role in ("card", "cards"):
-                self.ghost_card(src)
                 cells = self.home.cards
+                d["was"].setdefault(cells, list(cells.keys))
+                self.ghost_card(src)
             elif widget.role == "cell" and not src.startswith("folder:") and pane is not None:
                 cells = pane.cells
+                d["was"].setdefault(cells, list(cells.keys))
                 if src not in cells.keys:
                     cells.put(pane.cell(src, ghost=True))
             else:
                 return False
             cells.keys = move_item(cells.keys, src, target, d["zone"] == "after")
             cells.arrange()
-            d["moved"] = True
             d["zone"] = None               # done: the next move of the pointer looks again
             return False
 
@@ -1382,8 +1443,8 @@ def _make_start(app):
                 self.aside = 0
 
         def on_drag_leave(self, widget, *_):
+            mark(widget, "drop-into", False)
             if isinstance(widget, Item):
-                mark(widget, "drop-into", False)
                 self.stop_hold()
                 self.stop_aside()
 
@@ -1402,7 +1463,7 @@ def _make_start(app):
         def on_drop(self, widget, _ctx, _x, _y, _data, *_):
             """What the drop means for the arrangement; on_drag_end draws it."""
             d, role, cfg = self.drag, widget.role, self.cfg
-            if d is None:
+            if d is None or d["off"]:
                 return
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
@@ -1418,10 +1479,10 @@ def _make_start(app):
                     d["made"] = next(iter(set(cfg["folders"]) - before), None)
                 if d["from"] == "card":
                     cfg = unpin(cfg, src)
-            elif role in ("card", "cards") and d["moved"] and src in self.home.cards.keys:
-                if d["folder"] is not None:
-                    cfg = remove_from_folder(cfg, d["folder"], src)
+            elif (role in ("card", "cards") or d["over"] == "beside") and self.home.cards in d["was"]:
                 cfg = pin(cfg, src, self.home.cards.keys)
+                if d["folder"] is not None:         # after it: with one app left, that one takes the folder's place
+                    cfg = remove_from_folder(cfg, d["folder"], src)
             elif role in ("cell", "pane") and not folder and pane is not None:
                 live = pane.cells.keys
                 cfg = place_in_folder(cfg, src, pane.name, live if src in live else live + [src])
@@ -1429,7 +1490,7 @@ def _make_start(app):
                     cfg = unpin(cfg, src)
             elif role == "none":
                 cfg = pin(cfg if d["folder"] is None else remove_from_folder(cfg, d["folder"], src), src)
-            elif role == "row" or d["over"] == "area":
+            elif (role == "row" and not self.own_folder(widget)) or d["over"] == "area":
                 if d["folder"] is not None:
                     cfg = remove_from_folder(cfg, d["folder"], src)
                 elif d["from"] == "card":

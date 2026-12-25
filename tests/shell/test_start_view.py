@@ -110,6 +110,19 @@ def test_pins_follow_their_folders():
     assert made["pinned"] == [fkey("Folder")] and made["folders"]["Folder"] == ids("b", "a")
 
 
+def test_the_last_app_of_a_folder_takes_its_place():
+    """An app dragged out of a folder of two to a place among the cards: the other stands where the folder stood."""
+    cfg = {"order": [fkey("F")] + ids("a", "b"), "folders": {"F": ids("c", "d")}, "pinned": ids("a") + [fkey("F")] + ids("b")}
+    live = ids("a") + [fkey("F")] + ids("c", "b")
+    out = data.remove_from_folder(data.pin(cfg, "c.desktop", live), "F", "c.desktop")
+    assert out["pinned"] == ids("a", "d", "c", "b") and out["folders"] == {}
+
+
+def test_dropped_on_its_own_folder_an_app_keeps_its_place():
+    cfg = {"order": [fkey("F")], "folders": {"F": ids("a", "b", "c")}, "pinned": [fkey("F")]}
+    assert data.add_to_folder(cfg, "F", "a.desktop")["folders"] == cfg["folders"]
+
+
 def test_a_new_folder_takes_its_apps_out_of_others():
     cfg = dict(OLD, folders={"Work": ids("c", "d", "b")}, pinned=ids("c"))
     out = data.make_folder(cfg, "a.desktop", "c.desktop")

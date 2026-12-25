@@ -120,10 +120,11 @@ class Home(Gtk.Box):
                          for half in startdata.halves(ids)])
         self.phones.show_all()
 
-    def say(self, words=""):
+    def say(self, words="", recent=False):
         """While something is dragged over the lists: what letting go does, in
-        their title."""
-        self.all_heading.set_text("All Apps" + words)
+        the title of the one it is over."""
+        self.recent_heading.set_text("Recent" + (words if recent else ""))
+        self.all_heading.set_text("All Apps" + ("" if recent else words))
 
     def headings(self):
         """The titles that are pinned at the top while their rows scroll. Not
@@ -230,6 +231,9 @@ class Home(Gtk.Box):
         if pane is None:
             return
         pane.leave()
+        dragged = self.start.drag["item"] if self.start.drag is not None else None
+        if dragged is not None and dragged.is_ancestor(pane):
+            dragged.get_parent().remove(dragged)            # GTK tells the end of a drag only to a widget that lives
         (self.list if pane.get_parent() is self.list else self.cards).fold(pane)
         pane.destroy()
 
