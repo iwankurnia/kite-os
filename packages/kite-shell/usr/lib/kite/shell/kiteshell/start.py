@@ -47,6 +47,7 @@ scrolling.
     python3 -m kiteshell.start      run it alone (testing) as the application
                                     org.kiteos.Shell.Test.Start, opened once
 """
+import errno
 import json
 import os
 import re
@@ -122,12 +123,16 @@ def ease_out(t):
 # -------------------------------------------------------------------- UI --
 DRAG_EDGE = 30          # px at the list's top and bottom where a held app scrolls it
 ASIDE_MS = 120          # an app held over another's edge this long: the others make way
+HELD_MS = 450           # a finger that moves sooner does not drag: a little less than kitetouch.HOLD_MS
+SLIDE_PX = 6            # and has moved so far: less than GTK's own 8, where its drag begins
+PAGE_PX = 48            # a slide this far turns a folder's page
 HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
 BAR_ROOM = 8            # px the scroll bar keeps at the right (start.css: 4 px and 2 on each side)
 BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
 SEARCH_HINT = "Search apps, files, or type >command…"
 BADGE_ROOM = 8          # px either side of a tile's icon: a badge stands half out past its corner
 WAIT_MS = 120           # typing has paused: the words are looked for
+FILES_MS = 400          # an Enter waits so long for the files, when there is nothing else but the web
 ARROWS = {"Up": "up", "KP_Up": "up", "Down": "down", "KP_Down": "down",
           "Left": "left", "KP_Left": "left", "Right": "right", "KP_Right": "right"}
 # The pinned section title's frosted pill (owner, 2026-12-12: "make the pills
@@ -212,9 +217,6 @@ def frosted_backdrop(cr, source, x, y, width, height, radius, base=None, cache=N
 
 
 _start = None
-
-
-_start = None
 _css_loaded = False
 
 
@@ -262,7 +264,11 @@ def _make_start(app):
             self.focus_id = 0
             self.watch = None            # the compositor's events while open
             self.busy = 0                # a menu, popover or drag is open: losing focus is not "outside"
-            self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target"}
+            self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target" ...}
+            self.held = startdata.Held() # Enter or Space held down is one press
+            self.waiting = 0             # Enter was pressed; the files' answer may still bring what it means
+            self.unsaved = False         # the person was told that nothing can be written
+            self.drag_keys = None        # Escape, heard from the compositor while something is dragged
             self.hold_timer = 0
             self.aside = 0
             self.scroll_timer, self.scroll_way = 0, 0
@@ -288,7 +294,7 @@ def _make_start(app):
             self.load(first_run=True)
             self.watch_notes()
             self.build()
-            self.searcher = filesearch.Searcher(filesearch.TrackerBackend(), self.results.on_files)
+            self.searcher = filesearch.Searcher(filesearch.TrackerBackend(), self.on_files)
             # An app installed or removed (a .desktop file added, changed or
             # deleted) shows in the drawer without a restart.
             self.monitor = Gio.AppInfoMonitor.get()
@@ -465,6 +471,8 @@ def _make_start(app):
             if not self.is_open:
                 return
             self.is_open = False
+            self.cancel_drag()
+            self.stop_waiting()
             self.searcher.stop()
             from . import autohide
             autohide.hold("start", False)
@@ -472,6 +480,7 @@ def _make_start(app):
             self.unwatch_outside()
             self.foot.closed()
             self.home.close_folder(animate=False)
+            self.drag, self.busy = None, 0      # GTK tells no end of a drag whose window is gone
             if by_focus:
                 self.closed_by_focus = time.monotonic()
             if animate and self.window.get_mapped():
@@ -486,7 +495,8 @@ def _make_start(app):
             self.watch_windows(False)
             self.unwatch_outside()
             self.stop_animation()
-            for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed", "scroll_timer"):
+            self.cancel_drag()
+            for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed", "scroll_timer", "waiting"):
                 if getattr(self, name):
                     GLib.source_remove(getattr(self, name))
                     setattr(self, name, 0)
@@ -530,7 +540,12 @@ def _make_start(app):
             self.settings_ids = {a["id"] for a in self.shown if classify(a) == "settings"}
             self.count_notes()
             old = load_config() if first_run else self.cfg
-            self.cfg = sync_config(old, self.apps)
+            try:
+                self.cfg = sync_config(old, self.apps)
+            except Exception as e:           # what is written there is not to be understood: never no Start for that
+                print("kiteshell.start: start.json: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+                startdata.set_aside()
+                old, self.cfg = None, sync_config(None, self.apps)
             if self.cfg != old:
                 self.save()
 
@@ -598,8 +613,24 @@ def _make_start(app):
         def save(self):
             try:
                 save_config(self.cfg)
+                self.unsaved = False
             except OSError as e:
                 print("kiteshell.start: cannot save: %s" % e, file=sys.stderr)
+                if not self.unsaved:         # once, until it works again
+                    self.unsaved = True
+                    self.tell("Start's arrangement could not be saved", "The disk is full" if e.errno == errno.ENOSPC else e.strerror or str(e))
+
+        def tell(self, title, body):
+            """A notification."""
+            name = "org.freedesktop.Notifications"
+            hints = {"desktop-entry": GLib.Variant("s", "kite-settings")}
+            try:
+                Gio.bus_get_sync(Gio.BusType.SESSION, None).call(
+                    name, "/org/freedesktop/Notifications", name, "Notify",
+                    GLib.Variant("(susssasa{sv}i)", ("Start", 0, "dialog-warning-symbolic", title, body, [], hints, -1)),
+                    None, Gio.DBusCallFlags.NONE, -1, None, None)
+            except GLib.Error as e:
+                print("kiteshell.start: %s" % e.message, file=sys.stderr)
 
         def busy_add(self, n):
             self.busy = max(0, self.busy + n)
@@ -648,7 +679,6 @@ def _make_start(app):
             return True
 
         # ------------------------------------------------------- window --
-        # ------------------------------------------------------- window --
         def build(self):
             win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL, decorated=False)
             win.set_title("KiteOS Start")
@@ -674,6 +704,7 @@ def _make_start(app):
             win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
             win.connect("delete-event", lambda *_: self.close() or True)
             win.connect("key-press-event", self.on_key)
+            win.connect("key-release-event", lambda _w, e: self.held.lift(e.keyval) and False)
             win.connect("button-press-event", self.on_press)
             win.connect("focus-out-event", self.on_focus_out)
             win.connect("notify::is-active", self.on_active)
@@ -688,6 +719,7 @@ def _make_start(app):
                 win.connect("notify::is-active", lambda w, *_: print(
                     "kiteshell.start: active=%s" % w.is_active(), flush=True))
             self.window = win
+            self.target(win, "away")
 
             holder = Gtk.Box()
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START,
@@ -697,6 +729,7 @@ def _make_start(app):
             self.card = card
             settings = Gtk.Settings.get_default()
             settings.connect("notify::gtk-theme-name", lambda *_: self.on_theme())
+            settings.connect("notify::gtk-xft-dpi", lambda *_: None if self.is_open else self.prepare_later(300))
             self.on_theme()
             from . import autohide
             autohide.taken_changed.append(self.fit_room)
@@ -713,6 +746,12 @@ def _make_start(app):
             area = Gtk.EventBox()          # drop on empty space: out of the row on top, or of a folder
             area.add(self.content)
             self.target(area, "area")
+            area.add_events(Gdk.EventMask.TOUCH_MASK)
+            self.finger = Gtk.GestureDrag(widget=area, touch_only=True)
+            self.finger.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.finger.connect("drag-begin", lambda g, *_: setattr(self, "slide_from", self.touch_time(g)))
+            self.finger.connect("drag-update", self.on_finger_slides)
+            self.finger.connect("drag-end", self.on_finger_slid)
             scroll = Gtk.ScrolledWindow()
             self.quick_scrollbar(scroll)
             scroll.add(area)
@@ -957,7 +996,6 @@ def _make_start(app):
             return False
 
         @staticmethod
-        @staticmethod
         def heading(text, after_section=False):
             # A heading under another section stands clear of that section's apps.
             # (the first heading's text sits where the pinned one does)
@@ -969,6 +1007,7 @@ def _make_start(app):
         def on_words(self, _entry):
             """The words changed: looked for once typing pauses."""
             text = self.entry.get_text()
+            self.stop_waiting()
             self.hint.set_visible(not text)
             self.show_keys()
             if self.typed:
@@ -1054,10 +1093,14 @@ def _make_start(app):
                 self.close()
             elif kind == "kill":
                 self.results.kill(item)
+            elif kind == "write":
+                self.set_words(">" + value)
+            elif kind == "power":
+                self.foot.open_power()
             elif kind == "forget":
                 self.forget_command()
             elif kind == "more-apps":
-                self.results.more = True
+                self.results.more += startresults.MORE_APPS
                 self.results.show(self.entry.get_text())
             elif kind == "page":
                 self.open_settings(value, item.what[2])
@@ -1076,8 +1119,31 @@ def _make_start(app):
             if self.shown_text != self.entry.get_text():
                 self.refresh()
             best = self.results.best if self.results.get_visible() else None
-            if best is not None and best.get_sensitive():       # never a file of the last search
+            if best is not None and best.what[0] == "web" and self.results.files_text != self.entry.get_text():
+                # only the web so far, but the files' answer is on its way: they come first
+                if not self.waiting:
+                    self.waiting = GLib.timeout_add(FILES_MS, self.waited)
+            elif best is not None and best.get_sensitive():       # never a file of the last search
                 self.activate(best)
+
+        def on_files(self, text, found):
+            """The files' answer; an Enter may be waiting for it."""
+            self.results.on_files(text, found)
+            if self.waiting and text == self.entry.get_text():
+                self.stop_waiting()
+                self.waited()
+
+        def waited(self):
+            self.waiting = 0
+            best = self.results.best
+            if self.is_open and best is not None and best.get_sensitive():
+                self.activate(best)
+            return False
+
+        def stop_waiting(self):
+            if self.waiting:
+                GLib.source_remove(self.waiting)
+                self.waiting = 0
 
         def launch(self, app_id, uris=(), close=True):
             """Start the app. GLib starts it through a short-lived middle
@@ -1132,13 +1198,26 @@ def _make_start(app):
                 print("kiteshell.start: %s" % e.message, file=sys.stderr)
             self.close()
 
-        def open_file(self, path):
-            """The file with its default app; a folder in Files."""
-            if os.path.isdir(path) and GLib.find_program_in_path("kite-files"):
-                self.spawn(["kite-files", path], "kite-files")
-                self.close()
-                return
-            self.open_uri(Gio.File.new_for_path(path).get_uri())
+        def open_file(self, path, otherwise=None):
+            """The file with its default app; a folder in Files (OTHERWISE when
+            PATH is gone). Which of the two is asked without waiting: a network
+            drive may not answer."""
+            place = Gio.File.new_for_path(path)
+
+            def answer(_file, result):
+                try:
+                    folder = place.query_info_finish(result).get_file_type() == Gio.FileType.DIRECTORY
+                except GLib.Error:
+                    folder = False
+                    if otherwise:
+                        self.open_file(otherwise)
+                        return
+                if folder and GLib.find_program_in_path("kite-files"):
+                    self.spawn(["kite-files", path], "kite-files")
+                else:
+                    self.open_uri(place.get_uri())
+            place.query_info_async("standard::type", Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT, None, answer)
+            self.close()
 
         def open_location(self, path):
             """Files on the file's folder with the file selected."""
@@ -1221,6 +1300,33 @@ def _make_start(app):
             self.save()
             self.home.update()
 
+        # -------------------------------------------------- a finger's slide --
+        def on_finger_slides(self, gesture, dx, dy):
+            """A finger drags only what it has held first (kitetouch's rule, owner
+            2026-12-07): one that moves at once scrolls the list, or
+            sideways turns an open folder's page."""
+            if self.slide_from and abs(dx) > SLIDE_PX and abs(dx) > abs(dy):
+                if self.touch_time(gesture) - self.slide_from < HELD_MS:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self.slide_from = 0
+            elif abs(dy) > SLIDE_PX:
+                self.slide_from = 0
+
+        @staticmethod
+        def touch_time(gesture):
+            """When the finger itself did it: GTK's list holds a press back for a while."""
+            event = gesture.get_last_event(gesture.get_last_updated_sequence())
+            return event.get_time() if event is not None else 0
+
+        def on_finger_slid(self, gesture, dx, dy):
+            pane = self.home.pane
+            if pane is None or pane.pages < 2 or self.drag is not None or abs(dx) < PAGE_PX or abs(dx) < abs(dy):
+                return
+            _ok, _x, y = gesture.get_start_point()
+            spot = pane.translate_coordinates(self.area, 0, 0)
+            if spot is not None and spot[1] <= y < spot[1] + pane.get_allocated_height():
+                pane.show_page(pane.page + (1 if dx < 0 else -1))
+
         # ---------------------------------------------------- drag & drop --
         # From anywhere: into the cards on top, where the others move aside to
         # show where it will land (that pins it); over the middle of another
@@ -1248,28 +1354,58 @@ def _make_start(app):
             widget.connect("drag-leave", self.on_drag_leave)
             widget.connect("drag-data-received", self.on_drop)
 
-        def on_drag_begin(self, item, _ctx):
+        def on_drag_begin(self, item, ctx):
             self.busy_add(1)
-            self.drag = {"src": item.key, "from": item.where, "folder": getattr(item, "folder", None),
-                         "zone": None, "target": None, "made": None, "moved": False, "over": None}
+            # "was": cards or a folder's apps that made way -> their order before
+            self.drag = {"src": item.key, "from": item.where, "folder": getattr(item, "folder", None), "item": item, "ctx": ctx,
+                         "zone": None, "target": None, "made": None, "was": {}, "over": None, "lit": None, "off": False}
             mark(item, "dragged", True)
+            # The compositor keeps the keyboard during a drag, so Start hears of
+            # Escape through a binding that lives as long as the drag.
+            from . import wf
+            self.drag_keys = wf.Watch(lambda _e: self.cancel_drag(), method="command/register-binding",
+                                      data={"binding": "KEY_ESC", "exec-always": True})
 
-        def on_drag_end(self, item, _ctx):
-            """Dropped or not: drawn again as the arrangement now is."""
-            self.busy_add(-1)
+        def cancel_drag(self):
+            """Nothing is dragged any more and nothing changes (Escape, Start
+            closing). GTK and the compositor go on with their part, unseen,
+            until the button is let go: after Gtk.drag_cancel the compositor
+            (wlroots 0.18) gave no window the pointer until the next click."""
+            d = self.drag
+            if d is None or d["off"]:
+                return
+            d["off"] = True
+            self.rest_drag()
+            self.take_back()
+            for widget, name in ((d["item"], "dragged"), (d["lit"], "drop-into")):
+                if widget is not None:
+                    mark(widget, name, False)
+            import cairo
+            Gtk.drag_set_icon_surface(d["ctx"], cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
+
+        def rest_drag(self):
+            """What runs only while something is dragged ends."""
             self.stop_hold()
             self.stop_aside()
             self.stop_scroll()
             self.home.say()
-            pane, d, self.drag = self.home.pane, self.drag, None
-            if pane is not None:
-                pane.stop_edge()
+            if self.drag_keys is not None:
+                self.drag_keys.close()
+                self.drag_keys = None
+            if self.home.pane is not None:
+                self.home.pane.stop_edge()
+
+        def on_drag_end(self, item, _ctx):
+            """Dropped or not: drawn again as the arrangement now is."""
+            self.busy_add(-1)
+            self.rest_drag()
+            d, self.drag = self.drag, None
             mark(item, "dragged", False)
             self.home.drawn.pop("cards", None)
 
             def again():
                 self.home.update()
-                if d is not None and d["made"] in self.cfg["folders"] and self.home.pane is None:
+                if d is not None and d["made"] in self.cfg["folders"] and self.is_open:
                     self.home.open_folder(d["made"])
                 return False
             GLib.idle_add(again)           # not from inside the drag's own signal
@@ -1300,9 +1436,10 @@ def _make_start(app):
             self.scroll_timer, self.scroll_way = 0, 0
 
         def on_drag_motion(self, widget, ctx, x, y, time_):
-            Gdk.drag_status(ctx, Gdk.DragAction.MOVE, time_)
             d, role = self.drag, widget.role
-            if d is None:
+            off = d is None or d["off"]
+            Gdk.drag_status(ctx, 0 if off or role == "away" else Gdk.DragAction.MOVE, time_)
+            if off:
                 return True
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
@@ -1312,14 +1449,19 @@ def _make_start(app):
                 role = "area" if spot is None or y > spot[1] + cards.get_allocated_height() else "beside"
             d["over"] = role
             at = widget.translate_coordinates(self.scroll, x, y)
-            if at is not None:
+            if role == "away":             # Start's foot, its search box, the desktop round it: nothing happens there
+                self.stop_scroll()
+            elif at is not None:
                 self.scroll_edge(at[1])
-            into_folder = role == "row" and widget.what[0] == "folder" and not folder and widget.key != src \
-                and d["folder"] != widget.what[1]
-            out = "" if role not in ("row", "area") or into_folder else \
+            self.take_back(None if role in ("row", "area", "away") else pane.cells if role in ("cell", "pane") else self.home.cards)
+            own = self.own_folder(widget)
+            into_folder = role == "row" and widget.what[0] == "folder" and not folder and not own
+            out = "" if role not in ("row", "area") or into_folder or own else \
                 ": let go to take it out of “%s”" % d["folder"] if d["folder"] is not None else \
                 ": let go to unpin it" if d["from"] == "card" else ""
-            self.home.say(out)
+            top = self.home.all_heading.translate_coordinates(widget, 0, 0)
+            self.home.say(out, top is not None and y < top[1])
+            mark(self.home.none, "drop-into", role == "none")
             if pane is not None:
                 spot = widget.translate_coordinates(pane, x, 0) if role in ("cell", "pane") else None
                 pane.drag_edge(spot[0]) if spot is not None and not folder else pane.stop_edge()
@@ -1331,7 +1473,10 @@ def _make_start(app):
                 zone = "into" if into_folder else None
             else:
                 zone = drop_zone(x, widget.get_allocated_width(), role == "card" and not folder)
+                if zone == "into" and own:
+                    zone = None
             mark(widget, "drop-into", zone == "into")
+            d["lit"] = widget
             key = self.home.cards.keys[-1] if role == "cards" and zone else getattr(widget, "key", None)
             if (d["zone"], d["target"]) != (zone, key):
                 self.stop_aside()
@@ -1344,6 +1489,22 @@ def _make_start(app):
             if zone is not None and not self.aside:
                 self.aside = GLib.timeout_add(ASIDE_MS, self.make_way, widget)
             return True
+
+        def own_folder(self, widget):
+            """Is WIDGET the folder that what is dragged came from?"""
+            return getattr(widget, "what", ("", ""))[:2] == ("folder", self.drag["folder"])
+
+        def take_back(self, but=None):
+            """What made way stands as before, and the faint one is gone: letting
+            go here would not put it there. Not in BUT, where the pointer is."""
+            d = self.drag
+            for cells in [c for c in d["was"] if c is not but]:
+                before = d["was"].pop(cells)
+                ghosts = [cells.items.pop(k) for k in cells.keys if k not in before]
+                cells.keys = before
+                cells.arrange()
+                for ghost in ghosts:
+                    ghost.destroy()
 
         def past_cards(self, x, y):
             """Is this place on the row of cards after the last of them?"""
@@ -1362,17 +1523,18 @@ def _make_start(app):
                 return False
             src = d["src"]
             if widget.role in ("card", "cards"):
-                self.ghost_card(src)
                 cells = self.home.cards
+                d["was"].setdefault(cells, list(cells.keys))
+                self.ghost_card(src)
             elif widget.role == "cell" and not src.startswith("folder:") and pane is not None:
                 cells = pane.cells
+                d["was"].setdefault(cells, list(cells.keys))
                 if src not in cells.keys:
                     cells.put(pane.cell(src, ghost=True))
             else:
                 return False
             cells.keys = move_item(cells.keys, src, target, d["zone"] == "after")
             cells.arrange()
-            d["moved"] = True
             d["zone"] = None               # done: the next move of the pointer looks again
             return False
 
@@ -1382,8 +1544,8 @@ def _make_start(app):
                 self.aside = 0
 
         def on_drag_leave(self, widget, *_):
+            mark(widget, "drop-into", False)
             if isinstance(widget, Item):
-                mark(widget, "drop-into", False)
                 self.stop_hold()
                 self.stop_aside()
 
@@ -1402,7 +1564,7 @@ def _make_start(app):
         def on_drop(self, widget, _ctx, _x, _y, _data, *_):
             """What the drop means for the arrangement; on_drag_end draws it."""
             d, role, cfg = self.drag, widget.role, self.cfg
-            if d is None:
+            if d is None or d["off"]:
                 return
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
@@ -1418,10 +1580,10 @@ def _make_start(app):
                     d["made"] = next(iter(set(cfg["folders"]) - before), None)
                 if d["from"] == "card":
                     cfg = unpin(cfg, src)
-            elif role in ("card", "cards") and d["moved"] and src in self.home.cards.keys:
-                if d["folder"] is not None:
-                    cfg = remove_from_folder(cfg, d["folder"], src)
+            elif (role in ("card", "cards") or d["over"] == "beside") and self.home.cards in d["was"]:
                 cfg = pin(cfg, src, self.home.cards.keys)
+                if d["folder"] is not None:         # after it: with one app left, that one takes the folder's place
+                    cfg = remove_from_folder(cfg, d["folder"], src)
             elif role in ("cell", "pane") and not folder and pane is not None:
                 live = pane.cells.keys
                 cfg = place_in_folder(cfg, src, pane.name, live if src in live else live + [src])
@@ -1429,7 +1591,7 @@ def _make_start(app):
                     cfg = unpin(cfg, src)
             elif role == "none":
                 cfg = pin(cfg if d["folder"] is None else remove_from_folder(cfg, d["folder"], src), src)
-            elif role == "row" or d["over"] == "area":
+            elif (role == "row" and not self.own_folder(widget)) or d["over"] == "area":
                 if d["folder"] is not None:
                     cfg = remove_from_folder(cfg, d["folder"], src)
                 elif d["from"] == "card":
@@ -1556,10 +1718,12 @@ def _make_start(app):
 
         def pop_menu(self, menu, widget, event):
             """At the pointer, or under WIDGET when a key asked for it (no EVENT)."""
+            if not self.is_open:             # pressed while Start fades out: its window is about to go
+                return
             menu.show_all()
             self.busy_add(1)
             menu.connect("deactivate", lambda *_: self.busy_add(-1))
-            menu.attach_to_widget(widget)
+            menu.attach_to_widget(self.card)       # not to WIDGET: the words would take the size of a card's name
             if event is not None:
                 menu.popup_at_pointer(event)
             else:
@@ -1575,6 +1739,12 @@ def _make_start(app):
             key, focus = event.keyval, self.window.get_focus()
             pane = self.home.pane
             naming = pane is not None and focus is not None and focus is pane.entry
+            enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter)
+            if (enter or key == Gdk.KEY_space) and self.held.press(key, event.time) and (enter or isinstance(focus, Gtk.Button)):
+                return True                  # held down: one press, never the answer to a question it made
+            if self.foot.power_button.get_active():
+                self.foot.power_key(key, ARROWS.get(Gdk.keyval_name(key)), enter)
+                return True
             if key == Gdk.KEY_Escape:
                 # The folder's name as it was, then the folder, then Start,
                 # search text or not (it is cleared for the next opening anyway).
@@ -1590,7 +1760,6 @@ def _make_start(app):
                 return False
             if event.state & Gdk.ModifierType.MOD1_MASK:
                 return False
-            enter = key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter)
             quiet = enter and event.state & Gdk.ModifierType.CONTROL_MASK
             # Done here, not by the entry's key binding: bindings are matched
             # by key code, and a virtual keyboard (wtype, on-screen keyboards)
@@ -1699,11 +1868,12 @@ def _make_start(app):
 
         def on_tab(self, back):
             """Tab goes from part to part: the search box, the pinned apps, the
-            open folder, All Apps, the letters, each button of the foot. In a
+            open folder, Recent, All Apps, the letters, each button of the foot. In a
             command it writes out the first program."""
             focus = self.window.get_focus()
-            completion = getattr(self.results, "completion", None)
-            if focus is self.entry and not back and completion and startcommands.command_of(self.entry.get_text()):
+            command = startcommands.command_of(self.entry.get_text())
+            completion = startcommands.completion(command, self.results.programs) if command else None      # of what is written now
+            if focus is self.entry and not back and completion:
                 self.set_words(">" + completion + " ")
                 return True
             stops = [w for w, _r in self.stops()]
@@ -1715,6 +1885,7 @@ def _make_start(app):
                 if home.pane is not None:
                     parts.append([w for w in stops if w.is_ancestor(home.pane.cells)])
                     parts += [[w] for w in stops if w.is_ancestor(home.pane) and not w.is_ancestor(home.pane.cells)]
+                parts.append([w for w in stops if w.is_ancestor(home.recent)])
                 parts.append([w for w in stops if (w.is_ancestor(home.list) or w.is_ancestor(home.phones))
                               and not (home.pane is not None and w.is_ancestor(home.pane))])
                 parts.append([home.index])

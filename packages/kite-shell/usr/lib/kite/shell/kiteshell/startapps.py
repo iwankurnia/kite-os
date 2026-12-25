@@ -21,6 +21,8 @@ FOLDER_ICON = 36        # app icons in an open folder
 FOLDER_PREVIEW = 4      # a folder's card always shows a 2x2 grid, empty cells included
 MINI = 19               # px of each icon in that grid
 GAP = 12                # px between the cards
+CARD_WORDS = 94         # px a name has on a card, and in an open folder
+CELL_WORDS = 116
 SIDE = 6                # px at both sides of the cards and rows, from the list's own margin
 UNDER = 6               # px under an open folder, inside its revealer: room for its shadow
 NOTCH = (8, 7)          # the open folder's tip that points at its card or row: half its width, its height
@@ -38,7 +40,7 @@ class Home(Gtk.Box):
         self.pane = None                # the open folder
         self.letters = {}               # letter -> its line in All Apps
         self.first_heading = self.add_heading("Pinned")
-        self.cards = Cells(startdata.COLUMNS, GAP, GAP)
+        self.cards = Cells(startdata.COLUMNS, GAP, GAP, CARD_WORDS)
         self.cards.set_margin_start(SIDE)
         self.cards.set_margin_end(SIDE)
         start.target(self.cards, "cards")       # between the cards, and the empty rest of a line
@@ -74,7 +76,7 @@ class Home(Gtk.Box):
     def update(self):
         s = self.start
         cfg, have = s.cfg, {a["id"] for a in s.shown}
-        base = (s.generation, s.window.get_scale_factor() if s.window is not None else 1)
+        base = (s.generation, s.window.get_scale_factor() if s.window is not None else 1, s.text_scale())
         opened = self.pane.name if self.pane is not None else None
         cards = startdata.shown_pins(cfg, have)
         members = [cfg["folders"][k[7:]] for k in cards if k.startswith("folder:")]
@@ -120,10 +122,11 @@ class Home(Gtk.Box):
                          for half in startdata.halves(ids)])
         self.phones.show_all()
 
-    def say(self, words=""):
+    def say(self, words="", recent=False):
         """While something is dragged over the lists: what letting go does, in
-        their title."""
-        self.all_heading.set_text("All Apps" + words)
+        the title of the one it is over."""
+        self.recent_heading.set_text("Recent" + (words if recent else ""))
+        self.all_heading.set_text("All Apps" + ("" if recent else words))
 
     def headings(self):
         """The titles that are pinned at the top while their rows scroll. Not
@@ -150,7 +153,7 @@ class Home(Gtk.Box):
         else:
             face = s.icon(key, APP_ICON)
         box.pack_start(s.badged(face, members), False, False, 0)
-        words = two_lines(name)
+        words = item.words = two_lines(name)
         box.pack_start(words, False, False, 0)
         if kind == "folder":
             words.set_lines(1)
@@ -230,6 +233,9 @@ class Home(Gtk.Box):
         if pane is None:
             return
         pane.leave()
+        dragged = self.start.drag["item"] if self.start.drag is not None else None
+        if dragged is not None and dragged.is_ancestor(pane):
+            dragged.get_parent().remove(dragged)            # GTK tells the end of a drag only to a widget that lives
         (self.list if pane.get_parent() is self.list else self.cards).fold(pane)
         pane.destroy()
 
@@ -255,7 +261,7 @@ class Pane(Gtk.Revealer):
         super().__init__(transition_duration=UNFOLD_MS,
                          transition_type=motion.revealer(Gtk.RevealerTransitionType.SLIDE_DOWN))
         self.home, self.start, self.name, self.holder = home, home.start, name, holder
-        self.folding = False
+        self.folding = self.naming = False
         self.page, self.wheel = 0, {"total": 0.0, "locked": False, "time": 0}
         self.edge = [0, 0]              # the timer that turns the page under a held app, and the way
         s = self.start
@@ -264,7 +270,7 @@ class Pane(Gtk.Revealer):
         card = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=GAP, margin_bottom=UNDER), "folder")
         self.card = card
         ground = Gtk.EventBox(visible_window=False)      # drop on empty space: the folder's end
-        ground.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+        ground.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.TOUCH_MASK)
         ground.connect("scroll-event", self.on_scroll)
         ground.connect("button-press-event", lambda _w, e: e.button == 3 and s.show_entries(s.folder_menu(self.name), ground, e))
         ground.add(card)
@@ -272,7 +278,7 @@ class Pane(Gtk.Revealer):
         s.target(ground, "pane")
         self.add(ground)
         card.pack_start(self.head(), False, False, 0)
-        self.cells = Cells(startdata.FOLDER_COLUMNS, 8, 6)
+        self.cells = Cells(startdata.FOLDER_COLUMNS, 8, 6, CELL_WORDS)
         self.cells.most = self.per
         self.cells.set_valign(Gtk.Align.START)
         self.high = None                # px of a page, once there are several
@@ -284,9 +290,6 @@ class Pane(Gtk.Revealer):
         self.note = style(Gtk.Label(), "folder-note")
         card.pack_start(self.note, False, False, 0)
         self.connect("notify::child-revealed", self.on_revealed)
-        self.swipe = Gtk.GestureSwipe(widget=ground, touch_only=True)
-        self.swipe.connect("swipe", lambda _g, vx, vy: abs(vx) > 300 and abs(vx) > abs(vy)
-                           and self.show_page(self.page + (1 if vx < 0 else -1)))
         self.show_page(0)
 
     def head(self):
@@ -318,7 +321,7 @@ class Pane(Gtk.Revealer):
                                   symbol("media-playback-start-symbolic", 12), self.launch_words)
         self.launch.connect("focus-out-event", lambda *_: self.ask(False) and False)
         self.launch.connect("leave-notify-event", lambda *_: self.ask(False) and False)
-        self.asked = False
+        self.asked = None               # the question of on_launch_all while it stands there
         head.pack_end(self.launch, False, False, 0)
         return head
 
@@ -342,7 +345,7 @@ class Pane(Gtk.Revealer):
         item.folder = self.name
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.pack_start(s.badged(s.icon(key, FOLDER_ICON), [key]), False, False, 0)
-        words = two_lines(name)
+        words = item.words = two_lines(name)
         box.pack_start(words, False, False, 0)
         item.add(box)
         tips.when_cut(item, words)
@@ -402,6 +405,7 @@ class Pane(Gtk.Revealer):
     # ---- opening and closing ----
     def unfold(self, animate):
         mark(self.holder, "open", True)
+        self.cells.fit()
         if not animate:
             self.set_transition_duration(0)
         self.set_reveal_child(True)
@@ -435,14 +439,16 @@ class Pane(Gtk.Revealer):
     def edit(self):
         self.title.hide()
         self.pencil.hide()
+        self.naming = True
         self.entry.show()
         self.entry.set_text(self.name)
         self.entry.grab_focus()
 
     def rename(self, keep):
         """The name in the field is taken (KEEP) or left as it was."""
-        if not self.entry.get_visible():
+        if not self.naming:
             return False
+        self.naming = False             # first: hiding the field takes its focus, which asks here again, to keep it
         self.entry.hide()
         self.title.show()
         self.pencil.show()
@@ -457,15 +463,16 @@ class Pane(Gtk.Revealer):
 
     # ---- all of them at once ----
     def ask(self, on):
-        if self.asked != on:
-            self.asked = on
+        if bool(self.asked) != on:
+            self.asked = startdata.Ask() if on else None
             self.launch_words.set_text("Launch %d apps?" % len(self.members) if on else "Launch All")
         return False
 
     def on_launch_all(self, _button):
-        if len(self.members) >= ASK_FROM and not self.asked:
+        if len(self.members) >= ASK_FROM:
             self.ask(True)
-            return
+            if not self.asked.press():
+                return
         self.start.launch_all(self.members)
 
     # ---- pages ----

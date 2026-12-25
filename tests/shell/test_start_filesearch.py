@@ -155,9 +155,30 @@ def test_sizes_come_from_the_disk(tmp_path):
     here.write_bytes(b"x" * 1500)
     os.utime(str(here), (1000, 1000))
     out = fs.with_sizes([{"path": str(here), "mtime": 5}, {"path": str(tmp_path / "gone"), "mtime": 5}])
-    assert out == [{"path": str(here), "mtime": 1000, "size": 1500}]        # one that is gone is no answer
+    assert out == [{"path": str(here), "mtime": 1000, "size": 1500, "is_folder": False}]        # one that is gone is no answer
     assert [fs.size_text(n) for n in (None, 0, 942, 1500, 12000, 9990, 3400000000)] == \
         ["", "0 B", "942 B", "1.5 KB", "12 KB", "10 KB", "3.4 GB"]
+
+
+def test_files_opened_last(tmp_path):
+    """Read from recently-used.xbel without GTK, on Start's worker thread."""
+    for name in ("a b.txt", "new.txt", "private.txt"):
+        (tmp_path / name).write_text("")
+
+    def entry(name, when, app, command, more=""):
+        return ('<bookmark href="file://%s/%s" added="%s" modified="%s" visited="%s"><info><metadata owner="http://freedesktop.org">'
+                '<mime:mime-type type="text/plain"/>%s<bookmark:applications><bookmark:application name="%s" exec="&apos;%s %%u&apos;" modified="%s" count="1"/>'
+                '</bookmark:applications></metadata></info></bookmark>') % (tmp_path, name, when, when, when, more, app, command, when)
+    book = tmp_path / "used.xbel"
+    book.write_text('<?xml version="1.0"?><xbel version="1.0" xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" '
+                    'xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">'
+                    + entry("a%20b.txt", "2026-12-20T10:00:00Z", "Editor", "/usr/bin/edit") + entry("new.txt", "2026-12-24T10:00:00Z", "Other", "other")
+                    + entry("gone.txt", "2026-12-24T11:00:00Z", "Editor", "edit")
+                    + entry("private.txt", "2026-12-24T12:00:00Z", "Editor", "edit", "<bookmark:private/>") + "</xbel>")
+    files = fs.recent_files(str(book))
+    assert [name for _uri, name, _by in files] == ["new.txt", "a b.txt"]
+    assert fs.recent_of(files, "X", "/opt/edit", 2) == fs.recent_of(files, "editor", "", 2) == [(files[1][0], "a b.txt")]
+    assert fs.recent_of(files, "X", "", 2) == [] and fs.recent_files(str(tmp_path / "none")) == []
 
 
 def test_web_search_url_is_brave_with_the_text_encoded():
@@ -355,7 +376,15 @@ def test_start_skips_stale_files_for_enter_and_arrows():
         return src.split(name, 1)[1].split("\n" + indent + "def ", 1)[0]
     fill = body("startresults.py", "def fill_files(self):")
     assert "filesearch.files_state(" in fill and "set_sensitive(False)" in fill
-    assert "items[0].get_sensitive()" in body("startresults.py", "def mark_best(self):")
+    best = body("startresults.py", "def mark_best(self):")
+    assert "first.get_sensitive()" in best
+    # and it never runs a command that nobody typed after ">" ("reb" once meant `reboot`)
+    assert "i.what[0] not in NOT_BY_ENTER" in best
+    from kiteshell import startcommands
+    results = open(os.path.join(SHELL, "kiteshell", "startresults.py"), encoding="utf-8").read()
+    kinds = re.search(r"^NOT_BY_ENTER = \{(.*?)\}", results, re.M).group(1)
+    assert all('"%s"' % kind in kinds for kind in ("run", "quiet", "start", "kill"))
+    assert "found[:1] == [text] and not startcommands.risky(text)" in results and startcommands.risky("reboot")
     for name in ("def open_first(self):", "def stops(self):"):
         assert "get_sensitive()" in body("start.py", name), name
     # Enter before the wait for a pause: the lists are drawn for the text first

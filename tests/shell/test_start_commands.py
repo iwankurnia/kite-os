@@ -75,6 +75,50 @@ def test_suggestions(tmp_path):
     assert sc.suggestions("", p, past) == ([], past)
 
 
+def test_tab_writes_out_a_program_or_only_a_space(tmp_path):
+    for name in ("git", "git-shell", "gitk"):
+        (tmp_path / name).write_text("")
+    p = sc.Programs(str(tmp_path))
+    assert sc.completion("git", p) == "git" and sc.completion("git-", p) == "git-shell" and sc.completion("gi", p) == "git"
+    assert sc.completion("git ", p) is None and sc.completion("git sh", p) is None and sc.completion("", p) is None
+
+
+def test_what_wipes_or_switches_off_is_never_offered():
+    for command in ("poweroff", "reboot", "halt", "shutdown now", "telinit 0", "init", "mkfs", "mkfs.ext4 /dev/x", "dd if=a", "wipefs -a", "fdisk", "sfdisk",
+                    "cfdisk", "parted", "userdel x", "groupdel", "rm -rf x", "/usr/bin/rm x", "shred", "sudo rm x", "sudo -u root dd", "A=1 rm x",
+                    "cd x && rm -rf y", "ls | sudo dd of=x", "systemctl poweroff", "systemctl -i reboot"):
+        assert sc.risky(command), command
+    for command in ("ls", "git rm", "echo reboot", "mkfifo x", "format", "systemctl status", "initdb", "firmware", "ddrescue", ""):
+        assert not sc.risky(command), command
+
+
+def test_words_for_the_power_menu():
+    first = {"power": "Power", "restart": "Restart", "reboot": "Restart", "reb": "Restart", "shut": "Shut down", "shut down": "Shut down",
+             "Shutdown": "Shut down", "power off": "Shut down", "sleep": "Sleep", "lock": "Lock", "sign out": "Sign out", "log out": "Sign out"}
+    for words, entry in first.items():
+        assert sc.power_entries(words)[0] == entry, words
+    for words in ("", "po", "re", "mkf", "dd", "clock", "powerpoint"):
+        assert sc.power_entries(words) == [], words
+    with open(os.path.join(SHELL, "kiteshell", "startfoot.py"), encoding="utf-8") as f:
+        text = f.read()
+    menu = next(ast.literal_eval(n.value) for n in ast.parse(text).body if isinstance(n, ast.Assign) and n.targets[0].id == "POWER")
+    assert set(sc.POWER) - {"Power"} == {words for _icon, words, _do in menu}
+    assert [h["row"] for h in startpages.Index().search("power mode", 1)] == ["mode"]
+
+
+def test_a_secret_is_not_kept():
+    for command in ("mysql -u root -pHunter2 db", "mysqldump -psecret db", "psql --password=x", "tool --password x", "x --token=abc", "TOKEN=abc ./run",
+                    "curl -H 'Authorization: Basic eA=='", "curl -u me:pw http://x", "git clone https://me:pw@host/x", "sshpass -p x ssh h", "API_KEY=1 x"):
+        assert sc.remember({}, command) == {}, command
+        assert sc.history({"commands": [command, "ls"]}) == ["ls"]
+    for command in ("mysql -u root -p", "ssh -p 22 host", "mkdir -p x", "git log --author=me", "passwd", "tar -pxf x", "curl https://host:80/x"):
+        assert sc.history(sc.remember({}, command)) == [command], command
+
+
+def test_a_pasted_command_on_one_line():
+    assert sc.one_line(" a\n  b\n") == "a ↵ b" and len(sc.one_line("x" * 5000)) == 601
+
+
 # ------------------------------------------------- known safe ways to start an app --
 def test_the_table_that_ships():
     path = os.path.join(PACKAGE, "share", "kite", "shell", "start-commands.json")

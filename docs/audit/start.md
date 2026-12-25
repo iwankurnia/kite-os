@@ -46,10 +46,11 @@ key does there, and he saw them when he spoke. If they are meant too, they are `
 ## What must stay
 Opening at once (prepared and cached), 140 ms, no work while closed; badges of notifications; the phone's apps; drag to pin, to arrange and to make a folder; Edit launcher and the rest of the right-click menus; typing anywhere searches;
 the tablet layout and touch; dark mode, high contrast, large text, reduce motion; screen reader names; the taskbar's "start" and "start-search" actions.
-`~/.config/kite/start.json` is kept and read by an older version too: new keys only (`pinned`, `foot`, `commands`).
+`~/.config/kite/start.json` is kept, with new keys only (`pinned`, `foot`, `commands`, `pins_made`). An older version reads its own keys from it, but leaves the new ones out when it writes: after going back and coming again,
+Pinned is made as the first time, and the last commands are gone.
 
 ## Decided while building (the owner was not asked)
-- **The first time** the person's own folders are pinned, then KiteOS's favourites as far as the first line has room. (The first text said folders only; that was for a row that recent apps filled. With Recent apart, most people would have found Pinned empty.) What is unpinned later stays so.
+- **The first time** the person's own folders are pinned, then the apps that led their own arrangement, as far as the first line has room (a new account: KiteOS's favourites). (The first text said folders only; that was for a row that recent apps filled. With Recent apart, most people would have found Pinned empty.) What is unpinned later stays so.
 - **Every app is in All Apps**, pinned ones too. An app in a folder stands in the folder's row; when that folder is pinned, its apps have rows of their own, so that nothing is only behind a card.
 - **Terminal**: the person's own shell reads the command as an argument (aliases work, nothing is changed) and stays with a prompt. `kite-terminal --hold` did not: after an interactive shell its "Press Enter" had lost the terminal.
 - **"> kill NAME"** with the name of a running app offers to end that app first, because `kill` takes only numbers. `kill 123`, `kill -9 …` run as typed. ">" alone and Enter does nothing (not the last command again).
@@ -73,8 +74,7 @@ With 100 pins: opening 12 to 38 ms, scrolling 3.4 ms a frame (worst 18), an app 
 - Light on flower, nightfall and kites, dark on kites-dark, dunes and flower, each as it opens, with a folder and in a search: `desk check` finds no pale words. 1366x768, text 125 %, 1280x720 at 150 %, tablet layout, high contrast.
 - `stress --only shell`: seeds 31, 41 (light) and 42 (dark, tablet layout, 125 %), 51 (light), 52 (dark) and 61 after the last change: no program ended, no traceback.
 
-## Left for the audit
-- **Escape while something is dragged** does not cancel: the compositor keeps the keyboard during a drag, Start never sees the key (as before). Letting go outside Start does cancel.
+## Left for the audit (gone through since: start-audit.md)
 - Not looked at: 1920x1080 at 125 %, 1024x600, text 150 %, folders of 40 apps, 300 apps, a damaged start.json in the running shell, Launch All and each app's own actions one by one, "Uninstall in App Centre…".
 - On the device only: a finger's long press and drag, the on-screen keyboard under the search box (the rig has no touch screen that brings it up), a real indexer, the Chromebook's speed.
 - `can_uninstall` opens App Centre's Installed page, not the app itself: App Centre has no option for that.

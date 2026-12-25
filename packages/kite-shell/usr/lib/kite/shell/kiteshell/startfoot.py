@@ -10,7 +10,8 @@ import sys
 
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import startdata, tips  # noqa: E402
 from .startkit import kiteui, soft_hover, style, symbol  # noqa: E402
@@ -106,13 +107,12 @@ class Foot(Gtk.EventBox):
         image.set_pixel_size(16)
         line.pack_start(image, False, False, 0)
         line.pack_start(Gtk.Label(label="Downloads"), False, False, 0)
-        return self.plain(line, "Downloads folder", lambda _b: self.start.open_file(self.downloads_folder()),
+        return self.plain(line, "Downloads folder", lambda _b: self.start.open_file(self.downloads_folder(), os.path.expanduser("~")),
                           "foot-part")
 
     @staticmethod
     def downloads_folder():
-        found = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
-        return found if found and os.path.isdir(found) else os.path.expanduser("~")
+        return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or os.path.expanduser("~")
 
     def usage(self):
         # always as wide as with two figures each: nothing beside it moves as they change
@@ -145,7 +145,25 @@ class Foot(Gtk.EventBox):
         pop.connect("show", lambda *_: (self.start.busy_add(1), self.ask_logind()))
         pop.connect("closed", lambda *_: self.start.busy_add(-1))
         power.set_popover(pop)
+        self.power_button = power
         return power
+
+    def open_power(self):
+        """The Power menu, from a search: it does nothing by itself."""
+        self.power_button.set_active(True)
+
+    def power_key(self, key, way, enter):
+        """A key while the Power menu is open: it stays in the menu."""
+        rows = [b for b in self.power_rows.values() if b.get_visible()]
+        at = next((n for n, b in enumerate(rows) if b.is_focus()), None)
+        back = key == Gdk.KEY_ISO_Left_Tab or way == "up"
+        if key == Gdk.KEY_Escape:
+            self.power_button.set_active(False)
+        elif enter or key == Gdk.KEY_space:
+            if at is not None:
+                rows[at].clicked()
+        elif back or way == "down" or key == Gdk.KEY_Tab:
+            rows[(at + (-1 if back else 1)) % len(rows) if at is not None else -1 if back else 0].grab_focus()
 
     @staticmethod
     def menu_row(words, icon, do):

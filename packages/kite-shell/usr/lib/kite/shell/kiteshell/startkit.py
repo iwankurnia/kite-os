@@ -190,9 +190,9 @@ class Cells(Gtk.Grid):
     """Items in COLUMNS equal columns, in the order of `keys`, all as high as
     the highest; an open folder's pane between two of its lines."""
 
-    def __init__(self, columns, gap, line_gap):
+    def __init__(self, columns, gap, line_gap, words=0):
         super().__init__(column_homogeneous=True, column_spacing=gap)
-        self.columns, self.line_gap = columns, line_gap
+        self.columns, self.line_gap, self.words = columns, line_gap, words
         self.sizes = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
         self.keys = []
         self.items = {}
@@ -229,6 +229,7 @@ class Cells(Gtk.Grid):
         """Three rows of the grid for a line: its items, the pane when it is
         open there, and the gap to the next line."""
         shown = self.keys[self.first:None if self.most is None else self.first + self.most]
+        new = []
         for child in self.get_children():
             if child is not self.pane and getattr(child, "key", None) not in shown:
                 self.remove(child)
@@ -242,11 +243,19 @@ class Cells(Gtk.Grid):
             else:
                 self.sizes.add_widget(item)
                 self.attach(item, column, 3 * line, 1, 1)
+                new.append(item)
         for n in range(len(shown), self.columns):           # an empty place keeps the columns' width
             self.attach(_Blank(), n, 0, 1, 1)
         for line in range((len(shown) - 1) // self.columns):
             self.attach(_Blank(height_request=self.line_gap), 0, 3 * line + 2, 1, 1)
         self.show_all()
+        if self.get_toplevel().is_toplevel():               # before, they do not have their font yet
+            self.fit(new)
+
+    def fit(self, items=None):
+        """The names of ITEMS (all that are shown) in the room there is."""
+        for item in self.shown_items() if items is None else items:
+            fit_words(item.words, self.words)
 
     def shown_items(self):
         return [self.items[k] for k in self.keys if self.items[k].get_parent() is self and self.items[k].get_visible()]
@@ -354,6 +363,25 @@ def _rect(x, y, width, height):
     r = Gdk.Rectangle()
     r.x, r.y, r.width, r.height = x, y, max(1, width), max(1, height)
     return r
+
+
+SHOWN = 0.6             # a cut word shows at least so much of itself, or it is broken over two lines
+
+
+def fit_words(words, width):
+    """WORDS (two_lines) on a line WIDTH px wide: a word that is only a little too
+    long (large text) ends in "…" and is not broken in two."""
+    if words.get_lines() < 2:
+        return
+    each = words.get_text().split()
+    wide = [words.create_pango_layout(w).get_pixel_size()[0] for w in each]
+    if max(wide, default=0) <= width or max(wide) * SHOWN > width:
+        return
+    if len(each) > 1 and max(wide[:-1]) <= width and words.create_pango_layout(" ".join(each[:-1])).get_pixel_size()[0] <= width:
+        words.set_line_wrap_mode(Pango.WrapMode.WORD)       # only the last one, and it has a line of its own
+    else:
+        words.set_line_wrap(False)
+        words.set_lines(1)
 
 
 def two_lines(text):
