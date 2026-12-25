@@ -93,12 +93,11 @@ def away(card, ns):
     sh("ip", "link", "set", "lo", "up", ns=ns)
     name = re.search(r"Interface (\S+)", sh("iw", "dev", ns=ns)).group(1)
     sh("ip", "link", "set", name, "up", ns=ns)
-    away.cards.append(card)
     away.names[ns] = name
     return name
 
 
-away.cards, away.names, running = [], {}, {}
+away.names, running = {}, {}
 
 
 def sends(ns, dev):
@@ -112,28 +111,18 @@ def sends(ns, dev):
 
 
 def routers_on_ground():
-    """Flight mode blocks every Wi-Fi radio the kernel has, and here the routers' are among them: these again."""
-    theirs = [card[0] for card in away.cards]
-
+    """Flight mode blocks every Wi-Fi radio the kernel has, and here the routers' are among them: these again.
+    Their switches are seen only from their own namespace."""
     def up():
-        for entry in os.listdir("/sys/class/rfkill"):
-            try:
-                with open("/sys/class/rfkill/%s/name" % entry) as f:
-                    if f.read().strip() in theirs:
-                        write_to("/sys/class/rfkill/%s/soft" % entry, "0")
-            except FileNotFoundError:
-                pass                                # in the list, and gone since (kiteap0's)
+        for ns in away.names:
+            sh("sh", "-c", "for f in /sys/class/ieee80211/*/rfkill*/soft; do echo 0 > $f; done", ns=ns, ok=False)
+        time.sleep(0.2)
         return all("RF-kill" not in subprocess.run(["ip", "netns", "exec", ns, "ip", "link", "set", dev, "up"], capture_output=True, text=True).stderr
                    for ns, dev in away.names.items())
-    until(up, 10, lambda: "the made-up routers stay blocked: %s" % [
-        (e, open("/sys/class/rfkill/%s/name" % e).read().strip(), open("/sys/class/rfkill/%s/soft" % e).read().strip()) for e in os.listdir("/sys/class/rfkill")])
+    until(up, 10, lambda: "the made-up routers stay blocked: %s" % sh("sh", "-c", "grep . /sys/class/ieee80211/*/rfkill*/soft /sys/class/ieee80211/*/rfkill*/hard 2>&1",
+                                                                       ns="one", ok=False))
     for ns, _ssid, _freq, _net in ROUTERS:
         sends(ns, away.names[ns])
-
-
-def write_to(path, words):
-    with open(path, "w") as f:
-        f.write(words)
 
 
 def router(card, ns, ssid, freq, net):
