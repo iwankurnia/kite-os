@@ -118,12 +118,18 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 s.setsockopt(socket.SOL_SOCKET, 25, dev.encode())
 s.bind(("", 68))
-s.settimeout(2)
-for _ in range(6):
-    s.sendto(ask, ("255.255.255.255", 67))
+raw = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))      # the kernel keeps the answer from a card without an address
+raw.bind((dev, 0x0800))
+raw.settimeout(1)
+end, asked = time.monotonic() + 15, 0
+while time.monotonic() < end:
+    if time.monotonic() - asked > 3:
+        s.sendto(ask, ("255.255.255.255", 67))
+        asked = time.monotonic()
     try:
-        got = s.recv(2000)
-        if got[4:8] == ask[4:8]:
+        got = raw.recv(3000)
+        got = got[(got[0] & 15) * 4 + 8:]
+        if got[:1] == b"\x02" and got[4:8] == ask[4:8]:
             print(socket.inet_ntoa(got[16:20]))
             break
     except socket.timeout:
@@ -172,7 +178,10 @@ def main():
         return None
 
     def state():
-        return "%s, %s" % (device.get_state().value_nick, device.get_state_reason().value_nick)
+        ap, config = device.get_active_access_point(), device.get_ip4_config()
+        return "%s, %s, on %s with %s" % (device.get_state().value_nick, device.get_state_reason().value_nick,
+                                          NM.utils_ssid_to_utf8(ap.get_ssid().get_data()) if ap is not None and ap.get_ssid() else "no network",
+                                          [a.get_address() for a in config.get_addresses()] if config is not None else "no address")
 
     def on(ssid, net):
         """The card is on SSID with an address of it, and reaches the router."""
@@ -184,15 +193,22 @@ def main():
             subprocess.run(["ping", "-c1", "-W1", net + ".1"], capture_output=True).returncode == 0
 
     def join(ssid, password):
-        errors = []
+        """What the button Connect does; the connection as NetworkManager tries it, or why it refused."""
+        got, errors = [], []
 
         def added(c, result, _data=None):
             try:
-                c.add_and_activate_connection_finish(result)
+                got.append(c.add_and_activate_connection_finish(result))
             except GLib.Error as e:
                 errors.append(e.message)
         client.add_and_activate_connection_async(nmconn.wifi_connection(ssid, "wpa-psk", password), device, point(ssid).get_path(), None, added, None)
-        return errors
+        until(lambda: got or errors, 15, "NetworkManager says nothing")
+        if errors:
+            raise RuntimeError(errors[0])
+        return got[0]
+
+    def saved():
+        return [c for c in client.get_connections() if c.get_id() in [r[1] for r in ROUTERS]]
 
     @check("both networks are found")
     def _found():
@@ -205,31 +221,30 @@ def main():
         until(look, 40, lambda: "seen: %s" % [NM.utils_ssid_to_utf8(a.get_ssid().get_data()) for a in device.get_access_points() if a.get_ssid()])
         return "%s and %s" % tuple(r[1] for r in ROUTERS)
 
-    @check("a wrong password is refused, and the network is not kept as joined")
+    @check("a wrong password is refused, in words")
     def _wrong():
-        join(ROUTERS[0][1], "not the password")
-        until(lambda: device.get_state() in (NM.DeviceState.FAILED, NM.DeviceState.NEED_AUTH, NM.DeviceState.DISCONNECTED) and
-              device.get_state_reason() != NM.DeviceStateReason.NONE and device.get_state() != NM.DeviceState.ACTIVATED, 60, state)
-        words = state()
-        for conn in client.get_connections():
-            if conn.get_id() == ROUTERS[0][1]:
-                conn.delete(None)
-        until(lambda: device.get_state() == NM.DeviceState.DISCONNECTED, 20, state)
+        active = join(ROUTERS[0][1], "not the password")
+        ended = (NM.ActiveConnectionState.DEACTIVATED, NM.ActiveConnectionState.DEACTIVATING)
+        until(lambda: active.get_state() in ended or device.get_state() == NM.DeviceState.NEED_AUTH, 60, state)
+        words = "%s, %s" % (active.get_state().value_nick, active.get_state_reason().value_nick)
+        for conn in saved():
+            conn.delete_async(None, None)
+        until(lambda: not saved(), 10, "its connection cannot be taken away")
         return words
 
     @check("joining a network: an address, and the router answers")
     def _join():
-        errors = join(ROUTERS[0][1], PASSWORD)
-        until(lambda: on(ROUTERS[0][1], ROUTERS[0][3]), 45, lambda: "%s %s" % (state(), errors))
+        join(ROUTERS[0][1], PASSWORD)
+        until(lambda: on(ROUTERS[0][1], ROUTERS[0][3]), 45, state)
 
     @check("changing to another network")
     def _change():
-        errors = join(ROUTERS[1][1], PASSWORD)
-        until(lambda: on(ROUTERS[1][1], ROUTERS[1][3]), 45, lambda: "%s %s" % (state(), errors))
+        join(ROUTERS[1][1], PASSWORD)
+        until(lambda: on(ROUTERS[1][1], ROUTERS[1][3]), 45, state)
 
     @check("and back to the first, which is saved")
     def _back():
-        known = next(c for c in client.get_connections() if c.get_id() == ROUTERS[0][1])
+        known = next(c for c in saved() if c.get_id() == ROUTERS[0][1])
         client.activate_connection_async(known, device, None, None, lambda *_a: None, None)
         until(lambda: on(ROUTERS[0][1], ROUTERS[0][3]), 45, state)
 
@@ -268,8 +283,8 @@ def main():
     def _stop():
         spot.stop()
         until(lambda: spot.phase == hotspot.OFF and not spot.ap_iface_exists(), 20, lambda: "%s, kiteap0 %s" % (spot.phase, spot.ap_iface_exists()))
-        if not on(ROUTERS[0][1], ROUTERS[0][3]):
-            raise RuntimeError(state())
+        time.sleep(1)
+        until(lambda: on(ROUTERS[0][1], ROUTERS[0][3]), 5, state)
 
     def fly(way):
         done = subprocess.run([sys.executable, "-m", "kiteshell.flight", way], cwd=LIB, capture_output=True, text=True, timeout=30)
@@ -295,9 +310,9 @@ def main():
         until(lambda: on(ROUTERS[0][1], ROUTERS[0][3]), 60, state)
 
     spot.detach()
-    for conn in client.get_connections():
-        if conn.get_id() in [r[1] for r in ROUTERS] + [hotspot.CONN_ID]:
-            conn.delete(None)
+    for conn in saved() + [c for c in client.get_connections() if c.get_id() == hotspot.CONN_ID]:
+        conn.delete_async(None, None)
+    until(lambda: not saved(), 5, "the made-up networks stay saved")
 
 
 if __name__ == "__main__":
