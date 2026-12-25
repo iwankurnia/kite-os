@@ -439,11 +439,12 @@ def halves(items):
     return list(items[:half]), list(items[half:])
 
 
-def unfolded(columns_, anchor=None, pane=0):
+def unfolded(columns_, anchor=None, pane=0, heads=((), ())):
     """Where the lines of the two columns stand. COLUMNS_: ([heights], [heights]);
     ANCHOR: (column, line) of the row a folder PANE px high unfolds under, over
     both columns. Returns ([tops], [tops], the pane's top, the whole height):
-    what lies under that row moves down."""
+    what lies under that row moves down, a letter (HEADS: their lines in each
+    column) with its first app."""
     tops = []
     for heights in columns_:
         y, col = 0, []
@@ -463,12 +464,12 @@ def unfolded(columns_, anchor=None, pane=0):
             top = max(top, t + h) if t + h - at <= h // 2 else top
     height = top + pane
     for c in (0, 1):
-        moved = None
-        for n, t in enumerate(tops[c]):
-            if t + columns_[c][n] > top and moved is None:
-                moved = top + pane - t
-            if moved is not None:
-                tops[c][n] = t + moved
+        first = next((n for n, t in enumerate(tops[c]) if t + columns_[c][n] > top), None)
+        if first is not None:
+            if first and first - 1 in heads[c]:
+                first -= 1
+            moved = top + pane - tops[c][first]
+            tops[c][first:] = [t + moved for t in tops[c][first:]]
         if tops[c]:
             height = max(height, tops[c][-1] + columns_[c][-1])
     return tops[0], tops[1], top, height

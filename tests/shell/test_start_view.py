@@ -162,6 +162,9 @@ def test_a_folder_unfolds_over_both_columns():
     assert data.unfolded((a, b)) == ([0, 27, 60], [0, 27, 60, 87], 0, 120)
     left, right, top, height = data.unfolded((a, b), (0, 1), 200)            # under the row that ends at 60
     assert (left, right, top, height) == ([0, 27, 260], [0, 27, 260, 287], 60, 320)
+    # a letter goes down with its first app
+    left, right, top, _h = data.unfolded(([27, 33, 33], [27, 33, 27, 33]), (0, 2), 100, ((0,), (0, 2)))
+    assert top == 93 and right == [0, 27, 193, 220] and left == [0, 27, 60]
     # nothing lies under the pane, or in it, or on top of another
     for anchor in ((0, 1), (0, 2), (1, 1), (1, 3)):
         lines, others, top, height = data.unfolded((a, b), anchor, 200)

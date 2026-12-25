@@ -34,7 +34,7 @@ class Home(Gtk.Box):
         self.drawn = {}                 # part -> what it was made for
         self.pane = None                # the open folder
         self.letters = {}               # letter -> its line in All Apps
-        self.add_heading("Pinned")
+        self.first_heading = self.add_heading("Pinned")
         self.cards = Cells(startdata.COLUMNS, GAP, GAP)
         self.cards.set_margin_start(SIDE)
         self.cards.set_margin_end(SIDE)
@@ -115,8 +115,10 @@ class Home(Gtk.Box):
         self.phones.show_all()
 
     def headings(self):
+        """The titles that are pinned at the top while their rows scroll. Not
+        that of the cards: it would cover one."""
         return [w for box in (self, self.phones) for w in box.get_children()
-                if isinstance(w, Gtk.Label) and w.get_style_context().has_class("heading")]
+                if isinstance(w, Gtk.Label) and w is not self.first_heading and w.get_style_context().has_class("heading")]
 
     # ------------------------------------------------------------- the parts --
     def card(self, pin, ghost=False):

@@ -149,7 +149,7 @@ window.kite-start-window {
 
 /* Pinned. */
 .kite-start button.card {
-    padding: 11px 4px 7px;
+    padding: 11px 1px 7px;
     border-color: @start_line;
     background-color: @start_tile;
     box-shadow: 0 1px 2px alpha(black, 0.05);
@@ -283,7 +283,7 @@ window.kite-start-window {
 .kite-start .best-line { min-height: 1px; margin: 0 14px; background-color: @start_line; }
 .kite-start button.action-chip .key { padding: 0 4px 1px; font-size: 8.25pt; }
 .kite-start button.result.app-row, .kite-start button.result { margin: 0 6px; }
-.kite-start button.result { min-height: 42px; padding: 0 7px 0 8px; }
+.kite-start button.result { min-height: 36px; padding: 3px 7px 3px 8px; }
 .kite-start button.best-top { min-height: 0; }
 .kite-start button.result.best { background-color: alpha(@theme_selected_bg_color, 0.10); }
 .kite-start button.result.sure { background-color: alpha(@error_color, 0.14); border-color: alpha(@error_color, 0.45); }

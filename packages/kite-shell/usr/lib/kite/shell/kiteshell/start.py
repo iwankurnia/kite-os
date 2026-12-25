@@ -867,7 +867,7 @@ def _make_start(app):
             # neither.
             self.pinned = style(Gtk.Label(xalign=0), "heading", "pinned-heading")
             pill = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, visible_window=False,
-                                margin_top=self.PIN_TOP - 7)
+                                margin_top=self.PIN_TOP - 7, margin_end=26)       # clear of the right column's icons
             pill.add(self.pinned)
             # frosted: before GTK paints the pill's tint, the apps under it, blurred
             self.pin_blur_cache = {}

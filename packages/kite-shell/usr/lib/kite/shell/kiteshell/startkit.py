@@ -306,8 +306,9 @@ class Columns(Gtk.Container):
 
     def _places(self, width):
         heights = [[c.get_preferred_height()[1] for c in side] for side in self.sides]
+        heads = [[n for n, c in enumerate(side) if isinstance(c, Gtk.Label)] for side in self.sides]
         pane = self.pane.get_preferred_height_for_width(width)[1] if self.pane is not None else 0
-        return heights, pane, startdata.unfolded(heights, self.anchor, pane)
+        return heights, pane, startdata.unfolded(heights, self.anchor, pane, heads)
 
     def do_get_preferred_height_for_width(self, width):
         height = self._places(width)[2][3]
