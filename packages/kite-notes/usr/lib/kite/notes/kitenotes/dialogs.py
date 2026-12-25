@@ -72,6 +72,7 @@ def _dialog(parent, title, width=460):
 def _field(label_text, widget):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     box.pack_start(kiteui.label(label_text, "kite-notes-field-label"), False, False, 0)
+    widget.get_accessible().set_name(label_text)
     box.pack_start(widget, False, False, 0)
     return box
 

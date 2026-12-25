@@ -53,7 +53,8 @@ class NotesWindow(kiteui.Window):
         self.saved_items = {}           # page id -> items as last written (the base of an in-memory merge)
         self.saved_nb = None
         self.thumbs = {}                # page id -> (version, surface)
-        self.cover_pictures = {}        # notebook folder -> (stamp, surface): a first page is drawn once, not at each scroll
+        self.cover_pictures = {}        # notebook folder -> (stamp, picture of its first page): drawn once, not at each scroll
+        self.cover_queue = []           # the ones still to draw
         self.thumb_stale = set()        # pages whose side-column picture waits for the next save
         self.clip = []                  # copied page items
         self.keys = {}                  # notebook id -> key of an encrypted notebook opened this session (memory only)
@@ -106,6 +107,7 @@ class NotesWindow(kiteui.Window):
         self.rail.hide()
         self.canvas.add_overlay(self.rail)
         self.layout = kiteui.SideLayout(self, side, self.main_stack, tooltip="Notebooks and pages")
+        self.layout.connect_narrow(self._narrow)
         self.add(self.layout)
 
         # ---- title bar ----
@@ -125,8 +127,8 @@ class NotesWindow(kiteui.Window):
         tools_box = kiteui.Squeezer(self.tools, self.tools_icons, self.tools_none)
         self.tools_squeezer = tools_box
         self.search = kiteui.search_entry("Search notes")
-        self.search.set_size_request(160, -1)
-        self.search.set_width_chars(28)
+        self.search.set_width_chars(6)          # 28 where there is room
+        self.search.set_max_width_chars(28)
         self.search.connect("search-changed", lambda *_: self._search_changed())
         self.search.connect("stop-search", lambda entry: entry.set_text(""))        # Escape
         self.centre = Gtk.Stack()
@@ -369,7 +371,11 @@ class NotesWindow(kiteui.Window):
             cr.translate(x, top)
             cr.rectangle(0, 0, width, height)
             cr.clip()
-            cr.set_source_surface(self._cover_picture(area, cr, nb, first, width, height), 0, 0)
+            picture = self._cover_picture(area, nb, first, width, height)
+            if picture is not None:
+                cr.set_source_surface(picture, 0, 0)
+            else:
+                cr.set_source_rgb(*render.hex_rgb((nb.data.get("paper") or {}).get("colour", "#ffffff"), (1, 1, 1)))
             cr.paint()
             cr.set_source_rgb(*render.hex_rgb(nb.data.get("cover", model.COVERS[0])))
             cr.rectangle(0, 0, 6, height)
@@ -377,27 +383,47 @@ class NotesWindow(kiteui.Window):
         cr.restore()
         return False
 
-    def _cover_picture(self, area, cr, nb, first, width, height):
-        import cairo
-        stamp = [area.get_scale_factor()]
+    def _cover_picture(self, area, nb, first, width, height):
+        """The first page of NB, small, or None while it is being drawn: beside
+        the main loop, one after another (a page full of writing takes a tenth
+        of a second, and a library shows twenty at once)."""
+        factor = area.get_scale_factor()
+        stamp = [factor]
         for path in (nb.page_path(first), os.path.join(nb.path, "notebook.json")):
             try:
                 stamp.append(os.stat(path).st_mtime_ns)
             except OSError:
                 stamp.append(0)
         kept = self.cover_pictures.get(nb.path)
-        if kept is None or kept[0] != stamp:
-            factor = stamp[0]
-            surface = cr.get_target().create_similar_image(cairo.FORMAT_RGB24, width * factor, height * factor)
-            surface.set_device_scale(factor, factor)
-            scr = cairo.Context(surface)
-            try:
-                render.draw_page(scr, nb, first, width / nb.size_mm(first)[0])
-            except Exception:           # noqa: BLE001  (a damaged page never stops the library)
-                scr.set_source_rgb(1, 1, 1)
-                scr.paint()
-            kept = self.cover_pictures[nb.path] = (stamp, surface)
-        return kept[1]
+        if kept is not None and kept[0] == stamp:
+            return kept[1]
+        self.cover_pictures[nb.path] = (stamp, None)
+        self.cover_queue.append((nb, first, width, height, stamp))
+        if len(self.cover_queue) == 1:
+            self._next_cover()
+        return None
+
+    def _next_cover(self):
+        import cairo
+        nb, first, width, height, stamp = self.cover_queue[0]
+        own = model.Notebook(nb.path, copy.deepcopy(nb.data))       # the thread's own: "Lock now" may come meanwhile
+        own.codec, own.moved, own.damaged = nb.codec, dict(nb.moved), dict(nb.damaged)
+        own.pages = {first: nb.page(first)}
+
+        def work():
+            surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width * stamp[0], height * stamp[0])
+            surface.set_device_scale(stamp[0], stamp[0])
+            render.draw_page(cairo.Context(surface), own, first, width / own.size_mm(first)[0])
+            return surface
+
+        def done(surface):
+            self.cover_queue.pop(0)
+            if self.cover_pictures.get(nb.path, (None,))[0] == stamp:
+                self.cover_pictures[nb.path] = (stamp, surface)
+                self.covers.queue_draw()        # (the cover may have been made again meanwhile)
+            if self.cover_queue:
+                self._next_cover()
+        kiteui.run_async(work, done, lambda _e: done(None))         # (a damaged page: its paper only)
 
     def _covers_press(self, flow, event):
         child = flow.get_child_at_pos(int(event.x), int(event.y))
@@ -969,6 +995,7 @@ class NotesWindow(kiteui.Window):
             inner = button.get_child()
             if isinstance(inner, Gtk.Box):
                 inner.get_children()[1].destroy()          # the empty label
+                inner.set_halign(Gtk.Align.CENTER)         # also down the narrow window's strip
             button.set_tooltip_text(next(n for k, n, _i in items if k == button.kite_item))
         return group
 
@@ -1058,6 +1085,7 @@ class NotesWindow(kiteui.Window):
         import math as _math
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, _math.log(lo), _math.log(hi), 0.01)
         scale.set_draw_value(False)
+        scale.get_accessible().set_name("Size" if tool == "eraser" else "Width")
         scale.set_size_request(130, -1)
         scale.set_value(_math.log(max(lo, conf.get(key, lo))))
         kiteui.add_class(scale, "kite-notes-width")
@@ -1273,6 +1301,11 @@ class NotesWindow(kiteui.Window):
         # greyed out it shows what is in force (a finger writes), not the saved choice
         self.mode_icons.set_active(both and self.prefs["mode"] == "pen")
         self._syncing_mode = False
+
+    def _narrow(self, narrow):
+        """On a narrow window "New notebook" is its "+" only."""
+        self.new_button.get_child().get_children()[-1].set_visible(not narrow)
+        self.new_button.set_tooltip_text("New notebook" if narrow else None)
 
     def _fit_header(self):
         """Insert picture (it stays in More) and Redo leave the title bar on a
