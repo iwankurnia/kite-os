@@ -9,7 +9,7 @@ start.json (an older KiteOS reads it too and leaves out what it does not know):
     folders   {name: [desktop ids]}
     known     every app ever placed (a new one goes in its folder once)
     recent    the apps opened last, newest first
-    pinned    what stands first in Start: desktop ids and "folder:NAME"
+    pinned    the cards on top: desktop ids and "folder:NAME"
     foot      what the foot shows (kiteshell/startfoot.py)
     commands  the commands last run with ">" (kiteshell/startcommands.py)
 """
@@ -22,8 +22,9 @@ import unicodedata
 
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                       "kite", "start.json")
-COLUMNS = 5             # cards in a row of Pinned & Recent
+COLUMNS = 5             # cards in a row of Pinned
 PINS = 2 * COLUMNS      # the most that can be pinned
+RECENT_SHOWN = 4        # apps under Recent (owner, 2026-12-25)
 # The folder of settings tools is not called "Settings": the Settings app
 # sits beside it with that name (A2-12). Folders made by 2.0's first builds
 # under the old name are renamed (sync_config).
@@ -169,9 +170,9 @@ def sync_config(cfg, apps, favourites=None):
             if members:
                 folders[name] = [a["id"] for a in members]
         cfg = {"order": first + [a["id"] for a in loose] + [fkey(n) for n in folders],
-               "folders": folders, "known": ids, "recent": [], "pinned": []}
+               "folders": folders, "known": ids, "recent": [], "pinned": first[:COLUMNS]}
         return tidy(cfg)
-    cfg = with_pins(cfg)
+    cfg = with_pins(cfg, default_favourites({a["id"] for a in apps}) if favourites is None else favourites)
     order = list(cfg.get("order", []))
     folders = {n: list(v) for n, v in cfg.get("folders", {}).items()}
     pinned = list(cfg["pinned"])
@@ -200,16 +201,17 @@ def sync_config(cfg, apps, favourites=None):
                      recent=[i for i in cfg.get("recent", []) if i in live]))
 
 
-def with_pins(cfg):
-    """CFG with its list of pins. The first time: the folders the person made
-    are pinned, as they stood among the apps before; nothing else."""
+def with_pins(cfg, favourites=()):
+    """CFG with its list of pins. The first time: the folders the person made,
+    as they stood among the apps before, and FAVOURITES as far as the first
+    row has room."""
     pins = cfg.get("pinned")
     if isinstance(pins, list):
         clean = [k for n, k in enumerate(pins) if isinstance(k, str) and k and k not in pins[:n]]
         return cfg if clean == pins else dict(cfg, pinned=clean)
     own = [k for k in cfg.get("order", []) if k.startswith("folder:") and k[7:] in cfg.get("folders", {})
            and k[7:] not in FOLDERS + (OLD_SETTINGS_FOLDER,)]
-    return dict(cfg, pinned=own[:PINS])
+    return dict(cfg, pinned=(own + list(favourites)[:max(0, COLUMNS - len(own))])[:PINS])
 
 
 def tidy(cfg):
@@ -333,7 +335,7 @@ def record_use(cfg, app_id):
     return dict(cfg, recent=recent[:RECENT_KEEP])
 
 
-# ------------------------------------------------------------ Pinned & Recent --
+# --------------------------------------------------------- Pinned and Recent --
 def shown_pins(cfg, have):
     """The pins that can be shown: apps in HAVE and folders there are."""
     return [k for k in cfg.get("pinned", []) if (k[7:] in cfg["folders"] if k.startswith("folder:") else k in have)][:PINS]
@@ -343,24 +345,15 @@ def pin_room(cfg, have):
     return len(shown_pins(cfg, have)) < PINS
 
 
-def opening(cfg, have, favourites=()):
-    """Pinned & Recent: [(kind, key, pinned)]. The pins first, in the person's
-    order; the apps used last fill the row, and KiteOS's FAVOURITES what a
-    new account leaves empty."""
-    pins = shown_pins(cfg, have)
-    room = max(1, -(-len(pins) // COLUMNS)) * COLUMNS
-    out = [("folder", k[7:], True) if k.startswith("folder:") else ("app", k, True) for k in pins]
-    for key in list(cfg.get("recent", [])) + list(favourites):
-        if len(out) >= room:
-            break
-        if key in have and key not in {k for _kind, k, _p in out}:
-            out.append(("app", key, False))
-    return out
+def recent(cfg, have):
+    """The apps opened last that have no card above already."""
+    pins = set(shown_pins(cfg, have))
+    return [i for i in cfg.get("recent", []) if i in have and i not in pins][:RECENT_SHOWN]
 
 
 def pin(cfg, key, live=None):
-    """KEY pinned: last, or where LIVE (the row's keys as a drag left them,
-    the apps used last among them) has it."""
+    """KEY pinned: last, or where LIVE (the cards' keys as a drag left them)
+    has it."""
     pins = list(cfg.get("pinned", []))
     if live is None:
         return cfg if key in pins else dict(cfg, pinned=pins + [key])
@@ -521,48 +514,6 @@ def alt_letters(titles, taken=""):
     return out
 
 
-# --------------------------------------------------------------- the shortcuts --
-def _program(command):
-    """The program a compositor command or a launcher starts, and whether it
-    has words after it that make it something else than the app itself."""
-    words = [w for w in (command or "").split() if not re.fullmatch(r"%[a-zA-Z]", w)]
-    if words and os.path.basename(words[0]) == "kite-run-app":
-        words = words[words.index("--") + 1:] if "--" in words else words[1:]
-    return (os.path.basename(words[0]), words[1:]) if words else ("", [])
-
-
-def app_shortcuts(ini_text, apps):
-    """{desktop id: "Super+E"} for the keys that open an app: KiteOS's own and
-    those made in Settings > Keyboard, from the compositor's settings file.
-    APPS: dicts with "id" and "command" (the launcher's Exec line)."""
-    from kitesettings import xkb
-    commands = xkb.parse_ini(ini_text).get("command", {})
-    by_command = {}
-    for a in apps:
-        by_command.setdefault(repr(_program(a.get("command") or a.get("exec"))), a["id"])
-    out = {}
-    for key, binding in commands.items():
-        for prefix in xkb.BINDINGS:
-            if key.startswith(prefix):
-                target = by_command.get(repr(_program(commands.get("command_" + key[len(prefix):], ""))))
-                words = xkb.key_words(binding).split(" or ")[0].replace(" + ", "+")
-                if target and words:
-                    out.setdefault(target, words)
-                break
-    return out
-
-
-def start_key(ini_text):
-    """The key that opens Start, in words ("Super"); "" when there is none."""
-    from kitesettings import xkb
-    commands = xkb.parse_ini(ini_text).get("command", {})
-    for name in ("binding_start_tap", "binding_start", "binding_run"):
-        words = xkb.key_words(commands.get(name, "")).split(" or ")[0].replace(" + ", "+")
-        if words:
-            return words
-    return ""
-
-
 # -------------------------------------------------------------- times and sizes --
 def ago(mtime, now=None):
     """When a file changed, short: "Just now", "5 min ago", "2h ago",
@@ -609,8 +560,8 @@ def memory_share(text):
     return int(round(100.0 * (found["MemTotal"] - found["MemAvailable"]) / found["MemTotal"]))
 
 
-FOOT = ("desktop", "downloads", "usage")
-FOOT_DEFAULT = ("desktop", "usage")
+FOOT = ("downloads", "usage")
+FOOT_DEFAULT = ("usage",)
 
 
 def foot(cfg):

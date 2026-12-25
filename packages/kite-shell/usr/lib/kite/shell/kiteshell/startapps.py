@@ -1,5 +1,6 @@
 """KiteOS Start as it opens (owner's pictures, 2026-12-25; docs/audit/start.md):
-Pinned & Recent, a folder unfolded in place, and All Apps by the alphabet.
+the pinned apps as cards, a folder unfolded in place, the four apps used last,
+and All Apps by the alphabet.
 
 Everything here is built while Start is closed and kept. `Home.update` looks at
 what the arrangement and the apps say now and makes only the part again that
@@ -33,21 +34,34 @@ class Home(Gtk.Box):
         self.drawn = {}                 # part -> what it was made for
         self.pane = None                # the open folder
         self.letters = {}               # letter -> its line in All Apps
-        self.add_heading("Pinned & Recent")
+        self.add_heading("Pinned")
         self.cards = Cells(startdata.COLUMNS, GAP, GAP)
         self.cards.set_margin_start(SIDE)
         self.cards.set_margin_end(SIDE)
         self.pack_start(self.cards, False, False, 0)
+        self.none = style(Gtk.Label(label="Drag an app here to pin it"), "nothing-pinned")
+        self.none.set_margin_start(SIDE)
+        self.none.set_margin_end(SIDE)
+        self.none.set_no_show_all(True)
+        start.target(self.none, "none")
+        self.pack_start(self.none, False, False, 0)
         self.slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)       # a pinned folder unfolds here
         self.pack_start(self.slot, False, False, 0)
-        self.all_heading = self.add_heading("All Apps", True)
-        self.list = Columns(44)
-        self.list.set_margin_start(SIDE)
-        self.list.set_margin_end(SIDE)
-        self.pack_start(self.list, False, False, 0)
+        self.recent_heading = self.add_heading("Recent", True)
+        self.recent = self.add_columns(self)
+        self.add_heading("All Apps", True)
+        self.list = self.add_columns(self)
         self.phones = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.pack_start(self.phones, False, False, 0)
         self.index = Index(self)
+
+    @staticmethod
+    def add_columns(box):
+        columns = Columns(44)
+        columns.set_margin_start(SIDE)
+        columns.set_margin_end(SIDE)
+        box.pack_start(columns, False, False, 0)
+        return columns
 
     def add_heading(self, text, after=False):
         lab = self.start.heading(text, after)
@@ -60,18 +74,24 @@ class Home(Gtk.Box):
         cfg, have = s.cfg, {a["id"] for a in s.shown}
         base = (s.generation, s.window.get_scale_factor() if s.window is not None else 1)
         opened = self.pane.name if self.pane is not None else None
-        cards = startdata.opening(cfg, have, startdata.default_favourites(have))
-        members = [cfg["folders"].get(k) for kind, k, _p in cards if kind == "folder"]
+        cards = startdata.shown_pins(cfg, have)
+        members = [cfg["folders"][k[7:]] for k in cards if k.startswith("folder:")]
+        recent = startdata.recent(cfg, have)
         rows = startdata.alphabet(cfg, s.shown)
         phones = startdata.phone_sections(s.shown)
-        wanted = {"cards": (base, cards, members), "rows": (base, rows, s.shortcuts),
-                  "phones": (base, phones)}
+        wanted = {"cards": (base, cards, members), "recent": (base, recent), "rows": (base, rows), "phones": (base, phones)}
         if wanted == self.drawn and opened is None:
             return
         if self.pane is not None:
             self.drop_pane()
         if wanted["cards"] != self.drawn.get("cards"):
-            self.cards.fill([self.card(kind, key, n, pinned) for n, (kind, key, pinned) in enumerate(cards)])
+            self.cards.fill([self.card(key, n) for n, key in enumerate(cards)])
+            self.cards.set_visible(bool(cards))
+            self.none.set_visible(not cards)
+        if wanted["recent"] != self.drawn.get("recent"):
+            self.recent.fill(*[[self.row("app", i, s.by_id[i]["name"], "recent") for i in recent[side::2]] for side in (0, 1)])
+            self.recent.set_visible(bool(recent))
+            self.recent_heading.set_visible(bool(recent))
         if wanted["rows"] != self.drawn.get("rows"):
             self.fill_rows(rows)
         if wanted["phones"] != self.drawn.get("phones"):
@@ -89,12 +109,9 @@ class Home(Gtk.Box):
         clear(self.phones)
         for title, ids in sections:
             self.phones.pack_start(self.start.heading(title, True), False, False, 0)
-            block = Columns(44)
-            block.set_margin_start(SIDE)
-            block.set_margin_end(SIDE)
+            block = self.add_columns(self.phones)
             block.fill(*[[self.row("app", i, self.start.by_id[i]["name"], "phone") for i in half]
                          for half in startdata.halves(ids)])
-            self.phones.pack_start(block, False, False, 0)
         self.phones.show_all()
 
     def headings(self):
@@ -102,13 +119,13 @@ class Home(Gtk.Box):
                 if isinstance(w, Gtk.Label) and w.get_style_context().has_class("heading")]
 
     # ------------------------------------------------------------- the parts --
-    def card(self, kind, key, n, pinned, ghost=False):
+    def card(self, pin, n, ghost=False):
         s = self.start
+        kind, key = ("folder", pin[7:]) if pin.startswith("folder:") else ("app", pin)
         name = key if kind == "folder" else s.by_id[key]["name"]
         members = s.cfg["folders"].get(key, []) if kind == "folder" else [key]
         item = Item(s, (kind, key), "card", name if kind == "app" else "%s, folder with %d apps" % (name, len(members)),
                     "card")
-        item.pinned = pinned
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         if kind == "folder":
             face = Gtk.Grid(row_spacing=4, column_spacing=4, halign=Gtk.Align.CENTER)
@@ -163,11 +180,11 @@ class Home(Gtk.Box):
         members = s.cfg["folders"].get(key, []) if kind == "folder" else [key]
         badge = s.badge(members)
         badge.set_valign(Gtk.Align.CENTER)
-        box.pack_end(style(symbol("pan-down-symbolic", 12), "chevron") if kind == "folder"
-                     else style(Gtk.Label(label=s.shortcuts.get(key, "")), "shortcut"), False, False, 0)
+        if kind == "folder":
+            box.pack_end(style(symbol("pan-down-symbolic", 12), "chevron"), False, False, 0)
         box.pack_end(badge, False, False, 0)
         item.add(box)
-        if where == "row":
+        if where != "phone":
             s.draggable(item)
             s.target(item, "row")
         return item
@@ -192,7 +209,6 @@ class Home(Gtk.Box):
         self.pane.show_all()
         if holder is not None:
             self.slot.pack_start(self.pane, False, False, 0)
-            self.all_heading.hide()             # as in the owner's picture: the letters say enough
         else:
             self.list.unfold(self.pane, row)
         self.pane.unfold(animate)
@@ -207,7 +223,6 @@ class Home(Gtk.Box):
         if pane is None:
             return
         pane.leave()
-        self.all_heading.show()
         if pane.get_parent() is self.list:
             self.list.fold(pane)
         else:

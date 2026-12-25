@@ -1,10 +1,9 @@
-"""The foot of KiteOS Start: who is signed in, the desktop on screen, how busy
-the computer is, Settings and Power. A right click chooses what stands there
+"""The foot of KiteOS Start: who is signed in, how busy the computer is,
+Settings and Power. A right click chooses what stands there
 (start.json's "foot").
 
-Nothing here runs while Start is closed: the desktop's name is asked of the
-compositor when Start opens, and the processor's and the memory's share are read
-from /proc then and every READ_S seconds while it is open.
+Nothing here runs while Start is closed: the processor's and the memory's share
+are read from /proc as it opens and every READ_S seconds while it is open.
 """
 import os
 import sys
@@ -14,12 +13,12 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import startdata, tips  # noqa: E402
-from .startkit import clear, kiteui, style, symbol  # noqa: E402
+from .startkit import kiteui, style, symbol  # noqa: E402
 
 READ_S = 2
 FIRST_MS = 350          # the first share needs two looks this far apart
 PROC = os.environ.get("KITE_PROC", "/proc")
-WORDS = {"desktop": "Desktop", "downloads": "Downloads", "usage": "Processor and memory"}
+WORDS = {"downloads": "Downloads", "usage": "Processor and memory"}
 
 POWER = [
     ("system-lock-screen-symbolic", "Lock", ["kite-lock"]),
@@ -55,12 +54,11 @@ class Foot(Gtk.EventBox):
         super().__init__(visible_window=False)
         self.start = start
         self.timer, self.ticks = 0, None
-        self.model = None
         bar = style(Gtk.Box(spacing=12), "footer")
         self.add(bar)
         self.connect("button-press-event", self.on_button)
         bar.pack_start(self.person(), True, True, 0)
-        self.parts = {"desktop": self.desktop(), "downloads": self.downloads(), "usage": self.usage()}
+        self.parts = {"downloads": self.downloads(), "usage": self.usage()}
         for name in startdata.FOOT:
             part = self.parts[name]
             part.set_valign(Gtk.Align.CENTER)
@@ -99,30 +97,6 @@ class Foot(Gtk.EventBox):
         if do is not None:
             b.connect("clicked", do)
         return b
-
-    def desktop(self):
-        """The desktop on screen: its name opens the list of them, "+" makes one."""
-        box = style(Gtk.Box(), "foot-chip")
-        self.where = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=12)
-        line = Gtk.Box(spacing=7)
-        line.pack_start(style(Gtk.Box(valign=Gtk.Align.CENTER), "dot"), False, False, 0)
-        line.pack_start(self.where, False, False, 0)
-        self.name_button = style(Gtk.MenuButton(focus_on_click=False), "foot-part")
-        self.name_button.remove(self.name_button.get_child()) if self.name_button.get_child() else None
-        self.name_button.add(line)
-        self.desks = style(Gtk.Popover(relative_to=self.name_button, position=Gtk.PositionType.TOP), "kite-start-popover")
-        self.desk_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.desks.add(self.desk_rows)
-        self.desks.connect("show", lambda *_: self.start.busy_add(1))
-        self.desks.connect("closed", lambda *_: self.start.busy_add(-1))
-        self.name_button.set_popover(self.desks)
-        self.name_button.connect("clicked", lambda _b: self.fill_desks())
-        self.more = self.plain(symbol("list-add-symbolic", 14), "New desktop", self.on_new_desktop, "foot-part", "plus")
-        self.more.set_tooltip_text("New desktop")
-        box.pack_start(self.name_button, False, False, 0)
-        box.pack_start(style(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), "part"), False, False, 0)
-        box.pack_start(self.more, False, False, 0)
-        return box
 
     def downloads(self):
         line = Gtk.Box(spacing=6)
@@ -183,67 +157,12 @@ class Foot(Gtk.EventBox):
 
     # -------------------------------------------------------- open and closed --
     def opened(self):
-        self.model = self.model or self.desktops()
-        if self.model is not None:
-            self.model.connect(self.show_desktop)
-        self.show_desktop()
         self.read_usage(first=True)
 
     def closed(self):
-        if self.model is not None:
-            self.model.disconnect(self.show_desktop)
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
-        self.desks.popdown()
-
-    @staticmethod
-    def desktops():
-        try:
-            from . import desktops
-            return desktops.get()
-        except Exception as e:
-            print("kiteshell.start: desktops: %s" % e, file=sys.stderr)
-            return None
-
-    def show_desktop(self, *_):
-        if self.model is None or "desktop" not in startdata.foot(self.start.cfg):
-            return
-        names, at = self.model.names(), self.model.current()
-        name = names[at] if 0 <= at < len(names) else names[0]
-        self.where.set_text(name)
-        self.name_button.get_accessible().set_name("Desktop: %s" % name)
-        tips.when_cut(self.name_button, self.where)
-        self.more.set_sensitive(len(names) < self.most())
-
-    @staticmethod
-    def most():
-        from . import desktops
-        return desktops.MAX_DESKTOPS
-
-    def fill_desks(self):
-        clear(self.desk_rows)
-        if self.model is None:
-            return
-        at = self.model.current()
-        for n, name in enumerate(self.model.names()):
-            row = self.menu_row(name, "object-select-symbolic" if n == at else None, lambda _b, n=n: self.go(n))
-            row.get_accessible().set_name("%s%s" % (name, ", on screen" if n == at else ""))
-            self.desk_rows.pack_start(row, False, False, 0)
-        self.desk_rows.show_all()
-
-    def go(self, n):
-        """To desktop N; Start goes, for one goes there to see it."""
-        self.desks.popdown()
-        self.start.close()
-        self.model.switch(n)
-
-    def on_new_desktop(self, _b):
-        """A new desktop, on screen; Start stays, for the app that goes there."""
-        if self.model is not None:
-            self.start.stay()
-            self.model.add(then_switch=True)
-            GLib.timeout_add(250, lambda: self.start.is_open and self.show_desktop() and False)
 
     def read_usage(self, first=False):
         if "usage" not in startdata.foot(self.start.cfg):
@@ -291,7 +210,6 @@ class Foot(Gtk.EventBox):
             if self.timer:
                 GLib.source_remove(self.timer)
                 self.timer = 0
-            self.show_desktop()
             self.read_usage(first=True)
 
     # ------------------------------------------------------------------- power --

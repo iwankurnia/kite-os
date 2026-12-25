@@ -1,9 +1,9 @@
 """KiteOS Start: the Start menu, as a part of the shell (the owner's pictures of
 2026-12-25; docs/audit/start.md says what each part does).
 
-It opens above the Start button: a search box, what you pinned and used last,
-all apps by the alphabet, and a foot with your name, the desktop on screen, how
-busy the computer is, Settings and Power. Typing searches at once: apps, their
+It opens above the Start button: a search box, what you pinned, what you used
+last, all apps by the alphabet, and a foot with your name, how busy the computer
+is, Settings and Power. Typing searches at once: apps, their
 actions, commands, Settings and (with the indexer running) your files; ">" in
 front runs a command in Terminal. Drag an app to the row on top to pin it, along
 the row to arrange it, onto another app to make a folder of the two.
@@ -12,7 +12,7 @@ The parts:
 
     start.py          the surface, opening and closing, keys, drag and drop,
                       right-click menus, launching
-    startapps.py      Pinned & Recent, the open folder, All Apps, the index
+    startapps.py      Pinned, the open folder, Recent, All Apps, the index
     startresults.py   a search, a command
     startfoot.py      the foot
     startkit.py       icons, the thing to press, the layouts
@@ -128,7 +128,6 @@ BADGE_ROOM = 8          # px either side of a tile's icon: a badge stands half o
 WAIT_MS = 120           # typing has paused: the words are looked for
 ARROWS = {"Up": "up", "KP_Up": "up", "Down": "down", "KP_Down": "down",
           "Left": "left", "KP_Left": "left", "Right": "right", "KP_Right": "right"}
-STAY_MS = 700           # a new desktop's windows taking the focus do not close Start
 # The pinned section title's frosted pill (owner, 2026-12-12: "make the pills
 # like frosted glass", then "make the blur more and more spread"): the apps
 # under it are drawn at 1/PIN_BLUR of their size, smoothed PIN_BLUR_PASSES times
@@ -257,9 +256,8 @@ def _make_start(app):
             self.prepare_id = 0
             self.focus_id = 0
             self.watch = None            # the compositor's events while open
-            self.stay_until = 0.0
             self.busy = 0                # a menu, popover or drag is open: losing focus is not "outside"
-            self.drag = None             # {"src", "from" ("card", "row" or "cell"), "folder", "zone", "target"}
+            self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target"}
             self.hold_timer = 0
             self.was_active = False
             self.keyed = False           # the keyboard walks about in Start, so the focus shows
@@ -273,7 +271,6 @@ def _make_start(app):
             self.note_counts = {}        # app id -> notifications in the list
             self.notes_server = None
             self.icons = startkit.Icons()
-            self.shortcuts, self.shortcuts_stamp, self.start_key = {}, None, ""
             self.searcher = None
             for name, handler in (("start", lambda *_: self.toggle()),
                                   ("start-search", lambda *_: self.toggle(search=True))):
@@ -353,7 +350,6 @@ def _make_start(app):
             # 2026-12-04); a tap on the search box brings it.
             self.window.set_focus(None)
             self.keyed = False
-            self.read_shortcuts()
             self.foot.opened()
             self.results.warm()
             self.animate(1.0, OPEN_MS)
@@ -455,14 +451,8 @@ def _make_start(app):
 
         def on_compositor(self, event):
             view = event.get("view") if isinstance(event, dict) else None
-            if self.is_open and self.busy == 0 and isinstance(view, dict) and view.get("role") == "toplevel" \
-                    and time.monotonic() > self.stay_until:
+            if self.is_open and self.busy == 0 and isinstance(view, dict) and view.get("role") == "toplevel":
                 self.close(by_focus=True)
-
-        def stay(self):
-            """A desktop is about to change: the window that takes the focus
-            there is not a click outside."""
-            self.stay_until = time.monotonic() + STAY_MS / 1000.0
 
         def close(self, animate=True, by_focus=False):
             if not self.is_open:
@@ -507,7 +497,6 @@ def _make_start(app):
             if self.apps_dirty:
                 self.apps_dirty = False
                 self.load()
-            self.read_shortcuts()
             if self.entry.get_text():
                 self.entry.set_text("")
             self.results.forget()
@@ -534,26 +523,6 @@ def _make_start(app):
             self.cfg = sync_config(old, self.apps)
             if self.cfg != old:
                 self.save()
-            self.shortcuts_stamp = None
-
-        def read_shortcuts(self):
-            """The keys that open apps, from the compositor's settings file
-            (KiteOS's own and Settings > Keyboard's), when it has changed."""
-            path = os.path.join(os.path.dirname(CONFIG), "wayfire.ini")
-            try:
-                stamp = os.stat(path).st_mtime_ns
-                if stamp == self.shortcuts_stamp:
-                    return
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    text = f.read()
-            except OSError:
-                stamp, text = 0, ""
-            self.shortcuts_stamp = stamp
-            self.shortcuts = startdata.app_shortcuts(text, self.shown)
-            self.start_key = startdata.start_key(text)
-            self.show_keys()
-            if self.is_open:
-                self.home.update()
 
         # ---- a badge on the apps with notifications in the list ----
         def watch_notes(self):
@@ -614,7 +583,6 @@ def _make_start(app):
                     and not self.entry.get_text():
                 self.apps_dirty = False
                 self.load()
-                self.read_shortcuts()
                 self.home.update()
 
         def save(self):
@@ -756,9 +724,8 @@ def _make_start(app):
             self.results.hide()
 
         def search_box(self):
-            """The field: a glass, the words, and at its right either the key
-            that opens Start and the way to a command, or (with words in it) a
-            cross and the key that closes Start."""
+            """The field: a glass, the words, and at its right the way to a
+            command, or (with words in it) a cross and the key that closes Start."""
             self.entry = Gtk.Entry(has_frame=False)
             style(self.entry, "search")
             self.entry.get_accessible().set_name("Search apps and files, or type > and a command")
@@ -775,13 +742,12 @@ def _make_start(app):
             field = style(Gtk.Box(spacing=9), "search-box")
             field.pack_start(style(startkit.symbol("system-search-symbolic"), "glass"), False, False, 0)
             field.pack_start(words, True, True, 0)
-            self.opens = startkit.chip("")
             self.command = self.field_button("Run a command", Gtk.Label(label=">_"), self.on_command_button)
             style(self.command, "prompt")
             self.clear = self.field_button("Clear the search", startkit.symbol("edit-clear-symbolic"),
                                            lambda _b: self.set_words(""))
             self.escape = startkit.chip("Esc")
-            for part in (self.opens, self.command, self.clear, self.escape):
+            for part in (self.command, self.clear, self.escape):
                 part.show_all()
                 part.set_no_show_all(True)
                 field.pack_start(part, False, False, 0)
@@ -802,11 +768,7 @@ def _make_start(app):
             return b
 
         def show_keys(self):
-            if self.window is None or not hasattr(self, "escape"):
-                return
             some = bool(self.entry.get_text())
-            self.opens.set_text(self.start_key)
-            self.opens.set_visible(not some and bool(self.start_key))
             self.command.set_visible(not some)
             self.clear.set_visible(some)
             self.escape.set_visible(some)
@@ -1298,17 +1260,13 @@ def _make_start(app):
 
         def ghost_card(self, src):
             """SRC, dragged from elsewhere, has a faint card in the row: the gap
-            shows where it will land. False when the row is full."""
+            shows where it will land. False when no more can be pinned."""
             cards = self.home.cards
             if src in cards.keys:
-                return src in self.cfg["pinned"] or self.room_for_pin()
+                return True
             if not self.room_for_pin():
                 return False
-            kind, key = ("folder", src[7:]) if src.startswith("folder:") else ("app", src)
-            recent = [k for k in cards.keys if k not in self.cfg["pinned"]]
-            if recent:                     # it takes the place of the app used longest ago
-                cards.keys.remove(recent[-1])
-            cards.put(self.home.card(kind, key, 10, True, ghost=True))
+            cards.put(self.home.card(src, 10, ghost=True))
             return True
 
         def room_for_pin(self):
@@ -1379,8 +1337,6 @@ def _make_start(app):
                 if kind == "folder":
                     cfg = add_to_folder(cfg, key, src)
                 else:
-                    if role == "card":     # the folder stands where the app stood
-                        cfg = pin(cfg, key, self.home.cards.keys)
                     before = set(cfg["folders"])
                     cfg = make_folder(cfg, src, key)
                     d["made"] = next(iter(set(cfg["folders"]) - before), None)
@@ -1395,6 +1351,8 @@ def _make_start(app):
                 cfg = place_in_folder(cfg, src, pane.name, live if src in live else live + [src])
                 if d["from"] == "card":
                     cfg = unpin(cfg, src)
+            elif role == "none":
+                cfg = pin(cfg if d["folder"] is None else remove_from_folder(cfg, d["folder"], src), src)
             elif role in ("row", "area"):
                 if d["folder"] is not None:
                     cfg = remove_from_folder(cfg, d["folder"], src)
@@ -1473,7 +1431,6 @@ def _make_start(app):
                 entries.append(("Move out of folder", lambda: self.do(lambda: remove_from_folder(self.cfg, home, key))))
             entries += [("Add to folder", others + ([None] if others else [])
                          + [("New folder: drag onto another app", None)]), None,
-                        ("Keyboard shortcut…", lambda: self.open_settings("keyboard", "own-shortcuts")),
                         ("Edit launcher…", lambda: self.edit_launcher(key))]
             if self.can_uninstall(app_):
                 entries.append(("Uninstall in App Centre…", self.uninstall))
