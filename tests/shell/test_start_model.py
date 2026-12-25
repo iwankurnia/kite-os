@@ -320,3 +320,14 @@ def test_an_arrangement_that_cannot_be_read_is_no_first_run(tmp_path):
     with pytest.raises(OSError):
         startdata.load_config(str(tmp_path / "folder.json"))
     assert (tmp_path / "folder.json").is_dir()
+
+
+def test_settings_is_the_best_match_when_only_its_name_begins_so():
+    from kiteshell import startdata
+    names = {"brave": "Brave Web Browser", "settings": "Settings", "sheets": "Sheets"}
+    best = startdata.best_of
+    assert best(["brave"], ["settings"], names, "se") == ["settings"]
+    assert best(["sheets"], ["settings"], names, "s") == ["sheets"]         # both begin: the app
+    assert best(["brave"], ["settings"], names, "web") == ["brave"]
+    assert best([], ["settings"], names, "tt") == ["settings"] and best(["brave"], [], names, "se") == ["brave"]
+    assert best([], [], names, "x") == []

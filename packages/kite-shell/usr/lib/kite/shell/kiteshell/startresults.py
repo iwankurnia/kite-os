@@ -175,7 +175,7 @@ class Results(Gtk.Box):
     def show_search(self, text):
         s = self.start
         best, settings = startdata.search(s.shown, text, s.settings_ids)
-        first = (best + settings)[:1]
+        first = startdata.best_of(best, settings, {i: s.by_id[i]["name"] for i in best[:1] + settings[:1]}, text)
         power = [self.line(self.sign("system-shutdown-symbolic"), name if name != "Power" else "Power menu",
                            "Lock, sleep, restart, shut down, sign out" if name == "Power" else "Opens the Power menu", ("power", name))
                  for name in startcommands.power_entries(text)]
