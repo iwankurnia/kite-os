@@ -413,6 +413,8 @@ check "removing it takes the rules away; purging takes the settings" bash -c \
 check "an upgrade loads the new rules at once (the service runs the helper again)" bash -c \
     "grep -q 'kite-firewall-helper apply' '$PKG/DEBIAN/postinst' && grep -q 'rm -f /var/lib/kite/firewall/start.nft' '$PKG/DEBIAN/postinst' && \
      grep -q '^ExecStart=/usr/lib/kite/firewall/kite-firewall-start$' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
+check "the kernel's parts for the rules are loaded beside the rest of the start: every one that the rules need" bash -c \
+    "for m in nf_tables nft_ct nft_fib_inet nft_limit nft_log nf_log_syslog; do grep -qx \$m '$PKG/usr/lib/modules-load.d/kite-firewall.conf' || exit 1; done"
 check "rules load before any network is up, from sysinit" bash -c \
     "grep -q '^Before=network-pre.target' '$PKG/usr/lib/systemd/system/kite-firewall.service' && grep -q '^WantedBy=sysinit.target' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
 check "opt-in: an extra in kite-update and App Centre, never on the ISO" bash -c \
