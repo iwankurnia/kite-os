@@ -40,3 +40,16 @@ Worktree `../audit-extras`, branch `claude/audit-extras`. Each fault in one line
 - Setting up a disk looked for disks on the main loop; Home and large categories were built in one go (100 ms here, several times that on the Chromebook).
 - The first sight of a page sometimes showed the page before: a relayout is asked for.
 - "(status 0)" in kite-update's failures. "gimp" where the app is called GIMP.
+
+## Notes (kite-notes): code done, looks still to do on the desk
+- Typed words reached the disk only when the text box was closed: a second after the last letter now, one undo step. Writes are on the disk before they take a name.
+- Signing out lost the last 1.5 s of writing (the window was asked to close on a main loop that had ended): saved at once.
+- A notes folder on a disk that is not connected kept Notes from starting: it opens with the folder on this computer for that time and says why.
+- A full or read-only disk: new notebook, add, duplicate, move, delete page, paper, rename and pictures failed silently (a traceback in the log); each says so.
+- Importing a PDF and exporting showed nothing while they ran; a PDF that was ready later took the place of the notebook being written in.
+- Keyboard: Tab went through every page picture before "Add page"; menu key and Shift+F10 on covers and pages; the tool bar kept no focus after each choice; Escape in search.
+- Colours were called "#1d3a8a" by tooltips and screen readers: they have names. "Its 1 pages go to the Bin".
+- The library drew each notebook's first page anew at every scroll step: once.
+- Dialogs were taller than a small screen with large text: their fields scroll. The pen's note wraps.
+- A picture in a notebook from somebody else that says it is 60,000 px across is not opened (all memory otherwise).
+- Menus opened with the keyboard stood at the pointer (`kiteui.popup_menu`, shared).
