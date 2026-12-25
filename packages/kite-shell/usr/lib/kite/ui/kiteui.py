@@ -1215,6 +1215,36 @@ def choice_or_list(group, items):
     return squeezer
 
 
+def wheel_scrolls_page(widget):
+    """The wheel (or two fingers) over a slider, number box or drop-down in
+    WIDGET scrolls the page it is in. GTK 3 changes the value instead: a
+    setting changed unseen while somebody scrolled past it. Where nothing
+    scrolls, the wheel goes on changing the value."""
+    def wheel(control, event):
+        if event.type != Gdk.EventType.SCROLL:
+            return False
+        scroller = control.get_ancestor(Gtk.ScrolledWindow)
+        if scroller is None:
+            return False
+        adjustment = scroller.get_vadjustment()
+        if adjustment.get_upper() <= adjustment.get_page_size():
+            return False
+        scroller.event(event)
+        return True
+
+    def inside(part):                               # a drop-down's button takes the wheel
+        part.connect("event", wheel)
+        if isinstance(part, Gtk.Container):
+            part.forall(inside)
+
+    if isinstance(widget, (Gtk.Scale, Gtk.SpinButton)):
+        widget.connect("event", wheel)
+    elif isinstance(widget, Gtk.ComboBox):
+        inside(widget)
+    elif isinstance(widget, Gtk.Container):
+        widget.foreach(wheel_scrolls_page)
+
+
 class Row(Gtk.ListBoxRow):
     """A card row: icon, title and subtitle on the left, a control on the
     right. With ON_ACTIVATE the whole row is clickable."""
@@ -1252,6 +1282,8 @@ class Row(Gtk.ListBoxRow):
         if control is None and on_activate is not None:
             box.pack_end(icon_image("go-next-symbolic"), False, False, 0)
         self.control = control
+        if control is not None:
+            wheel_scrolls_page(control)
         self._name_control()
         self.add(box)
 

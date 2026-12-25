@@ -62,8 +62,8 @@ def do(action, callback=None):
         try:
             conn.call_finish(result)
         except GLib.Error as e:
-            Gio.DBusError.strip_remote_error(e)
-            error = e.message
+            # (Gio.DBusError.strip_remote_error() changes a copy of a Python error, not it)
+            error = re.sub(r"^GDBus\.Error:[\w.]+: ", "", e.message)
         if callback:
             callback(error)
 
