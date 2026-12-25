@@ -11,3 +11,13 @@
 - The lock's first picture (phone project's motion.md 5): not reproduced here in 10 of 10 locks over four windows, with and without the fade.
 - Rig: `tests/desk/login.py` (the login page with a pretend greetd and any number of people), the lock screen's password in the desk is "kite"
   (`probe/pam.py`), lock windows have a place, so `desk click/check` work on them.
+- Ctrl+Alt+Delete card: on low screens or with large text Restart, Shut down and Cancel were off the screen; the choices scroll now.
+- Shell killed (kill -9) or frozen (SIGSTOP): comes back by itself with a notice, or through Ctrl+Alt+Delete > Restart the desktop; apps stay.
+- First-start setup:
+  - Wi-Fi page: the list is read again 6 s after the page opens and at each network change; that selected the half-typed password, so the next
+    key wiped it. The box keeps the keyboard and what is in it.
+  - The card was larger than any screen below about 1090 x 620 (Next off the screen on a low one, and with the on-screen keyboard up). It fits down
+    to 720 x 1280 and 853 x 480, pages scroll, what has the keyboard stays in sight. `test_the_card_fits_every_screen`.
+  - An error was cut to one line beside the buttons; it wraps. "Larger text" left out the titles, the explanations and the errors (px sizes).
+  - "Looking for networks…" stayed for ever where there is none. The eye in the password box did not change. Escape leaves a chooser.
+  - "Ticked ones suit this computer" beside switches: "The ones switched on ...".

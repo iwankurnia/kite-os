@@ -49,10 +49,10 @@ CSS = b"""
 .kx-side { background-color: alpha(@kite_accent, 0.07); border-radius: 12px 0 0 12px; }
 .kx-windowed .kx-side { border-radius: 0; }
 .kx-big-icon { color: @kite_accent; }
-.kx-title { font-size: 26px; font-weight: 600; }
-.kx-text { font-size: 14px; color: @kite_muted; }
-.kx-lead { font-size: 15px; font-weight: 600; }
-.kx-step { font-size: 12px; color: @kite_muted; font-weight: 600; letter-spacing: 0.04em; }
+.kx-title { font-size: 19.5pt; font-weight: 600; }
+.kx-text { font-size: 10.5pt; color: @kite_muted; }
+.kx-lead { font-size: 11.25pt; font-weight: 600; }
+.kx-step { font-size: 9pt; color: @kite_muted; font-weight: 600; letter-spacing: 0.04em; }
 .kx-dot { min-width: 8px; min-height: 8px; border-radius: 4px; background-color: alpha(@theme_fg_color, 0.18); }
 .kx-dot.on { background-color: @kite_accent; min-width: 22px; }
 .kx-bar { border-top: 1px solid @kite_line; }
@@ -63,17 +63,17 @@ radiobutton.kx-choice:checked { border: 2px solid @kite_accent; background-color
                                 padding: 13px 15px; }
 radiobutton.kx-choice:disabled { opacity: 0.55; }
 radiobutton.kx-choice > radio { margin-right: 14px; }
-.kx-choice-title { font-weight: 600; font-size: 14px; }
-.kx-corner { color: white; font-size: 13px; }
+.kx-choice-title { font-weight: 600; font-size: 10.5pt; }
+.kx-corner { color: white; font-size: 9.75pt; }
 .kx-corner-btn { color: white; background: alpha(black, 0.52); border-radius: 6px; padding: 6px 10px;
                  border: none; box-shadow: none; min-height: 0; }
 button.kx-corner-btn:hover { background: alpha(black, 0.60); }
 .kx-progress progress, .kx-progress trough { min-height: 6px; border-radius: 3px; }
-.kx-steplist { font-size: 13px; }
+.kx-steplist { font-size: 9.75pt; }
 .kx-done { color: @kite_accent; }
 .kx-failed { color: @kite_danger_text; }
-.kx-log { font-family: monospace; font-size: 12px; }
-.kx-wait { font-size: 14px; color: @kite_muted; }
+.kx-log { font-family: monospace; font-size: 9pt; }
+.kx-wait { font-size: 10.5pt; color: @kite_muted; }
 """
 
 ICONS = {
