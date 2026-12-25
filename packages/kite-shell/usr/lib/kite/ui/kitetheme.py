@@ -422,7 +422,14 @@ class Follower:
             Gtk.StyleContext.add_provider_for_screen(self.screen, provider, priority)
         return provider
 
+    def high_contrast(self):
+        """An app while Settings > Accessibility > High contrast is on: GTK's
+        HighContrast theme is black on white and has no dark side here."""
+        name = self._settings.get_property("gtk-theme-name") if self._settings is not None else None
+        return self.scope == "app" and "highcontrast" in (name or "").lower()
+
     def _theme_changed(self):
+        self.apply()                # high contrast came or went
         # a new wallpaper accent (kite-accent's next theme copy); in light
         # mode nothing needs it until the mode changes
         if self.on:
@@ -452,7 +459,8 @@ class Follower:
 
     def apply(self):
         from gi.repository import Gtk
-        mode, shell = modes(self.values())
+        # dark mode's names on the high contrast theme gave black words on a dark page
+        mode, shell = ("light", "light") if self.high_contrast() else modes(self.values())
         state = (mode, shell)
         if state == self.state:
             return
