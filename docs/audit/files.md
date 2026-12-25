@@ -42,3 +42,17 @@ Branch `claude/audit-files`. Kept current at every commit.
 - Compress counted the folder's size before its dialog opened (seconds for a big one): counted off the main loop. A name typed without
   .zip or .tar.gz gets it.
 - A drop on the side bar now heeds Shift (move) and Ctrl (copy) as a drop on a folder does.
+- **Opening the Trash (or an Undo note) made the window taller than the screen**, so that the buttons of its dialogs were under the
+  taskbar: GTK makes a window as tall as its narrowest width would need, and the note's words had no least width. In a narrow window
+  the note's buttons now go under its words.
+- A long file name made Rename, Open with, Archive, Format and "Same name" up to twice as wide: they keep their width.
+- The dates in an archive's list were cut off at the right by a long name.
+- A folder that changes a lot is made again out of sight and swapped in whole, pictures and selection kept; its new files are read
+  off the main loop; the next look waits four times as long as the last one took to show. A folder of 5,000 is laid out in two thirds
+  of the time (a Python property of the icon cell is gone). Left: GTK's icon view lays out all items at once, about 0.4 s for 5,000.
+- A closed Files window stayed in memory for good, with its files, and went on listening to the compositor. (shared: kiteui, mica.py)
+- Properties: drop-downs and fields have names for a screen reader. Partitions: the chosen one's frame is seen in dark mode.
+
+## Launcher editor
+
+Read whole and looked at (form, 125 % text): no fault found.

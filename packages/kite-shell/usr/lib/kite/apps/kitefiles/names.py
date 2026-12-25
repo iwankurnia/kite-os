@@ -1,5 +1,6 @@
 """Names, sizes, sorting and the small text formats a file manager reads and
 writes. No GTK here: tested by tests/shell/test_files_names.py."""
+import functools
 import locale
 import os
 import re
@@ -94,6 +95,7 @@ def format_mode(mode):
 _DIGITS = re.compile(r"(\d+)")
 
 
+@functools.lru_cache(maxsize=16384)       # a changing folder is sorted again and again
 def natural_key(name):
     """Sort key that reads numbers as numbers ("file 2" before "file 10"),
     ignores case and accents, and still orders by the locale where it can."""

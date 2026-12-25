@@ -170,6 +170,8 @@ class InfoCard(Gtk.Grid):
             key.set_valign(Gtk.Align.START)
         else:
             value = row.control
+            if isinstance(value, (Gtk.ComboBox, Gtk.Entry)):
+                value.get_accessible().set_name(row.title)
             key.set_valign(Gtk.Align.CENTER if row.note is None else Gtk.Align.START)
             if row.note:
                 col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)

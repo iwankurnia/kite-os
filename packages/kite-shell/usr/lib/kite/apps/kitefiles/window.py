@@ -82,12 +82,14 @@ class Page:
         self.view.sort_key, self.view.sort_desc, self.view.show_hidden = sort_key, sort_desc, hidden
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.banner_revealer = Gtk.Revealer(transition_duration=120)
-        banner = Gtk.Box(spacing=12)
-        kiteui.add_class(banner, "kite-banner", "kite-files-banner")
         self.banner_label = kiteui.label("", wrap=True)
-        banner.pack_start(self.banner_label, True, True, 0)
+        # GTK asks how tall the narrowest window would have to be, and makes this one that tall: with
+        # room for two letters beside the buttons, the Trash's words made it taller than the screen
+        self.banner_label.set_width_chars(24)
         self.banner_buttons = Gtk.Box(spacing=8)
-        banner.pack_end(self.banner_buttons, False, False, 0)
+        banner = Gtk.Box()                  # draws the note's colour, which a Reflow does not
+        kiteui.add_class(banner, "kite-banner", "kite-files-banner")
+        banner.pack_start(kiteui.Reflow(self.banner_label, self.banner_buttons), True, True, 0)
         self.banner_revealer.add(banner)
         self.box.pack_start(self.banner_revealer, False, False, 0)
         self.box.pack_start(self.view, True, True, 0)
@@ -123,6 +125,7 @@ class Page:
         for b in buttons:
             self.banner_buttons.pack_start(b, False, False, 0)
         self.banner_buttons.show_all()
+        self.banner_buttons.set_visible(bool(buttons))
         self.banner_revealer.set_reveal_child(True)
 
     def stop_special(self):

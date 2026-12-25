@@ -21,11 +21,19 @@ def _dialog(parent, title, width=460):
     kiteui.dialog_look(d)       # its title is the first line inside, as every KiteOS dialog
     d.set_default_size(width, -1)
     d.set_resizable(False)          # its own height, not the parent's
-    area = d.get_content_area()
-    area.set_spacing(12)
+    return d, column(d, width, 12)
+
+
+def column(dialog, width, spacing):
+    """What DIALOG holds, WIDTH px wide with its margins (more with larger
+    text): a long name makes the dialog taller, not wider."""
+    area = dialog.get_content_area()
     for m in ("top", "bottom", "start", "end"):
         getattr(area, "set_margin_" + m)(18)
-    return d, area
+    inner = kiteui._PageColumn(round((width - 36) * kiteui.text_scale()), orientation=Gtk.Orientation.VERTICAL,
+                               spacing=spacing)
+    area.pack_start(inner, True, True, 0)
+    return inner
 
 
 def _enter_submits(entry, dialog, ok):
@@ -383,6 +391,8 @@ def archive_contents(parent, path, entries, extract_here, extract_to):
     name_col.pack_start(cell, True)
     name_col.add_attribute(cell, "text", 1)
     name_col.set_expand(True)
+    name_col.set_sizing(Gtk.TreeViewColumnSizing.FIXED)     # or a long name pushes the dates out of sight
+    name_col.set_fixed_width(160)
     name_col.set_sort_column_id(1)
     tree.append_column(name_col)
     for title, column, sort in (("Size", 2, 4), ("Modified", 3, 3)):
@@ -405,6 +415,8 @@ def archive_contents(parent, path, entries, extract_here, extract_to):
     kiteui.add_class(d.add_button("Extract here", 2), "suggested-action")
     d.set_default_response(2)
     d.show_all()
+    # the dates are measured after the names have taken their room: share it out again
+    GLib.idle_add(lambda: (tree.columns_autosize(), False)[1])
     r = d.run()
     d.destroy()
     if r == 2:

@@ -16,7 +16,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 import kiteui  # noqa: E402
 from kiteapps import awake  # noqa: E402
 
-from . import engine, names, trash  # noqa: E402
+from . import dialogs, engine, names, trash  # noqa: E402
 
 
 def _ask_on_main(fn, *args):
@@ -307,10 +307,7 @@ class ConflictDialog(Gtk.Dialog):
         self.c = c
         self.set_default_size(520, -1)
         self.set_resizable(False)
-        area = self.get_content_area()
-        area.set_spacing(14)
-        for m in ("top", "bottom", "start", "end"):
-            getattr(area, "set_margin_" + m)(20)
+        area = dialogs.column(self, 520, 14)
 
         folder = names.base(c.folder) or names.shown(c.folder)
         what = "folder" if c.dst_is_dir else "file"
