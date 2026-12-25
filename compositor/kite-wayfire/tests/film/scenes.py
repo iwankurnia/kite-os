@@ -96,6 +96,9 @@ class Stage:
         self.windows = {}
         self.settle()
 
+    def desktop(self, x):
+        self.ipc.ask("vswitch/set-workspace", x=x, y=0, **{"output-id": self.ipc.ask("window-rules/list-outputs")[0]["id"]})
+
     def picture(self):
         """The screen as it is, still."""
         self.c.sync()
@@ -321,6 +324,49 @@ def sandboxed(s):
     s.ok("what an app needs is there", {"xdg_wm_base", "wl_seat", "zwp_text_input_manager_v3", "zwp_idle_inhibit_manager_v1"} <= shut)
 
 
+def minimised_video(s):
+    """Who keeps the screen on does so while its window can be seen."""
+    w = s.window("red", RED, (100, 100, 480, 320))
+
+    def dark():
+        return s.ipc.ask("kite-power-key/state")["screen_off"]
+
+    def goes_dark():
+        s.ipc.ask("kite-power-key/screen-on")
+        s.ipc.ask("wayfire/set-config-options", **{"idle/dpms_timeout": 1})
+        try:
+            return s.wait(dark, 1.8)
+        finally:
+            s.ipc.ask("wayfire/set-config-options", **{"idle/dpms_timeout": -1})
+            s.ipc.ask("kite-power-key/screen-on")
+    s.ipc.ask("kite-overview/desktops", names=["One", "Two"])
+    s.settle()
+    s.c.inhibitors.create_inhibitor(w.surface)
+    s.c.sync()
+    s.ok("a video that is seen keeps the screen on", not goes_dark())
+    s.ipc.ask("wm-actions/set-minimized", view_id=w.id, state=True)
+    s.settle()
+    s.ok("minimised it does not", goes_dark())
+    s.ipc.ask("wm-actions/set-minimized", view_id=w.id, state=False)
+    s.settle()
+    s.ok("back again it does", not goes_dark())
+    s.desktop(1)
+    s.settle()
+    s.ok("on another desktop it does not", goes_dark())
+    s.desktop(0)
+    s.settle()
+    s.ok("on this one again it does", not goes_dark())
+    free = s.c.compositor.create_surface()
+    s.c.inhibitors.create_inhibitor(free)
+    s.windows.pop("red").gone()
+    s.settle()
+    s.ok("one that belongs to no window (kite-powerd's) always", not goes_dark())
+    free.destroy()
+    s.c.sync()
+    s.ok("and nothing is left over", goes_dark())
+    s.ipc.ask("kite-overview/desktops", names=["One"])
+
+
 def copies_wait(s):
     """A window that goes on drawing while the screen is dark: the driver does not collect its pictures."""
     pid = subprocess.run(["pgrep", "-x", "wayfire"], capture_output=True, text=True).stdout.split()[0]
@@ -357,7 +403,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
+SCENES = [minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
 
 
 def quiet(e):
