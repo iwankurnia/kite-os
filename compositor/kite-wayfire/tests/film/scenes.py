@@ -381,18 +381,22 @@ sys.stdin.readline()
 def x_draws_once(s):
     """An X11 program that draws once is seen, however its picture and its announcement cross."""
     display = s.ipc.ask("stipc/get_xwayland_display")["display"]
-    seen, n = 0, 12
+    seen, n, wide = 0, 12, 0
     for _ in range(n):
         p = subprocess.Popen([sys.executable, "-c", X_ONCE], env=dict(os.environ, DISPLAY=display), text=True,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
             p.stdout.readline()
             seen += s.wait(lambda: s.view("once") is not None and share(s.picture(), BLUE, 6) > 0.02)
+            s.settle()
+            g = bounds(s.picture(), BLUE, 6, 40)
+            wide = (g[2] - g[0]) * S if g else 0
         finally:
             p.kill()
             p.wait()
         s.wait(lambda: s.view("once") is None)
     s.ok("seen each time", seen == n, f"{seen} of {n}")
+    s.ok("one pixel of it is one of the screen's, at any scale", abs(wide - 300) <= 2, str(wide))
 
 
 GLOBALS = """
