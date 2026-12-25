@@ -221,7 +221,7 @@ class Board(Gtk.DrawingArea):
 
     def text(self, cr, label, x, y, w, h, size, rgba, bold=False):
         layout = PangoCairo.create_layout(cr)
-        font = Pango.FontDescription(self.get_style_context().get_font(Gtk.StateFlags.NORMAL).to_string())
+        font = Pango.FontDescription(self.get_style_context().get_font(self.get_state_flags()).to_string())
         font.set_absolute_size(size * Pango.SCALE)
         if bold:
             font.set_weight(Pango.Weight.SEMIBOLD)

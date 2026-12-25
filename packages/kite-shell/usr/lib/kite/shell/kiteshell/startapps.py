@@ -609,7 +609,7 @@ class Index(Gtk.DrawingArea):
         width, height = self.get_allocated_width(), self.get_allocated_height()
         step = height / float(len(startdata.INDEX))
         ctx = self.get_style_context()
-        ink = ctx.get_color(Gtk.StateFlags.NORMAL)
+        ink = ctx.get_color(self.get_state_flags())
         found, accent = ctx.lookup_color("theme_selected_bg_color")
         layout = self.create_pango_layout("")
         font = self.get_pango_context().get_font_description().copy()

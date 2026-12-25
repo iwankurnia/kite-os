@@ -66,7 +66,7 @@ def find_dialog(ctx, pages):
     note = kiteui.label("Reading what there is…", "kite-muted", wrap=True)
     box.pack_start(note, False, False, 0)
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-    scroller.add(card)
+    kiteui.let_go(scroller).add(card)
     box.pack_start(scroller, True, True, 0)
     area.pack_start(box, True, True, 0)
     kiteui.dialog_look(dialog)

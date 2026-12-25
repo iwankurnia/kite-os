@@ -126,7 +126,7 @@ class Context:
 
     def open_uri(self, uri):
         try:
-            Gio.AppInfo.launch_default_for_uri(uri, None)
+            Gio.AppInfo.launch_default_for_uri(uri, kiteui.launch_context())
         except GLib.Error as e:
             self.toast("Could not open %s: %s" % (uri, e.message))
 

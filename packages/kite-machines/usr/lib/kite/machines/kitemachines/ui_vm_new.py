@@ -244,7 +244,7 @@ class NewVmView(Gtk.Box):
         scroller.set_size_request(300, 280)
         listbox = Gtk.ListBox()
         kiteui.add_class(listbox, "kite-machines-os-list")
-        scroller.add(listbox)
+        kiteui.let_go(scroller).add(listbox)
         box.pack_start(scroller, True, True, 0)
         pop.add(box)
         box.show_all()

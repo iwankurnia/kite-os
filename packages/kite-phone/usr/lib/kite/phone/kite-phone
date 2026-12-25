@@ -234,7 +234,7 @@ def make_app():
         def on_draw(self, _w, cr):
             import cairo
             ctx = self.get_style_context()
-            fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+            fg = ctx.get_color(self.get_state_flags())
             ok, accent = ctx.lookup_color("theme_selected_bg_color")
             w, h = self.get_allocated_width(), self.get_allocated_height()
             pw, ph = 88, 172
@@ -729,7 +729,7 @@ def make_app():
                       self.link_row, self.reconnect_button, self.sessions_label, self.sessions_card):
                 top.pack_start(w, False, False, 0)
             scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-            scroll.add(top)
+            kiteui.let_go(scroll).add(top)
             side.pack_start(scroll, True, True, 0)
             foot.set_margin_bottom(14)
             side.pack_start(foot, False, False, 0)
@@ -764,7 +764,7 @@ def make_app():
             body.pack_start(self.apps_empty, False, False, 0)
             body.pack_start(self.flow, False, False, 0)
             scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-            scroller.add(body)
+            kiteui.let_go(scroller).add(body)
             self.apps_scroll = scroller
             # in a box: GTK's overlay keeps off a scrolled window's scroll bar strip
             holder = Gtk.Box()

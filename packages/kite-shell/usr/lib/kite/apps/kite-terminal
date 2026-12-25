@@ -270,7 +270,7 @@ def main(argv):
             kiteui.add_class(self.menu_button, "kite-round", "flat")
             self.menu_button.set_tooltip_text("Preferences")
             self.menu_button.set_margin_start(6)
-            self.menu_button.set_popover(self._build_prefs())
+            kiteui.menu_of(self.menu_button, self._build_prefs())
             self.menu_button.get_popover().connect("closed", self._prefs_closed)
             # The button follows the tabs in the title bar. In a narrow window
             # (kiteui.SMALLEST) the tabs and the caption buttons fill the bar:

@@ -550,7 +550,7 @@ def make_app():
             scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
                                           propagate_natural_width=True)
             scroller.set_max_content_height(max(120, self.stack.get_allocated_height() - 140))
-            scroller.add(box)
+            kiteui.let_go(scroller).add(box)
             pop.add(scroller)
             scroller.show()
             return box

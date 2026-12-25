@@ -519,7 +519,7 @@ def clean(error):
 
 def open_uri(uri):
     try:
-        Gio.AppInfo.launch_default_for_uri(uri, None)
+        Gio.AppInfo.launch_default_for_uri(uri, kiteui.launch_context())
     except GLib.Error:
         pass
 

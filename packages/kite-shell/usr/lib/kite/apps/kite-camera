@@ -1513,7 +1513,7 @@ def make_app():
                                           propagate_natural_width=True, propagate_natural_height=True)
             body = self.get_child()
             scroller.set_max_content_height(max(160, (body.get_allocated_height() if body else 400) - 48))
-            scroller.add(box)
+            kiteui.let_go(scroller).add(box)
             pop.add(scroller)
             busy = bool(self.recording) or bool(self.count_id)
 

@@ -16,3 +16,27 @@ The lessons' texts: `kite-os-phone/docs/desktop-lessons`. One line each: done / 
 - Ctrl+Z twice in a row reversed two things at the same time, though the first may need the second. They wait for each other now.
 - "Undo" on the notice "Moved to the Trash" undid whatever came last, a rename for instance: it undoes what the notice names.
 - An undo that is stopped keeps the rest for the next Ctrl+Z, also inside one large file.
+
+## apps.md
+- **5, Preview sharp at 200 %**: was there (`kite-preview`: `open_picture` and `need_sharp` count `get_scale_factor()`; 2026.12.18).
+- **7, apps opened from Files get a scope of their own**: was there for Files, Preview, Music, Camera, Terminal. Done for the rest: Settings (Bluetooth, Troubleshoot), the Phone app,
+  Machines, Screenshot's "open in Preview", and Quick settings, which started the Phone app inside the desktop's own protected scope. One helper, `kiteui.launch_context()`; a test looks through all packages.
+- **8, both tables**: was there: Preview, Notes and the Text Editor write to the disk before the old file goes; sources of a move go after `syncfs`; a file that grows while it is moved; Compress' odd
+  names; an archive that fills the drive; a PNG of 60,000 px; a half-downloaded picture's thumbnail; names that are no UTF-8; "²" as a title; covers without an album; Music's first scan kept;
+  Camera's photos; read-only files; Reload of a file that is gone; a recording whose app was ended; the password in a network address; a strange notebook; Files awake while it copies;
+  the Text Editor's `match_style` (a scheme file of its own).
+  Done now: Screenshot's "Save as" writes whole or not at all (`common.write_over`, which Preview uses too); "Invalid argument" of a FAT card says which signs it does not take;
+  `libarchive-tools` among GitHub's test tools (the local test image is made anew once for it).
+
+## mobile-kit.md
+- **2, contrast and names of icon buttons**: was there (`kite_muted` 0.70, `kite_accent_text`, `kitespoken.py`). Measured again for every accent a wallpaper can give: 5.0:1 at the least.
+- **6, a colour asked for in the wrong state**: done in Settings, Quick settings, Start's letters, the on-screen keyboard, the Phone app, Machines and Drives. Files' icons left: measured there, 10 µs a call against 6,
+  only for icons that are chosen or pointed at, and in the wrong state on purpose (the cell's own state would give the colour of chosen words).
+- **7, a pressed row stays grey**: done (`kitetouch._unpress` looks at row after row first).
+- **8, scroll bars wake a hidden window**: done. Measured in the sandbox desktop: Settings minimised just after a scroll woke 20 times in 10 s, for good; now 0. `kiteui.Window` looks once, 3.5 s after it lost the focus,
+  whether it still gets frames; if not, the bars are put away. Costs two one-shot timers each time a window loses the focus.
+
+## system.md
+- **16, content of scrollers**: `kiteui.let_go` was there and used in Settings, Files, Notes. Added for the pages and dialogs of Machines, the Phone app, Notes' templates, Video's and Camera's menus. Opening and closing each app four
+  times in the app host and counting the widgets left: the Text Editor kept every closed window with its text (its menu held it: `kiteui.menu_of`), Settings kept every closed window (a signal of GTK's settings). Both 0 now, as
+  Calculator, Clock, Files, Paint and Sound Recorder.
