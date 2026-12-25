@@ -114,11 +114,15 @@ def sends(ns, dev):
 def routers_on_ground():
     """Flight mode blocks every Wi-Fi radio the kernel has, and here the routers' are among them: these again."""
     for entry in os.listdir("/sys/class/rfkill"):
-        with open("/sys/class/rfkill/%s/name" % entry) as f:
-            if f.read().strip() in [card[0] for card in away.cards]:
+        try:
+            with open("/sys/class/rfkill/%s/name" % entry) as f:
+                theirs = f.read().strip() in [card[0] for card in away.cards]
+            if theirs:
                 with open("/sys/class/rfkill/%s/soft" % entry, "w") as switch:
                     switch.write("0")
-    for (ns, _ssid, _freq, net) in ROUTERS:
+        except FileNotFoundError:
+            pass                                # in the list, and gone since (kiteap0's)
+    for ns, _ssid, _freq, _net in ROUTERS:
         sends(ns, away.names[ns])
 
 
