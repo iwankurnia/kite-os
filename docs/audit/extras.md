@@ -64,3 +64,12 @@ Worktree `../audit-extras`, branch `claude/audit-extras`. Each fault in one line
 - "Clean up" had no title and no margins; its long lines, the Overview's four buttons, empty pages' buttons and a job's page held a narrow window wide.
 - Settings stayed marked in the side bar beside the page opened next.
 - "Timestamps" and "Wrap lines" are tool bar toggles with one name for both states: right as they are (rule 6). The log and the details have names for a screen reader.
+
+## KiteOS Phone (kite-phone): code done, looks still to do on the desk
+- "Reconnect" became "Turn on" when the link was off: the link is a switch now (the one Quick settings has), shown while the phone is away; Reconnect keeps its name.
+- When the phone service did not come back the window asked it every 2 s for ever, and showed a spinner for ever: half a minute, then the reason and "Restart the phone link".
+- A setting that was refused left its switch where it was put.
+- The "More" buttons of files and apps answered to the mouse only; menu key and Shift+F10 on photos, files and apps.
+- A folder with thousands of files, the list of all apps and 120 photos' pictures were built or decoded in one go on the main loop: in steps, pictures in the background. A search in
+  the apps made every tile anew at each letter: the tiles stay.
+- "..." is "…" as elsewhere. The path under Files has a tooltip when it is cut.

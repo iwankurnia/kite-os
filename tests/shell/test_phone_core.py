@@ -794,7 +794,7 @@ def test_front_page_can_restart_the_phone_link():
     assert "control=self.restart_button" not in app      # no longer a Phone settings row
     body = app[app.index("def on_restart_link"):app.index("def show_state_line")]
     assert "Gio.Subprocess.new(RESTART_COMMAND" in body and "wait_check_async" in body
-    assert 'restart_label.set_text("Restarting the phone link...")' in body and "set_sensitive(False)" in body
+    assert 'restart_label.set_text("Restarting the phone link…")' in body and "set_sensitive(False)" in body
     assert "subprocess.run" not in body          # never blocks the window
     # the unit it restarts is the one the package ships
     unit = os.path.join(ROOT, "packages", "kite-phone", "usr", "lib", "systemd", "user", "kite-phoned.service")
