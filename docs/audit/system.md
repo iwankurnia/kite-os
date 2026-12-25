@@ -9,6 +9,7 @@
 - Lock killed together with its watcher (`killall kite-lock`): the screen stayed locked for ever with nothing to type into. kite-powerd starts it
   again (`covered.left_locked`). Page alone killed: back after 0.5 s; frozen: back after Ctrl+Alt+Delete (as designed).
 - The lock's first picture (phone project's motion.md 5): not reproduced here in 10 of 10 locks over four windows, with and without the fade.
+- Login: a wrong code was called a wrong password; High contrast drew a second black box round the people and Accessibility.
 - Rig: `tests/desk/login.py` (the login page with a pretend greetd and any number of people), the lock screen's password in the desk is "kite"
   (`probe/pam.py`), lock windows have a place, so `desk click/check` work on them.
 - Ctrl+Alt+Delete card: on low screens or with large text Restart, Shut down and Cancel were off the screen; the choices scroll now.

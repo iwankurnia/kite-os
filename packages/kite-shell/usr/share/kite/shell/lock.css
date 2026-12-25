@@ -303,6 +303,7 @@ button.kl-media-button:focus {
 .kl-contrast.glass-dark .kl-card, .kl-contrast.glass-dark .kl-small-clock, .kl-contrast.glass-dark .kl-corner.has-items, .kl-contrast.glass-dark .kl-tray {
     background-color: #000000; border: 2px solid #ffffff;
 }
+.kl-screen.kl-contrast .kl-corner.has-items.kl-stack { background-color: transparent; border: none; }     /* its two trays have theirs */
 .kl-contrast.glass-light entry.kl-entry { border-color: #000000; }
 .kl-contrast.glass-dark entry.kl-entry { border-color: #ffffff; background-color: #000000; }
 .kl-contrast.glass-light label.kl-placeholder { color: #000000; }

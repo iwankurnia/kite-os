@@ -538,9 +538,9 @@ class Card(Gtk.Box):
         self.show_line()
 
     def show_line(self):
-        """The message, else the Caps Lock hint; both when there are both."""
+        """The message, else the Caps Lock hint; one under the other when there are both."""
         caps = "Caps Lock is on" if self.caps_on else ""
-        self.message.set_text("  ·  ".join(t for t in (self.text, caps) if t))
+        self.message.set_text("\n".join(t for t in (self.text, caps) if t))
         context = self.message.get_style_context()
         if self.error:
             context.add_class("error")

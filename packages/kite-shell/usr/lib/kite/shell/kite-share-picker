@@ -218,7 +218,9 @@ class Picker:
             row.attach(tile, i % across, i // across, 1, 1)
             self.tiles.append(tile)
             self.pictures.append(picture)
-        box.pack_start(row, False, False, 0)
+        around = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
+        around.add(row)                         # many screens, a low one of them: Share and Cancel stay in sight
+        box.pack_start(around, True, True, 0)
 
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         cancel = sysdialog.button("Cancel")
