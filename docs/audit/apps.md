@@ -89,3 +89,16 @@ Worktree `~/Project/Personal/kite-os-wt/audit-apps`, branch `claude/audit-apps`.
 
 - A read-only picture was written over; it is refused, as in Preview. On the disk before the old one goes; a link stays a link.
 - The ribbon's group names go in a low window (the shadow was counted as height). Long names in Recent are cut.
+
+## Not checked, and why
+
+- Video's way from GL to the processor, Preview at GTK scale 2, the clock put forward by summer time under a real systemd: by reading and tests only.
+- Alarms through systemd's own timers (the desk has no user manager: the ring was started by hand). A real camera, a real microphone, printing.
+- Recording the screen in Screenshot (only its pages were looked at); locked and changed PDFs in Preview.
+- Drags and touch: only what the pointer can do in the desk.
+
+## Proposals (the owner's taste)
+
+- Text Editor: closing without the question, as Notepad does, now that unsaved text is kept. Screenshot: ask, or keep, when a picture was not saved.
+- Clock: a switch that lets an alarm wake the laptop (WakeSystem=true). Music and Video: pause when headphones are pulled out.
+- Video: the picture straight to the compositor (apps.md 6), measured first.
