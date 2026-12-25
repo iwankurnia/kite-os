@@ -506,6 +506,174 @@ def task_view_lives(s):
     s.ok("and the desktop after it is right", bounds(s.picture(), RED) is not None)
 
 
+def in_time(s, f, n):
+    """N frames in real time, for what fades by the real clock."""
+    for _ in range(n):
+        f.step()
+        time.sleep(0.015)
+
+
+def cards(s):
+    """Alt+Tab's card and the taskbar's previews come and go, and leave the desktop as it was."""
+    a, b = s.window("red", RED, (60, 60, 480, 320)), s.window("green", GREEN, (400, 200, 500, 360))
+    desktop = s.picture()
+    mid = slice(int(F.PH * .4), int(F.PH * .6)), slice(int(F.PW * .5), int(F.PW * .68))
+    f = s.film("alt-tab")
+    f.step(1)
+    s.ipc.ask("kite-switcher/next")
+    in_time(s, f, 14)
+    s.ok("the card is there", differs(f.frames[-1], desktop)[1] > 0.05 * F.PW * F.PH)
+    s.ok("with a picture of the one behind", share(f.frames[-1][mid], RED) > share(desktop[mid], RED) + 0.05)
+    s.ipc.ask("kite-switcher/cancel")
+    in_time(s, f, 16)
+    s.ok("cancelled, the desktop is as it was", differs(f.frames[-1], desktop)[0] <= 2, str(differs(f.frames[-1], desktop)))
+    s.ipc.ask("kite-switcher/next")
+    in_time(s, f, 8)
+    s.ipc.ask("kite-switcher/commit")
+    in_time(s, f, 16)
+    s.c.sync()
+    s.ok("the other window has the keyboard", s.c.focus == "red", str(s.c.focus))
+    f.sheet()
+    desktop = s.picture()
+    f = s.film("previews")
+    f.step(1)
+    s.ipc.ask("kite-peek/show", view_ids=[a.id, b.id], anchor=dict(x=W // 2 - 20, y=H - BAR, width=40, height=BAR))
+    in_time(s, f, 16)
+    s.ok("the previews are there", differs(f.frames[-1], desktop)[1] > 0.02 * F.PW * F.PH)
+    s.ipc.ask("kite-peek/hide")
+    in_time(s, f, 60)
+    s.ok("and go without a trace", differs(f.frames[-1], desktop)[0] <= 2, str(differs(f.frames[-1], desktop)))
+    f.sheet(every=4)
+
+
+def snapped(s):
+    """A window goes to a half, to the whole of the screen and to the other half: never a frame without it, and exactly."""
+    s.window("red", RED, (200, 120, 500, 360))
+    f = s.film("snap")
+    f.step(1)
+    where = {"left": (0, 0, W / 2, H - BAR), "whole": (0, 0, W, H - BAR), "right": (W / 2, 0, W, H - BAR)}
+    for name, key in (("left", "KEY_LEFT"), ("whole", "KEY_UP"), ("right", "KEY_RIGHT")):
+        f.mark(name)
+        for k, down in (("KEY_LEFTMETA", True), (key, True), (key, False), ("KEY_LEFTMETA", False)):
+            s.ipc.ask("stipc/feed_key", key=k, state=down)
+        for _ in range(30):
+            f.step()
+            time.sleep(0.015)
+            s.answer()
+        g = bounds(f.frames[-1], RED, 6, 60)
+        x, y, right, bottom = where[name]
+        s.ok(f"{name}: its place", beside(g, (x, y + 40, right, bottom), 2 * CLOSE), str(g))
+    s.ok("seen in every frame", all(share(p, RED, 60) > 0.03 for p in f.frames))
+    f.sheet(every=3)
+
+
+def hostile(s):
+    """Windows, Task view, cards, desktops, a lock screen and clicks in no order at all: it stands, and works afterwards."""
+    import random
+    ask = s.ipc.ask
+
+    def soft(method, **data):
+        """Refused is an answer too."""
+        try:
+            return ask(method, **data)
+        except RuntimeError:
+            return None
+    for seed in range(int(os.environ.get("SEEDS", "3"))):
+        r = random.Random(seed)
+        f = s.film("-")
+        parts, locked, n = [], False, 0
+        inhibitors = []
+        for turn in range(260):
+            names = list(s.windows)
+            w = s.windows[r.choice(names)] if names else None
+            what = r.randrange(24)
+            if what < 4 and len(names) < 7:
+                n += 1
+                w = P.Window(s.c, f"h{seed}.{n}", (r.randrange(256), 90, 90), size=(r.randrange(60, 900), r.randrange(60, 600)))
+                w.id = (s.view(w.name) or {}).get("id", 0)
+                s.windows[w.name] = w
+            elif what < 6 and w:
+                for p in [p for p in parts if p.over is w]:
+                    parts.remove(p)
+                    p.gone()
+                for i in [i for i in inhibitors if i[0] is w]:
+                    inhibitors.remove(i)
+                    i[1].destroy()
+                s.windows.pop(w.name).gone()
+            elif what == 6:
+                soft("kite-overview/" + r.choice(["open", "open", "close", "add", "close-selected", "activate"]))
+            elif what == 7:
+                soft("kite-overview/step", by=r.choice([-1, 1]))
+            elif what == 8:
+                soft("kite-overview/desktops", names=[""] * r.randrange(1, 5))
+            elif what == 9:
+                soft("kite-switcher/" + r.choice(["next", "next", "prev", "commit", "cancel"]))
+            elif what == 10 and names:
+                soft("kite-peek/show", view_ids=[v.id for v in s.windows.values()], anchor=dict(x=r.randrange(W), y=H - BAR, width=40, height=BAR))
+            elif what == 11:
+                soft("kite-peek/hide")
+            elif what == 12 and w:
+                soft("wm-actions/set-minimized", view_id=w.id, state=r.random() < 0.6)
+            elif what == 13 and w:
+                soft("wm-actions/set-fullscreen", view_id=w.id, state=r.random() < 0.5)
+            elif what == 14 and w:
+                soft("window-rules/configure-view", id=w.id, geometry=dict(
+                    x=r.randrange(-200, W), y=r.randrange(-50, H), width=r.randrange(60, W), height=r.randrange(60, H)))
+            elif what == 15 and w and len(parts) < 6:
+                p = P.Part(w, r.randrange(-50, 200), r.randrange(-50, 200), P.plain(120, 80, (90, r.randrange(256), 90)))
+                p.over = w
+                parts.append(p)
+            elif what == 16 and parts:
+                parts.pop(r.randrange(len(parts))).gone()
+            elif what == 17 and w:
+                w.draw(P.app(*w.drawn, (90, 90, r.randrange(256))))
+            elif what == 18:
+                soft("stipc/move_cursor", x=r.randrange(W), y=r.randrange(H))
+                soft("stipc/feed_button", combo="BTN_LEFT", mode=r.choice(["press", "release", "full"]))
+            elif what == 19:
+                for k in r.sample(["KEY_LEFTMETA", "KEY_TAB", "KEY_ESC", "KEY_LEFT", "KEY_UP", "KEY_A"], 2):
+                    soft("stipc/feed_key", key=k, state=True)
+                    f.step(keep=False)
+                    soft("stipc/feed_key", key=k, state=False)
+            elif what == 20:
+                if locked:
+                    s.c.unlock()
+                else:
+                    s.c.lock()
+                    if r.random() < 0.7:
+                        s.c.lock_page.draw(P.plain(W, H, BLUE))
+                locked = not locked
+            elif what == 21 and w:
+                inhibitors.append((w, s.c.inhibitors.create_inhibitor(w.surface)))
+            elif what == 22:
+                soft("kite-power-key/" + r.choice(["screen-off", "screen-on"]))
+            elif what == 23:
+                soft("kite-cover/" + r.choice(["show", "hold", "release"]))
+            f.step(r.randrange(4), keep=False)
+            if r.random() < 0.8:
+                s.answer()
+        soft("stipc/feed_button", combo="BTN_LEFT", mode="release")
+        soft("kite-cover/release")
+        soft("kite-power-key/screen-on")
+        soft("kite-switcher/cancel")
+        soft("kite-peek/hide")
+        soft("kite-overview/close")
+        if locked:
+            s.c.unlock()
+        for p in parts:
+            p.gone()
+        for _, i in inhibitors:
+            i.destroy()
+        s.reset()
+        soft("kite-overview/desktops", names=[""])
+        s.park()
+        s.wait(lambda: False, 1.2)
+        s.window("after", GREEN, (100, 100, 480, 320))
+        g = bounds(s.picture(), GREEN, 6, 60)
+        s.ok(f"seed {seed}: a window opens as ever", beside(g, (100, 140, 580, 420)), str(g))
+        s.reset()
+
+
 def slow_answer(s):
     """A program that needs 0.3 s to draw the size it was asked for gets that size, and is not asked for the old one again."""
     w = s.window("red", RED, (100, 100, 600, 500))
@@ -563,7 +731,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [windows_move, task_view, task_view_lives, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
+SCENES = [windows_move, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once, hostile]
 
 
 def quiet(e):
