@@ -7,6 +7,14 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## The phone's lessons (0.5.43, 2026-12-26)
+
+What the phone project (kite-os-phone) learnt about the compositor, brought here: `docs/lessons/compositor.md`.
+
+- **A press of the power button lights a dark screen here and now** (`kite-power-key`, `light()`), whoever darkened it and whatever else
+  is wrong: Wayfire's idle plug-in heard no input while a program kept the screen awake (kite-wayfire's patch 17 mends that too).
+  `kite-power-key/screen-on` does the same on request.
+
 ## Task view like GNOME's overview (0.5.40, owner 2026-12-22)
 
 Owner: "please do research how gnome task viewer look and behave, please implement the same to our task viewer". What GNOME
