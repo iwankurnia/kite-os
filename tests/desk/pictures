@@ -11,7 +11,7 @@ does not open, a traceback or a CRITICAL in the log. Everything else is only lis
 and stays is in tests/desk/known, with the reason.
 
     light   1366 x 768                      dark    1920 x 1080 at 125 %
-    text    light, words at 125 %           small   every app as small as it goes, 360 x 400
+    text    light, words at 125 %           small   every app at 360 x 400, which all of them have to go down to
 
 OUT gets VARIANT/NAME.jpg, report-VARIANT.txt and index-VARIANT.html. --fault is the proof of the measure:
 a window with one of each fault and the same things done well (tests/desk/ci/fault.py); it fails when a
@@ -200,10 +200,16 @@ class Round:
             raise ValueError(what)
 
     def shrink(self):
-        for v in self.views():
-            if (v["geometry"]["width"], v["geometry"]["height"]) != SMALL:
+        """The windows made as small as KiteOS's apps have to go; those that do not."""
+        for _ in range(4):
+            wide = [v for v in self.views() if v["geometry"]["width"] > SMALL[0] or v["geometry"]["height"] > SMALL[1]]
+            if not wide:
+                return []
+            for v in wide:
                 self.desk.wf("window-rules/configure-view", id=v["id"], geometry={"x": 500, "y": 150, "width": SMALL[0], "height": SMALL[1]})
-        time.sleep(0.4)
+            time.sleep(0.4)
+        return [desk_module.Fault("LARGE", v.get("title") or "", "stays %d x %d and should go down to %d x %d" % (
+            v["geometry"]["width"], v["geometry"]["height"], *SMALL), True) for v in wide if self.o.variant == "small"]
 
     def tidy(self, end=False):
         """Everything closed again: Escape for a pop-up (and once more for what it lay on), then the windows."""
@@ -251,6 +257,9 @@ class Round:
         try:
             for step in s["steps"]:
                 self.step(*step)
+            if self.small and s["app"]:
+                self.settle()
+                self.judge(name, self.shrink())     # a page that came later may have made it larger again
             seen = set()
             for page in range(s["pages"] + (self.small and s["pages"] > 1)):
                 if page:
