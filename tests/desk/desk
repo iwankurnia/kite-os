@@ -98,10 +98,10 @@ class Desk:
         for n in range(90):                     # several desks at once on a small computer: wait for room
             with open("/proc/meminfo") as f:
                 free = int(re.search(r"MemAvailable:\s+(\d+)", f.read()).group(1)) // 1024
-            if free > 800:
+            if free > 1000:
                 break
             if n == 0:
-                print("desk: %d MB of memory free, waiting for 800" % free, flush=True)
+                print("desk: %d MB of memory free, waiting for 1000" % free, flush=True)
             time.sleep(2)
         else:
             fail("too little memory; close another desk (desk list)")
