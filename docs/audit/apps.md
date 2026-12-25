@@ -39,3 +39,25 @@ Worktree `~/Project/Personal/kite-os-wt/audit-apps`, branch `claude/audit-apps`.
 - A character that Latin-1 has not: the file was written as UTF-8, the status line went on saying Latin-1.
 - Switches in the menu of another window showed the old state. A broken text.json kept the app from opening.
 - Not mended: one line of some 100,000 letters is slow to move in (GTK lays the whole line out).
+
+## Terminal (done)
+
+- The find bar could not be closed: neither × nor Escape hid it. "No matches" is said now.
+- A new tab beside one whose folder had been deleted had no shell. A program that ended while "Close this tab?" was open: an error.
+- Not mended: the strip of tabs shows only the symbol of the current tab at 360 px (kiteui.TitleTabs, shared).
+
+## Video (done)
+
+- A film that falls back from GL to drawing with the processor goes on as it was to begin: it plays, from where it was left.
+- Subtitles, sound track and volume can be reached by keyboard, and the arrows and Escape work in their menus (they changed the volume).
+- Many subtitle files made their menu taller than the window, long names wider: it scrolls, names are cut in the middle.
+- "Resource not found." and "Could not determine type of stream.": in words that say what it is. Names that are no UTF-8 play.
+
+## Music (done)
+
+- The clock ticked each second while the window was covered, minimised or on another desktop (`kiteapps/ticker.py`).
+- 3,600 songs: 2.8 s to start, each letter in Search made all tiles of all albums and artists anew. Pages are filled when they are looked at,
+  tiles bit by bit, lists ten times as fast, and the music folder's name is read once and not for each song.
+- The list went back to its top when a song was added to the folder. Delete in the play queue lost its place after one song.
+- The songs' menu (Play next, Add to queue) opens with the Menu key and Shift+F10. A folder without music says so. Clear is grey for an empty queue.
+- Songs whose names are no UTF-8 stopped the library.
