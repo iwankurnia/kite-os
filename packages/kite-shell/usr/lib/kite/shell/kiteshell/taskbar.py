@@ -1556,8 +1556,15 @@ def _make_overflow(taskbar):
             self.scroller.add(self.grid)
             return self.scroller
 
+        def open(self, anchor=None, dragging=False, shade=False):
+            super().open(anchor, dragging, shade)       # over its button in the dock too, never a shade
+
         def shown(self):
             taskbar.hide_peek(now=True)
+            self.fit()
+
+        def fit_room(self):
+            super().fit_room()
             self.fit()
 
         def fit(self):

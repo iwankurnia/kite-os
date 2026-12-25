@@ -407,7 +407,8 @@ def dock_css(m):
     """The style sheet for the dock at metrics M (dock_metrics)."""
     return ("window.kite-panel .panel-bar.dock { border-radius: %(radius)dpx; }\n"
             "window.kite-panel .panel-bar.dock .panel-group button,\n"
-            "window.kite-panel .panel-bar.dock .panel-group button.task "
+            "window.kite-panel .panel-bar.dock .panel-group button.task,\n"
+            ".kite-taskbar-more button.task "
             "{ min-width: %(tile)dpx; min-height: %(tile)dpx; border-radius: %(pill)dpx; }\n" % m)
 
 
