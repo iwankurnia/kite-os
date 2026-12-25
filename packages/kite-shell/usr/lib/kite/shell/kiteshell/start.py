@@ -120,6 +120,7 @@ def ease_out(t):
 
 
 # -------------------------------------------------------------------- UI --
+ASIDE_MS = 120          # an app held over another's edge this long: the others make way
 HOLD_OPEN_MS = 700      # an app held over a folder this long opens it
 BAR_ROOM = 8            # px the scroll bar keeps at the right (start.css: 4 px and 2 on each side)
 BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
@@ -259,6 +260,7 @@ def _make_start(app):
             self.busy = 0                # a menu, popover or drag is open: losing focus is not "outside"
             self.drag = None             # {"src", "from" ("card", "recent", "row" or "cell"), "folder", "zone", "target"}
             self.hold_timer = 0
+            self.aside = 0
             self.was_active = False
             self.keyed = False           # the keyboard walks about in Start, so the focus shows
             self.tick = 0
@@ -479,7 +481,7 @@ def _make_start(app):
             self.watch_windows(False)
             self.unwatch_outside()
             self.stop_animation()
-            for name in ("prepare_id", "focus_id", "hold_timer"):
+            for name in ("prepare_id", "focus_id", "hold_timer", "aside", "typed"):
                 if getattr(self, name):
                     GLib.source_remove(getattr(self, name))
                     setattr(self, name, 0)
@@ -1226,6 +1228,7 @@ def _make_start(app):
             """Dropped or not: drawn again as the arrangement now is."""
             self.busy_add(-1)
             self.stop_hold()
+            self.stop_aside()
             pane, d, self.drag = self.home.pane, self.drag, None
             if pane is not None:
                 pane.stop_edge()
@@ -1270,29 +1273,51 @@ def _make_start(app):
             else:
                 zone = drop_zone(x, widget.get_allocated_width(), role == "card" and not folder)
             mark(widget, "drop-into", zone == "into")
+            if (d["zone"], d["target"]) != (zone, widget.key):
+                self.stop_aside()
             d["zone"], d["target"] = zone, widget.key
             if zone == "into":
                 if widget.what[0] == "folder" and not self.hold_timer:
                     self.hold_timer = GLib.timeout_add(HOLD_OPEN_MS, self.hold_open, widget.what[1])
                 return True
             self.stop_hold()
-            if role == "card" and self.ghost_card(src):
+            if zone is not None and not self.aside:
+                self.aside = GLib.timeout_add(ASIDE_MS, self.make_way, widget)
+            return True
+
+        def make_way(self, widget):
+            """The others move aside for the dragged one, once it has rested over
+            WIDGET's edge for ASIDE_MS: what it only passes over stays, or the
+            app one wants to drop it on would have moved away."""
+            self.aside = 0
+            d, pane = self.drag, self.home.pane
+            if d is None or d["zone"] not in ("before", "after") or d["target"] != widget.key:
+                return False
+            src = d["src"]
+            if widget.role == "card" and self.ghost_card(src):
                 cells = self.home.cards
-            elif role == "cell" and not folder and pane is not None:
+            elif widget.role == "cell" and not src.startswith("folder:") and pane is not None:
                 cells = pane.cells
                 if src not in cells.keys:
                     cells.put(pane.cell(src, ghost=True))
             else:
-                return True
-            cells.keys = move_item(cells.keys, src, widget.key, zone == "after")
+                return False
+            cells.keys = move_item(cells.keys, src, widget.key, d["zone"] == "after")
             cells.arrange()
             d["moved"] = True
-            return True
+            d["zone"] = None               # done: the next move of the pointer looks again
+            return False
+
+        def stop_aside(self):
+            if self.aside:
+                GLib.source_remove(self.aside)
+                self.aside = 0
 
         def on_drag_leave(self, widget, *_):
             if isinstance(widget, Item):
                 mark(widget, "drop-into", False)
                 self.stop_hold()
+                self.stop_aside()
 
         def hold_open(self, name):
             self.hold_timer = 0
@@ -1313,6 +1338,8 @@ def _make_start(app):
                 return
             src, pane = d["src"], self.home.pane
             folder = src.startswith("folder:")
+            if role in ("card", "cell") and widget.key == d["target"]:
+                self.make_way(widget)      # let go before it had rested there
             if role in ("card", "row") and d["zone"] == "into" and widget.key == d["target"]:
                 kind, key = widget.what
                 if kind == "folder":

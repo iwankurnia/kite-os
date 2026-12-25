@@ -212,7 +212,7 @@ class Cells(Gtk.Grid):
         for child in self.get_children():
             if getattr(child, "key", None) not in shown:
                 self.remove(child)
-        for n, key in enumerate(shown):
+        for n, key in reversed(list(enumerate(shown))):     # a Gtk.Grid counts its children from the last one put in
             item, spot = self.items[key], (n % self.columns, n // self.columns)
             if item.get_parent() is self:
                 self.child_set_property(item, "left-attach", spot[0])
