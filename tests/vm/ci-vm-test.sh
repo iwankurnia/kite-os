@@ -587,6 +587,16 @@ PY' '^stale=\[.x.\] installed=\[\]$' 120
 else
     row INFO "Flathub: installing an app" "skipped: dl.flathub.org was not reachable from the VM"
 fi
+# Wi-Fi, the hotspot and flight mode with the installed kernel, NetworkManager and wpa_supplicant, on four
+# cards made of software (tests/wifi/wifi.py; each push tries the same in a container: pictures.yml).
+# For information as yet (2026-12-26): it has to prove first that it always comes to an answer here.
+# The script comes over the VM's network from this computer (10.0.2.2): too long for the serial console.
+python3 -m http.server 8099 --bind 127.0.0.1 --directory "$HERE/../wifi" >/dev/null 2>&1 & WEB=$!
+sleep 1
+rvm 'curl -fsS --max-time 20 -o /tmp/wifi.py http://10.0.2.2:8099/wifi.py && modprobe mac80211_hwsim radios=4 && sleep 3 && timeout 400 python3 /tmp/wifi.py; echo "wifi.py ended with $?"; modprobe -r mac80211_hwsim' 460 > "$OUT/installed-wifi.txt"
+kill "$WEB" 2>/dev/null
+while IFS= read -r line; do row INFO "Wi-Fi of software: ${line%%:*}" "$(short "${line#*:}")"
+done < <(grep -E '^(ok|FAIL|\?\?)  ' "$OUT/installed-wifi.txt" || echo "??  no answer: $(short "$(tail -n 3 "$OUT/installed-wifi.txt")")")
 vm 'tail -n 80 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/installed-session-log.txt"
 k stop "$VM"
 

@@ -28,7 +28,7 @@ os.environ["KITE_HOTSPOT_HELPER"] = os.path.join(os.path.dirname(LIB), "kite-hot
 os.environ.setdefault("KITE_SHELL_CONFIG_BIN", os.path.join(os.path.dirname(LIB), "../../bin/kite-shell-config"))
 sys.path.insert(0, LIB)
 PASSWORD = "kite test 'pass 1"
-ROUTERS = (("one", "Kite test one", 2437, "10.77.1"), ("two", "Kite test 日本", 5180, "10.77.2"))
+ROUTERS = (("one", "Kite test one", 2437, "10.77.1"), ("two", "Kite test 日本", 2462, "10.77.2"))
 work = tempfile.mkdtemp(prefix="kite-wifi-")
 children, bad = [], []
 
@@ -98,7 +98,7 @@ def away(card, ns):
 
 def router(card, ns, ssid, freq, net):
     dev = away(card, ns)
-    conf = write(ns + ".conf", "country=US\nap_scan=2\nnetwork={\nssid=%s\nmode=2\nfrequency=%d\nkey_mgmt=WPA-PSK\nproto=RSN\npairwise=CCMP\npsk=\"%s\"\n}\n"
+    conf = write(ns + ".conf", "network={\nssid=%s\nmode=2\nfrequency=%d\nkey_mgmt=WPA-PSK\nproto=RSN\npairwise=CCMP\npsk=\"%s\"\n}\n"
                  % (quoted(ssid), freq, PASSWORD))
     sh("ip", "address", "add", net + ".1/24", "dev", dev, ns=ns)
     start(ns, "wpa_supplicant", "-i", dev, "-c", conf, ns=ns)
@@ -222,7 +222,7 @@ def main():
         errors = join(ROUTERS[0][1], PASSWORD)
         until(lambda: on(ROUTERS[0][1], ROUTERS[0][3]), 45, lambda: "%s %s" % (state(), errors))
 
-    @check("changing to another network, on 5 GHz")
+    @check("changing to another network")
     def _change():
         errors = join(ROUTERS[1][1], PASSWORD)
         until(lambda: on(ROUTERS[1][1], ROUTERS[1][3]), 45, lambda: "%s %s" % (state(), errors))

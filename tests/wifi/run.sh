@@ -23,5 +23,5 @@ for phy in /sys/class/ieee80211/*; do docker run --rm --privileged --net=host --
 sleep 2
 inner iw dev | grep -E "phy|Interface"
 inner python3 /repo/tests/wifi/wifi.py --lib /repo/packages/kite-shell/usr/lib/kite/shell && status=0 || status=$?
-if [ "$status" != 0 ]; then inner journalctl -b --no-pager -o short-monotonic -u NetworkManager -u wpa_supplicant | tail -n 150; fi
+if [ "$status" != 0 ]; then inner journalctl -b --no-pager -o short-monotonic -u NetworkManager -u wpa_supplicant | grep -v "Loaded device plugin\|(lo)\|p2p-dev" | tail -n 120; fi
 exit "$status"

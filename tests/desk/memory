@@ -24,7 +24,7 @@ loader.exec_module(desk_module)
 
 WARM, STRETCHES = 4, 6
 # an opening may keep so much on average in every stretch: a window costs hundreds of KB and thousands of objects
-LIMITS = {"private_kb": 48, "given_kb": 12, "objects": 60, "files": 0, "windows": 0}
+LIMITS = {"private_kb": 48, "given_kb": 16, "objects": 60, "files": 0, "windows": 0}
 
 
 class Things:

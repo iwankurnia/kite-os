@@ -96,6 +96,11 @@ SCREENS = [
     shell("notifications", ("sh", NOTES), ("sleep", 0.6)),
     shell("calendar", ("sh", "kite-shell-action calendar")),
     shell("quick-settings", ("sh", "kite-shell-action quick-settings")),
+    shell("quick-networks", ("sh", "kite-shell-action quick-settings"), ("click", "Choose a network")),
+    shell("quick-devices", ("sh", "kite-shell-action quick-settings"), ("click", "Choose a device")),
+    shell("quick-sound", ("sh", "kite-shell-action quick-settings"), ("click", "Sound output")),
+    shell("quick-mode", ("sh", "kite-shell-action quick-settings"), ("click", "Choose a mode")),
+    shell("power-menu", ("sh", "kite-shell-action power-menu")),
     shell("clipboard", ("sh", "kite-shell-action clipboard")),
     shell("emoji", ("sh", "kite-shell-action emoji")),
     shell("project", ("sh", "kite-shell-action project")),
@@ -261,6 +266,11 @@ class Round:
                 self.keep(name + ("-%d" % (page + 1) if page else ""))
                 if s.get("judged", True):
                     faults = desk_module.check(self.desk, self.shot)
+                    if any(f.sure for f in faults):     # a colour on its way to another, a page still arriving: only what is there a second time
+                        time.sleep(0.6)
+                        self.settle(3)
+                        still = {re.sub(r"  .*", "", f) for f in desk_module.check(self.desk, self.shot)}
+                        faults = [f for f in faults if not f.sure or re.sub(r"  .*", "", f) in still]
                     faults = [f for f in faults if f not in seen and (name == "desktop" or f.window not in ALWAYS)]
                     seen.update(faults)
                     self.judge(name, faults)
@@ -274,6 +284,8 @@ class Round:
             self.desk.type("kite\n") if name == "lock" else self.desk.key("backspace") or self.desk.type("kite\n")
             time.sleep(2.5)
         elif not s["keep"]:
+            if not s["app"]:
+                self.desk.inside(["kite-shell-action", "close-popups"], True)
             self.tidy(s["app"] and s["full"])
         self.judge(name, self.trouble())
         self.report[self.report.index("== " + name)] += "   %.1f s" % (time.monotonic() - began)
