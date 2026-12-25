@@ -25,3 +25,6 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
   out before the lift was read. The lift's own time decides now (tests/touchpad-gesture.cpp; the plug-in compiled, not run: the desk uses the installed one). (2) `kitetouch.still_down`: Files, the desktop and other lists (hold selects), the long
   press on a tile of Quick settings, the on-screen keyboard's Backspace: the compositor is asked for all it has first, two round trips a long press. Seen in the desk with Wayfire stopped for 0.7 s between touch and lift: 4 of 4 taps were taps,
   0 of 4 before. (3) The power button's hold (`power.py`), as a hold may shut the computer down.
+- **shell 4, permission questions as KiteOS's cards**: done (`kiteshell/access.py`, `kiteos-portals.conf` Access=kite;gtk). One card at a time, the keyboard is on "Don’t allow", a click beside the card is no answer (the portal keeps a "no" for good),
+  an app can take its question back, the portal's extra choices show. Seen light and dark with questions made by hand over D-Bus; Debian's xdg-desktop-portal in the desk chose it ("Using kite.portal for ...Access"). **Not tried: a real Flatpak.**
+  A question in the first seconds of a session, before the shell has its name on the bus, is refused, as the lesson says.
