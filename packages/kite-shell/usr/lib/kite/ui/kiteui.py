@@ -39,6 +39,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+import kitespoken  # noqa: E402,F401  (in this folder: names icon buttons for a screen reader)
 import kitetabs  # noqa: E402  (GTK-free, in this folder)
 import kitetouch  # noqa: E402  (in this folder)
 
@@ -572,6 +573,31 @@ def icon_image(name, size=16):
     return image
 
 
+BUTTON_CHARS = 32               # a button's words are cut with "…" beyond about this many
+
+
+def short_words(widget, chars=BUTTON_CHARS):
+    """The label WIDGET (or the one a plain text button holds) keeps to about
+    CHARS characters and ends in "…" beyond, the whole text then in a tooltip:
+    a file's or a network's name in a button never makes its window wider.
+    Shorter words are left as they are. Follows later changes of the words."""
+    words = widget if isinstance(widget, Gtk.Label) else widget.get_child()
+    if not isinstance(words, Gtk.Label):
+        return widget
+
+    def fit(*_args):
+        is_long = len(words.get_text()) > chars
+        if is_long == (words.get_ellipsize() != Pango.EllipsizeMode.NONE):
+            return
+        words.set_ellipsize(Pango.EllipsizeMode.END if is_long else Pango.EllipsizeMode.NONE)
+        words.set_max_width_chars(chars if is_long else -1)
+        words.set_width_chars(min(12, chars) if is_long else -1)
+    fit()
+    words.connect("notify::label", fit)
+    tooltip_when_cut(words)
+    return widget
+
+
 def pill_button(label=None, icon=None, tooltip=None, suggested=False, destructive=False,
                 flat=False, compact=False):
     """A text button (optionally with an icon before the text): a rounded
@@ -581,13 +607,14 @@ def pill_button(label=None, icon=None, tooltip=None, suggested=False, destructiv
     if icon and label:
         box = Gtk.Box(spacing=8)
         box.pack_start(icon_image(icon), False, False, 0)
-        box.pack_start(Gtk.Label(label=label), False, False, 0)
+        box.pack_start(short_words(Gtk.Label(label=label)), False, False, 0)
         box.set_halign(Gtk.Align.CENTER)
         button.add(box)
     elif icon:
         button.add(icon_image(icon))
     else:
         button.set_label(label or "")
+        short_words(button)
     add_class(button, "kite-pill", "suggested-action" if suggested else None,
               "destructive-action" if destructive else None, "flat" if flat else None,
               "compact" if compact else None)
@@ -668,13 +695,22 @@ def search_entry(placeholder="Search"):
 
 
 # ------------------------------------------------------------------ text --
-def label(text="", *classes, wrap=False, selectable=False, xalign=0.0, ellipsize=False):
+def label(text="", *classes, wrap=False, selectable=False, xalign=0.0, ellipsize=False, lines=0):
+    """A label. Words that somebody else chose (a file, a network, an app, an
+    error) must never make a window wider: WRAP goes on in a new line, within a
+    word too when it has no space; ELLIPSIZE keeps one line and ends it in "…";
+    LINES wraps up to that many lines, then "…". Cut words have a tooltip."""
     widget = Gtk.Label(label=text, xalign=xalign)
     widget.set_halign(Gtk.Align.START if xalign == 0.0 else Gtk.Align.FILL)
     if wrap:
         widget.set_line_wrap(True)
         widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         widget.set_max_width_chars(60)
+    if lines:
+        widget.set_line_wrap(True)
+        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        widget.set_lines(lines)
+        ellipsize = True
     if ellipsize:
         widget.set_ellipsize(Pango.EllipsizeMode.END)
         tooltip_when_cut(widget)
@@ -705,14 +741,14 @@ def tooltip_when_cut(widget, text=None):
 
 def page_title(text, subtitle=None):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    box.pack_start(label(text, "kite-title"), False, False, 0)
+    box.pack_start(label(text, "kite-title", wrap=True), False, False, 0)
     if subtitle:
         box.pack_start(label(subtitle, "kite-subtitle", wrap=True), False, False, 0)
     return box
 
 
 def section_label(text):
-    return label(text, "kite-section")
+    return label(text, "kite-section", wrap=True)
 
 
 class _PageColumn(Gtk.Box):
@@ -1114,7 +1150,8 @@ class Row(Gtk.ListBoxRow):
             box.pack_start(image, False, False, 0)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         text.set_valign(Gtk.Align.CENTER)
-        self.title = label(title, "kite-row-title", ellipsize=True)
+        # a long title goes on in a second line and a third, then "…"
+        self.title = label(title, "kite-row-title", lines=3)
         # a control beside it may shrink the title, but never to a bare "..."
         self.title.set_width_chars(min(len(title or ""), 14))
         text.pack_start(self.title, False, False, 0)
@@ -1130,7 +1167,16 @@ class Row(Gtk.ListBoxRow):
         if control is None and on_activate is not None:
             box.pack_end(icon_image("go-next-symbolic"), False, False, 0)
         self.control = control
+        self._name_control()
         self.add(box)
+
+    def _name_control(self):
+        """A switch, slider or drop-down shows no words of its own: a screen
+        reader calls it by the row's title."""
+        if isinstance(self.control, (Gtk.Switch, Gtk.Scale, Gtk.ComboBox, Gtk.SpinButton)):
+            accessible = self.control.get_accessible()
+            if accessible is not None and not accessible.get_name():
+                accessible.set_name(self.title.get_text())
 
     def set_subtitle(self, text):
         self.subtitle.set_text(text or "")
@@ -1254,6 +1300,9 @@ def dialog_look(dialog):
                 child.set_halign(Gtk.Align.FILL)
                 child.set_justify(Gtk.Justification.LEFT)
                 child.set_max_width_chars(56)
+                # a file's name without a space goes on in the next line too
+                child.set_line_wrap(True)
+                child.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
     area = dialog.get_action_area() if hasattr(dialog, "get_action_area") else None
     if isinstance(area, Gtk.ButtonBox):
         area.set_layout(Gtk.ButtonBoxStyle.END)

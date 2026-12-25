@@ -89,6 +89,7 @@ for _ui in (os.environ.get("KITE_UI_LIB"),
         if _ui not in sys.path:
             sys.path.append(_ui)
         break
+import kitespoken  # noqa: E402,F401  (icon buttons have names for a screen reader)
 import kitetouch  # noqa: E402
 
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")

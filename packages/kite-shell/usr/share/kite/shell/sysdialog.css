@@ -23,7 +23,7 @@ window.kite-dialog-window { background-color: alpha(black, 0.32); }
 .kite-dialog-card.kite-secret-dialog { min-width: 360px; }
 
 .kite-dialog-title { font-size: 15pt; font-weight: 600; }
-.kite-dialog-sub { color: alpha(@theme_fg_color, 0.62); }
+.kite-dialog-sub { color: alpha(@theme_fg_color, 0.70); }
 .kite-dialog-icon { color: @theme_selected_bg_color; margin-top: 4px; }
 .kite-dialog-caption { font-size: 9pt; color: alpha(@theme_fg_color, 0.72); margin-bottom: 2px; }
 

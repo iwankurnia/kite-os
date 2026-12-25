@@ -30,16 +30,17 @@ def wait(ready, seconds, what):
     return False
 
 
-def bus(name, extra=""):
+def bus(path, extra=""):
+    name = os.path.basename(path)
     conf = "/tmp/%s.conf" % name
     with open(conf, "w") as f:
         f.write('<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
                 '"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd"><busconfig><type>%s</type>'
-                '<listen>unix:path=%s/%s</listen><auth>EXTERNAL</auth>%s<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
-                '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>' % ("session", RUN, name, extra))
+                '<listen>unix:path=%s</listen><auth>EXTERNAL</auth>%s<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+                '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>' % ("session", path, extra))
     start(["dbus-daemon", "--config-file=" + conf, "--nofork", "--nopidfile"])
-    wait(lambda: os.path.exists(RUN + "/" + name), 5, "no bus " + name)
-    return "unix:path=%s/%s" % (RUN, name)
+    wait(lambda: os.path.exists(path), 5, "no bus " + name)
+    return "unix:path=" + path
 
 
 # ---- a home
@@ -55,8 +56,9 @@ with open("/run/kite/power", "w") as f:
     f.write("balanced\n")
 
 # ---- the buses, and who answers on them
-env["DBUS_SESSION_BUS_ADDRESS"] = bus("bus", "<standard_session_servicedirs/>")
-env["DBUS_SYSTEM_BUS_ADDRESS"] = bus("system-bus")
+os.makedirs("/run/dbus", exist_ok=True)     # the place every program looks for the system's bus
+env["DBUS_SYSTEM_BUS_ADDRESS"] = os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = bus("/run/dbus/system_bus_socket")
+env["DBUS_SESSION_BUS_ADDRESS"] = bus(RUN + "/bus", "<standard_session_servicedirs/>")
 os.environ.update({k: env[k] for k in ("DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS")})
 if O["tools"]:
     mock_env = {"PYTHONPATH": "/tools/usr/lib/python3/dist-packages", "KITE_DESK_PROBE": ""}

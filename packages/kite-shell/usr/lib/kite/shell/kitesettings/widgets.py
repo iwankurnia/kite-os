@@ -255,6 +255,7 @@ def value_label(text=""):
     label = kiteui.label(text, "kite-muted", selectable=True, xalign=1.0)
     label.set_halign(Gtk.Align.END)
     label.set_line_wrap(True)
+    label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)      # a name without a space as well
     label.set_max_width_chars(36)
     label.set_justify(Gtk.Justification.RIGHT)
     return label

@@ -19,6 +19,17 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+# Icon buttons get a name for a screen reader (kitespoken), before any part
+# of the shell makes one: /usr/lib/kite/ui, or the tree's own beside shell/.
+_UI = os.environ.get("KITE_UI_LIB") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ui")
+if _UI not in sys.path:
+    sys.path.append(_UI)
+try:
+    import kitespoken  # noqa: E402,F401
+except ImportError as e:            # the desktop starts without it
+    print("kite-shell: %s" % e, file=sys.stderr)
+
 APP_ID = "org.kiteos.Shell"
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 STYLES = ("shell.css", "notify.css", "start.css")
