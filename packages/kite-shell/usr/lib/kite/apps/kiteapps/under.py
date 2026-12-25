@@ -1,4 +1,4 @@
-"""A moving picture UNDER a GTK window: Video's film.
+"""A moving picture UNDER a GTK window: Video's film, Camera's preview.
 
 GTK 3 draws a window with the processor. With its own video sinks each frame is
 taken out of the graphics chip, painted into the window's picture and sent back
@@ -36,12 +36,19 @@ gi.require_version("GstVideo", "1.0")
 import cairo  # noqa: E402
 from gi.repository import Gdk, GLib, Gst, GstVideo, Gtk  # noqa: E402,F401  (GstVideo: the sink's overlay calls)
 
+from . import common  # noqa: E402
+
+common.use_toolkit()
+import kiteui  # noqa: E402
+
 DESTROY = 1                     # WL_MARSHAL_FLAG_DESTROY
 NO_FRAME_MS = 500           # a window that gets no frames within this is not to be seen
 DRAG_S, LATELY_S = 0.2, 0.25                # s: a change so soon after another is a drag; how long Wayfire may be behind
 EDGE = 96                   # px the hole is smaller than the picture in a drag
+# 0 to 255 made 16 to 235 (and the colours 16 to 240), before a unit that takes it for that anyway
+NARROW = {"contrast": 0.859, "brightness": 13.7, "saturation": 1.023}
 CORNER = 8                      # px: a window's round corners are not opaque
-SEE_THROUGH = "kite-see-through"        # the window's class while there is a hole in it (video.css)
+SEE_THROUGH = "kite-see-through"        # the window's class while there is a hole in it (kite-ui.css)
 _state = {"wayland": None}
 _GLOBAL = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32)
 _REMOVE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
@@ -217,12 +224,71 @@ def wayland():
     return _state["wayland"] or None
 
 
-def header_region(x, y, width, height, corners):
-    """The opaque part of a title bar (its round corners are not)."""
-    region = cairo.Region(cairo.RectangleInt(x, y, width, height))
+_mends = {}                 # a film's colour description -> how the video unit is set for it (mend_for)
+
+
+def _bars(turn, colours):
+    """The seven colour bars, described as COLOURS, made RGB by the element TURN: [(r, g, b)], or None."""
+    pipe = Gst.parse_launch(
+        "videotestsrc num-buffers=1 pattern=smpte ! video/x-raw,format=NV12,width=224,height=96,colorimetry=%s ! "
+        "%s ! video/x-raw,format=RGBx ! appsink name=out sync=false" % (colours, turn))
+    pipe.set_state(Gst.State.PLAYING)
+    sample = pipe.get_by_name("out").emit("try-pull-sample", 2 * Gst.SECOND)
+    try:
+        if sample is None:
+            return None
+        buffer = sample.get_buffer()
+        ok, info = buffer.map(Gst.MapFlags.READ)
+        if not ok:
+            return None
+        try:
+            data = bytes(info.data)
+        finally:
+            buffer.unmap(info)
+        row = len(data) // 96 * 20
+        return [tuple(data[row + x * 4:row + x * 4 + 3]) for x in range(16, 224, 32)]
+    finally:
+        pipe.set_state(Gst.State.NULL)
+
+
+def close(one, other, most=10):
+    """Are two rows of colours the same to the eye?"""
+    return bool(one and other) and all(abs(a - b) <= most for p, q in zip(one, other) for a, b in zip(p, q))
+
+
+def mend_for(caps):
+    """How the video unit must be set to make the right RGB of a picture with these CAPS: {} as it is, {its
+    property: value}, or None when it cannot. Asked of the unit itself, once for each colour description: Intel's
+    reads the full range of a camera's JPEG as the narrow one of films (whites and darks run together), which can be
+    taken back beforehand; others may err elsewhere. 0.03 to 0.2 s, on any thread."""
+    colours = caps.get_structure(0).get_string("colorimetry") if caps is not None and caps.get_size() else None
+    if not colours:
+        return {}
+    if colours not in _mends:
+        _mends[colours] = None
+        try:
+            right = _bars("videoconvert", colours)
+            for mend in ({}, NARROW):
+                if close(_bars("vapostproc " + " ".join("%s=%s" % part for part in mend.items()), colours), right):
+                    _mends[colours] = mend
+                    break
+        except GLib.Error as e:
+            print("kiteapps.under: %s" % e.message, file=sys.stderr)
+        if _mends[colours] is None:
+            print("kiteapps.under: the video unit gets the colours of %s wrong" % colours, file=sys.stderr)
+    return _mends[colours]
+
+
+def opaque_region(whole, hole, corners):
+    """The opaque part of a window: WHOLE (x, y, width, height) without the HOLE
+    and, with CORNERS, without its four round ones."""
+    region = cairo.Region(cairo.RectangleInt(*whole))
+    region.subtract(cairo.RectangleInt(*hole))
     if corners:
+        x, y, width, height = whole
         for left in (x, x + width - CORNER):
-            region.subtract(cairo.RectangleInt(left, y, CORNER, CORNER))
+            for top in (y, y + height - CORNER):
+                region.subtract(cairo.RectangleInt(left, top, CORNER, CORNER))
     return region
 
 
@@ -237,7 +303,8 @@ def make_sink():
     The video unit makes RGB of each frame first: which of the two ways YUV can be
     meant (BT.601 or BT.709) is not told to the compositor, which takes the older one:
     greens and reds would be off. Without VA-API GTK's sinks are the better way."""
-    screen, turn, only = (Gst.ElementFactory.make(n, None) for n in ("waylandsink", "vapostproc", "capsfilter"))
+    screen, turn, only = (Gst.ElementFactory.make(n, name) for n, name in (
+        ("waylandsink", None), ("vapostproc", "turn"), ("capsfilter", None)))
     if screen is None or turn is None:
         return None, None
     formats = rgb_formats(turn.get_static_pad("src").get_pad_template_caps().to_string())
@@ -273,6 +340,7 @@ class Hole(Gtk.DrawingArea):
         self.clock = None
         self.set_hexpand(True)
         self.set_vexpand(True)
+        self.set_can_focus(True)                # as GTK's own: else the first button gets the window's keys
         self.wayland = wayland()
         if self.wayland is not None:
             self.sink, self.wlsink = make_sink()
@@ -295,6 +363,35 @@ class Hole(Gtk.DrawingArea):
         stats = self.wlsink.get_property("stats")
         return stats.get_uint64("rendered")[1], stats.get_uint64("dropped")[1]
 
+    def check_colours(self, wrong):
+        """Once the sink knows its picture: WRONG() when the video unit cannot make the right colours of it."""
+        caps = self.sink.get_static_pad("sink").get_current_caps()
+        turn = self.sink.get_by_name("turn")
+
+        def told(mend):
+            if self.sink.get_static_pad("sink").get_current_caps() is not caps and \
+                    self.sink.get_static_pad("sink").get_current_caps() != caps:
+                return                          # another film by now, with a check of its own
+            if mend is None:
+                wrong()
+                return
+            for name in NARROW:
+                turn.set_property(name, mend.get(name, turn.find_property(name).default_value))
+        kiteui.run_async(lambda: mend_for(caps), told, lambda _e: None)
+
+    def show_when_there(self, wrong):
+        """The same as show_picture(True), once the sink has had a frame (a camera takes its time)."""
+        self.show_picture(False)
+        there = []
+
+        def came(_pad, _info):
+            there.append(1)
+            if len(there) < 2:                  # the second: the first is on its way then
+                return Gst.PadProbeReturn.OK
+            GLib.idle_add(lambda: (self.show_picture(True), self.check_colours(wrong), False)[2])
+            return Gst.PadProbeReturn.REMOVE
+        self.sink.get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, came)
+
     def show_picture(self, shown):
         if shown != self.shown:
             self.shown = shown
@@ -313,16 +410,19 @@ class Hole(Gtk.DrawingArea):
 
     def _opaque(self, *_):
         """GTK has just said how much of the window is opaque: all of it, or
-        with a hole none. The title bar still is, and the picture says so itself."""
-        window = self.top.get_window()
-        header = getattr(self.top, "header", None)
-        if window is None or not self.top.get_style_context().has_class(SEE_THROUGH):
+        with a hole none. What is not the hole still is, and the picture says so itself."""
+        window, page = self.top.get_window(), self.top.get_child()
+        if window is None or page is None or not self.top.get_style_context().has_class(SEE_THROUGH):
             return
-        if header is None or not header.get_mapped():
+        spot = self.translate_coordinates(self.top, 0, 0)
+        if spot is None:
             window.set_opaque_region(None)
             return
-        a = header.get_allocation()
-        window.set_opaque_region(header_region(a.x, a.y, a.width, a.height, not self.top.is_maximized()))
+        a, header = page.get_allocation(), getattr(self.top, "header", None)
+        above = header.get_allocated_height() if header is not None and header.get_mapped() else 0
+        window.set_opaque_region(opaque_region(
+            (a.x, a.y - above, a.width, a.height + above),
+            spot + (self.get_allocated_width(), self.get_allocated_height()), not self.top.is_maximized()))
 
     # ---- the surface
     def start(self, go):

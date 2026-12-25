@@ -4,9 +4,6 @@
  * The card takes the theme's surface, so it is light in light mode and dark
  * in dark mode; the picture area is black in every mode. */
 .kite-video-area { background-color: #000000; }
-/* While the picture lies under the window (kiteapps/under.py): a ground that is a hair
- * short of opaque, so that GTK does not call the hole opaque too. */
-.kite-window.kite-see-through { background-color: alpha(@kite_page, 0.998); }
 .kite-video-controls {
     margin: 0 16px 16px 16px;
     padding: 6px 10px 6px 10px;

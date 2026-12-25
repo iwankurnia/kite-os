@@ -38,7 +38,13 @@ The lessons' texts: `kite-os-phone/docs/desktop-lessons`. One line each: done / 
   black round a smaller hole meanwhile: nothing of the desktop in 226 frames at an ordinary pace; with a recorder slowing everything and 550 px in half a second a strip showed for a frame or two).
   Falls back to GL, then to cairo, by itself: no VA-API, no format, an error at the start or in mid-film (goes on at the same place), or a picture that gets no turn (looked at once, 2 s after a film began).
   Off: `"picture": "gl"` in `~/.config/kite/video.json`; `KITE_VIDEO_SINK=gl` for one start. Only real hardware can say: the battery, AMD, screens of two graphics chips.
+  **Camera** the same way (test picture; the owner's camera was not switched on): 720p raw 18 % of a core against 61; 1080p JPEG 61 against 101. Mirror, photo, recording, flash, settings menu, resize seen.
+  Intel's unit reads the full range of a camera's JPEG as a film's narrow one, so the program asks it: one tiny test picture with the picture's own colour description, compared with the exact sums (0.03 to 0.2 s, on a thread). Wrong
+  colours are taken back beforehand by the unit's own contrast and brightness (within 3 of 255 then), or GL draws the picture. Off: `"picture": "gl"` in `camera.json`.
+- **Found on the way: Camera went on behind the lock screen**, its light on, though its own document promised otherwise. It waits for the lock's name on the bus now, in every way of drawing; and on another desktop it stops (never did with GL).
 - **Found on the way: upright films of a phone lay on their side.** The turn that the file asks for was never applied, in any of the ways. It is now, in all three.
+- **video.md 2, a camera's JPEG on the graphics chip**: left out. Measured: `jpegdec` 20.8 % of a core for 1080p30, `vajpegdec` 11.7. But photos and recordings take their frames there and would need them back; the unit's
+  range fault (above) would go into the photos themselves; and which broken JPEGs it takes only several real cameras can show. In `docs/CAMERA.md` under Later, with the reason.
 - **7, apps opened from Files get a scope of their own**: was there for Files, Preview, Music, Camera, Terminal. Done for the rest: Settings (Bluetooth, Troubleshoot), the Phone app,
   Machines, Screenshot's "open in Preview", and Quick settings, which started the Phone app inside the desktop's own protected scope. One helper, `kiteui.launch_context()`; a test looks through all packages.
 - **8, both tables**: was there: Preview, Notes and the Text Editor write to the disk before the old file goes; sources of a move go after `syncfs`; a file that grows while it is moved; Compress' odd

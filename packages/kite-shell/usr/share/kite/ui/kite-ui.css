@@ -50,6 +50,9 @@
 @define-color kite_sheen_hover_bottom alpha(white, 0.02);
 
 .kite-window { background-color: @kite_page; }
+/* While a picture lies under the window (kiteapps/under.py): a ground that is a hair
+ * short of opaque, so that GTK does not call the hole in it opaque too. */
+.kite-window.kite-see-through { background-color: alpha(@kite_page, 0.998); }
 
 /* ---- header bar: flat, the page colour, flowing into the window ---- */
 /* Compact (owner, 2026-12-01: "soo big title bar"): most laptops are 1366 x

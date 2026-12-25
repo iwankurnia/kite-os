@@ -483,6 +483,8 @@ def make_app():
                 if not got and (self.has_video() or self.missing) and self._other_way():
                     return                              # (playbin plays the sound alone and says nothing)
                 self.hole.show_picture(got)
+                if got:
+                    self.hole.check_colours(self._other_way)
             pending, self.pending = self.pending, None
             self.prerolled = True
             self._read_duration()

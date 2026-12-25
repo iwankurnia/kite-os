@@ -45,11 +45,14 @@ def test_a_drag_never_shows_what_is_behind():
     assert room.hole() == (0, 0)
 
 
-def test_the_title_bar_is_opaque_but_for_its_corners():
-    region = under.header_region(85, 70, 960, 36, True)
-    assert region.contains_point(500, 71) and region.contains_point(86, 90)
-    assert not region.contains_point(86, 71) and not region.contains_point(1043, 72) and not region.contains_point(500, 107)
-    assert under.header_region(0, 0, 1366, 36, False).contains_point(0, 0)
+def test_all_but_the_hole_and_the_corners_is_opaque():
+    region = under.opaque_region((85, 70, 960, 700), (85, 106, 960, 600), True)        # a title bar, the hole, a bar below
+    for x, y in ((500, 71), (86, 90), (500, 720)):
+        assert region.contains_point(x, y)
+    for x, y in ((86, 71), (1043, 72), (500, 107), (500, 705), (86, 769), (84, 90)):
+        assert not region.contains_point(x, y)
+    assert under.opaque_region((0, 0, 1366, 728), (0, 36, 1366, 692), False).contains_point(0, 0)
+    assert under.opaque_region((0, 0, 1366, 768), (0, 0, 1366, 768), False).is_empty()
 
 
 def test_only_rgb_without_alpha():
@@ -66,3 +69,26 @@ def test_the_picture_is_turned_and_can_be_given_up():
     with open(os.path.join(APPS, "kiteapps", "under.py"), encoding="utf-8") as f:
         assert '"rotate-method", "auto"' in f.read()
     assert text.count("self._other_way()") >= 4
+
+
+def test_the_colours_are_asked_of_the_unit_itself(monkeypatch):
+    Gst = under.Gst
+    if not Gst.init_check(None)[0]:
+        pytest.skip("no GStreamer")
+    caps = Gst.Caps.from_string
+    right = [(235, 235, 12), (13, 235, 237)]
+    asked = []
+
+    def bars(turn, _colours):
+        asked.append(turn)
+        return right if turn == "videoconvert" or "contrast=" in turn else [(255, 255, 0), (0, 255, 255)]
+    monkeypatch.setattr(under, "_bars", bars)
+    monkeypatch.setattr(under, "_mends", {})
+    assert under.mend_for(None) == {} and under.mend_for(caps("video/x-raw,width=5")) == {} and not asked
+    assert under.mend_for(caps("video/x-raw,colorimetry=(string)1:4:0:0")) == under.NARROW
+    before = len(asked)
+    under.mend_for(caps("video/x-raw,colorimetry=(string)1:4:0:0"))
+    assert len(asked) == before                                  # once for each description
+    monkeypatch.setattr(under, "_bars", lambda turn, _c: right if turn == "videoconvert" else None)
+    assert under.mend_for(caps("video/x-raw,colorimetry=(string)bt709")) is None
+    assert under.close(right, [(230, 240, 14), (13, 235, 237)]) and not under.close(right, [(220, 235, 12), (13, 235, 237)])
