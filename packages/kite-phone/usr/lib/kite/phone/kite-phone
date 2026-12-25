@@ -8,6 +8,7 @@ and asks it to do things; it keeps no state of its own.
 """
 import json
 import os
+import re
 import sys
 import warnings
 
@@ -1011,11 +1012,12 @@ def make_app():
                         else:
                             self.show_lost("It has gone and does not come back by itself.")
                         return
-                    Gio.DBusError.strip_remote_error(e)
+                    # (Gio.DBusError.strip_remote_error() changes a copy of a Python error, not it)
+                    words = re.sub(r"^GDBus\.Error:[\w.]+: ", "", e.message)
                     if method == "GetState":
-                        self.show_lost(e.message)
+                        self.show_lost(words)
                         return
-                    self.show_banner(e.message, "error")
+                    self.show_banner(words, "error")
                     if method == "SetSetting":
                         self.refresh()          # a switch that was refused goes back
                     return
