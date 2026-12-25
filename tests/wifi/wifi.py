@@ -113,17 +113,27 @@ def sends(ns, dev):
 
 def routers_on_ground():
     """Flight mode blocks every Wi-Fi radio the kernel has, and here the routers' are among them: these again."""
-    for entry in os.listdir("/sys/class/rfkill"):
-        try:
-            with open("/sys/class/rfkill/%s/name" % entry) as f:
-                theirs = f.read().strip() in [card[0] for card in away.cards]
-            if theirs:
-                with open("/sys/class/rfkill/%s/soft" % entry, "w") as switch:
-                    switch.write("0")
-        except FileNotFoundError:
-            pass                                # in the list, and gone since (kiteap0's)
+    theirs = [card[0] for card in away.cards]
+
+    def up():
+        for entry in os.listdir("/sys/class/rfkill"):
+            try:
+                with open("/sys/class/rfkill/%s/name" % entry) as f:
+                    if f.read().strip() in theirs:
+                        write_to("/sys/class/rfkill/%s/soft" % entry, "0")
+            except FileNotFoundError:
+                pass                                # in the list, and gone since (kiteap0's)
+        return all("RF-kill" not in subprocess.run(["ip", "netns", "exec", ns, "ip", "link", "set", dev, "up"], capture_output=True, text=True).stderr
+                   for ns, dev in away.names.items())
+    until(up, 10, lambda: "the made-up routers stay blocked: %s" % [
+        (e, open("/sys/class/rfkill/%s/name" % e).read().strip(), open("/sys/class/rfkill/%s/soft" % e).read().strip()) for e in os.listdir("/sys/class/rfkill")])
     for ns, _ssid, _freq, _net in ROUTERS:
         sends(ns, away.names[ns])
+
+
+def write_to(path, words):
+    with open(path, "w") as f:
+        f.write(words)
 
 
 def router(card, ns, ssid, freq, net):
@@ -327,13 +337,15 @@ def main():
         until(lambda: not client.wireless_get_enabled() and device.get_state() <= NM.DeviceState.UNAVAILABLE, 15, state)
         if not flight.is_on():
             raise RuntimeError("it is not said to be on")
-        routers_on_ground()
 
     @check("a hotspot asked for in flight mode says why not")
     def _not_now():
         spot.start()
         until(lambda: spot.error, 5, "nothing is said")
         return spot.error
+
+    time.sleep(1)
+    routers_on_ground()                         # (a fault of the test, not of KiteOS, when this fails)
 
     @check("after flight mode Wi-Fi is back on its network by itself")
     def _landed():
