@@ -619,9 +619,20 @@ class PowerButton:
             self.act(chosen["POWER_BUTTON"], "pressed")
 
     def hold_ran_out(self):
+        """Held, unless the release is known to the compositor already and only not here yet (a busy
+        computer): it is asked for all it has first, as a hold may shut the computer down."""
+        from . import wf
         self.hold_timer = 0
-        if self.presses.hold_ran_out() == "hold":
-            self.act(choices_now()["POWER_HOLD"], "held")
+
+        def decide(_answer=None):
+            if self.presses.hold_ran_out() == "hold":
+                self.act(choices_now()["POWER_HOLD"], "held")
+            return False
+
+        def after_events(_answer):
+            GLib.idle_add(decide)
+        if not wf.order("kite-keyboard/state", then=lambda _a: wf.order("kite-keyboard/state", then=after_events) or decide()):
+            decide()
         return False
 
     def wait_ran_out(self):

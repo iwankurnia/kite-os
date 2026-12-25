@@ -21,3 +21,7 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
 - **system 14, the hotspot beside a connected modem**: done (`kiteshell/hotspot.py`, "spare"), also for a phone's internet by Bluetooth. **Only a laptop with a modem can show it.**
 - **audio 3, the charge limit is offered once**: done (`kiteshell/chargehint.py`): when the charger is plugged in, 200 charge cycles or 85 % of the design capacity, `kite-power charge-limit` says "off", never told before. No timer; the /sys
   files are read only until it was told. **Only a laptop with such a control can show it for real.**
+- **shell 8, a short tap is no long press when something is busy**: done, in three places. (1) `kite-touchpad` (compositor plug-in, **needs the next kite-wayfire-plugins**): a finger held still is a right click in every app; its timer could run
+  out before the lift was read. The lift's own time decides now (tests/touchpad-gesture.cpp; the plug-in compiled, not run: the desk uses the installed one). (2) `kitetouch.still_down`: Files, the desktop and other lists (hold selects), the long
+  press on a tile of Quick settings, the on-screen keyboard's Backspace: the compositor is asked for all it has first, two round trips a long press. Seen in the desk with Wayfire stopped for 0.7 s between touch and lift: 4 of 4 taps were taps,
+  0 of 4 before. (3) The power button's hold (`power.py`), as a hold may shut the computer down.
