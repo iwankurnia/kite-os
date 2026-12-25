@@ -120,7 +120,9 @@ status() {
     else
         echo "On: the small image is taken once a start with this kernel has succeeded."
     fi
-    ls -l "$BOOT"/initrd.img-* "$BOOT"/kite-small-*.img 2>/dev/null | awk '{ printf "  %4d MB  %s\n", $5 / 1000000, $NF }'
+    for f in "$BOOT"/initrd.img-* "$BOOT"/kite-small-*.img; do
+        if [ -e "$f" ]; then printf '  %4d MB  %s\n' "$(($(stat -c %s "$f") / 1000000))" "$f"; fi
+    done
 }
 
 case "${1:-status}" in
