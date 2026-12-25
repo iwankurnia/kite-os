@@ -53,7 +53,7 @@ class NetworksPage(EnginePage):
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        self.rows, self.detail = [], None
+        self.rows, self.detail, self.want_network = [], None, None
         self.view = Gtk.Stack(hhomogeneous=False)
         self.view.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.view.set_transition_duration(100)
@@ -83,6 +83,17 @@ class NetworksPage(EnginePage):
         for w in (self.bulk, self.table, self.note):
             self.body.pack_start(w, False, False, 0)
 
+    def open(self, network=None, **_kw):
+        self.want_network = network
+        if network and self.client is not None and self.rows:
+            self.open_wanted()
+
+    def open_wanted(self):
+        wanted, self.want_network = self.want_network, None
+        row = next((r for r in self.rows if r["name"] == wanted), None)
+        if row is not None:
+            self.open_detail(row)
+
     @staticmethod
     def free(row):
         return row is not None and not row["own"] and not row["used_by"]
@@ -96,6 +107,8 @@ class NetworksPage(EnginePage):
         self.subtitle.set_text("Containers on one network of yours reach each other by their names")
         self.show_rows()
         self.tell_containers(self.containers)
+        if self.want_network:
+            self.open_wanted()
         if self.detail is not None:
             row = self.row_of(self.detail.row["id"])
             if row is None:

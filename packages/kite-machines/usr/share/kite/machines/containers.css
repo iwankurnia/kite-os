@@ -66,10 +66,7 @@ button.kite-machines-more-ports { min-height: 22px; min-width: 24px; padding: 0 
 button.kite-machines-follow { box-shadow: 0 2px 8px alpha(black, 0.20); }
 
 /* the numbers over the list, and the examples */
-.kite-machines-tiles-row > flowboxchild { padding: 0; }
 .kite-machines-tile-number { padding: 0 0 1px 0; }
 .kite-machines-tile-words { padding: 10px 14px; }
 .kite-machines-number { font-size: 13pt; font-weight: 600; }
-button.kite-machines-example { padding: 12px 14px; font-weight: normal; }
-button.kite-machines-example:hover { background-color: @kite_fill; }
 .kite-machines-fact { padding: 6px 14px; min-height: 28px; }

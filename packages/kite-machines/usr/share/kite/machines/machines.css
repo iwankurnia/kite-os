@@ -26,3 +26,8 @@
 button.kite-machines-foot { margin: 0 8px; padding: 6px 8px; border: none; background-color: transparent; box-shadow: none; font-weight: normal; }
 button.kite-machines-foot:hover { background-color: @kite_fill_hover; }
 .kite-machines-foot-title { font-weight: 500; }
+
+/* tiles beside each other, and the ways to begin on an empty page */
+.kite-machines-tiles-row > flowboxchild { padding: 0; }
+button.kite-machines-example { padding: 12px 14px; font-weight: normal; }
+button.kite-machines-example:hover { background-color: @kite_fill; }

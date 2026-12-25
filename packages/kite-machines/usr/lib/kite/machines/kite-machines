@@ -100,8 +100,16 @@ def make_app():
             kiteui.add_class(side, "kite-machines-side")
             kiteui.mica_side(side)
             side.set_size_request(220, -1)
+            find = kiteui.pill_button("Search", icon="system-search-symbolic")
+            find.set_tooltip_text("Find anything here (Ctrl+K)")
+            find.get_child().set_halign(Gtk.Align.START)
+            find.set_margin_top(12)
+            for margin in (find.set_margin_start, find.set_margin_end):
+                margin(8)
+            find.connect("clicked", lambda _b: self.find())
+            side.pack_start(find, False, False, 0)
+            self.connect("key-press-event", self.on_key)
             self.sidebar = kiteui.SideList()
-            self.sidebar.set_margin_top(12)
             self.rows = {}
             for page_id, title, icon, _module, _cls in PAGES:
                 row = Gtk.ListBoxRow()
@@ -146,6 +154,28 @@ def make_app():
             # Streams only while the window can be seen (battery first).
             self.connect("window-state-event", self.on_state)
             self.connect("delete-event", self.on_delete)
+
+        def find(self):
+            from kitemachines import ui_find
+            ui_find.find_dialog(self.ctx, [(p[0], p[1], p[2]) for p in PAGES])
+
+        def on_key(self, _win, event):
+            """Ctrl+K finds anything; Ctrl+F goes to the page's own search field; F5 looks again."""
+            from gi.repository import Gdk
+            key = Gdk.keyval_to_lower(event.keyval)
+            if event.state & Gdk.ModifierType.CONTROL_MASK and key == Gdk.KEY_k:
+                self.find()
+                return True
+            page = self.pages.get(self.current)
+            if event.state & Gdk.ModifierType.CONTROL_MASK and key == Gdk.KEY_f:
+                field = getattr(page, "search", None)
+                if field is not None and field.get_mapped():
+                    field.grab_focus()
+                    return True
+            if event.keyval == Gdk.KEY_F5 and page is not None:
+                self._call(page, "shown")
+                return True
+            return False
 
         # ---- pages ----
         def page(self, page_id):

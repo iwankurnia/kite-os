@@ -40,7 +40,7 @@ class Foot(Gtk.Button):
         context = self.dot.get_style_context()
         (context.add_class if on else context.remove_class)("running")
         if on is None:
-            words = "Not asked yet"
+            words = "Starts when it is needed"
         elif not on:
             words = "Not running"
         elif state.get("running") is None:

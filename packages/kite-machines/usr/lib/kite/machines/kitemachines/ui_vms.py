@@ -31,7 +31,7 @@ from . import util, virt  # noqa: E402
 
 CSS = os.path.join(os.path.dirname(os.environ.get("KITE_MACHINES_CSS", "/usr/share/kite/machines/machines.css")),
                    "vms.css")
-PAGE_WIDTH = 980
+PAGE_WIDTH = 1180
 THUMB_W, THUMB_H = 224, 140
 DETAIL_W, DETAIL_H = 400, 250
 THUMB_SECONDS = 5
@@ -445,9 +445,7 @@ class VmsPage(Gtk.Box):
         self.flow.connect("button-press-event", self.on_flow_press)
         self.flow.connect("popup-menu", self.on_flow_menu_key)
         self.body.pack_start(self.flow, False, False, 0)
-        self.empty = kiteui.empty_state(
-            "kite-machines-vm-symbolic", "No virtual machines yet",
-            "Make one from an installer (an ISO file), or bring one over from VMware Workstation.")
+        self.empty = self.start_here()
         self.empty.set_no_show_all(True)
         self.body.pack_start(self.empty, False, False, 0)
         for hidden in (self.kvm_banner, self.empty):    # (show_all() does nothing on them: their words are
@@ -457,6 +455,36 @@ class VmsPage(Gtk.Box):
         scroller.column.set_margin_top(4)
         main.pack_start(scroller, True, True, 0)
         return main
+
+    def start_here(self):
+        """No machine yet: what one is for, and the three ways to the first."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        state = kiteui.empty_state(
+            "kite-machines-vm-symbolic", "Make your first virtual machine",
+            "A whole computer in a window: try another system, or keep one Windows program at hand, without touching this one.")
+        box.pack_start(state, False, False, 0)
+        ways = Gtk.FlowBox(homogeneous=True, min_children_per_line=1, max_children_per_line=3,
+                           selection_mode=Gtk.SelectionMode.NONE, column_spacing=12, row_spacing=12)
+        kiteui.add_class(ways, "kite-machines-tiles-row")
+        for icon, title, text, callback in (
+                ("kite-machines-pull-symbolic", "Debian or Ubuntu", "Downloaded for you, with its checksum", self.show_new),
+                ("media-optical-symbolic", "An installer you have", "An ISO file, such as Windows 11's", self.show_new),
+                ("document-open-symbolic", "One from VMware", "A copy; the VMware machine stays as it is", self.import_vmware)):
+            button = Gtk.Button()
+            kiteui.add_class(button, "kite-card", "kite-machines-example")
+            line = Gtk.Box(spacing=12)
+            line.pack_start(kiteui.icon_image(icon, 20), False, False, 0)
+            words_ = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            words_.pack_start(kiteui.label(title, "kite-machines-card-title", ellipsize=True), False, False, 0)
+            words_.pack_start(kiteui.label(text, "kite-muted", "kite-small", ellipsize=True), False, False, 0)
+            line.pack_start(words_, True, True, 0)
+            button.add(line)
+            button.set_size_request(220, -1)
+            button.connect("clicked", lambda _b, c=callback: c())
+            ways.add(button)
+            button.get_parent().set_can_focus(False)
+        box.pack_start(ways, False, False, 0)
+        return box
 
     def on_flow_press(self, _flow, event):
         """A right-click (or a long press's button 3) on a tile: its menu."""
@@ -658,11 +686,11 @@ class VmsPage(Gtk.Box):
              running, "system-hibernate-symbolic"),
             ("Shut down", lambda: self.act(name, lambda m: m.shutdown(name)), state == "running",
              "system-shutdown-symbolic"),
-            ("Force off", lambda: self.force_off(name), running or state == "stopping", None),
+            ("Force off…", lambda: self.force_off(name), running or state == "stopping", None),
             None,
             ("Settings", lambda: self.show_settings(name), True, "emblem-system-symbolic"),
-            ("Make a copy", lambda: self.clone(vm), state == "off", "edit-copy-symbolic"),
-            ("Delete", lambda: self.delete(vm), True, "user-trash-symbolic"),
+            ("Make a copy…", lambda: self.clone(vm), state == "off", "edit-copy-symbolic"),
+            ("Delete…", lambda: self.delete(vm), True, "user-trash-symbolic"),
         ]
         menu_at(widget, items)
 
