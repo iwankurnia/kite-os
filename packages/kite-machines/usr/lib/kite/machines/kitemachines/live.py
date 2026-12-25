@@ -117,7 +117,7 @@ class Tile(Gtk.Grid):
         words.pack_start(self.sub, False, False, 0)
         kiteui.add_class(words, "kite-machines-tile-words")
         self.attach(words, 0, 0, 1, 1)
-        self.words = words
+        self.set_vexpand(False)                 # (the spark's own stays inside)
         self.get_accessible().set_name(title)
 
     def set(self, value, sub, number=None):

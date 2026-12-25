@@ -302,6 +302,10 @@ class EnginePage(Gtk.Box):
             return False
         self.ctx.run(lambda: self.load(client), done, failed)
 
+    def tell_containers(self, api_rows):
+        """The side bar's foot hears how many run, from a page that asked for the containers anyway."""
+        self.ctx.tell(running=sum(1 for c in api_rows if (c.get("State") or "").lower() == "running"), total=len(api_rows), cpu=None)
+
     # ---- actions ----
     def act(self, work, done_words=None, widget=None, after=None):
         """WORK() in a thread; a toast with DONE_WORDS (or the error)."""

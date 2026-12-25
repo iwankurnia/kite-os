@@ -152,6 +152,7 @@ class VolumesPage(EnginePage):
             sub += " · " + util.size(total)
         self.subtitle.set_text("%s · %s" % (sub, self.client.title) if rows else self.client.title)
         self.show_rows()
+        self.tell_containers(self.containers)
         if self.want_volume:
             self.open_wanted()
         if self.want_create:

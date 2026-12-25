@@ -66,7 +66,7 @@ class SpaceBar(Gtk.DrawingArea):
             wide = size / total * width
             if wide > 0:
                 cr.set_source_rgba(colour.red, colour.green, colour.blue, shade)
-                cr.rectangle(x, 0, max(1.0, wide - 2), height)
+                cr.rectangle(x, 0, wide if wide >= width else max(1.0, wide - 2), height)
                 cr.fill()
             x += wide
         return False
@@ -272,7 +272,8 @@ class OverviewPage(Gtk.Box):
         on = [r for r in rows if r["running"]]
         stopped = len(rows) - len(on)
         self.count.set("%d running" % len(on) if on else "None running" if not self.data.get("error") else "–",
-                       "%d not running" % stopped if stopped else "%d in all" % len(rows) if rows else "None made yet")
+                       "%d not running" % stopped if stopped else "%d in all" % len(rows) if rows else "None made yet"
+                       if not self.data.get("error") else "The engine does not run")
         if not self.data.get("error"):
             self.ctx.tell(running=len(on), total=len(rows))
         if on and self.on_screen and self.client is not None:

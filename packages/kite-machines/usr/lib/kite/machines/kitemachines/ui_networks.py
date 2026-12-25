@@ -95,6 +95,7 @@ class NetworksPage(EnginePage):
         self.rows = rows
         self.subtitle.set_text("Containers on one network of yours reach each other by their names")
         self.show_rows()
+        self.tell_containers(self.containers)
         if self.detail is not None:
             row = self.row_of(self.detail.row["id"])
             if row is None:

@@ -43,7 +43,9 @@ class Foot(Gtk.Button):
             words = "Not asked yet"
         elif not on:
             words = "Not running"
-        elif not state.get("running"):
+        elif state.get("running") is None:
+            words = "Ready"
+        elif not state["running"]:
             words = "Nothing runs"
         else:
             words = "%s running" % util.plural(state["running"], "container")

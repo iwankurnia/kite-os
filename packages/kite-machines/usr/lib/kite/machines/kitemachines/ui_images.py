@@ -384,7 +384,8 @@ class ImagesPage(EnginePage):
             self.ctx.toast("That image is not on this computer any more.")
 
     def load(self, client):
-        return containers.image_rows(client.images(), client.containers(all=True))
+        self.containers = client.containers(all=True)
+        return containers.image_rows(client.images(), self.containers)
 
     def show_data(self, rows):
         self.rows = rows
@@ -393,6 +394,7 @@ class ImagesPage(EnginePage):
         self.subtitle.set_text("%s · %s · %s" % (util.plural(count, "image"), util.size(total) or "0 B",
                                                  self.client.title) if rows else self.client.title)
         self.show_rows()
+        self.tell_containers(self.containers)
         if self.want_image:
             self.open_wanted()
         if self.want_action:
@@ -487,7 +489,8 @@ class ImagesPage(EnginePage):
             return
 
         def work(say, box):
-            if target not in (row["title"], row["ref"]):
+            tagged = target not in (row["title"], row["ref"]) and not any(r["title"] == target or r["ref"] == target for r in self.rows)
+            if tagged:
                 client.tag_image(row["id"], name, version)
             tracker = containers.PullProgress()
 
@@ -497,6 +500,11 @@ class ImagesPage(EnginePage):
             try:
                 client.push_sync("%s:%s" % (name, version), step, box)
             except engine.EngineError as e:
+                if tagged:                      # the name was for this push only
+                    try:
+                        client.remove_image("%s:%s" % (name, version))
+                    except engine.EngineError:
+                        pass
                 raise engine.EngineError(containers.push_error_words(target, str(e))) from None
         ui_dialog.job(self.ctx, "Pushing %s" % target, work, lambda _r: self.ctx.toast("Pushed %s" % target), "Asking the registry…")
 
@@ -538,7 +546,7 @@ class ImagesPage(EnginePage):
         else:
             text = "It can be pulled again later." if one else "They can be pulled again later."
         if not one:
-            text = ", ".join(r["title"] for r in rows[:6]) + (" and %d more" % (len(rows) - 6) if len(rows) > 6 else "") + ". " + text
+            text = ", ".join(r["title"] if not r["dangling"] else r["short_id"] for r in rows[:6]) + (" and %d more" % (len(rows) - 6) if len(rows) > 6 else "") + ". " + text
         if not kiteui.confirm(self.ctx.window, "Delete %s?" % (title if one else "%d images" % len(rows)), text,
                               ok="Delete anyway" if used else "Delete", destructive=True):
             return
@@ -692,6 +700,8 @@ def replace(box, widget):
     place = kiteui.focus_place(box)
     for child in box.get_children():
         child.destroy()
+    if isinstance(widget, Gtk.ListBox):
+        widget.set_valign(Gtk.Align.START)      # as tall as its rows
     box.pack_start(widget, True, True, 0)
     box.show_all()
     kiteui.focus_at(box, place)

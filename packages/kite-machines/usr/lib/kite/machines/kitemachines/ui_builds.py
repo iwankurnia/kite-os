@@ -19,7 +19,7 @@ from .ui_containers import BulkBar, EnginePage, menu_at, short_path, state_dot, 
 from .ui_images import DetailPage  # noqa: E402
 from .ui_table import Column, Item, Line, Table, name_cell, set_sub, text_cell  # noqa: E402
 
-COLUMNS = (Column("status", "Status", 92, keep=5), Column("steps", "Steps", 110, keep=2), Column("took", "Took", 90, keep=3, right=True),
+COLUMNS = (Column("status", "Status", 92, keep=5), Column("steps", "Steps", 150, keep=2), Column("took", "Took", 90, keep=3, right=True),
            Column("started", "Started", 118, keep=4))
 STATES = {"running": ("Building", "accent", "busy"), "done": ("Built", None, "running"), "failed": ("Failed", "warning", "failed"),
           "stopped": ("Stopped", None, "stopped")}
@@ -39,7 +39,7 @@ def steps_of(record):
     said = record.get("summary") or {}
     if not said.get("of"):
         return ""
-    return "%d of %d%s" % (said["steps"], said["of"], ", %d cached" % said["cached"] if said["cached"] else "")
+    return "%d of %d steps%s" % (said["steps"], said["of"], ", %d cached" % said["cached"] if said["cached"] else "")
 
 
 def build_line(page, table, record):

@@ -17,6 +17,8 @@ A Line lays its cells out by itself: every line of a table has the same width, s
 under each other, and where there is no room for a column no line shows it. Sorted by a click on a
 column's title; the choice is kept per table in Machines' settings.
 """
+import re
+
 import gi
 
 gi.require_version("Gdk", "3.0")
@@ -29,6 +31,11 @@ PAD = 14                        # px at a line's ends, as .kite-row
 GAP = 12
 CHECK = 18
 BUTTON = 38                     # a round button and the room beside it
+
+
+def natural(text):
+    """web-2 before web-10."""
+    return [(0, int(part), "") if part.isdecimal() else (1, 0, part) for part in re.split(r"(\d+)", text) if part]
 
 
 class Column:
@@ -325,10 +332,10 @@ class Table(Gtk.Box):
 
         def value(item):
             v = item.sort.get(self.sort_key, item.sort.get("name", ""))
-            return (1, v) if isinstance(v, str) else (0, v)
+            return (1, natural(v)) if isinstance(v, str) else (0, v)
 
         def name(item):
-            return str(item.sort.get("name", "")).lower()
+            return natural(str(item.sort.get("name", "")).lower())
 
         def ordered(items, of=lambda i: i):
             return sorted(sorted(items, key=lambda i: name(of(i))), key=lambda i: value(of(i)), reverse=self.down)

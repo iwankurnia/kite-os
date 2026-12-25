@@ -306,7 +306,8 @@ def _os_words(e):
 def _message(data, status):
     try:
         obj = json.loads(data.decode("utf-8", "replace"))
-        text = obj.get("message") or obj.get("cause") or ""
+        text = (obj.get("message") or obj.get("error") or (obj.get("errorDetail") or {}).get("message")
+                or obj.get("cause") or "")
     except (ValueError, AttributeError):
         text = data.decode("utf-8", "replace").strip()[:400]
     if not text:
