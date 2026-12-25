@@ -67,7 +67,7 @@ Docker Desktop's side is from its manual (docs.docker.com/desktop, read on 25 De
 - Stopping a project went one container after the other, ten seconds each; nothing showed that something was being done.
 - Every change made the whole list anew. Lines stay now, with the keyboard, the ticks and the place.
 - Stats came every 5 s, and only for one container.
-- Networks and the Overview could not be read when the engine stopped; the Overview now says so and finds it again.
+- The Overview was read once: a container that started or stopped, or an engine that went away, was not seen until it was opened again.
 - The first virtual machine's page only named two buttons; it has its ways to begin.
 
 ## Tried for real
