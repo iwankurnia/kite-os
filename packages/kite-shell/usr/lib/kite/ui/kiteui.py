@@ -172,6 +172,8 @@ class Window(Gtk.ApplicationWindow):
         self._caption_fix_queued = False
         self.header.connect("size-allocate", self._caption_buttons_allocated)
         self._mica_setup()
+        # GtkApplicationWindow keeps its actions to the end of its life, and what they call keeps the window
+        self.connect_after("destroy", lambda *_: [self.remove_action(name) for name in self.list_actions()])
         # a finger's touch that the compositor cancels (its edge swipe, its
         # held lift) leaves no GTK widget with its press still down
         # (kitetouch.watch_cancels: found on the Fujitsu, Files' side bar)
@@ -292,6 +294,8 @@ class Window(Gtk.ApplicationWindow):
         # in the bar's true centre as a compact pill, as Notes' tools do
         # (owner, 2026-12-22). After set_custom_title, which centres it.
         self.header.set_custom_title(widget)
+        # GtkHeaderBar only lets go of it at its end, and the tabs' buttons would then keep the window for good
+        self.header.connect("destroy", lambda *_: widget.destroy())
         if widget is not None:
             widget.show_all()
 
@@ -2146,7 +2150,7 @@ class TitleTabs(Gtk.Box):
         self.scroller.set_propagate_natural_width(True)
         self.scroller.set_shadow_type(Gtk.ShadowType.NONE)
         self.scroller.set_valign(Gtk.Align.FILL)
-        self.scroller.add(self.row)
+        let_go(self.scroller).add(self.row)
         self.scroller.get_child().set_shadow_type(Gtk.ShadowType.NONE)
         self.scroller.connect("scroll-event", self._wheel)
         # Arrows at the ends of a row that does not fit: hidden tabs are
