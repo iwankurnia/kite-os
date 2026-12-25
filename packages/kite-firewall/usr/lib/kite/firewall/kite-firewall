@@ -267,18 +267,6 @@ def make_app():
                 if self.layout.is_open():
                     self.layout.close()
 
-        def focus_place(self, page):
-            """Where in PAGE the keyboard is: the way down to it, child by child."""
-            place, widget = [], self.get_focus()
-            while widget is not None and widget is not page:
-                parent = widget.get_parent()
-                children = parent.get_children() if isinstance(parent, Gtk.Container) else []
-                if widget not in children:
-                    return []
-                place.insert(0, children.index(widget))
-                widget = parent
-            return place if widget is page else []
-
         def show_page(self, page_id, keep=False):
             """KEEP: the same page, made again: at the same height, the keyboard where it was."""
             self.read()
@@ -286,7 +274,7 @@ def make_app():
             old = self.stack.get_child_by_name(page_id)
             scroll, place = None, []
             if old is not None and keep:
-                scroll, place = old.get_vadjustment().get_value(), self.focus_place(old)
+                scroll, place = old.get_vadjustment().get_value(), kiteui.focus_place(old)
             body = getattr(self, "page_" + page_id)()
             scroller = kiteui.page(*body, width=720)
             name = page_id if old is None else page_id + "-new"
@@ -302,17 +290,7 @@ def make_app():
                     adjustment.disconnect(waiting)
                     adjustment.set_value(scroll)
                 waiting = scroller.get_vadjustment().connect("changed", laid_out)
-            if place:
-                widget = scroller
-                for step in place:
-                    children = widget.get_children() if isinstance(widget, Gtk.Container) else []
-                    if step >= len(children):
-                        break
-                    widget = children[step]
-                if widget.get_can_focus():
-                    widget.grab_focus()
-                else:
-                    widget.child_focus(Gtk.DirectionType.TAB_FORWARD)
+            kiteui.focus_at(scroller, place)
             self.current = page_id
             for row in self.sidebar.get_children():
                 if row.page_id == page_id and self.sidebar.get_selected_row() is not row:

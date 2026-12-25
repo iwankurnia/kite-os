@@ -808,6 +808,41 @@ def let_go(scroller):
     return scroller
 
 
+def focus_place(top):
+    """Where in TOP the keyboard is: the way down to it, child by child ([]: elsewhere). With
+    focus_at() a page that is made again keeps the keyboard's place, which would else be lost."""
+    window = top.get_toplevel()
+    widget = window.get_focus() if isinstance(window, Gtk.Window) else None
+    place = []
+    while widget is not None and widget is not top:
+        parent = widget.get_parent()
+        children = parent.get_children() if isinstance(parent, Gtk.Container) else []
+        if widget not in children:
+            return []
+        place.insert(0, children.index(widget))
+        widget = parent
+    return place if widget is top else []
+
+
+def focus_at(top, place):
+    """The keyboard goes to PLACE of TOP (from focus_place), or near it when that is gone."""
+    if not place:
+        return
+    widget = top
+    for step in place:
+        children = widget.get_children() if isinstance(widget, Gtk.Container) else []
+        if not children:
+            break
+        widget = children[min(step, len(children) - 1)]
+    while widget is not None:
+        if widget.get_can_focus() and widget.is_sensitive():
+            widget.grab_focus()
+            return
+        if widget.child_focus(Gtk.DirectionType.TAB_FORWARD) or widget is top:
+            return
+        widget = widget.get_parent()
+
+
 # ------------------------------------------------------------ cards, rows --
 class Reflow(Gtk.Container):
     """LEAD (words) and TRAIL (a switch, drop-down, slider or button) side by
