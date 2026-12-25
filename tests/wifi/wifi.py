@@ -93,16 +93,41 @@ def away(card, ns):
     sh("ip", "link", "set", "lo", "up", ns=ns)
     name = re.search(r"Interface (\S+)", sh("iw", "dev", ns=ns)).group(1)
     sh("ip", "link", "set", name, "up", ns=ns)
+    away.cards.append(card)
+    away.names[ns] = name
     return name
+
+
+away.cards, away.names, running = [], {}, {}
+
+
+def sends(ns, dev):
+    """Its access point (again)."""
+    if ns in running:
+        running[ns].kill()
+        running[ns].wait()
+    sh("ip", "link", "set", dev, "up", ns=ns)
+    running[ns] = start(ns, "wpa_supplicant", "-i", dev, "-c", os.path.join(work, ns + ".conf"), ns=ns)
+    until(lambda: "AP-ENABLED" in said(ns), 15, lambda: "the made-up router does not start: " + said(ns)[-300:])
+
+
+def routers_on_ground():
+    """Flight mode blocks every Wi-Fi radio the kernel has, and here the routers' are among them: these again."""
+    for entry in os.listdir("/sys/class/rfkill"):
+        with open("/sys/class/rfkill/%s/name" % entry) as f:
+            if f.read().strip() in [card[0] for card in away.cards]:
+                with open("/sys/class/rfkill/%s/soft" % entry, "w") as switch:
+                    switch.write("0")
+    for (ns, _ssid, _freq, net) in ROUTERS:
+        sends(ns, away.names[ns])
 
 
 def router(card, ns, ssid, freq, net):
     dev = away(card, ns)
-    conf = write(ns + ".conf", "network={\nssid=%s\nmode=2\nfrequency=%d\nkey_mgmt=WPA-PSK\nproto=RSN\npairwise=CCMP\npsk=\"%s\"\n}\n"
+    write(ns + ".conf", "network={\nssid=%s\nmode=2\nfrequency=%d\nkey_mgmt=WPA-PSK\nproto=RSN\npairwise=CCMP\npsk=\"%s\"\n}\n"
                  % (quoted(ssid), freq, PASSWORD))
     sh("ip", "address", "add", net + ".1/24", "dev", dev, ns=ns)
-    start(ns, "wpa_supplicant", "-i", dev, "-c", conf, ns=ns)
-    until(lambda: "AP-ENABLED" in said(ns), 15, lambda: "the made-up router does not start: " + said(ns)[-300:])
+    sends(ns, dev)
     start(ns + "-dhcp", "dnsmasq", "--keep-in-foreground", "--port=0", "--interface=" + dev, "--bind-interfaces", "--no-resolv", "--no-hosts",
           "--conf-file=/dev/null", "--dhcp-range=%s.50,%s.90,1h" % (net, net), "--dhcp-leasefile=" + os.path.join(work, ns + ".leases"), "--user=root", ns=ns)
 
@@ -267,6 +292,7 @@ def main():
     def _guest():
         if spot.phase != hotspot.ON:
             raise RuntimeError("no hotspot")
+        start("events", hotspot.IW, "event")
         found = []
         spot.password(found.append)
         until(lambda: found, 10, "its password cannot be read")
@@ -276,7 +302,7 @@ def main():
         address = offer(guest, "guest")
         if not address:
             raise RuntimeError("no address was offered")
-        until(lambda: spot.view()["devices"] == 1, 10, lambda: "counted: %s" % spot.view()["devices"])
+        until(lambda: spot.view()["devices"] == 1, 10, lambda: "counted: %s; iw event said: %s" % (spot.view()["devices"], said("events")[-300:]))
         return address
 
     @check("the hotspot stops, its interface is gone, Wi-Fi stays")
@@ -297,6 +323,7 @@ def main():
         until(lambda: not client.wireless_get_enabled() and device.get_state() <= NM.DeviceState.UNAVAILABLE, 15, state)
         if not flight.is_on():
             raise RuntimeError("it is not said to be on")
+        routers_on_ground()
 
     @check("a hotspot asked for in flight mode says why not")
     def _not_now():

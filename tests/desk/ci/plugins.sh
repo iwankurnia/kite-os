@@ -14,4 +14,4 @@ if changed "$1" patches/wayfire; then build build-patched.sh; fi
 sudo chown -R "$(id -u)" plugins
 for deb in plugins/debs/kite-wayfire*.deb; do [ ! -e "$deb" ] || dpkg-deb -x "$deb" plugins; done
 rm -r plugins/debs
-find plugins -type f | head -40
+du -sh plugins
