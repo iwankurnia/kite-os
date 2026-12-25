@@ -83,3 +83,10 @@ command: Run in Terminal, Run without a window, Write it in the search box, Remo
 
 ## Not tried
 A real touch screen and the on-screen keyboard (the rig brings none up), a second monitor, a real indexer, a really full disk (the error was made), a screen reader by ear (the names were read).
+
+## Open: the shell ended once
+In one of 15 runs of `stress --only shell` (seed 12, the second run on that desk, 25 December 23:56:27) kite-shell ended with status 1:
+`Gdk-CRITICAL: gdk_wayland_window_get_wl_surface: assertion 'GDK_IS_WAYLAND_WINDOW (window)' failed`, then `Error 22 (Invalid argument) dispatching to Wayland display`. The guard started it again. The last steps were quick settings opened,
+some of its controls, two windows closed, and a drag from the Trash on the desktop. A window without a surface was handed to the compositor (a drag or a pop-up begun on something that had just gone); which one is **not known**.
+Not repeated: seeds 11 to 18 (12 four times), 270 drags from the desktop's icon between pop-ups, a drag and a menu of Start begun in every moment of its closing and rebuilding, with a handler that writes the Python stack at such a message. A right click while Start fades out
+still opened a menu on the window that was going: it opens none now, but that was not shown to be the cause.

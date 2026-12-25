@@ -1718,6 +1718,8 @@ def _make_start(app):
 
         def pop_menu(self, menu, widget, event):
             """At the pointer, or under WIDGET when a key asked for it (no EVENT)."""
+            if not self.is_open:             # pressed while Start fades out: its window is about to go
+                return
             menu.show_all()
             self.busy_add(1)
             menu.connect("deactivate", lambda *_: self.busy_add(-1))
