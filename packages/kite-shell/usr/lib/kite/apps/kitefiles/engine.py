@@ -857,6 +857,7 @@ def _message(e):
             errno.ENOSPC: "There is no space left on the drive.",
             errno.EROFS: "The drive is read-only.",
             errno.EFBIG: TOO_LARGE,
+            errno.EINVAL: "This drive does not take such a name (a card or stick takes none of \" * : < > ? \\ |).",
             errno.ENAMETOOLONG: "The name is too long for this drive.",
             errno.ENOENT: "It is no longer there.",
             errno.EDQUOT: "Your disk quota is full.",

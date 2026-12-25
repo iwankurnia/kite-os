@@ -678,7 +678,7 @@ def make_app():
                     os.makedirs(folder, exist_ok=True)
                     target = common.write_new(lambda: shots.unique_name(folder), lambda tmp: shutil.copyfile(self.temp, tmp))
                 else:
-                    shutil.copyfile(self.temp, target)
+                    common.write_over(target, lambda tmp: shutil.copyfile(self.temp, tmp))
             except OSError as e:
                 kiteui.message(self, "Could not save the screenshot", e.strerror or str(e), error=True)
                 return None
@@ -735,7 +735,7 @@ def make_app():
                 return
             exe = shutil.which("kite-preview") or "kite-preview"
             try:
-                subprocess.Popen([exe, path], start_new_session=True)
+                common.own_scope(subprocess.Popen([exe, path], start_new_session=True).pid, "kite-preview")
             except OSError as e:
                 kiteui.message(self, "Could not open Preview", e.strerror or str(e), error=True)
 
