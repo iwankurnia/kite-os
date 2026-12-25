@@ -522,7 +522,7 @@ def make_app():
         def page_blocked(self):
             body = [kiteui.page_title("Blocked",
                                       "Connections the firewall stopped since this computer started. "
-                                      "Nothing going out is ever blocked.")]
+                                      "What goes out is not listed here.")]
             if not self.blocked_apps and not self.blocked_other:
                 body.append(kiteui.empty_state("emblem-ok-symbolic", "Nothing blocked",
                                                self.quiet_words()))
