@@ -1,10 +1,10 @@
 Package: kite-firewall
-Version: 1.0.1
+Version: 1.0.2
 Section: net
 Priority: optional
 Architecture: all
 Maintainer: KiteOS builder <root@localhost>
-Depends: kite-shell (>= 2.1.37), nftables, network-manager, python3, python3-gi, gir1.2-gtk-3.0,
+Depends: kite-shell (>= 2.1.88), nftables, network-manager, python3, python3-gi, gir1.2-gtk-3.0,
  gir1.2-glib-2.0, pkexec
 Description: KiteOS Firewall: block connections coming in to this computer
  Blocks connections that other computers start towards this one, unless
