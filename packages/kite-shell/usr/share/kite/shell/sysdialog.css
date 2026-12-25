@@ -46,8 +46,8 @@ button.kite-dialog-button.accent {
     color: @theme_selected_fg_color;
     font-weight: 600;
 }
-button.kite-dialog-button.accent:hover { background-color: shade(@theme_selected_bg_color, 1.08); }
-button.kite-dialog-button.accent:active { background-color: shade(@theme_selected_bg_color, 0.92); }
+button.kite-dialog-button.accent:hover { background-color: shade(@theme_selected_bg_color, 0.93); }
+button.kite-dialog-button.accent:active { background-color: shade(@theme_selected_bg_color, 0.86); }
 /* Switched off, an accent button is a plain grey one, as kite-ui.css's and
  * Windows 11's (a half-faded accent reads as a glitch, worst on dark). */
 button.kite-dialog-button.accent:disabled {
