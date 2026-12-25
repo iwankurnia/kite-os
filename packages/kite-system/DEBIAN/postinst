@@ -15,7 +15,24 @@ build_plymouth_theme() {
     fi
 }
 
-# Rebuild grub.cfg when it does not have the current failed-boot mark yet:
+# Does the boot line in grub.cfg have what /etc/default/grub.d/kite-idle.cfg
+# asks for (or no longer asks for)? GRUB's own way of reading those files, in a
+# shell of its own.
+idle_words_fit() {
+    want=$(
+        set +e
+        for f in /etc/default/grub /etc/default/grub.d/*.cfg; do
+            # shellcheck disable=SC1090
+            if [ -e "$f" ]; then . "$f"; fi
+        done >/dev/null 2>&1
+        case " $GRUB_CMDLINE_LINUX $GRUB_CMDLINE_LINUX_DEFAULT " in *" rcu_nocbs=all "*) echo yes ;; *) echo no ;; esac
+    ) || want=no
+    if grep -q '^[[:space:]]*linux.* rcu_nocbs=all' "$1" 2>/dev/null; then have=yes; else have=no; fi
+    [ "$want" = "$have" ]
+}
+
+# Rebuild grub.cfg when it does not have the current failed-boot mark yet, or
+# not the boot line it should have:
 # only on an installed system that boots with GRUB, never in the live-build
 # chroot or the installer's target (Calamares runs update-grub itself).
 update_grub_once() {
@@ -25,7 +42,7 @@ update_grub_once() {
     if command -v ischroot >/dev/null 2>&1 && ischroot; then
         return 0
     fi
-    grep -q 'kite-failed-boot 1' "$cfg" 2>/dev/null && return 0
+    if grep -q 'kite-failed-boot 1' "$cfg" 2>/dev/null && idle_words_fit "$cfg"; then return 0; fi
     update-grub >/dev/null 2>&1 || echo "kite-system: update-grub failed; run it once by hand" >&2
 }
 

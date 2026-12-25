@@ -360,7 +360,7 @@ check "no flag files: arguments only" test "$out" = x
 echo "== kite-power (saving power on battery) and TLP settings"
 KP=$REPO/packages/kite-system/usr/sbin/kite-power
 PW=$T/power; mkdir -p "$PW/run" "$PW/bin"
-kp_py() { KITE_SYS="$PW/sys" KITE_RUN="$PW/run" KITE_ETC="$PW/etc" KITE_VAR="$PW/var" KITE_TLP_BOOST="$PW/61-kite-boost.conf" PATH="$PW/bin:$PATH" python3 - "$KP" <<KPEOF
+kp_py() { KITE_SYS="$PW/sys" KITE_PROC="$PW/proc" KITE_RUN="$PW/run" KITE_ETC="$PW/etc" KITE_VAR="$PW/var" KITE_TLP_BOOST="$PW/61-kite-boost.conf" PATH="$PW/bin:$PATH" python3 - "$KP" <<KPEOF
 import importlib.machinery, importlib.util, os, sys
 loader = importlib.machinery.SourceFileLoader("kp", sys.argv[1])
 spec = importlib.util.spec_from_loader("kp", loader); kp = importlib.util.module_from_spec(spec); loader.exec_module(kp)
@@ -550,6 +550,26 @@ check "time in the deepest idle state noted where the firmware counts it; the re
     "$SLEEP_FAKE"'r = os.environ["KITE_SYS"] + "/devices/system/cpu/cpuidle/low_power_idle_system_residency_us"; put(r, "1000000\n"); battery(3000000); kp.sleep_pre("suspend"); note = json.loads(get(kp.SLEEP_PRE)); note["t"] -= 1000; put(kp.SLEEP_PRE, json.dumps(note)); put(r, "901000000\n"); kp.sleep_post("suspend"); assert kp.sleeps()[-1]["deep_pct"] == 90, kp.sleeps()[-1]
 [slept(900, 2990000) for _ in range(35)]; assert len(kp.sleeps()) == kp.SLEEP_KEEP == 30
 kp.sleep_post("suspend"); assert len(kp.sleeps()) == 30'
+check "what woke the laptop: lid, power button, timer, a USB mouse and the network told apart; the charger that reports after every sleep only when alone" kp_py \
+    "$SLEEP_FAKE"'S = os.environ["KITE_SYS"]; os.environ["SYSTEMD_SLEEP_ACTION"] = "suspend"
+SOURCES = {"PNP0C0D:00": 3, "PNP0C0C:00": 0, "rtc_cmos": 7, "3-7.1": 1, "0000:00:14.3": 0, "AC": 5}
+def counts(**new):
+    for i, (name, n) in enumerate(SOURCES.items()):
+        put(S + "/class/wakeup/wakeup%d/name" % i, name + "\n"); put(S + "/class/wakeup/wakeup%d/event_count" % i, "%d\n" % (n + new.get("n%d" % i, 0)))
+put(S + "/bus/usb/devices/3-7.1/product", "USB Optical Mouse\n"); put(S + "/bus/pci/devices/0000:00:14.3/class", "0x028000\n")
+def woken(**new):
+    counts(); battery(3000000); kp.sleep_pre("suspend"); counts(**new); kp.sleep_post("suspend"); return kp.sleeps()[-1].get("woken_by")
+assert [woken(n0=1, n5=2), woken(n1=1, n5=1), woken(n2=1), woken(n3=2, n5=1), woken(n4=1), woken(n5=1), woken()] == \
+    ["the lid", "the power button", "a timer", "USB Optical Mouse (USB)", "the network", "the charger", None], [kp.sleep_words(e) for e in kp.sleeps()]
+os.environ["KITE_PROC"] = S; kp.PROC = S
+put(S + "/power/pm_wakeup_irq", "1\n"); put(S + "/interrupts", "            CPU0       CPU1\n   1:        12          3  IR-IO-APIC    1-edge      i8042\n")
+assert woken(n5=1) == "the keyboard or touchpad" and woken(n0=1) == "the lid"
+assert kp.sleep_words(kp.sleeps()[-1]).endswith(", woken by the lid") and "woken by the lid" in kp.sleep_report()[-1]'
+check "the lockup detector is off in Battery saver and Balanced and comes back; one switched off by somebody else stays off" kp_py \
+    'W = kp.WATCHDOG = os.environ["KITE_SYS"] + "/soft_watchdog"; put(W, "1\n")
+kp.tune_watchdog("saving"); assert get(W) == "0", get(W)
+kp.tune_watchdog("balanced"); kp.tune_watchdog("ac"); assert get(W) == "1" and not os.path.exists(kp.WATCHDOG_MARK)
+put(W, "0\n"); kp.tune_watchdog("saving"); kp.tune_watchdog("full"); assert get(W) == "0"'
 check "systemd's sleep hook hands both ends of a sleep to kite-power, and never fails a sleep" bash -c \
     "h='$REPO/packages/kite-system/usr/lib/systemd/system-sleep/kite-sleep-record'; grep -q 'pre|post) /usr/sbin/kite-power sleep \"\$1\" \"\${2:-suspend}\" || true' \"\$h\" && [ \"\$(tail -n 1 \"\$h\")\" = 'exit 0' ]"
 check "the sleep record is the hook's to write: not through the polkit action" kp_py \
@@ -1539,6 +1559,33 @@ sed -e "s#/etc/#$T/mnt/etc/#g" -e "s#/usr/share/plymouth/#$T/mnt/plymouth/#g" -e
 check "kite-system purge without a resume drop-in skips update-grub" bash -c "! grep -q update-grub '$T/mnt/calls'"
 touch "$T/mnt/etc/default/grub.d/kite-resume.cfg"; mnt "$T/mnt/system-postrm" purge
 check "kite-system purge drops the resume drop-in and runs update-grub" bash -c "[ ! -e '$T/mnt/etc/default/grub.d/kite-resume.cfg' ] && grep -qx 'update-grub ' '$T/mnt/calls'"
+
+# The boot line with fewer wake-ups (kite-idle.cfg), on computers that are installed already
+IC=$REPO/packages/kite-system/etc/default/grub.d/kite-idle.cfg
+check "kite-idle.cfg adds its words to the boot line behind the others; KITE_FEWER_WAKEUPS=no in an earlier file leaves them out" bash -c \
+    "a=\$(GRUB_CMDLINE_LINUX_DEFAULT='quiet splash'; . '$IC'; echo \"\$GRUB_CMDLINE_LINUX_DEFAULT\"); b=\$(KITE_FEWER_WAKEUPS=no; GRUB_CMDLINE_LINUX_DEFAULT=quiet; . '$IC'; echo \"\$GRUB_CMDLINE_LINUX_DEFAULT\"); [ \"\$a\" = 'quiet splash rcu_nocbs=all workqueue.power_efficient=1' ] && [ \"\$b\" = quiet ]"
+G=$T/grubonce; mkdir -p "$G/etc/default/grub.d" "$G/etc/grub.d" "$G/boot/grub" "$G/bin"
+: > "$G/etc/default/grub"; cp "$REPO/packages/kite-system/etc/default/grub.d/"*.cfg "$G/etc/default/grub.d/"; touch "$G/etc/grub.d/01_kite_failed_boot"; chmod +x "$G/etc/grub.d/01_kite_failed_boot"
+{ sed -n '/^idle_words_fit() {/,/^}/p; /^update_grub_once() {/,/^}/p' "$SP/postinst" | sed "s#/etc/#$G/etc/#g; s#/boot/#$G/boot/#g"; echo "update_grub_once"; } > "$G/once"
+# (as grub-mkconfig does: the mark, and a boot line from the same files)
+cat > "$G/bin/update-grub" <<GRUB
+#!/bin/sh
+echo x >> "$G/calls"
+for f in "$G"/etc/default/grub "$G"/etc/default/grub.d/*.cfg; do . "\$f"; done
+printf '# kite-failed-boot 1\n\tlinux\t/vmlinuz root=x ro %s\n\tlinux\t/vmlinuz root=x ro single\n' "\$GRUB_CMDLINE_LINUX_DEFAULT" > "$G/boot/grub/grub.cfg"
+GRUB
+printf '#!/bin/sh\nexit 1\n' > "$G/bin/ischroot"; chmod +x "$G/bin/"*
+once() { : > "$G/calls"; PATH="$G/bin:$PATH" sh -e "$G/once" && wc -l < "$G/calls" | tr -d ' '; }
+printf '# kite-failed-boot 1\n\tlinux\t/vmlinuz root=x ro quiet splash\n' > "$G/boot/grub/grub.cfg"
+check "an installed computer gets the new boot line once: update-grub runs, and not again at the next update" bash -c "[ '$(once)' = 1 ] && [ '$(once)' = 0 ] && grep -q 'linux.* rcu_nocbs=all workqueue.power_efficient=1' '$G/boot/grub/grub.cfg'"
+echo KITE_FEWER_WAKEUPS=no > "$G/etc/default/grub.d/00-local.cfg"
+check "the way back: the line in 00-local.cfg takes them out, and an update never brings them again" bash -c "[ '$(once)' = 1 ] && [ '$(once)' = 0 ] && ! grep -q rcu_nocbs '$G/boot/grub/grub.cfg'"
+touch "$T/mnt/etc/default/grub.d/kite-idle.cfg"; mkdir -p "$T/mnt/boot/grub"; echo ' linux /vmlinuz quiet rcu_nocbs=all' > "$T/mnt/boot/grub/grub.cfg"
+: > "$T/mnt/calls"; mnt "$T/mnt/system-postrm" upgrade 1.5.99
+check "an update to a later kite-system leaves the boot line alone" bash -c "[ -e '$T/mnt/etc/default/grub.d/kite-idle.cfg' ] && ! grep -q update-grub '$T/mnt/calls'"
+mnt "$T/mnt/system-postrm" upgrade 1.5.23
+check "going back to one from before it takes the words out" bash -c "[ ! -e '$T/mnt/etc/default/grub.d/kite-idle.cfg' ] && grep -q update-grub '$T/mnt/calls'"
+rm -f "$T/mnt/boot/grub/grub.cfg"
 CP=$REPO/packages/kite-chromebook/DEBIAN
 check "kite-chromebook prerm no longer waits for a purge dpkg never sends" bash -c "! grep -v '^#' '$CP/prerm' | grep -q purge"
 sed -e "s#/etc/#$T/mnt/etc/#g" -e "s#/var/lib/kite/#$T/mnt/var/lib/kite/#g" "$CP/postrm" > "$T/mnt/cb-postrm"
