@@ -215,13 +215,10 @@ def sync_rows(card, wanted):
 
 def measure_rows(card):
     """After rows of CARD came, went or moved: which one is last (it has no
-    line under it) changed, and GTK 3 may keep the old height of one, whose
-    line is then not drawn. Asked for once the new style is in force."""
-    def again():
-        for row in card.get_children():
-            row.queue_resize()
-        return False
-    GLib.idle_add(again)
+    line under it) changed, and GTK 3 may go on taking an earlier one for it,
+    without its line. Only a new look at its style helps."""
+    for row in card.get_children():
+        row.reset_style()
 
 
 # ---------------------------------------------------------------- controls --

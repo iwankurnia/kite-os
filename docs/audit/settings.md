@@ -40,4 +40,15 @@ By page
 ## Shared changes asked for (the main session's files, not made here)
 
 - `kitetheme.py`: with GTK's HighContrast theme in use the dark layers must come off, or High contrast in dark mode is black words on a dark page (seen; unreadable). In `Follower.apply()` treat the mode as light for scope "app" while `gtk-theme-name` is HighContrast, and follow `notify::gtk-theme-name`.
+- `kiteui.banner()`: beside a long button the words get a column of a few letters in a narrow window (Settings > Troubleshoot > System log at 360 px): `Reflow` in place of the box.
 - `kiteui.short_words()`: a pill button's limit is lost at the first `set_label()` (GTK makes a new label). Watch the button's `notify::label` and apply it again.
+
+## Not checked, and why
+
+- No real Wi-Fi, Bluetooth, VPN, printer, fingerprint reader, infrared camera, NVIDIA chip or second screen in the desk: joining with a wrong password, pairing, a VPN that fails, enrolling a finger and the arrangement picture were read, not run.
+- The desk's sound devices take no volume or mute from pactl itself, so the sliders' effect was not seen; that nothing records before Test, and that it stops, was (`pactl list source-outputs`).
+- Anything behind a password question (polkit): accounts, login background, firmware, drivers.
+
+## Left
+
+- A question from a Bluetooth device ("Pair with ...?") stays up when the device gives up; answering it then does nothing.

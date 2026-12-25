@@ -101,6 +101,9 @@ def test_rows_that_look_the_same_are_left_alone():
     now = card.get_children()
     assert [r.kite_key for r in now] == ["c", "b", "d"] and now[0] is rows[2] and made[3:] == ["b", "d"]
     assert window.get_focus() is now[1].control              # the keyboard stays on the same button
+    settle(10)
+    lines = [r.get_style_context().get_border(r.get_state_flags()).bottom for r in now]
+    assert lines[0] == lines[1]                              # no row is still taken for the last one
     window.destroy()
 
 
