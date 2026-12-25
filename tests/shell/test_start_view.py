@@ -80,11 +80,16 @@ def test_recent_is_the_last_four_without_a_card():
     assert data.recent(dict(cfg, pinned=[], recent=[]), HAVE) == []
 
 
-def test_ten_pins_are_the_most():
-    many = ["p%d.desktop" % n for n in range(12)]
-    cfg = {"order": [], "folders": {}, "pinned": many}
-    assert data.shown_pins(cfg, set(many)) == many[:data.PINS]
-    assert not data.pin_room(cfg, set(many)) and data.pin_room(dict(cfg, pinned=many[:9]), set(many))
+def test_there_is_no_limit_for_pins():
+    """Owner, 2026-12-25: "there is no limit for pinned apps"."""
+    many = ["p%d.desktop" % n for n in range(120)]
+    cfg = {"order": many, "folders": {}, "pinned": many[:-1]}
+    assert data.shown_pins(data.pin(cfg, many[-1]), set(many)) == many
+    apps = [app("p%d" % n) for n in range(120)]
+    assert data.sync_config(dict(cfg, known=many, recent=[]), apps)["pinned"] == many[:-1]
+    folders = {"F%d" % n: many[2 * n:2 * n + 2] for n in range(20)}
+    old = {"order": [fkey(n) for n in folders], "folders": folders, "known": many, "recent": []}
+    assert data.sync_config(old, apps)["pinned"] == [fkey(n) for n in folders]
 
 
 def test_pin_where_it_was_dropped():

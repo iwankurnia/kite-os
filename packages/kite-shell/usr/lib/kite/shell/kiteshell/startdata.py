@@ -23,7 +23,6 @@ import unicodedata
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                       "kite", "start.json")
 COLUMNS = 5             # cards in a row of Pinned
-PINS = 2 * COLUMNS      # the most that can be pinned
 RECENT_SHOWN = 4        # apps under Recent (owner, 2026-12-25)
 # The folder of settings tools is not called "Settings": the Settings app
 # sits beside it with that name (A2-12). Folders made by 2.0's first builds
@@ -211,7 +210,7 @@ def with_pins(cfg, favourites=()):
         return cfg if clean == pins else dict(cfg, pinned=clean)
     own = [k for k in cfg.get("order", []) if k.startswith("folder:") and k[7:] in cfg.get("folders", {})
            and k[7:] not in FOLDERS + (OLD_SETTINGS_FOLDER,)]
-    return dict(cfg, pinned=(own + list(favourites)[:max(0, COLUMNS - len(own))])[:PINS])
+    return dict(cfg, pinned=own + list(favourites)[:max(0, COLUMNS - len(own))])
 
 
 def tidy(cfg):
@@ -338,11 +337,7 @@ def record_use(cfg, app_id):
 # --------------------------------------------------------- Pinned and Recent --
 def shown_pins(cfg, have):
     """The pins that can be shown: apps in HAVE and folders there are."""
-    return [k for k in cfg.get("pinned", []) if (k[7:] in cfg["folders"] if k.startswith("folder:") else k in have)][:PINS]
-
-
-def pin_room(cfg, have):
-    return len(shown_pins(cfg, have)) < PINS
+    return [k for k in cfg.get("pinned", []) if (k[7:] in cfg["folders"] if k.startswith("folder:") else k in have)]
 
 
 def recent(cfg, have):

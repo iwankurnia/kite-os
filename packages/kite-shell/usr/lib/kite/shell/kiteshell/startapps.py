@@ -120,11 +120,10 @@ class Home(Gtk.Box):
                          for half in startdata.halves(ids)])
         self.phones.show_all()
 
-    def say(self, pinned="", apps=""):
-        """While something is dragged: what letting go here does, or why it
-        cannot, in the section's title."""
-        self.first_heading.set_text("Pinned" + pinned)
-        self.all_heading.set_text("All Apps" + apps)
+    def say(self, words=""):
+        """While something is dragged over the lists: what letting go does, in
+        their title."""
+        self.all_heading.set_text("All Apps" + words)
 
     def headings(self):
         """The titles that are pinned at the top while their rows scroll. Not

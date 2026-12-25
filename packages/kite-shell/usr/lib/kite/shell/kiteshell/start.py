@@ -53,8 +53,8 @@ import re
 import sys
 import time
 
-from .startdata import (COLUMNS, CONFIG, PINS, add_to_folder, badge_text, classify, drop_zone, fkey, folder_of,  # noqa: F401
-                        load_config, make_folder, move_item, note_counts, pin, pin_room, place_in_folder, record_use,
+from .startdata import (COLUMNS, CONFIG, add_to_folder, badge_text, classify, drop_zone, fkey, folder_of,  # noqa: F401
+                        load_config, make_folder, move_item, note_counts, pin, place_in_folder, record_use,
                         remove_from_folder, save_config, sync_config, tidy, unfold, unpin, visible)
 from . import startcommands, startdata
 
@@ -1272,17 +1272,9 @@ def _make_start(app):
 
         def ghost_card(self, src):
             """SRC, dragged from elsewhere, has a faint card in the row: the gap
-            shows where it will land. False when no more can be pinned."""
-            cards = self.home.cards
-            if src in cards.keys:
-                return True
-            if not self.room_for_pin():
-                return False
-            cards.put(self.home.card(src, ghost=True))
-            return True
-
-        def room_for_pin(self):
-            return pin_room(self.cfg, {a["id"] for a in self.shown})
+            shows where it will land."""
+            if src not in self.home.cards.keys:
+                self.home.cards.put(self.home.card(src, ghost=True))
 
         def scroll_edge(self, y):
             """The list scrolls while something is held at its edge (Y in it)."""
@@ -1318,8 +1310,7 @@ def _make_start(app):
             out = "" if role not in ("row", "area") or into_folder else \
                 ": let go to take it out of “%s”" % d["folder"] if d["folder"] is not None else \
                 ": let go to unpin it" if d["from"] == "card" else ""
-            full = role in ("card", "cards") and src not in self.home.cards.keys and not self.room_for_pin()
-            self.home.say(": %d is the most. Unpin one first" % PINS if full else "", out)
+            self.home.say(out)
             if pane is not None:
                 spot = widget.translate_coordinates(pane, x, 0) if role in ("cell", "pane") else None
                 pane.drag_edge(spot[0]) if spot is not None and not folder else pane.stop_edge()
@@ -1361,7 +1352,8 @@ def _make_start(app):
             if d is None or d["zone"] not in ("before", "after") or d["target"] != target or target == d["src"]:
                 return False
             src = d["src"]
-            if widget.role in ("card", "cards") and self.ghost_card(src):
+            if widget.role in ("card", "cards"):
+                self.ghost_card(src)
                 cells = self.home.cards
             elif widget.role == "cell" and not src.startswith("folder:") and pane is not None:
                 cells = pane.cells
@@ -1497,9 +1489,7 @@ def _make_start(app):
         def pin_entry(self, key):
             if key in self.cfg["pinned"]:
                 return ("Unpin from Start", lambda: self.do(lambda: unpin(self.cfg, key)))
-            if self.room_for_pin():
-                return ("Pin to Start", lambda: self.do(lambda: pin(self.cfg, key)))
-            return ("Pin to Start (%d is the most)" % PINS, None)
+            return ("Pin to Start", lambda: self.do(lambda: pin(self.cfg, key)))
 
         def folder_menu(self, name):
             ids = [i for i in self.cfg["folders"].get(name, []) if i in self.by_id]

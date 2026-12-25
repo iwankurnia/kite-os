@@ -15,6 +15,8 @@ stand-ins. Rule for all of it: **what is shown is true and works.** What the own
 | "why the folder not open directly below the folder tiles?" | It opens right under the line its card stands in; a second line of cards goes down under it. In All Apps right under its own row. A tip points at the card or row |
 | "the bottom section icon size and font size should stay as before" | The foot as it was: picture 32 px, name at the ordinary size and weight 500, signs 16 px in buttons of 32, the same distances, 52 px high (compared with the old one pixel by pixel) |
 | "make tiles and folder little bit transparent and blur" | Cards 42 % and the open folder and the best match 48 % of the light colour (72 and 86 before), the drawer's tint 78 % (85 before), so the blurred wallpaper is seen in them; a light line along their top. Dark: white at 6 and 7 % on 82 %. High contrast: solid |
+| "there is no limit for pinned apps" | As many pinned apps and folders as one likes, five in a line; Recent and All Apps follow, and the whole page scrolls. (It was two lines, ten, by the first text) |
+| "click on cpu and ram bring task manager" | It does, by mouse and keyboard |
 | "also audit drag and drop between section, right click?" | Gone through once by the builder (below); the audit's list is docs/audit/start-audit.md |
 
 "Enter ↵" (best match), "Esc" (search box, folder) and "Ctrl+Enter" (a command) are still written where they work: they are in his pictures, say what that very
@@ -23,7 +25,7 @@ key does there, and he saw them when he spoke. If they are meant too, they are `
 ## As it opens (picture 3)
 - **Card** 580 x 600, 12 px corners, frosted (`fit_room` for the on-screen keyboard and low screens), 20 px at the sides.
 - **Search field**: a rounded rectangle, 36 px high, "Search apps, files, or type >command…"; at its right `>_`, which puts ">" into it; with words in it a cross and "Esc". With the focus: accent outline and a soft ring.
-- **Pinned**: white cards, five in a line, icon 42 px (the size KiteOS's icons are drawn for), name in up to two lines, two lines of cards at most (ten). Empty: "Drag an app here to pin it".
+- **Pinned**: white cards, five in a line, icon 42 px (the size KiteOS's icons are drawn for), name in up to two lines; no limit to their number. Empty: "Drag an app here to pin it".
 - **Recent**: the four apps used last that have no card above. Not there while there are none.
 - **All Apps**: by the alphabet in two columns, letter headings, 33 px rows with a 20 px icon. An index A to Z at the right edge: a click, a drag or the arrow keys jump, letters without apps are pale; other scripts and digits
   under "#". A letter with very many apps goes on in the second column. The section's title stays at the top while the rows scroll (his wish of 8 December), now in the middle, where it covers no name.
@@ -53,7 +55,7 @@ the tablet layout and touch; dark mode, high contrast, large text, reduce motion
 - **Ending an app** is not offered for web apps (they run in the browser), for KiteOS's apps that share one process (kite-apphost) and for the phone's. An editor started in a terminal is not the terminal's.
 - `code --diff` and "Clone Repo" of the picture are not there: the first needs two files, the second is no action of the launcher. VS Code keeps its recent folders to itself, so "Open Recent" shows only what GTK's list has.
 - **Dragging**: the others make way after 120 ms over an edge, so that an app one drags past others can still be dropped onto one of them. An app dragged from its card or folder to the list below is unpinned, or leaves the folder.
-- **Dragging says what it does**: over Recent or All Apps their title reads "All Apps: let go to unpin it" (or "to take it out of “…”"); with ten pins "Pinned: 10 is the most. Unpin one first". An app goes into a folder's row there, onto another app's row nothing
+- **Dragging says what it does**: over Recent or All Apps their title reads "All Apps: let go to unpin it" (or "to take it out of “…”"). An app goes into a folder's row there, onto another app's row nothing
   happens (it is by the alphabet). Held at the list's edge it scrolls, at an open folder's side its page turns. What is dragged is Start's own kind of data: no window or search box takes it in as text.
 - **Quiet words in dark mode** are 82 % white (70 before): on a bright wallpaper they had 3.7 : 1.
 
@@ -63,7 +65,7 @@ lists are made again while Start is closed: some 80 ms, and the first opening af
 
 ## Tried (tests/desk, mouse and keyboard)
 - **Drag and drop**, each with its result checked: card to another place and the other line, onto a card, onto a folder, into an open folder at a place, onto Recent and All Apps; a recent app to the empty rest of a line, onto a card, onto a folder; within an open folder,
-  out of it to both lines and to Recent, to its next page; a folder along the cards and off them; let go over the desktop, the taskbar, the foot, the search box: nothing changes. With ten pins the title says why.
+  out of it to both lines and to Recent, to its next page; a folder along the cards and off them; let go over the desktop, the taskbar, the foot, the search box: nothing changes.
 - **Right click and Shift+F10**: a card, a folder's card, row and head, a recent app, an app in a folder, a file, a command, the search box, the foot. Pin and unpin (Start, taskbar), Rename, Move out of folder, Remove folder, Write it in the search box and Downloads were pressed and did it.
   Escape closes the menu, Start stays, the focus is back. Nothing has a menu where there is nothing to choose: letters, A to Z, a page of Settings, the web line, `>kill`.
 - Light on flower, nightfall and kites, dark on kites-dark, dunes and flower, each as it opens, with a folder and in a search: `desk check` finds no pale words. 1366x768, text 125 %, 1280x720 at 150 %, tablet layout, high contrast.
