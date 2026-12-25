@@ -96,13 +96,20 @@ env.update(WAYLAND_DISPLAY="wayland-1", XDG_CURRENT_DESKTOP="KiteOS", XDG_SESSIO
            WAYFIRE_SOCKET=RUN + "/kite-wayfire.socket",
            XDG_DATA_DIRS="/usr/local/share:/usr/share/kite/shell/xdg:/usr/share/kite/xdg:/usr/share",
            XDG_CONFIG_DIRS="/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-config:/etc/xdg")
-subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "%sx%s@60" % (W, H), "--scale", str(O["scale"])], env=env)
+
+
+def screen():
+    subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "%sx%s@60" % (W, H), "--scale", str(O["scale"])], env=env)
+
+
+screen()
 if O["text"] != 1.0:
     subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "text-scaling-factor", str(O["text"])], env=env)
 if not O["app"]:
     wait(lambda: "kite-shell" in subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout and
          os.path.isdir(RUN + "/probe") and os.listdir(RUN + "/probe"), 20, "the shell did not start")
     time.sleep(1.5)
+    screen()                # the session's own settings, read again as the shell starts, put the scale back to 1
 else:
     start(["bash", "-c", O["app"]])
 
