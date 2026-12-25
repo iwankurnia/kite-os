@@ -5477,3 +5477,19 @@ independent review of the finished diff found 11 faults in it; all are mended an
 - **Not tried on real hardware:** an older printer, a Windows or NAS share, a phone on a cable, a real dual-boot disk with room made before, an encrypted Linux beside it.
 - **Known gaps:** two computers that change a notebook's password at the same time; Notes 1.1.2 and older drops the former keys if it changes the password after 1.1.3 did; after a password is taken
   off, what another computer wrote offline under it stays sealed (kept, not shown).
+
+## Files: a move to a card or stick waits for the drive itself (2026-12-25, for KiteOS 2026.12.17: kite-shell 2.1.86)
+
+Found by the audit of KiteOS on the phone (kite-os-phone, `docs/desktop-lessons/apps.md`, section 8); its mended engine was taken over, with three changes.
+- **The fault** (`kitefiles/engine.py`): a move to another drive flushed each copy's contents, gave it its name and deleted the source, but never wrote the name out. In a VM whose power
+  was cut right after "Moved", 100 of 100 files moved to a FAT card were gone from both sides. With 2.1.86 all 100 are on the card, whole.
+- **Now** the sources wait in `_moved` until `write_out()` (syncfs) has put copies, names and folders on the drive: after 64 files or 64 MB, at the end of a folder and of the job, and after Stop.
+  When the drive cannot be written, all of them stay where they were.
+- **A file that changed while it was moved** (a download, a recording; size or date) stays in its old place too, and Files says so.
+- **Other than on the phone:** (1) `write_out()` also calls fsync on the folder: syncfs sends a FAT drive no order to empty its own cache and never reaches ntfs-3g, and the old fsync did both; folders of no
+  local drive (device major 0: network, GVfs, FUSE, Btrfs) keep their fsync for each file. (2) Cancel, as the answer when the card or the source fails, no longer leaves Undo a record of files that never left.
+  (3) With another drive mounted inside the folder, both are written out. Many selected files share one write, too; on the phone each had its own.
+- **Cost in writes: fewer than before.** 500 files of 20 KB from memory to this laptop's SSD: 1,500 writes and 29 MB before, 234 to 362 and 12 to 17 MB now; 1.2 s before, 0.1 s now. 40 files of 4 MB: the same. FAT card in the
+  VM, 100 files: 524 writes before, 39 now. syncfs also writes out what other programs have waiting for that drive. Copying is as it was. Nothing new runs.
+- **Only a real card can tell:** whether it keeps what it says it has written when it is pulled out at once (cheap ones may not), how long the last write takes on a slow one, and exFAT and NTFS sticks (read in the
+  source, not tried).
