@@ -355,7 +355,7 @@ class OverviewPage(Gtk.Box):
 
     def stop(self, button, row):
         client = self.client
-        if not confirm_stop(self.ctx, [row]):
+        if not confirm_stop(self.ctx, [row], client):
             return
         button.set_sensitive(False)
         self.ctx.run(lambda: client.stop(row["id"]), lambda _r: self.ctx.toast("Stopped %s" % row["name"]),

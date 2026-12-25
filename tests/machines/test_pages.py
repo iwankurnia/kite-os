@@ -35,7 +35,7 @@ def page(rows):
         done(work())
     self = types.SimpleNamespace(rows=rows, client=Client(), busy={}, detail=None, collapsed=set(), said=[], show_rows=lambda: None,
                                  queue_refresh=lambda _d: None)
-    self.ctx = types.SimpleNamespace(run=run, toast=self.said.append, window=None, containers=lambda: self.client)
+    self.ctx = types.SimpleNamespace(run=run, toast=self.said.append, window=None)
     self.whole_project = types.MethodType(ui_containers.ContainersPage.whole_project, self)
     return self
 

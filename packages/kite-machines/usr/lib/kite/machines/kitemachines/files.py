@@ -34,7 +34,8 @@ MARK = {0: "changed", 1: "added", 2: "deleted"}
 LIST = ('test -d "$1/." || exit 9; find "$1/." -mindepth 1 -maxdepth 1 -exec stat -c "\1%f %s %Y %U:%G %N" {} + 2>/dev/null; true')
 TREE_MAX = 400000               # files read of a stopped container at most
 HELPER_IMAGE = "docker.io/library/busybox:latest"
-HELPER_LIFE = 1800              # s: it ends by itself when the app could not end it
+HELPER_LIFE = 1800              # s: one that only looks ends by itself when the app could not end it
+WORK_LIFE = 7 * 86400           # ... and one that empties, fills or copies a volume: never in the middle of it
 
 
 def clean(path):
@@ -502,7 +503,7 @@ class Helper:
         host = {"NetworkMode": "none", "Binds": ["%s:%s" % (name, where) for name, where in volumes.items()]}
         if self.client.name != "podman":
             host["AutoRemove"] = True
-        body = {"Image": image, "Entrypoint": ["sh", "-c", "sleep %d" % HELPER_LIFE], "Cmd": [], "User": "0",
+        body = {"Image": image, "Entrypoint": ["sh", "-c", "sleep %d" % (HELPER_LIFE if self.looks else WORK_LIFE)], "Cmd": [], "User": "0",
                 "Labels": {containers.HELPER_LABEL: str(os.getuid())}, "StopSignal": "SIGKILL", "HostConfig": host}
         with _LOCK:
             ident = self.client.create(body)
@@ -525,7 +526,7 @@ class Helper:
             _LIVE.discard(ident)
             _WORKING.discard(ident)
 
-    def run(self, script, timeout=3600, box=None):
+    def run(self, script, timeout=WORK_LIFE, box=None):       # (a limit on silence, and a deletion says nothing)
         code, _out, err = self.client.exec_run(self.ident, ["sh", "-c", script], user="0", timeout=timeout, box=box)
         if code:
             raise engine.EngineError(err.decode("utf-8", "replace").strip()[:300] or "It failed (exit code %s)." % code)
@@ -753,4 +754,4 @@ def volume_import(client, name, path, say=None, box=None):
         box.hold()
         helper.run("find /volume -mindepth 1 -delete")
         with open(path, "rb") as f:
-            client.archive_put(helper.ident, "/volume", f, timeout=3600)
+            client.archive_put(helper.ident, "/volume", f, timeout=WORK_LIFE)

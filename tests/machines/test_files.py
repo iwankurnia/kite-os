@@ -100,6 +100,7 @@ class Engine:
         self.log, self.refuse, self.tar, self.made = [], (), b"", 0
         self.library = [{"Id": "sha256:b", "RepoTags": ["docker.io/library/busybox:latest"], "Size": 1}]
         self.volumes_of = {}
+        self.ran = []
         self.no_volumes, self.on_pull = (), lambda _box: None
         self.on_exec = lambda _argv: (0, b"", b"")
 
@@ -138,6 +139,7 @@ class Engine:
     def create(self, body, name=None):
         self.made += 1
         ident = "helper%d" % self.made
+        self.ran.append(" ".join(body["Entrypoint"]))
         self.there[ident] = {"Id": ident, "HostConfig": body["HostConfig"], "State": {"Running": True}, "Mounts": [],
                              "Config": {"Labels": body["Labels"], "Image": body["Image"]}}
         return ident
@@ -356,6 +358,7 @@ def test_a_volume_that_is_emptied_keeps_its_helper_when_another_is_deleted():
         return 0, b"", b""
     e.on_exec = meanwhile
     files.volume_empty(e, "data")
+    assert "sleep %d" % files.WORK_LIFE in e.ran[-1]        # half an hour is for looking only
     assert seen == [1] and not e.containers(helpers=True)
 
 

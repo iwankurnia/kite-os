@@ -675,10 +675,9 @@ def short_path(path):
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
-def confirm_stop(ctx, rows):
+def confirm_stop(ctx, rows, client):
     """A container that was run to be deleted when it stops: stopping it deletes it. True to go on."""
-    client = ctx.containers()
-    if client is not None and client.name != "podman":      # Docker's list does not say so: each is asked (the engine is on this computer)
+    if client.name != "podman":      # Docker's list does not say so: each is asked (the engine is on this computer)
         for r in rows:
             try:
                 r["auto_remove"] = bool((client.container(r["id"]).get("HostConfig") or {}).get("AutoRemove"))
@@ -956,7 +955,7 @@ class ContainersPage(EnginePage):
                 "pause": lambda r: r["running"], "unpause": lambda r: r["paused"], "kill": lambda r: r["running"] or r["paused"],
                 "delete": lambda r: True}[action]
         rows = [r for r in rows if fits(r) and r["id"] not in self.busy]
-        if not rows or client is None or action in ("stop", "kill") and not confirm_stop(self.ctx, rows):
+        if not rows or client is None or action in ("stop", "kill") and not confirm_stop(self.ctx, rows, client):
             return
 
         def stop(r):
