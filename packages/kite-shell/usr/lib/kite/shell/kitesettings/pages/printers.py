@@ -49,10 +49,16 @@ class Page(BasePage):
         return widgets.column(self.list_section, self.status, widgets.section("Add", add_card))
 
     def shown(self):
+        self.reread()
+
+    def reread(self):
         self.later(printers.read, self.fill)
 
     def fill(self, found):
         found_printers, default, running = found
+        widgets.keep_focus(self.list, lambda: self.fill_list(found_printers, default, running))
+
+    def fill_list(self, found_printers, default, running):
         self.list.clear()
         if not running:
             self.list.add_row(kiteui.Row("The printing service is not running",
@@ -82,7 +88,15 @@ class Page(BasePage):
         self.list.show_all()
 
     def make_default(self, name):
-        kiteui.run_async(lambda: printers.set_default(name), lambda _ok: self.shown())
+        def work():
+            if not printers.set_default(name):
+                raise OSError("CUPS (lpoptions) did not take it.")
+
+        def done(_ok):
+            self.say("")
+            if self.on_screen:
+                self.reread()
+        kiteui.run_async(work, done, lambda e: self.say("The default printer could not be changed: %s" % e))
 
     def say(self, text):
         self.status.set_text(text)
@@ -99,4 +113,4 @@ class Page(BasePage):
             self.say("The printer set-up program could not be started: %s" % e)
             return
         # read the list again once that window is closed (one child watch, no timer)
-        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, proc.pid, lambda *_: self.on_screen and self.shown())
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, proc.pid, lambda *_: self.on_screen and self.reread())

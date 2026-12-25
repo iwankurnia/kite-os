@@ -56,6 +56,7 @@ list.kite-choices > row:selected { background-color: @kite_accent_soft; color: @
 
 /* ---- picture grids (wallpapers, account pictures) ---- */
 flowbox.kite-pictures { padding: 10px; }
+.kite-narrow flowbox.kite-pictures { padding: 10px 2px; }       /* two pictures side by side in 360 px */
 flowbox.kite-pictures > flowboxchild {
     padding: 4px;
     border-radius: 10px;             /* 6 px picture + 4 px padding: concentric */
