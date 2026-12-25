@@ -188,6 +188,19 @@ else
     warning('nlohmann_json not found: kite-switcher, kite-peek and kite-overview are not built')
 endif
 
+# The clock and the camera of tests/film: built on request, never installed.
+if get_option('film') and json.found()
+    shared_module('kite-film', 'tests/film/kite-film.cpp',
+        dependencies: preview_deps,
+        include_directories: include_directories('src'))
+endif
+
+# How even a movement's moments are, and how late frames are counted
+# (kite-frame-clock.hpp, meson test).
+frame_clock = executable('frame-clock', 'tests/frame-clock.cpp',
+    include_directories: include_directories('src'))
+test('frame-clock', frame_clock)
+
 # kite-hang: windows whose program stops responding (dimmed, "Not responding",
 # the shell's dialog over IPC).
 if json.found()
