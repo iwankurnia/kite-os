@@ -12,3 +12,7 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
   fills to the eye differs by 2 % now, 9 % before. The taskbar's 24 px icons are left alone: they are drawn on the pixel grid at that size, another size would blur them. Not in Start and Task view for the same reason (42 px).
 - **shell 10a, an alarm's sound does not hold up its card**: done (`kiteapps/clockring.py`): the card is asked for first, the sound 0.25 s later, also when no shell is there. Tested on a private bus with a sound that takes half a second to
   make: the old order rang first. GStreamer's first start after a restart was not measured on a laptop.
+- **shell 10b, a sign-in screen that goes dark**: done (`kitelock/dark.py`): after a minute without a key, a touch or the mouse the login page is black and the built-in screen's backlight goes off (logind's SetBrightness); what lights it does
+  nothing else (seen in the sandbox: the key was not typed, a tap on Power did not press it). While dark the power button only lights it. The brightness is kept in a file, so a login screen that ends in the dark leaves the next one its light.
+  Not on while a finger, face or password is looked at. **Only a laptop can show**: the backlight really going off and on, the power button in the dark. An external monitor stays on, black: cage has no way to switch a screen off
+  (it would need `wlr-output-power-management` in kite-cage: compositor's).

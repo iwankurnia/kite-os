@@ -115,7 +115,7 @@ def run(windowed):
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk, Pango
-    from kitelock import clock, cover, greetd, keyboard, loginconf, people, sessions, signin, system, ui
+    from kitelock import clock, cover, dark, greetd, keyboard, loginconf, people, sessions, signin, system, ui
     from kitelock import wallpaper
 
     if not Gtk.init_check(sys.argv)[0]:
@@ -236,6 +236,9 @@ def run(windowed):
                 self.view.backdrop.prepare_for_screen(lambda: self.answered("background"))
             self.view.show_stage("card", animate=False)
             self.arm_clock()
+            # Alone for a minute it goes dark, with the backlight (kitelock/dark.py). Not while somebody's
+            # finger, face or password is looked at.
+            self.dark = dark.Dark(self.window, self.view, lambda: self.busy, None if windowed else system.system_bus())
 
             first = self.state.get("person")
             names = [p.name for p in self.people]
@@ -718,6 +721,8 @@ def run(windowed):
 
         # -- keys, clock, power --
         def on_key(self, window, event):
+            if self.dark.key(event):
+                return True             # it lit the screen, and is for nothing else
             self.view.hide_on_typing(event)     # a physical key: the on-screen keyboard goes
             self.view.card.take_typing(window, event)
             if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
@@ -754,6 +759,7 @@ def run(windowed):
             system.do(action, done)
 
         def quit(self):
+            self.dark.close()
             self.login.cancel()
             self.client.close()
             Gtk.main_quit()
