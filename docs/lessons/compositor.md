@@ -15,7 +15,7 @@ on-screen keyboard). Tried in two ways, both beside the installed 0.9.0-5+kite2 
 | audit-kit table, X11 pop-ups and `close()` | was there: no plug-in closes a view that is no app window (read: kite-hang, kite-overview, kite-peek, kite-switcher take `wayfire_toplevel_view` only) |
 | audit-kit table, an app's id is no file name | done: `kite-window-title.hpp`, `is_icon_name()` in `app_icon` and `find_app_info` |
 | audit-kit table, a memory test until the caches are full | left to the tests' helper |
-| motion 1, films in GitHub's build | done: `.github/workflows/films.yml`, 15 scenes at 100 % and 125 %, with the address sanitiser, and against Debian's own Wayfire, where six scenes must fail |
+| motion 1, films in GitHub's build | done: `.github/workflows/films.yml`, 15 scenes at 100 % and 125 %, with the address sanitiser, and against Debian's own Wayfire, where six scenes must fail. With Task view's windows one pixel off at its beginning (tried by hand) the run failed. The compositor and the plug-ins with the sanitiser, all scenes, `hostile` with 8 seeds: nothing found |
 | motion 2, Task view without a copy of every window | done for windows that are one surface at the screen's own resolution (KiteOS's apps at 100 %): eight maximised windows at 1366 x 768 took 64 MB while Task view was open, 13 now. Others (a title bar of ours, a video, GTK 3 at 125 %, what the graphics chip drew) are copied as before |
 | motion 3, count late frames | done: `kite-wf call kite-overview/frames`, `kite-animate/frames` |
 | found with it | the first Task view of a session showed 5 of its 15 frames (a shader compiled, fonts and the apps' index read in the middle): done once, 4 s after the desktop came up; 12 to 14 frames now |

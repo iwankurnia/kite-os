@@ -53,11 +53,11 @@ class Film:
         self.areas = []
         self.last = None
 
-    def step(self, n=1, keep=True):
+    def step(self, n=1, keep=True, still=False):
         for _ in range(n):
             if getattr(self.ipc, "seen_by", None) is not self:      # another film ran meanwhile: what it saw painted, this one did not
                 self.last = None
-            r = self.ipc.ask("film/step", keep=keep, force=keep and self.last is None)
+            r = self.ipc.ask("film/step", keep=keep, force=still or (keep and self.last is None), still=still)
             self.ipc.seen_by = self if keep else None
             if self.ipc.each:
                 self.ipc.each()

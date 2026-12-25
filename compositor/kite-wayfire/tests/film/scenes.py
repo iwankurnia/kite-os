@@ -185,6 +185,8 @@ def task_view(s):
     f.step(2)
     f.mark("open")
     s.ipc.ask("kite-overview/open")
+    f.step(1, still=True)               # its very beginning
+    s.ok("it begins as the desktop is, to the pixel", differs(f.frames[-1], desktop)[0] <= 3, str(differs(f.frames[-1], desktop)))
     f.step(1)
     first = differs(f.frames[-1], desktop)
     n = f.until_still()

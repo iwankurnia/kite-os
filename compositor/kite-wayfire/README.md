@@ -25,6 +25,9 @@ What the phone project (kite-os-phone) learnt about the compositor, brought here
   listener on the screen's own news while something moves; nothing otherwise. The first use of it: the first Task view of a session
   showed 5 of its 15 frames (a shader compiled, fonts and the apps' index read in the middle of the movement). That is done once now,
   4 s after the desktop has come up: 12 to 14 frames, 0 or 1 late, on the same computer with an empty shader cache.
+- **Task view shows a window from its own memory** when it is one surface drawn pixel for pixel for this screen (KiteOS's apps at
+  100 %): no copy, no drawing of it again. `kite-overview/state` says for each window whether it is `copied`. Eight maximised windows
+  on 1366 x 768: 13 MB while Task view is open instead of 64. A window that closes is copied before it goes (`keep()`).
 - **The previews over the taskbar leave out the app's own name** (`kite-window-title.hpp`), and an app's id with a `/` in it is no icon.
 - **Films** (`tests/film`): Wayfire runs headless with an account's settings and these plug-ins, a client in plain colours does what a
   scene says, time goes on by one refresh for each frame, and every frame is checked by number. `.github/workflows/films.yml`; by hand

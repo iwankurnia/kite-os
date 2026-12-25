@@ -6,7 +6,8 @@
 //   film/step  {"keep": true}          one refresh on, one frame painted;
 //                                      kept as DIR/00001.rgba when asked;
 //                                      {"force": true}: all of it, also when
-//                                      nothing has changed
+//                                      nothing has changed;
+//                                      {"still": true}: at the same moment
 //     -> {"painted": it was, "frame": its number, "now": ms, "area": repainted,
 //         "between": frames painted by themselves since the last step}
 //   film/end                           the plug-ins' time goes on by itself again
@@ -224,7 +225,7 @@ class film_t : public wf::plugin_interface_t
         point_camera(j.value("watch", true) ? screen : nullptr);
         keep    = j.value("keep", false);
         painted = false;
-        now    += 1000 / 60.0;
+        now    += j.value("still", false) ? 0 : 1000 / 60.0;
         tell_time(now);
         if (j.value("force", false))
         {
