@@ -582,20 +582,29 @@ def short_words(widget, chars=BUTTON_CHARS):
     CHARS characters and ends in "…" beyond, the whole text then in a tooltip:
     a file's or a network's name in a button never makes its window wider.
     Shorter words are left as they are. Follows later changes of the words."""
-    words = widget if isinstance(widget, Gtk.Label) else widget.get_child()
-    if not isinstance(words, Gtk.Label):
+    def limit(words):
+        def fit(*_args):
+            is_long = len(words.get_text()) > chars
+            if is_long == (words.get_ellipsize() != Pango.EllipsizeMode.NONE):
+                return
+            words.set_ellipsize(Pango.EllipsizeMode.END if is_long else Pango.EllipsizeMode.NONE)
+            words.set_max_width_chars(chars if is_long else -1)
+            words.set_width_chars(min(12, chars) if is_long else -1)
+        fit()
+        words.connect("notify::label", fit)
+        tooltip_when_cut(words)
+
+    if isinstance(widget, Gtk.Label):
+        limit(widget)
         return widget
 
-    def fit(*_args):
-        is_long = len(words.get_text()) > chars
-        if is_long == (words.get_ellipsize() != Pango.EllipsizeMode.NONE):
-            return
-        words.set_ellipsize(Pango.EllipsizeMode.END if is_long else Pango.EllipsizeMode.NONE)
-        words.set_max_width_chars(chars if is_long else -1)
-        words.set_width_chars(min(12, chars) if is_long else -1)
-    fit()
-    words.connect("notify::label", fit)
-    tooltip_when_cut(words)
+    def new_label(*_args):              # set_label() puts a new label in the button
+        words = widget.get_child()
+        if isinstance(words, Gtk.Label) and not getattr(words, "kite_limited", False):
+            words.kite_limited = True
+            limit(words)
+    new_label()
+    widget.connect("notify::label", new_label)
     return widget
 
 
@@ -1300,9 +1309,12 @@ def banner(text, kind=None, button=None):
     """A soft rounded note across a page. KIND: None, "warning" or "error"."""
     box = Gtk.Box(spacing=12)
     add_class(box, "kite-banner", kind)
-    box.pack_start(label(text, wrap=True), True, True, 0)
-    if button is not None:
-        box.pack_end(button, False, False, 0)
+    words = label(text, wrap=True)
+    if button is not None:                      # under the words in a narrow window
+        button.set_valign(Gtk.Align.CENTER)
+        box.pack_start(Reflow(words, button), True, True, 0)
+    else:
+        box.pack_start(words, True, True, 0)
     return box
 
 

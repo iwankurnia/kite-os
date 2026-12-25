@@ -1,0 +1,1 @@
+247 {"windows": [{"window": "Phone", "frames": 55, "median_ms": 0.1, "p95_ms": 154.1, "worst_ms": 164.9, "late": 11}], "cpu_ms": 2237, "seconds": 3.15} main loop held up at most 254 ms
