@@ -3622,6 +3622,10 @@ def _make_card(app):
             self.tiles.set_visible(bool(wanted))
             self.tiles_line.set_visible(bool(wanted))
 
+        def fit_room(self):
+            super().fit_room()
+            self.refit()
+
         def refit(self):
             if self.is_open and self.page == "main":
                 self.fit_tiles()

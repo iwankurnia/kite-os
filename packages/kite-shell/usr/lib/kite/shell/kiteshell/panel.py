@@ -778,6 +778,8 @@ class Panel:
         print("kiteshell.panel: %s left out (%s: %s)" % (name, type(error).__name__, error), flush=True)
 
     def on_bar_press(self, gesture, _n, _x, _y):
+        if popup.on_keyboard_button(gesture):
+            return                              # for typing into the card that is open
         popup.pressed_on_bar()
         if self.touch_due:
             self.touch_soon()                   # a bar up for a finger stays while it is used
@@ -1515,6 +1517,7 @@ class Panel:
         self.show_key_button()
         self.show_keyboard_words(up)
         self.apply_zone()
+        autohide.set_keyboard(int(line.h) if line.state == oskmodel.SHOWN else 0)
         self.move_lift(line)
 
     def move_lift(self, line):
