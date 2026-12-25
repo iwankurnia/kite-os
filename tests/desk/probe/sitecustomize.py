@@ -171,6 +171,8 @@ def install():
                 frames["clocks"][hash(window)] = info
             frames["cpu"], frames["began"] = time.process_time(), time.monotonic()
             return {}
+        if "cpu" not in frames:
+            return {}                           # a program that started since
         out = []
         for info in frames["clocks"].values():
             for clock, link in info["links"]:
