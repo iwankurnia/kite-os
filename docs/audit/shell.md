@@ -28,6 +28,12 @@ Kept current at every commit. Rules: docs/AUDIT-2026-12-25.md.
   folded a text shown in full; rows that did not change stay, so a press is not lost
 - Start: long words without hyphens; Menu and Shift+F10 open a tile's or a file's menu; a long search or file name does not widen Start; a folder
   name that cannot be used goes back to what it was
+- Desktop: icon names (and their cells) follow the text size; a long file name wraps in its dialogs, as in the password, "Not responding" and
+  permission dialogs, whose fields have names for a screen reader
+- Task view: a taskbar preview left open lay over the windows it shows; none opens while it is up
+- Taskbar: a program without an icon has the same one as in Task view, not an outline of a window; long app names are cut in the menu
+- Emoji: a long name made the card wider; Start, emoji, dialogs: no dashed line at a field's edge when the text goes on; pale words (Start's and
+  Task view's hint, "No apps match", a file's folder, the calendar's day names) are dark enough to read
 
 ## Left / could not check
 

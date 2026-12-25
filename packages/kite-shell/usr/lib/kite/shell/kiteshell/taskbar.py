@@ -826,8 +826,9 @@ class Taskbar:
         PEEK_DELAY_MS, or at once when it is already up (moving along the bar)."""
         from gi.repository import GLib
         self.cancel_hover()
-        if not self.has_peek():
-            return
+        view = getattr(self.app, "parts", {}).get("taskview")
+        if getattr(view, "open", False) or not self.has_peek():
+            return                              # (Task view shows every window already)
         if self.peek_for is not None:
             self.show_peek(item)
         else:
@@ -1026,7 +1027,8 @@ class AppButton:
         if icon is None:
             for window in self.all_windows():
                 try:
-                    icon = window.get_gicon()
+                    # (without one of its own the library gives an outline of a window)
+                    icon = None if window.icon_is_fallback() else window.get_gicon()
                 except Exception:
                     icon = None
                 if icon is not None:

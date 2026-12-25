@@ -686,6 +686,9 @@ class TaskView:
         self.for_start = ""
         if not self.open:
             self.open = True
+            bar = getattr((getattr(self.app, "parts", None) or {}).get("panel"), "taskbar", None)
+            if bar is not None:
+                bar.hide_peek(now=True)    # a preview lay over the windows it shows
             room = self.hold_bar(True)
             if room:                       # (a gesture opened it: it knows nothing of the bar)
                 self.ask("room", {"lift": room, "saving": battery_saver()})

@@ -988,6 +988,7 @@ window.kite-panel .panel-bar.dock separator.dock-split {
     background-origin: border-box;
     background-clip: border-box;
 }
+.kite-popup-card entry undershoot.left, .kite-popup-card entry undershoot.right { background: none; }
 .kite-emoji entry.search image { color: alpha(@theme_fg_color, 0.55); }
 .kite-emoji .emoji-tabs button.round { min-width: 32px; min-height: 32px; }
 .kite-emoji .emoji-tabs button.round.current { background-color: @shell_fill_active; }
