@@ -56,3 +56,8 @@
 .kite-month button.month-day.other-month { color: @shell_quiet; }
 /* the quick-settings footer: the faint line of the other dividers */
 .kite-quick .quick-foot { border-top-color: @kite_dark_stroke; }
+/* The microphone, camera and screen in use: the badge's red is too dark on a dark bar. */
+window.kite-panel .screen-share image,
+window.kite-statusbar .screen-share image,
+window.kite-panel button.privacy-sign image,
+window.kite-statusbar button.privacy-sign image { color: @kite_dark_danger_text; }
