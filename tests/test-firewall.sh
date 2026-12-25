@@ -172,7 +172,7 @@ check "turned off: the table is gone and everything answers" test "$(line off)" 
 fi
 
 echo "== kite-firewall-helper (test mode: fake nft and nmcli)"
-mkdir -p "$T/h/run"
+mkdir -p "$T/h/run" "$T/h/nm"
 cat > "$T/h/nft" <<'SH'
 #!/bin/sh
 cat > "$(dirname "$0")/loaded.nft"
@@ -182,9 +182,12 @@ SH
 cat > "$T/h/nmcli" <<'SH'
 #!/bin/sh
 case "$*" in
-    *--active*) printf '%s\n' '6c4d4876-fd97-40c9-915d-5bd48955dde3:802-11-wireless:wlan0:Home\:Net' \
-                              'e3f58ff6-e708-4040-992c-b30988299745:loopback:lo:lo' \
-                              '7a7a7a7a-1111-2222-3333-444444444444:802-11-wireless:kiteap0:Hotspot' ;;
+    *UUID,TYPE,DEVICE*--active*) printf '%s\n' '6c4d4876-fd97-40c9-915d-5bd48955dde3:802-11-wireless:wlan0' \
+                              'e3f58ff6-e708-4040-992c-b30988299745:loopback:lo' \
+                              '7a7a7a7a-1111-2222-3333-444444444444:802-11-wireless:kiteap0' ;;
+    *UUID,NAME*) printf '%s\n' '6c4d4876-fd97-40c9-915d-5bd48955dde3:Home\:Net' 'e3f58ff6-e708-4040-992c-b30988299745:lo' \
+                              '7a7a7a7a-1111-2222-3333-444444444444:Hotspot' \
+                              '99999999-1111-2222-3333-444444444444:802-11-wireless:wlan0' ;;     # a name with a line end in it
     *7a7a7a7a*) echo shared; echo ap ;;
     *) echo auto; echo infrastructure ;;
 esac
@@ -194,7 +197,7 @@ chmod -R a+rwX "$T/h"
 H="$T/lib/kite-firewall-helper"
 helper() {
     as_user env -i PATH=/usr/bin:/bin HOME="$T/home" KITE_FIREWALL_TEST=1 KITE_FIREWALL_CONF="$T/h/firewall.json" \
-        KITE_FIREWALL_RUN="$T/h/run" KITE_NFT="$T/h/nft" KITE_NMCLI="$T/h/nmcli" python3 "$H" "$@"
+        KITE_FIREWALL_RUN="$T/h/run" KITE_NFT="$T/h/nft" KITE_NMCLI="$T/h/nmcli" KITE_NM_RUN="$T/h/nm" python3 "$H" "$@"
 }
 conf() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]], sort_keys=True))' \
              "$T/h/firewall.json" "$1"; }
@@ -204,6 +207,14 @@ check "apply: loads the rules for the networks in use; hotspot shared, others pu
      python3 -c 'import json; s=json.load(open(\"$T/h/run/state.json\")); \
 assert [(i[\"name\"], i[\"profile\"]) for i in s[\"interfaces\"]] == [(\"Home:Net\", \"public\"), (\"Hotspot\", \"shared\")], s; \
 assert s[\"enabled\"] and s[\"error\"] is None'"
+helper network 99999999-1111-2222-3333-444444444444 private >/dev/null 2>&1
+check "a line end in a network's name does not read as one more connection" bash -c "! grep -q 'jump private' '$T/h/loaded.nft'"
+helper reset >/dev/null 2>&1
+mv "$T/h/nm" "$T/h/nm-later"; mv "$T/h/nmcli" "$T/h/nmcli-later"
+helper apply >/dev/null 2>&1
+check "at start-up, before NetworkManager runs: the rules load without asking it" bash -c \
+    "grep -q 'policy drop' '$T/h/loaded.nft' && grep -q '\"interfaces\": \[\]' '$T/h/run/state.json'"
+mv "$T/h/nm-later" "$T/h/nm"; mv "$T/h/nmcli-later" "$T/h/nmcli"
 helper network 6c4d4876-fd97-40c9-915d-5bd48955dde3 private >/dev/null 2>&1
 check "network ... private: saved and that network's interface gets the private chain" bash -c \
     "grep -q 'iifname \"wlan0\" jump private' '$T/h/loaded.nft' && [ \"\$(python3 -c 'import json; print(json.load(open(\"$T/h/firewall.json\"))[\"networks\"])')\" = \"{'6c4d4876-fd97-40c9-915d-5bd48955dde3': 'private'}\" ]"
@@ -229,6 +240,11 @@ helper disable >/dev/null 2>&1
 check "disable: the table is taken away, state says off" bash -c \
     "[ \"\$(cat '$T/h/loaded.nft')\" = \"\$(printf 'table inet kite_firewall\ndelete table inet kite_firewall')\" ] && grep -q '\"enabled\": false' '$T/h/run/state.json'"
 helper enable >/dev/null 2>&1
+helper reset >/dev/null 2>&1
+for port in 9001 9002 9003 9004 9005 9006 9007 9008; do helper allow tcp "$port" all "app $port" >/dev/null 2>&1 & done; wait
+check "eight changes at once: all are kept" test "$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["allowed"]))' "$T/h/firewall.json")" = 8
+rc=0; helper network $'6c4d4876-fd97-40c9-915d-5bd48955dde3\n' private >/dev/null 2>&1 || rc=$?
+check "a UUID with a line end: refused (2)" test "$rc" = 2
 touch "$T/h/nft-fails"
 rc=0; helper option ping off >/dev/null 2>&1 || rc=$?
 check "rules that do not load: exit 1, the error in state.json, what was loaded stays 'on'" bash -c \
@@ -277,6 +293,17 @@ assert len(d["entries"]) == 1 and d["entries"][0]["count"] == 2 and d["entries"]
 for p in range(1, 80):
     blocked.record(d, dict(e, port=p), None, now=200 + p)
 assert len(d["entries"]) == blocked.KEEP and d["entries"][0]["port"] == 79 and d["entries"][0]["app"] == ""
+'
+
+check "what was cleared hides nothing after a restart, when the list begins again" as_user env -i PATH=/usr/bin:/bin \
+    KITE_FIREWALL_TEST=1 HOME="$T/h" KITE_BOOT_ID="$T/h/boot" python3 -I -c '
+import sys; sys.path.insert(0, "'"$T/lib"'")
+from kitefirewall import config
+open(config.BOOT_ID, "w").write("first\n")
+config.save_prefs({"quiet": ["tcp/1/a"], "cleared": 40})
+assert config.load_prefs() == {"quiet": ["tcp/1/a"], "cleared": 40}
+open(config.BOOT_ID, "w").write("second\n")
+assert config.load_prefs() == {"quiet": ["tcp/1/a"], "cleared": 0}
 '
 
 echo "== the notification"

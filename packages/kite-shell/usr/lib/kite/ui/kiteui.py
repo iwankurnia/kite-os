@@ -842,6 +842,41 @@ def let_go(scroller):
     return scroller
 
 
+def focus_place(top):
+    """Where in TOP the keyboard is: the way down to it, child by child ([]: elsewhere). With
+    focus_at() a page that is made again keeps the keyboard's place, which would else be lost."""
+    window = top.get_toplevel()
+    widget = window.get_focus() if isinstance(window, Gtk.Window) else None
+    place = []
+    while widget is not None and widget is not top:
+        parent = widget.get_parent()
+        children = parent.get_children() if isinstance(parent, Gtk.Container) else []
+        if widget not in children:
+            return []
+        place.insert(0, children.index(widget))
+        widget = parent
+    return place if widget is top else []
+
+
+def focus_at(top, place):
+    """The keyboard goes to PLACE of TOP (from focus_place), or near it when that is gone."""
+    if not place:
+        return
+    widget = top
+    for step in place:
+        children = widget.get_children() if isinstance(widget, Gtk.Container) else []
+        if not children:
+            break
+        widget = children[min(step, len(children) - 1)]
+    while widget is not None:
+        if widget.get_can_focus() and widget.is_sensitive():
+            widget.grab_focus()
+            return
+        if widget.child_focus(Gtk.DirectionType.TAB_FORWARD) or widget is top:
+            return
+        widget = widget.get_parent()
+
+
 # ------------------------------------------------------------ cards, rows --
 class Reflow(Gtk.Container):
     """LEAD (words) and TRAIL (a switch, drop-down, slider or button) side by
@@ -1282,6 +1317,30 @@ class Card(Gtk.ListBox):
             self.remove(child)
 
 
+class SideList(Gtk.ListBox):
+    """The list of pages beside a window's content: one stop for Tab, the arrows go from page to page.
+    A Gtk.ListBox takes Tab through its rows, and each row it reaches opens its page: the keyboard
+    never got into any page but the last."""
+
+    def __init__(self):
+        super().__init__()
+        add_class(self, "kite-sidebar")
+        self.set_selection_mode(Gtk.SelectionMode.SINGLE)
+
+    def do_focus(self, direction):
+        if direction not in (Gtk.DirectionType.TAB_FORWARD, Gtk.DirectionType.TAB_BACKWARD):
+            return Gtk.ListBox.do_focus(self, direction)
+        if self.get_focus_child() is not None:
+            return False
+        rows = [r for r in self.get_children() if r.get_visible() and r.get_sensitive() and r.get_can_focus()]
+        row = self.get_selected_row()
+        if row not in rows:
+            row = rows[0] if rows else None
+        if row is not None:
+            row.grab_focus()
+        return row is not None
+
+
 def card_box(child, padding=14):
     """A card around any widget (not a list of rows)."""
     frame = Gtk.Box()
@@ -1545,7 +1604,10 @@ def popup_menu(widget, event, items):
     menu.attach_to_widget(widget, None)
     menu.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
     menu.show_all()
-    menu.popup_at_pointer(event)
+    if event is None or event.type in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
+        menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, event)     # from the keyboard
+    else:
+        menu.popup_at_pointer(event)
     return menu
 
 

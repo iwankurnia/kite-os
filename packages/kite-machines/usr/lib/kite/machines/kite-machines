@@ -97,9 +97,7 @@ def make_app():
             kiteui.add_class(side, "kite-machines-side")
             kiteui.mica_side(side)
             side.set_size_request(220, -1)
-            self.sidebar = Gtk.ListBox()
-            kiteui.add_class(self.sidebar, "kite-sidebar")
-            self.sidebar.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            self.sidebar = kiteui.SideList()
             self.sidebar.set_margin_top(12)
             self.rows = {}
             for page_id, title, icon, _module, _cls in PAGES:
@@ -172,6 +170,7 @@ def make_app():
                 self._call(old, "hidden")
             self.current = page_id
             self.stack.set_visible_child(widget)
+            self.settings_list.select_row(self.rows["settings"] if page_id == "settings" else None)
             if page_id == "settings":
                 self.sidebar.unselect_all()
             elif self.sidebar.get_selected_row() is not self.rows[page_id]:
@@ -225,7 +224,9 @@ def make_app():
             self.toast_revealer.set_reveal_child(True)
             if self.toast_source:
                 GLib.source_remove(self.toast_source)
-            self.toast_source = GLib.timeout_add_seconds(6 if button else 4, self.hide_toast)
+            # long enough to read: an engine's refusal can be three lines
+            seconds = max(6 if button else 4, min(20, len(text) // 14))
+            self.toast_source = GLib.timeout_add_seconds(seconds, self.hide_toast)
 
         def hide_toast(self):
             self.toast_source = 0
