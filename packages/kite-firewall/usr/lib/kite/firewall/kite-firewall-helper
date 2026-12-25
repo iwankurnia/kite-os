@@ -14,6 +14,7 @@ goes (NetworkManager's dispatcher, 90-kite-firewall).
                                                  1714-1764); an entry for them changes
     kite-firewall-helper remove tcp|udp PORTS    take PORTS off the allowed list
     kite-firewall-helper option notify|discovery|ping on|off
+    kite-firewall-helper metered APP on|off      may an app use metered networks (kite-firewall-metered)
     kite-firewall-helper reset                   the settings as when installed
 
 Every change is saved to /etc/kite/firewall.json and the rules are loaded
@@ -33,7 +34,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
-from kitefirewall import config, network, rules  # noqa: E402
+from kitefirewall import config, metered, network, rules  # noqa: E402
 
 NFT = os.environ.get("KITE_NFT", "/usr/sbin/nft") if config._TESTING else "/usr/sbin/nft"
 WATCH_UNIT = "kite-firewall-watch.service"
@@ -68,12 +69,18 @@ def load_rules(script):
     return None if res.returncode == 0 else (res.stderr.strip() or "nft failed")
 
 
-def watcher(conf):
-    """The blocked-connection watcher runs only while there is something to
-    watch: the firewall on. (It sleeps until the kernel logs a drop.)"""
+def something_to_watch(conf):
+    return bool(conf["enabled"] or conf["wifi_only"])
+
+
+def watcher(conf, fresh=False):
+    """The watcher runs only while there is something to watch: the firewall
+    on, or apps kept off metered networks. (It sleeps until the kernel logs a
+    drop or an app starts.) FRESH: the list of apps has changed, which it
+    reads once, when it starts."""
     if config._TESTING or not os.path.isdir("/run/systemd/system"):
         return
-    verb = "start" if conf["enabled"] else "stop"
+    verb = ("restart" if fresh else "start") if something_to_watch(conf) else "stop"
     subprocess.run(["systemctl", "--no-block", verb, WATCH_UNIT],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -87,7 +94,8 @@ def save_start(conf):
             made = hashlib.sha256(f.read()).hexdigest()
     except OSError:
         made = "none"
-    state = {"enabled": conf["enabled"], "interfaces": [], "applied": 0, "error": None, "watch": conf["enabled"]}
+    state = {"enabled": conf["enabled"], "interfaces": [], "applied": 0, "error": None, "metered": [],
+             "watch": something_to_watch(conf)}
     for name, text in (("state.json", json.dumps(state, indent=1, sort_keys=True) + "\n"),
                        ("start.nft", "# made from %s\n%s" % (made, rules.build(conf, [])))):
         path = os.path.join(config.SAVED, name)
@@ -104,26 +112,29 @@ def save_start(conf):
             return
 
 
-def apply(conf):
+def apply(conf, fresh=False):
     """Load the rules for CONF and the networks in use; write what was
     loaded to state.json for the app. Returns the exit status."""
     connections = network.with_profiles(conf, network.active() or [])
-    error = load_rules(rules.build(conf, connections))
+    paid = network.metered([c["device"] for c in connections if c["profile"] == "shared"]) if conf["wifi_only"] else []
+    error = load_rules(rules.build(conf, connections, paid))
     state = {
         "enabled": conf["enabled"],
         "interfaces": connections,
         "applied": int(time.time()),
         "error": error,
-        "watch": conf["enabled"],
+        "watch": something_to_watch(conf),
+        "metered": paid,
     }
     if error:
         old = config.read_json(config.STATE, {}) or {}
         state["enabled"] = old.get("enabled", False)      # what is really loaded
         print("kite-firewall-helper: the rules could not be loaded: %s" % error, file=sys.stderr)
     else:
+        metered.fill(NFT, conf)
         save_start(conf)
     config.write_json(config.STATE, state)
-    watcher(conf)
+    watcher(conf, fresh)
     return 1 if error else 0
 
 
@@ -178,6 +189,13 @@ def change(cmd, args):
         if key not in config.OPTIONS or value not in ("on", "off"):
             return usage("option %s on|off" % "|".join(config.OPTIONS))
         conf[key] = value == "on"
+    elif cmd == "metered" and len(args) == 2:
+        app, may = args
+        if not config.valid_app(app) or may not in ("on", "off"):
+            return usage("metered APP on|off")
+        if may == "off" and app not in conf["wifi_only"] and len(conf["wifi_only"]) >= config.ALLOWED_MAX:
+            return usage("the list of apps that wait is full (%d)" % config.ALLOWED_MAX)
+        conf["wifi_only"] = sorted(set(conf["wifi_only"]) - {app} | ({app} if may == "off" else set()))
     elif cmd == "reset" and not args:
         conf = config.clean(None)
     else:
@@ -185,7 +203,7 @@ def change(cmd, args):
 
     if cmd != "apply":
         config.save(conf)
-    return apply(conf)
+    return apply(conf, fresh=cmd in ("metered", "reset"))
 
 
 if __name__ == "__main__":
