@@ -183,15 +183,18 @@ class Item(Gtk.Button):
 
 # ------------------------------------------------------------------- layouts --
 class Cells(Gtk.Grid):
-    """Items in COLUMNS equal columns, in the order of `keys`."""
+    """Items in COLUMNS equal columns, in the order of `keys`, all as high as
+    the highest; an open folder's pane between two of its lines."""
 
     def __init__(self, columns, gap, line_gap):
-        super().__init__(column_homogeneous=True, row_homogeneous=True, column_spacing=gap, row_spacing=line_gap)
-        self.columns = columns
+        super().__init__(column_homogeneous=True, column_spacing=gap)
+        self.columns, self.line_gap = columns, line_gap
+        self.sizes = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
         self.keys = []
         self.items = {}
         self.first = 0          # the first one shown, and how many (a folder's page)
         self.most = None
+        self.pane, self.line = None, 0
 
     def fill(self, items):
         for child in list(self.items.values()):
@@ -207,20 +210,38 @@ class Cells(Gtk.Grid):
         self.keys.append(item.key)
         self.arrange()
 
+    def unfold(self, pane, item):
+        """PANE right under the line ITEM stands in; the lines under it go down."""
+        self.pane, self.line = pane, self.keys.index(item.key) // self.columns
+        self.arrange()
+
+    def fold(self, pane):
+        if pane is self.pane:
+            self.pane = None
+            self.remove(pane)
+            self.arrange()
+
     def arrange(self):
+        """Three rows of the grid for a line: its items, the pane when it is
+        open there, and the gap to the next line."""
         shown = self.keys[self.first:None if self.most is None else self.first + self.most]
         for child in self.get_children():
-            if getattr(child, "key", None) not in shown:
+            if child is not self.pane and getattr(child, "key", None) not in shown:
                 self.remove(child)
+        if self.pane is not None and self.pane.get_parent() is None:
+            self.attach(self.pane, 0, 3 * self.line + 1, self.columns, 1)
         for n, key in reversed(list(enumerate(shown))):     # a Gtk.Grid counts its children from the last one put in
-            item, spot = self.items[key], (n % self.columns, n // self.columns)
+            item, (line, column) = self.items[key], divmod(n, self.columns)
             if item.get_parent() is self:
-                self.child_set_property(item, "left-attach", spot[0])
-                self.child_set_property(item, "top-attach", spot[1])
+                self.child_set_property(item, "left-attach", column)
+                self.child_set_property(item, "top-attach", 3 * line)
             else:
-                self.attach(item, spot[0], spot[1], 1, 1)
+                self.sizes.add_widget(item)
+                self.attach(item, column, 3 * line, 1, 1)
         for n in range(len(shown), self.columns):           # an empty place keeps the columns' width
             self.attach(_Blank(), n, 0, 1, 1)
+        for line in range((len(shown) - 1) // self.columns):
+            self.attach(_Blank(height_request=self.line_gap), 0, 3 * line + 2, 1, 1)
         self.show_all()
 
     def shown_items(self):

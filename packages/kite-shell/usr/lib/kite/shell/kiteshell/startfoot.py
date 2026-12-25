@@ -65,7 +65,7 @@ class Foot(Gtk.EventBox):
             part.show_all()
             part.set_no_show_all(True)
             bar.pack_start(part, False, False, 0)
-        buttons = Gtk.Box(spacing=1)
+        buttons = Gtk.Box(spacing=4)
         buttons.pack_start(self.settings(), False, False, 0)
         buttons.pack_start(self.power(), False, False, 0)
         bar.pack_start(buttons, False, False, 0)
@@ -76,13 +76,13 @@ class Foot(Gtk.EventBox):
         name = GLib.get_real_name()
         if not name or name == "Unknown":
             name = GLib.get_user_name()
-        avatar = shared_avatar(28)
+        avatar = shared_avatar(32)
         if avatar is None:
-            avatar = symbol("avatar-default", 28)
+            avatar = symbol("avatar-default", 32)
         style(avatar, "avatar")
         who = style(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "name")
         tips.when_cut(who, who)                  # a long name in full on hover (A5-20)
-        line = Gtk.Box(spacing=9)
+        line = Gtk.Box(spacing=12)
         line.pack_start(avatar, False, False, 0)
         line.pack_start(who, True, True, 0)
         b = self.plain(line, "%s, your account" % name, lambda _b: self.start.open_settings("users"), "person")
@@ -121,14 +121,14 @@ class Foot(Gtk.EventBox):
         return b
 
     def settings(self):
-        b = self.plain(symbol("kite-shell-settings-symbolic", 20), "Settings",
+        b = self.plain(symbol("kite-shell-settings-symbolic"), "Settings",
                        lambda _b: self.start.open_settings(), "round")
         b.set_tooltip_text("Settings")
         return b
 
     def power(self):
         power = style(Gtk.MenuButton(valign=Gtk.Align.CENTER, focus_on_click=False), "round")
-        power.add(symbol("system-shutdown-symbolic", 20))
+        power.add(symbol("system-shutdown-symbolic"))
         power.set_tooltip_text("Power")
         power.get_accessible().set_name("Power")
         pop = style(Gtk.Popover(relative_to=power, position=Gtk.PositionType.TOP), "kite-start-popover")

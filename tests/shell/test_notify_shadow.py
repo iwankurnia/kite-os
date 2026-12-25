@@ -52,8 +52,6 @@ def test_same_shadow_as_the_panels_popups():
     if os.path.exists(panel):
         assert SHADOW in " ".join(css("shell.css").split())
     assert outer_shadow(css("start.css"), ".kite-start") == SHADOW
-    # what lies on the drawer has only the near half of it (the folder unfolds in place, 2026-12-25)
-    assert outer_shadow(css("start.css"), ".kite-start .folder") == "0 2px 6px @shell_shadow_near"
     assert shadow_of(css("notify.css"), ".kite-osd .pill") == SHADOW
     assert shadow_of(css("notify.css"), ".kite-notify .card-shadow") == SHADOW
     for name in ("shell.css", "start.css", "notify.css"):
@@ -85,10 +83,8 @@ def test_room_for_the_shadow():
 
 
 def test_radius_steps():
-    # kite-ui.css names the steps: Start a surface (12 px), cards (8 px, the
-    # open folder too since the owner's picture of 2026-12-25), the volume
-    # pop-up a capsule.
+    # kite-ui.css names the steps: Start a surface (12 px), cards (8 px),
+    # the volume pop-up a capsule.
     assert "border-radius: 12px" in rule(css("start.css"), ".kite-start")
-    assert "border-radius: 8px" in rule(css("start.css"), ".kite-start .folder")
     assert "border-radius: 8px" in rule(css("notify.css"), ".kite-notify .card")
     assert "border-radius: 999px" in rule(css("notify.css"), ".kite-osd .pill")

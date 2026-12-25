@@ -21,7 +21,10 @@ FOLDER_ICON = 36        # app icons in an open folder
 FOLDER_PREVIEW = 4      # a folder's card always shows a 2x2 grid, empty cells included
 MINI = 19               # px of each icon in that grid
 GAP = 12                # px between the cards
-SIDE = 6                # px round the open folder's card, inside its revealer: room for its shadow
+SIDE = 6                # px at both sides of the cards and rows, from the list's own margin
+UNDER = 6               # px under an open folder, inside its revealer: room for its shadow
+NOTCH = (8, 7)          # the open folder's tip that points at its card or row: half its width, its height
+RADIUS = 8              # the open folder's corners
 UNFOLD_MS = 160
 ASK_FROM = 9            # Launch All asks once more from this many apps
 INDEX_STEP = 11.2       # px between the letters of the index, at 100 % text
@@ -45,8 +48,6 @@ class Home(Gtk.Box):
         self.none.set_no_show_all(True)
         start.target(self.none, "none")
         self.pack_start(self.none, False, False, 0)
-        self.slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)       # a pinned folder unfolds here
-        self.pack_start(self.slot, False, False, 0)
         self.recent_heading = self.add_heading("Recent", True)
         self.recent = self.add_columns(self)
         self.add_heading("All Apps", True)
@@ -187,8 +188,8 @@ class Home(Gtk.Box):
 
     # ---------------------------------------------------------------- folders --
     def open_folder(self, name, animate=True):
-        """Unfold the folder NAME under its card or its row; the same again
-        folds it."""
+        """Unfold the folder NAME right under the line of its card, or under its
+        own row in All Apps; the same again folds it."""
         if self.pane is not None:
             same = self.pane.name == name and not self.pane.folding
             if same:
@@ -204,7 +205,7 @@ class Home(Gtk.Box):
         self.pane = Pane(self, name, holder or row)
         self.pane.show_all()
         if holder is not None:
-            self.slot.pack_start(self.pane, False, False, 0)
+            self.cards.unfold(self.pane, holder)
         else:
             self.list.unfold(self.pane, row)
         self.pane.unfold(animate)
@@ -219,10 +220,7 @@ class Home(Gtk.Box):
         if pane is None:
             return
         pane.leave()
-        if pane.get_parent() is self.list:
-            self.list.fold(pane)
-        else:
-            self.slot.remove(pane)
+        (self.list if pane.get_parent() is self.list else self.cards).fold(pane)
         pane.destroy()
 
     # ------------------------------------------------------------------ index --
@@ -253,12 +251,13 @@ class Pane(Gtk.Revealer):
         s = self.start
         self.members = [i for i in s.cfg["folders"].get(name, []) if i in s.by_id]
         self.per = startdata.FOLDER_COLUMNS * startdata.FOLDER_ROWS
-        card = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=SIDE, margin_end=SIDE,
-                             margin_top=GAP, margin_bottom=SIDE), "folder")
+        card = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=GAP, margin_bottom=UNDER), "folder")
+        self.card = card
         ground = Gtk.EventBox(visible_window=False)      # drop on empty space: the folder's end
         ground.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         ground.connect("scroll-event", self.on_scroll)
         ground.add(card)
+        ground.connect("draw", self.draw_card)
         s.target(ground, "pane")
         self.add(ground)
         card.pack_start(self.head(), False, False, 0)
@@ -340,6 +339,43 @@ class Pane(Gtk.Revealer):
             s.draggable(item)
         s.target(item, "cell")
         return item
+
+    def draw_card(self, _ground, cr):
+        """The folder's white card with a tip that points at the card or the
+        row it belongs to: one outline, which CSS cannot draw."""
+        card = self.card
+        wide, high = card.get_allocated_width() - 1, card.get_allocated_height() - 1
+        half, tip = NOTCH
+        spot = self.holder.translate_coordinates(card, 0, 0) if self.holder.get_realized() else None
+        middle = None
+        if spot is not None:                    # a card's middle; a row's folder sign
+            middle = spot[0] + (self.holder.get_allocated_width() // 2 if self.holder.where == "card" else 19)
+            middle = max(RADIUS + half + 2, min(middle, wide - RADIUS - half - 2))
+        ctx = card.get_style_context()
+        cr.save()
+        cr.translate(0.5, GAP + 0.5)
+        cr.new_path()
+        cr.arc(wide - RADIUS, RADIUS, RADIUS, -1.5708, 0)
+        cr.arc(wide - RADIUS, high - RADIUS, RADIUS, 0, 1.5708)
+        cr.arc(RADIUS, high - RADIUS, RADIUS, 1.5708, 3.14159)
+        cr.arc(RADIUS, RADIUS, RADIUS, 3.14159, 4.71239)
+        if middle is not None:
+            cr.line_to(middle - half, 0)
+            cr.line_to(middle, -tip)
+            cr.line_to(middle + half, 0)
+        cr.close_path()
+        for width, name in ((5, "shell_shadow_near"), (3, "shell_shadow_near"), (0, "start_tile_strong"), (1, "start_line_strong")):
+            found, c = ctx.lookup_color(name)
+            if not found:
+                continue
+            cr.set_source_rgba(c.red, c.green, c.blue, c.alpha * (0.35 if width > 1 else 1))
+            if width:
+                cr.set_line_width(width)
+                cr.stroke_preserve()
+            else:
+                cr.fill_preserve()
+        cr.restore()
+        return False
 
     # ---- opening and closing ----
     def unfold(self, animate):
@@ -423,7 +459,7 @@ class Pane(Gtk.Revealer):
         rows = startdata.folder_size(len(self.cells.keys))[1]
         height = max([i.get_preferred_height()[1] for i in self.cells.shown_items()] or [0])
         # the last page is as high as the others: nothing under the folder jumps
-        self.cells.set_size_request(-1, rows * height + (rows - 1) * 6 if blank else -1)
+        self.cells.set_size_request(-1, rows * height + (rows - 1) * self.cells.line_gap if blank else -1)
         self.cells.set_valign(Gtk.Align.START)
         self.note.set_text("Page %d of %d  •  Press Esc to close" % (self.page + 1, self.pages) if blank
                            else "Press Esc to close")

@@ -1599,6 +1599,8 @@ def _make_start(app):
                 return way != "up" and self.focus_on(stops[0][0])
             found = startdata.nearest([r for _w, r in stops], here, way)
             pane = self.home.pane
+            if pane is not None and focus is pane.holder and way == "down" and pane.cells.shown_items():
+                return self.focus_on(pane.cells.shown_items()[0])        # into the open folder
             if pane is not None and way in ("left", "right") and focus.is_ancestor(pane.cells) \
                     and (found is None or not stops[found][0].is_ancestor(pane.cells)) and pane.turn(1 if way == "right" else -1):
                 return True

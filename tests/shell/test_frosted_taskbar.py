@@ -122,8 +122,9 @@ def test_start_is_frosted_too():
     assert 'self.pinned = style(Gtk.Label(xalign=0), "heading", "pinned-heading")' in code
     # The open folder unfolds in place, a white card as the others (owner's
     # pictures, 2026-12-25; it was a frosted card over the drawer before).
-    folder = re.search(r"\.kite-start \.folder \{([^}]*)\}", text).group(1)
-    assert "background-color: @start_tile_strong;" in folder and "border-radius: 8px;" in folder
+    apps = read(os.path.join(SHELL, "kiteshell", "startapps.py"))
+    card = apps[apps.index("    def draw_card(self"):apps.index("    # ---- opening and closing ----")]
+    assert '"start_tile_strong"' in card and '"start_line_strong"' in card and "\nRADIUS = 8 " in apps
 
 
 def test_frosted_backdrop_blurs_what_is_under_it():
