@@ -159,10 +159,12 @@ def save_icons(settings, path=None):
 
 # ------------------------------------------------------------------ grid --
 
-def cell_size(size):
-    """(cell width, cell height) for an icon size name."""
+def cell_size(size, text=1.0):
+    """(cell width, cell height) for an icon size name; with larger TEXT
+    (Settings' text size, 1.25) room for two lines of it and wider words."""
     _icon, width, height = SIZES.get(size, SIZES["medium"])
-    return width, height
+    more = max(0.0, text - 1.0)
+    return int(round(width * (1 + more * 0.6))), height + int(round(2 * 15 * more))
 
 
 def icon_px(size):
