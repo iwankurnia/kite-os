@@ -673,6 +673,9 @@ messagedialog .dialog-action-area button:focus, dialog .dialog-action-area butto
     outline: none;
     box-shadow: 0 0 0 1px @kite_surface, 0 0 0 3px @kite_accent;
 }
+/* a number box has the focus as one: its + and − take the state from it, and a dialog's
+ * ring for buttons was drawn round both */
+.kite-dialog spinbutton button:focus { box-shadow: none; }
 menu, .context-menu { border-radius: 8px; padding: 4px; }
 menu menuitem { border-radius: 4px; min-height: 28px; padding: 2px 10px; }
 menu separator { margin: 4px 6px; }

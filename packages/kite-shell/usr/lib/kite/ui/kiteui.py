@@ -704,6 +704,16 @@ def pill_group(items, on_change=None, active=None):
 def search_entry(placeholder="Search"):
     entry = Gtk.SearchEntry(placeholder_text=placeholder)
     add_class(entry, "kite-pill")
+
+    def stop(_entry):
+        """Escape: the words go, then, in a dialog, the dialog (GTK's search
+        field keeps the key to itself, and the dialog stayed open)."""
+        top = entry.get_toplevel()
+        if entry.get_text():
+            entry.set_text("")
+        elif isinstance(top, Gtk.Dialog):
+            top.response(Gtk.ResponseType.CANCEL)
+    entry.connect("stop-search", stop)
     entry.set_valign(Gtk.Align.CENTER)
     return entry
 

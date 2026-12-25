@@ -182,7 +182,7 @@ def main(argv):
                 url, tag = term.match_check_event(event)
                 if url and tag == self.url_tag:
                     try:
-                        Gio.AppInfo.launch_default_for_uri(url, None)
+                        Gio.AppInfo.launch_default_for_uri(url, common.launch_context(self))
                     except GLib.Error as e:
                         print("kite-terminal: %s" % e.message)
                     return True

@@ -1791,7 +1791,7 @@ def make_app():
 
         def show_folder(self, path):
             try:
-                Gio.AppInfo.launch_default_for_uri(music.file_uri(os.path.dirname(path)), None)
+                Gio.AppInfo.launch_default_for_uri(music.file_uri(os.path.dirname(path)), common.launch_context(self.window))
             except GLib.Error as e:
                 kiteui.message(self.window, "Could not open the folder", e.message, error=True)
 

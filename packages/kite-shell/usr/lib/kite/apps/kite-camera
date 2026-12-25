@@ -1487,7 +1487,7 @@ def make_app():
             except GLib.Error:
                 pass
             try:
-                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), None)
+                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), common.launch_context(self))
             except GLib.Error as e:
                 self._show_note("Cannot open it: %s." % e.message.rstrip("."))
 
@@ -1496,7 +1496,7 @@ def make_app():
             folder = cd.special_dir(cd.VIDEO if video else cd.PHOTO)
             try:
                 os.makedirs(folder, exist_ok=True)
-                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(folder).get_uri(), None)
+                Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(folder).get_uri(), common.launch_context(self))
             except (OSError, GLib.Error) as e:
                 self._show_note("Cannot open the folder: %s." % (getattr(e, "message", None) or e))
 
