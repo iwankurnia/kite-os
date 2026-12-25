@@ -33,3 +33,17 @@
 - Screenshot on a full disk: said nothing, or left half a picture.
 - Night light: two quick changes in Settings left two programs, the older one in force.
 - Screen-share picker: three or more screens made the card wider than the screen; tiles have names for a screen reader.
+- Lock: a key brought the sign-in up in 5 frames of 45 ms; the card's shadow was drawn afresh in each. Kept now: 12 frames of 6 ms, none late.
+
+## Looked at, nothing found
+- Idle: dims, locks, a key brings the card, unlocks (LOCK_AFTER=8 in the desk). Crash notice, kite-desktop-restart: read, and used in the desk.
+- Login by keyboard alone (Tab order, Enter, Space, Escape), two steps, High contrast, Larger text; all names, also Arabic, Chinese and an emoji.
+- On-screen keyboard at 853 x 480 with text 1.25, dark; screenshot notice; Settings, Files and Text on a full disk.
+
+## Left, and proposals
+- Not to be tried in the desk: PAM's real answers (setuid), a finger or a face, real sleep, greetd and kite-cage, gamma (night light) on a real screen.
+- Compositor (kite-wayfire, session-lock): when a lock page dies, Wayfire shows its own yellow explosion for the half second (or 10 s, after many
+  crashes) until the next one is there. A plain picture in KiteOS's colour (PLAIN in kitelock/ui.py) would frighten nobody.
+- Compositor, motion.md 5: not reproduced here; the one line (damage the output when the lock surface gets its size) does no harm.
+- Installer: with a blue accent the two halves of the share-the-disk bar are nearly the same blue (Windows is always #3a7bd5).
+- `kite-shell-config set` on a full disk ends with a traceback; Settings could say that the disk is full.

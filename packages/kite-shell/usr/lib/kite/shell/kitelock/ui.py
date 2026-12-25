@@ -52,6 +52,7 @@ MEDIA_GAP = 8                   # px between the media card and the sign-in move
 FIELD_WIDTH = 300               # px, the text box (and the button that can take its place)
 CLOCK_AREA = (0.2, 0.05, 0.6, 0.45)     # where the large clock is, as parts of the screen
 KEYBOARD_LIFT = 76              # px: the corners' row, between the sign-in and the on-screen keyboard
+SHADE = 100                     # px round the card that its shadow reaches: 18 + 48 in lock.css, which GTK blurs over half as much again
 CARD_LIFT = 28                  # px: .kl-middle's margin in lock.css, the sign-in a little above the middle
 
 
@@ -345,6 +346,8 @@ class Card(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER)
         add_class(self, "kl-card")
         self.on_submit = on_submit
+        self.glass, self.looks = None, 0
+        self.connect("style-updated", self.restyled)
         self.busy = False
         self.prompts = prompts
         if prompts:                 # its line is always there, empty mostly
@@ -462,6 +465,27 @@ class Card(Gtk.Box):
         self.pack_start(status, False, False, 0)
         self.message.connect("style-updated", lambda _w: self.keep_room())
         self.keep_room()
+
+    def do_draw(self, cr):
+        """The glass with its wide soft shadow is drawn once and kept: drawing the shadow took 20 of the 26 ms of each
+        frame while the card fades in."""
+        width, height, scale = self.get_allocated_width(), self.get_allocated_height(), self.get_scale_factor()
+        look = (width, height, scale, self.looks)
+        if self.glass is None or self.glass[0] != look:
+            kept = cairo.ImageSurface(cairo.FORMAT_ARGB32, (width + 2 * SHADE) * scale, (height + 2 * SHADE) * scale)
+            kept.set_device_scale(scale, scale)
+            on = cairo.Context(kept)
+            on.translate(SHADE, SHADE)
+            self.draw_glass(on)
+            self.glass = (look, kept)
+        cr.set_source_surface(self.glass[1], -SHADE, -SHADE)
+        cr.paint()
+        for child in self.get_children():
+            self.propagate_draw(child, cr)
+        return False
+
+    def restyled(self, *_args):
+        self.looks += 1             # light or dark glass, high contrast, another accent
 
     def draw_glass(self, cr):
         """The card without what is on it, for the pictures of the login page (cover.compose)."""
