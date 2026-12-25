@@ -905,3 +905,12 @@ def test_launch_splash_has_no_title_bar_line():
     assert "bar.set_no_show_all(True)" in init and "self.set_titlebar(bar)" in init
     css = source[source.index('CSS = b"""'):source.index('"""', source.index('CSS = b"""') + 10)]
     assert "window.kite-phone-splash .titlebar" in css and "min-height: 0" in css
+
+
+def test_messages_are_put_where_they_show():
+    """The boxes for them show themselves on "add", which Gtk.Box.pack_start() does not emit: from
+    12 to 25 December 2026 no message of the Phone app was ever seen."""
+    app = open(os.path.join(PHONE, "kite-phone"), encoding="utf-8").read()
+    assert 'box.connect("add", lambda b, _child: b.show())' in app
+    assert "self.msg_box.add(b)" in app and "self.other_box.add(b)" in app
+    assert "msg_box.pack_start" not in app and "other_box.pack_start" not in app

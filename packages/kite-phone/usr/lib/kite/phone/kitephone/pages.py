@@ -338,16 +338,35 @@ def each_with(step, jobs):
     return n
 
 
-def in_steps(owner, steps):
-    """Build many rows without holding the window up: STEPS (a generator) goes
-    on to its next yield each time the main loop has nothing else to do. A
-    newer list of OWNER's ends the one before."""
-    owner.steps = steps
+def fill_list(owner, card, make, things, scroller):
+    """MAKE(thing) adds a row, for each of THINGS, without holding the window
+    up: 40 at a time while the main loop has nothing else to do, 200 at once
+    at most, the next ones when SCROLLER is scrolled to its end (a camera's
+    folder has thousands, and GTK measures every row again for each new one).
+    A newer list of OWNER's ends the one before. CARD is emptied first; as many
+    rows as were scrolled past come at once, so that the scroll stays."""
+    bottom = scroller.get_vadjustment().get_value() + scroller.get_vadjustment().get_page_size()
+    passed = sum(1 for row in card.get_children() if row.get_allocation().y < bottom)
+    card.clear()
+
+    def rows():
+        for i, thing in enumerate(things, 1):
+            make(thing)
+            if i % 40 == 0 and i >= passed:
+                yield i % 200 == 0              # True: wait for the scroll
+    steps = owner.steps = rows()
 
     def step():
-        return owner.steps is steps and next(steps, True) is None
-    if step():
-        GLib.idle_add(step)
+        return owner.steps is steps and next(steps, True) is False
+
+    def go_on(*_a):
+        if step():
+            GLib.idle_add(step)
+    if getattr(owner, "edge", 0):
+        scroller.disconnect(owner.edge)
+    owner.edge = scroller.connect("edge-reached",
+                                  lambda _s, side: side == Gtk.PositionType.BOTTOM and go_on())
+    go_on()
 
 
 def under_more(button, menu):
@@ -938,7 +957,6 @@ class FilesPage(Page):
         kiteui.run_async(lambda: lib.listing(folder), done=done, failed=lambda e: done(None))
 
     def fill(self):
-        self.card.clear()
         shown = [e for e in self.entries if self.hidden.get_active() or not e["name"].startswith(".")]
         root, name = self.place_of(self.folder)
         norm = os.path.normpath(self.folder)
@@ -951,13 +969,7 @@ class FilesPage(Page):
         self.up.set_sensitive(root is not None and norm != root)
         self.show_empty("" if shown else "This folder is empty.")
         self.card.set_visible(bool(shown))
-
-        def rows():
-            for i, e in enumerate(shown):
-                self.card.add_row(self.row(e)).show_all()
-                if i % 40 == 39:
-                    yield
-        in_steps(self, rows())
+        fill_list(self, self.card, lambda e: self.card.add_row(self.row(e)).show_all(), shown, self.scroller)
 
     def row(self, e):
         if e["dir"]:
@@ -1199,7 +1211,7 @@ class ManagePage(Page):
         body.set_margin_top(0)
         body.pack_start(self.empty, False, False, 0)
         body.pack_start(self.card, False, False, 0)
-        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.scroller = scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(body)
         self.pack_start(scroller, True, True, 0)
         self.drag_dest_set(Gtk.DestDefaults.ALL, URI_TARGETS, Gdk.DragAction.COPY)
@@ -1272,7 +1284,6 @@ class ManagePage(Page):
     def fill(self):
         if not self.apps:
             return
-        self.card.clear()
         term = self.search.get_text().strip().lower()
         kind = self.kind.get_active_id()
         shown = [a for a in self.apps if (kind == "all" or (kind == "system") == bool(a["system"]))
@@ -1284,13 +1295,7 @@ class ManagePage(Page):
         self.count.set_text("%d" % len(shown))
         self.show_empty("" if shown else "No app is called that.")
         self.card.set_visible(bool(shown))
-
-        def rows():
-            for i, a in enumerate(shown):
-                self.card.add_row(self.row(a)).show_all()
-                if i % 40 == 39:
-                    yield
-        in_steps(self, rows())
+        fill_list(self, self.card, lambda a: self.card.add_row(self.row(a)).show_all(), shown, self.scroller)
 
     def row(self, a):
         image = None
