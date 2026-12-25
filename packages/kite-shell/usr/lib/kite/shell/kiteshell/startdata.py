@@ -717,6 +717,15 @@ def search(apps, query, settings_ids):
     return [i for i in ids if i not in settings_ids], [i for i in ids if i in settings_ids]
 
 
+def best_of(best, settings, names, query):
+    """search()'s one best match, as [id] or []: an app, but Settings and its
+    like when only their name begins with the words: "se" is Settings, not the
+    browser that has the letters in the middle of its name."""
+    if best and settings and begins(names[settings[0]], query) and not begins(names[best[0]], query):
+        return settings[:1]
+    return (best + settings)[:1]
+
+
 def begins(name, query):
     """Does NAME, or a word of it, begin with QUERY?"""
     q, name = query.strip().lower(), name.lower()

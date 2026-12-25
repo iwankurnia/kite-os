@@ -16,10 +16,11 @@ from . import motion, startdata, tips  # noqa: E402
 from .startkit import Cells, Columns, Item, clear, label, mark, style, symbol, two_lines  # noqa: E402
 
 APP_ICON = 42
-ROW_ICON = 20
+ROW_ICON = 24           # Recent and All Apps, as Windows 11 (owner, 2026-12-26: "slightly bigger icon", "refer to windows"; it was 20)
+HEAD_ICON = 20          # the folder beside an open folder's name
 FOLDER_ICON = 36        # app icons in an open folder
 FOLDER_PREVIEW = 4      # a folder's card always shows a 2x2 grid, empty cells included
-MINI = 19               # px of each icon in that grid
+MINI, MINI_GAP = 18, 8  # px of each icon in that grid, and between them (owner, 2026-12-26: "little bit more space")
 GAP = 12                # px between the cards
 CARD_WORDS = 94         # px a name has on a card, and in an open folder
 CELL_WORDS = 116
@@ -144,7 +145,7 @@ class Home(Gtk.Box):
                     "card")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         if kind == "folder":
-            face = Gtk.Grid(row_spacing=4, column_spacing=4, halign=Gtk.Align.CENTER)
+            face = Gtk.Grid(row_spacing=MINI_GAP, column_spacing=MINI_GAP, halign=Gtk.Align.CENTER)
             for i in range(FOLDER_PREVIEW):
                 small = s.icon(members[i], MINI) if i < len(members) and members[i] in s.by_id else Gtk.Box()
                 small.set_size_request(MINI, MINI)
@@ -177,7 +178,7 @@ class Home(Gtk.Box):
     def row(self, kind, key, name, where="row"):
         s = self.start
         item = Item(s, (kind, key), where, name if kind == "app" else "%s, folder" % name, "app-row")
-        box = Gtk.Box(spacing=9)
+        box = Gtk.Box(spacing=10)
         if kind == "folder":
             image = Gtk.Image.new_from_icon_name("folder", Gtk.IconSize.MENU)
             image.set_pixel_size(ROW_ICON)
@@ -295,7 +296,7 @@ class Pane(Gtk.Revealer):
     def head(self):
         head = style(Gtk.Box(spacing=8), "folder-head")
         image = Gtk.Image.new_from_icon_name("folder", Gtk.IconSize.MENU)
-        image.set_pixel_size(ROW_ICON)
+        image.set_pixel_size(HEAD_ICON)
         head.pack_start(image, False, False, 0)
         self.title = Gtk.Label(label=self.name, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=22)
         style(self.title, "folder-title")
