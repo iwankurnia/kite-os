@@ -672,10 +672,41 @@ def test_an_alarm_rings_with_a_full_disk(sandbox, monkeypatch):
     assert clockring.main(["alarm", alarm["id"]]) == 0 and rung == ["ring"]
 
 
-def test_the_sound_does_not_wait_for_the_shell():
-    source = open(os.path.join(APPS, "kiteapps", "clockring.py"), encoding="utf-8").read()
-    got = source[source.index("def name_got"):]
-    assert got.index("Sound(plan") < got.index("bus_watch_name_on_connection")
+RING = """
+import sys, time
+sys.path[:0] = [%(apps)r, %(shell)r]
+from gi.repository import Gio, GLib
+from kiteapps import clockring
+said = []
+
+class Slow:                             # GStreamer's first start: it holds everything up
+    def __init__(self, _path):
+        said.append("sound")
+        time.sleep(.5)
+    def stop(self):
+        pass
+clockring.Sound = Slow
+if %(server)r:
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    node = Gio.DBusNodeInfo.new_for_xml("<node><interface name='org.freedesktop.Notifications'><method name='Notify'>"
+        "<arg type='s' direction='in'/><arg type='u' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/>"
+        "<arg type='as' direction='in'/><arg type='a{sv}' direction='in'/><arg type='i' direction='in'/><arg type='u' direction='out'/></method></interface></node>")
+    def called(_c, _s, _p, _i, _m, _args, call):
+        said.append("card")
+        call.return_value(GLib.Variant("(u)", (7,)))
+    bus.register_object(clockring.NOTIFY_PATH, node.interfaces[0], called, None, None)
+    Gio.bus_own_name_on_connection(bus, clockring.NOTIFY, Gio.BusNameOwnerFlags.NONE, None, None)
+clockring.ring("alarm", "a1", {"summary": "s", "body": "b", "actions": [], "sound": "x"}, said.append, seconds=1)
+print(" ".join(said))
+"""
+
+
+@pytest.mark.skipif(not shutil.which("dbus-run-session"), reason="no private bus")
+@pytest.mark.parametrize("server,want", [(True, ["card", "sound", "missed"]), (False, ["sound", "missed"])])
+def test_the_card_comes_before_the_sound_and_the_sound_without_a_shell(server, want):
+    code = RING % {"apps": APPS, "shell": os.path.join(APPS, "..", "shell"), "server": server}
+    out = subprocess.run(["dbus-run-session", "--", sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert out.stdout.split()[:len(want)] == want, out.stdout + out.stderr
 
 
 def test_an_alarm_may_wake_the_computer():

@@ -61,7 +61,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from . import oskmodel as M  # noqa: E402
-from . import symbolsize  # noqa: E402
+from . import hold, symbolsize  # noqa: E402
 
 SPLIT_GLYPH = "split"             # the round split/join button's picture (Board.glyph)
 GLYPHS = {                        # what a key shows: its symbol in the icon theme, and the one while it is on
@@ -459,11 +459,11 @@ class Board(Gtk.DrawingArea):
         return GLib.SOURCE_REMOVE
 
     def repeat_tick(self, press):
-        if press not in self.presses:
-            press.repeat = 0
-            return GLib.SOURCE_REMOVE
-        self.send.tap("BackSpace")
-        return GLib.SOURCE_CONTINUE
+        """One more, while the finger is known to be down: on a busy computer
+        the lift comes late, and Backspace took more than was asked."""
+        press.repeat = 0
+        hold.still_down(lambda: press in self.presses, lambda: (self.send.tap("BackSpace"), self.start_repeat(press)))
+        return GLib.SOURCE_REMOVE
 
     def stop_timers(self, press):
         for attr in ("repeat_delay", "repeat"):

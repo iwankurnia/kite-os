@@ -29,6 +29,7 @@ tests/test-bios.sh
 tests/test-graphics.sh
 tests/test-howdy.sh
 tests/test-storage.sh
+tests/test-password-guard.sh
 tests/test-shell.sh
 tests/test-flavour.sh
 tests/test-firewall.sh

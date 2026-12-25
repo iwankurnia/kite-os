@@ -13,6 +13,7 @@ import sys
 import time
 
 import pytest
+import wf_fake
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -556,7 +557,7 @@ class Plugin:
 
     def __init__(self, monkeypatch, *states):
         self.asked, self.states = [], list(states)
-        monkeypatch.setattr(cover.wf, "call", self.call)
+        wf_fake.answer_with(monkeypatch, cover.wf, self.call)
         monkeypatch.setattr(cover.time, "sleep", lambda s: None)
 
     def call(self, method, data=None, timeout=None):
