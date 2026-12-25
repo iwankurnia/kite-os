@@ -120,13 +120,13 @@ def test_scroll_bars_of_a_hidden_window_end():
 
 class Thing:
     def __init__(self, *children, pressed=False):
-        self.children, self.flags = list(children), int(Gtk.StateFlags.ACTIVE) if pressed else 0
+        self.children, self.flags = list(children), 1 if pressed else 0
 
     def get_state_flags(self):
-        return Gtk.StateFlags(self.flags)
+        return self.flags
 
     def unset_state_flags(self, flags):
-        self.flags &= ~int(flags)
+        self.flags &= ~flags
 
     def get_children(self):
         return self.children
@@ -136,7 +136,7 @@ def test_a_pressed_row_of_a_long_list_lets_go():
     pressed = Thing(Thing(Thing()), pressed=True)
     rows = [pressed] + [Thing(Thing(Thing(), Thing())) for _ in range(300)]
     real = kitetouch.Gtk
-    kitetouch.Gtk = types.SimpleNamespace(StateFlags=real.StateFlags, Container=Thing)
+    kitetouch.Gtk = types.SimpleNamespace(StateFlags=types.SimpleNamespace(ACTIVE=1), Container=Thing)      # (GTK or not)
     try:
         kitetouch._unpress(Thing(*rows))
     finally:
