@@ -22,7 +22,7 @@
 # So it needs a boot loader that can note a failed start (01_kite_failed_boot): "on"
 # refuses where it cannot (an encrypted disk, btrfs, LVM).
 #
-# Costs: some 25 MB on the disk, and once after a kernel update half a minute of work,
+# Costs: some 20 to 25 MB on the disk, and once after a kernel update half a minute of work,
 # on mains power only.
 set -eu
 PROG=kite-small-start

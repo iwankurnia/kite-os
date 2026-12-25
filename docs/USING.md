@@ -182,6 +182,9 @@ in `/etc/keyd/`.
 - Change the delay: `sudo KITE_HIBERNATE_DELAY=30min kite-hibernate-setup`
 - Status/diagnosis: `sudo kite-hibernate-setup --check`
 - Hibernating and resuming takes roughly 10–30 s on eMMC.
+- A laptop that is warm in the bag has been woken by something: Settings > Battery (and `kite-power sleep`)
+  says what ended the last sleep, where the computer tells (the lid, a button, a timer, a USB device by its name,
+  the network). After deep sleep (S3) many do not.
 
 ## Battery
 
@@ -320,6 +323,15 @@ just works).
   `boltctl enroll`.
 - **Fingerprint reader and face sign-in:** see "Signing in with a finger or
   your face" below.
+- **Mobile broadband** (a card in the laptop, or a USB modem): it is started when a modem is there. Set the
+  connection up with **Advanced Network Configuration** in Start (your provider is on its list). Modems that are only a
+  serial port need `sudo systemctl enable --now ModemManager`; some built-in ones are locked by their maker
+  until ModemManager is allowed to unlock them (its documentation: "FCC unlock").
+- **Connections that cost money** (a phone's hotspot, mobile data): with the KiteOS Firewall installed, **Firewall →
+  Metered networks** keeps the apps you choose off them; they go on with the next network. Settings → Network →
+  IP settings says whether a connection is metered.
+- **Speakers with a protecting amplifier** (many newer laptops): when its firmware is missing, Settings → Drivers says so and
+  KiteOS plays them without its extra loudness.
 - **Firmware updates from the maker** (BIOS, SSD, dock): **Settings →
   Firmware Updates** lists the devices, checks when you press the button and
   installs what the maker offers. KiteOS does not check in the background.
@@ -651,9 +663,18 @@ attached to the newest KiteOS release of this computer's line on GitHub
 2.x is only a new installation from the 2.0 ISO), after checking them against the
 release's checksum list, together with any new Debian packages they need. Your
 own changes to files under `/etc` are kept. Log out and in again afterwards.
+It looks first whether there is room on the disk, and only one runs at a time.
+If the power goes during an update, the next start finishes it before the
+sign-in, also without the internet.
 
 ## Light-weight defaults you may want to change
 
+- `/etc/default/grub.d/kite-idle.cfg`: two words on the kernel's boot line that let it wake fewer processors while little
+  goes on. The file says how to start once without them and how to leave them out for good.
+- `sudo kite-small-start on`: start from an image with only this computer's drivers (about a third of the size), made beside
+  the usual one after the next start on mains power. After a start that failed, and in another computer, the usual one
+  is taken by itself. Off at first; `sudo kite-small-start off` takes it away again. Not with an encrypted disk.
+- On 4 GB of memory or less Brave lets tabs you do not look at go sooner (Memory Saver at its most eager).
 - `/etc/apt/apt.conf.d/60kite-no-recommends`: Recommends are not installed.
 - `/etc/brave/policies/managed/kite.json`: Brave Rewards, Wallet, VPN and Tor are off.
 - `/etc/kite/brave-flags.conf`: Brave's command-line flags (hardware video decoding is on).

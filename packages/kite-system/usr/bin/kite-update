@@ -1125,8 +1125,9 @@ def room_needed(paths):
 
 def room_for_debian(options, paths):
     """Bytes that apt says installing PATHS takes, with what comes from Debian
-    for them (its download and what is in it); 0 when it does not say."""
-    text = run(["env", "LC_ALL=C", "apt-get", "install", "--assume-no", "-q"] + options + list(paths),
+    for them (its download and what is in it); 0 when it does not say. Asked with
+    --print-uris, which never installs: --assume-no does when apt has nothing to ask."""
+    text = run(["env", "LC_ALL=C", "apt-get", "--print-uris", "-y", "-q", "install"] + options + list(paths),
                capture=True).stdout or ""
     units = {"": 1, "k": 1000, "M": 10 ** 6, "G": 10 ** 9}
     found = re.findall(r"^\s*(?:Need to get|After this operation,|Download size:|Space needed:)\s+([\d.,]+) ([kMG]?)B(?! disk space will be freed)", text, re.M)

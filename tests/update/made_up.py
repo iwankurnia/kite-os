@@ -100,6 +100,8 @@ def kites():
 ONE = {"kite-shell": "2.1.1", "kite-wayfire-plugins": "0.5.1", "kite-system": "1.5.1", "kite-storage": "1.3.1", "wayfire": "0.9.0"}
 TWO = {"kite-shell": "2.1.2", "kite-wayfire-plugins": "0.5.2", "kite-system": "1.5.2", "kite-storage": "1.3.2",
        "kite-wayfire": "0.9.0+kite2", "madeup-new": "1"}
+THREE = {"kite-shell": "2.1.3", "kite-wayfire-plugins": "0.5.3", "kite-system": "1.5.3", "kite-storage": "1.3.3",
+         "kite-wayfire": "0.9.0+kite3", "madeup-new": "1"}
 KITE = ("kite-shell", "kite-wayfire-plugins", "kite-system", "kite-storage")
 
 
@@ -328,16 +330,35 @@ esac
     code, said = signs("sign", here, "v2026.12.20", key)
     check("a file that was changed is not signed for", code == 1 and "not what the checksum list says" in said, said)
 
+    print("== looking at the room never installs")
+    fresh()
+    looked = sh(sys.executable, "-c", """if 1:
+        import glob, importlib.machinery, importlib.util, sys
+        loader = importlib.machinery.SourceFileLoader("ku", sys.argv[1])
+        ku = importlib.util.module_from_spec(importlib.util.spec_from_loader("ku", loader)); loader.exec_module(ku)
+        print(ku.room_for_debian([], glob.glob(sys.argv[2] + "/kite-w*.deb") + glob.glob(sys.argv[2] + "/kite-s*.deb")))
+        print(ku.room_for_debian([], glob.glob(sys.argv[2] + "/kite-system*.deb")))""", KU, HUB + "/releases/v2026.12.20").stdout.split()
+    check("with something of Debian's to add, and with nothing to ask about", len(looked) == 2 and int(looked[0]) > int(looked[1])
+          and int(looked[0]) > 100000 and kites() == ONE and sound(), (looked, kites()))
+
     print("== a power cut")
     fresh()
     began = time.monotonic()
     code, said = run()
     whole = time.monotonic() - began
     check("one that is not cut takes %.1f s" % whole, code == 0 and kites() == TWO, said)
+
+    def second():
+        """At step 2, and step 3 is out, which needs nothing new of Debian's: apt has nothing to ask."""
+        fresh()
+        must(sys.executable, KU)
+        packages(HUB + "/releases/v2026.12.21", 3)
+        publish("v2026.12.21")
     seen = {}
     for i in range(CUTS):
-        fresh()
-        at = whole * (i + 0.5) / CUTS
+        (second if i % 2 else fresh)()
+        old, new, tag = (TWO, THREE, "v2026.12.21") if i % 2 else (ONE, TWO, "v2026.12.20")
+        at, noted = whole * (i + 0.5) / CUTS, release()
         running = cut(after=at)
         before, clean, waiting = kites(), not sh("dpkg", "--audit").stdout.strip(), os.path.exists(PENDING + "/" + hub.SUMS)
         online(False)
@@ -345,14 +366,14 @@ esac
         now = kites()
         # all of the new one, or, when dpkg had not begun, all of the old one
         good = code == 0 and sound() and not os.path.exists(PENDING) and (
-            now == TWO and release() == "v2026.12.20" or now == before == ONE and release() is None)
-        state = "had not begun" if before == ONE and clean else "between two packages" if clean and before != TWO else "over" if before == TWO else "half a package"
+            now == new and release() == tag or now == before == old and release() == noted)
+        state = "had not begun" if before == old and clean else "between two packages" if clean and before != new else "over" if before == new else "half a package"
         seen[state] = seen.get(state, 0) + 1
         check("cut after %.2f s (%s%s): finished without the internet" % (at, state, "" if running else ", over"), good,
               (code, said, before, waiting, now, release()))
         online()
         code, said = run()
-        check("  and the next update finds it so", code == 0 and kites() == TWO and release() == "v2026.12.20", (code, said, kites()))
+        check("  and the next update finds it so", code == 0 and kites() == new and release() == tag, (code, said, kites()))
     print("   (%s)" % ", ".join("%d %s" % (n, s) for s, n in sorted(seen.items())))
 
     fresh()
