@@ -519,6 +519,8 @@ class Pane(Gtk.EventBox):
 
     def fold(self, animate=True):
         if self.folding:
+            if not animate:             # Start itself goes: half folded it would lie over it, unseen, and take every press
+                self.home.drop_pane()
             return
         self.rename(True)
         self.folding = True
