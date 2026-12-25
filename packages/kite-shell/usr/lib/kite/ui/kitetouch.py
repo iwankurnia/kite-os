@@ -110,6 +110,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+import kiteglide  # noqa: E402,F401  (in this folder: a finger's flick glides on as on a phone)
+
 FINGER_MM = 6.0           # half of this round an icon still means it (Files' _near)
 DRAG_MM = 4.0             # a finger moves this far before a drag starts
 DRAG_MIN_PX = 16          # ... and never less (the compositor's long-press slop is 14 px)
