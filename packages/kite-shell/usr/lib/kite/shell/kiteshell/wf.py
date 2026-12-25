@@ -5,17 +5,28 @@
     watch = wf.Watch(callback, ["plugin-activation-state-changed"])
     peek = wf.Watch(callback, method="kite-peek/watch")     # another plug-in's events
     wf.methods()                            # what the compositor offers
+    watch = wf.Watch(callback, events, again=look)          # look() after a connection that was cut
     watch.close()
 
 `Watch` keeps one connection open and calls `callback(event_dict)` from the
 GLib main loop for each event: no thread, no timer. Everything here fails
 soft: without a compositor socket `call` raises `wf.Error` and `Watch` simply
 never calls back.
+
+Wayfire waits for no reader: when a program stands still for seconds (swapping,
+a sleep) its socket fills up and what follows is thrown away, now and then in
+the middle of a message. `Watch` then opens a new connection and calls `again`,
+so that its owner looks at the state anew instead of hearing nothing until the
+next sign-in.
 """
 import json
 import os
 import socket
 import struct
+
+
+MOST = 32 << 20                 # bytes of one message: more is text read as a length, after a cut
+AGAIN_MS = (1000, 2000, 5000, 15000, 60000)      # tries for a new connection; then the compositor is gone
 
 
 class Error(Exception):
@@ -59,6 +70,8 @@ def _read(sock, n):
 
 def _receive(sock):
     (size,) = struct.unpack("<I", _read(sock, 4))
+    if size > MOST:
+        raise OSError("a message was cut")
     return json.loads(_read(sock, size).decode())
 
 
@@ -102,36 +115,66 @@ def methods():
 class Watch:
     """Events from the compositor, delivered in the GLib main loop."""
 
-    def __init__(self, callback, events=None, method="window-rules/events/watch"):
+    def __init__(self, callback, events=None, method="window-rules/events/watch", again=None):
         self.callback = callback
+        self.events, self.method, self.again = events, method, again
         self.sock = None
         self.source = None
+        self.tries = 0
+        self.due = 0                                 # the timer of the next try
+        self.open()
+
+    def open(self):
+        """True once connected."""
         path = socket_path()
         if not path:
-            return
+            return False
         try:
             from gi.repository import GLib
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.settimeout(2.0)
             self.sock.connect(path)
-            _send(self.sock, method, {"events": events} if events else {})
+            _send(self.sock, self.method, {"events": self.events} if self.events else {})
             _receive(self.sock)                      # the "ok" answer
             self.source = GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT,
                                             GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self._ready)
+            return True
         except (OSError, ValueError, ImportError):
             self.close()
+            return False
+
+    def _cut(self):
+        """The connection ended, and not by close(): a new one soon."""
+        from gi.repository import GLib
+        self.source = None
+        self.close()
+        self.tries = 0
+        self.due = GLib.timeout_add(AGAIN_MS[0], self._retry)
+
+    def _retry(self):
+        from gi.repository import GLib
+        self.due = 0
+        if self.open():
+            if self.again is not None:
+                try:
+                    self.again()
+                except Exception as e:
+                    print("kiteshell.wf: %s" % e)
+            return False
+        self.tries += 1
+        if self.tries < len(AGAIN_MS):
+            self.due = GLib.timeout_add(AGAIN_MS[self.tries], self._retry)
+        return False
 
     def _ready(self, _fd, condition):
         from gi.repository import GLib
         if condition & (GLib.IO_HUP | GLib.IO_ERR):
-            self.source = None
-            self.close()
+            self._cut()
             return False
         try:
             event = _receive(self.sock)
         except (OSError, ValueError):
-            self.source = None
-            self.close()
+            self._cut()
             return False
         try:
             self.callback(event)
@@ -140,6 +183,10 @@ class Watch:
         return True
 
     def close(self):
+        if self.due:
+            from gi.repository import GLib
+            GLib.source_remove(self.due)
+            self.due = 0
         if self.source is not None:
             from gi.repository import GLib
             GLib.source_remove(self.source)

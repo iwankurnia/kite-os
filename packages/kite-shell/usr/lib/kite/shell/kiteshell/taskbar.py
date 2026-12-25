@@ -817,7 +817,8 @@ class Taskbar:
             from . import wf
             self.peek = "kite-peek/show" in wf.methods()
             if self.peek and self.peek_watch is None:
-                self.peek_watch = wf.Watch(self.on_peek_event, method="kite-peek/watch")
+                self.peek_watch = wf.Watch(self.on_peek_event, method="kite-peek/watch",
+                                           again=lambda: self.set_peek_for(None))
         return self.peek
 
     def hover(self, item):

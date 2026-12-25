@@ -322,7 +322,7 @@ class StatusBar:
         self.filled = False
         try:
             from . import panel as panel_module, wf
-            self.fill_watch = wf.Watch(lambda _e: self.fill_soon(), panel_module.COVER_EVENTS)
+            self.fill_watch = wf.Watch(lambda _e: self.fill_soon(), panel_module.COVER_EVENTS, again=self.fill_soon)
         except Exception as e:
             print("kiteshell.statusbar: window events: %s" % e, flush=True)
         self.fill_soon()
