@@ -3,6 +3,8 @@
 
   kite-shell-config build                  write ~/.config/kite/wayfire.ini
   kite-shell-config get SECTION KEY        the value in force
+  kite-shell-config get SECTION KEY SECTION KEY ...
+                                           several at once, as a JSON list (null: not set)
   kite-shell-config set SECTION KEY VALUE  choose a value (and build)
   kite-shell-config unset SECTION KEY      back to KiteOS's value (and build)
   kite-shell-config keys [chromebook|standard|auto]   window keys (and build)
@@ -884,6 +886,9 @@ def main(args):
         if value is None:
             return 1
         print(value)
+    elif cmd == "get" and len(rest) > 2 and len(rest) % 2 == 0:
+        config = build()
+        print(json.dumps([config.get(s, {}).get(k) for s, k in zip(rest[::2], rest[1::2])]))
     elif cmd == "set" and len(rest) == 3 and rest[:2] == ["kite-shell", "theme_mode"]:
         return mode(rest[2:])
     elif cmd == "mode" and len(rest) <= 1:

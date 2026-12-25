@@ -153,6 +153,8 @@ class SettingsWindow(kiteui.Window):
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(120)
         self.stack.set_hexpand(True)
+        self.stack.set_hhomogeneous(False)  # only the page on show says how narrow the window may be
+        self.stack.set_vhomogeneous(False)
         body = kiteui.SideLayout(self, side, self.stack, tooltip="Pages")
         body.connect_narrow(self.on_narrow)
         self.layout = body
@@ -335,10 +337,40 @@ class SettingsWindow(kiteui.Window):
     def call(self, page, name):
         """Run a page's shown() or hidden(); its errors stay its own."""
         page.on_screen = name == "shown"
+        if page.on_screen:
+            page.visit += 1
+            self.clear_trouble(page)
         try:
             getattr(page, name)()
-        except Exception:
+        except Exception as e:
             log("%s.%s():\n%s" % (page.id, name, traceback.format_exc()))
+            if page.on_screen:
+                self.show_trouble(page, e)
+
+    def show_trouble(self, page, error):
+        """The page's work failed: a card that says so and "Try again", in
+        place of a page that would wait for ever."""
+        scroller = self.built.get(page.id)
+        if scroller is None or scroller.trouble is not None:
+            return
+        again = kiteui.pill_button("Try again")
+        again.connect("clicked", lambda _b: self.try_again(page))
+        scroller.trouble = widgets.error_card("This page could not read what it shows.", str(error), again)
+        scroller.column.pack_start(scroller.trouble, False, False, 0)
+        scroller.trouble.show_all()
+        scroller.body.hide()
+
+    def clear_trouble(self, page):
+        scroller = self.built.get(page.id)
+        if scroller is not None and scroller.trouble is not None:
+            scroller.trouble.destroy()
+            scroller.trouble = None
+            scroller.body.show()
+
+    def try_again(self, page):
+        self.call(page, "hidden")
+        self.call(page, "shown")
+        self.focus_page()
 
     def build_page(self, page):
         try:
@@ -360,7 +392,8 @@ class SettingsWindow(kiteui.Window):
         clamp.add(column)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroller.add(clamp)
-        scroller.column = column
+        kiteui.let_go(scroller)
+        scroller.column, scroller.body, scroller.trouble = column, body, None
         scroller.show_all()
         self.stack.add_named(scroller, page.id)
         self.built[page.id] = scroller
