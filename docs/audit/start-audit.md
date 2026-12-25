@@ -31,7 +31,7 @@ the foot (name, picture, CPU and RAM, Settings, Power), the empty card, the sear
 
 ## Looks and use
 Beside the pictures; light, dark, high contrast; text 100, 125, 150 %; 1366x768, 1920x1080 at 125 %, 1280x720 at 150 %, 1024x600; tablet layout; on-screen keyboard; the foot against the old Start's sizes (owner: "the bottom section icon size and
-font size should stay as before"); a folder opens directly under the row of its tile (owner). Every control by mouse, keyboard and finger, with a name for a screen reader; CPU and RAM opens Task Manager by each of them (owner).
+font size should stay as before"); a folder opens directly under the row of its tile (owner). Every control by mouse, keyboard and finger, with a name for a screen reader; CPU and RAM opens Task Manager by each of them, and is plain words on the foot, with a background only under the pointer (owner).
 Tiles and an open folder are a little see-through over the blurred wallpaper (owner), and their words keep 4.5 : 1 on a dark, a bright and a busy one. Long and odd names, 0, 5 and 300 apps, 0, 6, 40 and 100 pins, folders with 1, 8, 9 and 40 apps.
 
 ## Truth and safety
