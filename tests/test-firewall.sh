@@ -197,7 +197,7 @@ chmod -R a+rwX "$T/h"
 H="$T/lib/kite-firewall-helper"
 helper() {
     as_user env -i PATH=/usr/bin:/bin HOME="$T/home" KITE_FIREWALL_TEST=1 KITE_FIREWALL_CONF="$T/h/firewall.json" \
-        KITE_FIREWALL_RUN="$T/h/run" KITE_NFT="$T/h/nft" KITE_NMCLI="$T/h/nmcli" KITE_NM_RUN="$T/h/nm" python3 "$H" "$@"
+        KITE_FIREWALL_RUN="$T/h/run" KITE_FIREWALL_SAVED="$T/h/saved" KITE_NFT="$T/h/nft" KITE_NMCLI="$T/h/nmcli" KITE_NM_RUN="$T/h/nm" python3 "$H" "$@"
 }
 conf() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]], sort_keys=True))' \
              "$T/h/firewall.json" "$1"; }
@@ -214,6 +214,41 @@ mv "$T/h/nm" "$T/h/nm-later"; mv "$T/h/nmcli" "$T/h/nmcli-later"
 helper apply >/dev/null 2>&1
 check "at start-up, before NetworkManager runs: the rules load without asking it" bash -c \
     "grep -q 'policy drop' '$T/h/loaded.nft' && grep -q '\"interfaces\": \[\]' '$T/h/run/state.json'"
+cat > "$T/h/helper-ran" <<'SH'
+#!/bin/sh
+echo ran > "$(dirname "$0")/ran"
+SH
+mkdir -p "$T/h/startlib"; mv "$T/h/helper-ran" "$T/h/startlib/kite-firewall-helper"; chmod -R a+rwX "$T/h/startlib"; chmod 755 "$T/h/startlib/kite-firewall-helper"
+# kite-firewall-start as at a start of the computer: "quick" when it did without the helper
+start() {
+    rm -f "$T/h/loaded.nft" "$T/h/run/state.json" "$T/h/startlib/ran"
+    as_user env -i PATH=/usr/bin:/bin KITE_FIREWALL_TEST=1 KITE_FIREWALL_LIB="$T/h/startlib" KITE_FIREWALL_CONF="$T/h/firewall.json" \
+        KITE_FIREWALL_RUN="$T/h/run" KITE_FIREWALL_SAVED="$T/h/saved" KITE_NFT="$T/h/nft-file" KITE_NM_RUN="$T/h/nm" sh "$T/lib/kite-firewall-start"
+    if [ -e "$T/h/startlib/ran" ]; then echo helper; else echo quick; fi
+}
+cat > "$T/h/nft-file" <<'SH'
+#!/bin/sh
+[ -e "$(dirname "$0")/nft-fails" ] && exit 1
+cp "$2" "$(dirname "$0")/loaded.nft"
+SH
+chmod 755 "$T/h/nft-file"; chmod a+rwX "$T/h" "$T/h/run"
+check "at the next start the login does not wait for Python: the rules written down are loaded, and the app has its state" bash -c \
+    "[ '$(start)' = quick ] && grep -q 'policy drop' '$T/h/loaded.nft' && python3 -c 'import json; s = json.load(open(\"$T/h/run/state.json\")); assert s[\"enabled\"] is True and s[\"interfaces\"] == [] and s[\"watch\"]'"
+cp "$T/h/firewall.json" "$T/h/firewall.json.kept"; sed -i 's/"ping": true/"ping": false/' "$T/h/firewall.json"
+check "settings changed by hand meanwhile: worked out afresh" test "$(start)" = helper
+mv "$T/h/firewall.json.kept" "$T/h/firewall.json"
+touch "$T/h/nft-fails"
+check "rules that do not load: worked out afresh" test "$(start)" = helper
+rm -f "$T/h/nft-fails"
+mkdir "$T/h/nm"
+check "the test mode never speaks to this computer's systemd" bash -c "grep -q 'nm=\$KITE_NM_RUN systemd=/nonexistent' '$PKG/usr/lib/kite/firewall/kite-firewall-start' && ! grep -q ' /run/systemd/system \]' '$PKG/usr/lib/kite/firewall/kite-firewall-start'"
+check "NetworkManager runs (an update, a restart of the service): worked out for the networks in use" test "$(start)" = helper
+rmdir "$T/h/nm"
+cp "$T/h/saved/start.nft" "$T/h/start.kept"; : > "$T/h/saved/start.nft"
+check "an empty file is not taken for a firewall without rules" test "$(start)" = helper
+rm -f "$T/h/saved/start.nft"
+check "no file (the first start after an update): worked out" test "$(start)" = helper
+cp "$T/h/start.kept" "$T/h/saved/start.nft"; chmod a+rw "$T/h/saved/start.nft"
 mv "$T/h/nm-later" "$T/h/nm"; mv "$T/h/nmcli-later" "$T/h/nmcli"
 helper network 6c4d4876-fd97-40c9-915d-5bd48955dde3 private >/dev/null 2>&1
 check "network ... private: saved and that network's interface gets the private chain" bash -c \
@@ -333,8 +368,8 @@ check "the polkit file is well-formed XML" python3 -c "import sys, xml.etree.Ele
 check "removing it takes the rules away; purging takes the settings" bash -c \
     "grep -q 'nft delete table inet kite_firewall' '$PKG/DEBIAN/prerm' && grep -q 'rm -f /etc/kite/firewall.json' '$PKG/DEBIAN/postrm'"
 check "an upgrade loads the new rules at once (the service runs the helper again)" bash -c \
-    "grep -q 'systemctl restart kite-firewall.service' '$PKG/DEBIAN/postinst' && \
-     grep -q '^ExecStart=/usr/lib/kite/firewall/kite-firewall-helper apply$' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
+    "grep -q 'kite-firewall-helper apply' '$PKG/DEBIAN/postinst' && grep -q 'rm -f /var/lib/kite/firewall/start.nft' '$PKG/DEBIAN/postinst' && \
+     grep -q '^ExecStart=/usr/lib/kite/firewall/kite-firewall-start$' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
 check "rules load before any network is up, from sysinit" bash -c \
     "grep -q '^Before=network-pre.target' '$PKG/usr/lib/systemd/system/kite-firewall.service' && grep -q '^WantedBy=sysinit.target' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
 check "opt-in: an extra in kite-update and App Centre, never on the ISO" bash -c \

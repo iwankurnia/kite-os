@@ -24,6 +24,8 @@ Exit status: 0 done, 1 the rules could not be loaded (the ones before stay),
 2 wrong use, 4 not run as root.
 """
 import fcntl
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -76,6 +78,32 @@ def watcher(conf):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def save_start(conf):
+    """What kite-firewall-start loads at the next start of the computer, when no
+    network is up yet; its first line says from which settings it was made.
+    Written only when it changes: this runs with every network that comes."""
+    try:
+        with open(config.CONFIG, "rb") as f:
+            made = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        made = "none"
+    state = {"enabled": conf["enabled"], "interfaces": [], "applied": 0, "error": None, "watch": conf["enabled"]}
+    for name, text in (("state.json", json.dumps(state, indent=1, sort_keys=True) + "\n"),
+                       ("start.nft", "# made from %s\n%s" % (made, rules.build(conf, [])))):
+        path = os.path.join(config.SAVED, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() == text:
+                    continue
+        except (OSError, UnicodeDecodeError):
+            pass
+        try:
+            config.write_text(path, text, keep=True)
+        except OSError as e:                    # the next start does without
+            print("kite-firewall-helper: %s could not be written: %s" % (path, e), file=sys.stderr)
+            return
+
+
 def apply(conf):
     """Load the rules for CONF and the networks in use; write what was
     loaded to state.json for the app. Returns the exit status."""
@@ -86,11 +114,14 @@ def apply(conf):
         "interfaces": connections,
         "applied": int(time.time()),
         "error": error,
+        "watch": conf["enabled"],
     }
     if error:
         old = config.read_json(config.STATE, {}) or {}
         state["enabled"] = old.get("enabled", False)      # what is really loaded
         print("kite-firewall-helper: the rules could not be loaded: %s" % error, file=sys.stderr)
+    else:
+        save_start(conf)
     config.write_json(config.STATE, state)
     watcher(conf)
     return 1 if error else 0

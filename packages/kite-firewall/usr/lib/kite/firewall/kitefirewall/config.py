@@ -29,6 +29,8 @@ CONFIG = os.environ.get("KITE_FIREWALL_CONF", "/etc/kite/firewall.json") if _TES
     else "/etc/kite/firewall.json"
 RUN_DIR = os.environ.get("KITE_FIREWALL_RUN", "/run/kite/firewall") if _TESTING \
     else "/run/kite/firewall"
+SAVED = os.environ.get("KITE_FIREWALL_SAVED", "/var/lib/kite/firewall") if _TESTING \
+    else "/var/lib/kite/firewall"                   # the rules for the next start (kite-firewall-start)
 STATE = os.path.join(RUN_DIR, "state.json")         # what the last apply loaded (helper)
 BLOCKED = os.path.join(RUN_DIR, "blocked.json")     # what was blocked lately (watcher)
 
@@ -123,15 +125,18 @@ def load(path=None):
 
 
 def write_json(path, data, mode=0o644, keep=False):
-    """Write DATA to PATH in one step (a reader never sees half a file).
+    write_text(path, json.dumps(data, indent=1, sort_keys=True) + "\n", mode, keep)
+
+
+def write_text(path, text, mode=0o644, keep=False):
+    """Write TEXT to PATH in one step (a reader never sees half a file).
     KEEP: settings, which have to be on the disk; not what lies in /run."""
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1, sort_keys=True)
-            f.write("\n")
+            f.write(text)
             if keep:
                 f.flush()
                 os.fsync(f.fileno())        # a power cut never leaves an empty file under the name
