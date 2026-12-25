@@ -198,7 +198,7 @@ class LogView(Gtk.Box):
                                                          "\".old\" is from the start before."))
         self.logs_section.set_no_show_all(True)
 
-        for child in (head, widgets.section("System log", choices), bar, self.message, self.count, self.list,
+        for child in (head, choices, bar, self.message, self.count, self.list,
                       self.empty, self.more, self.logs_section):
             self.pack_start(child, False, False, 0)
 

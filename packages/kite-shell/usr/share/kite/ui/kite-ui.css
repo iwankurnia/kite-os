@@ -326,6 +326,8 @@ button.kite-pill.compact:focus, button.kite-round.compact:focus,
  * joined to a button. The theme's own had a thick grey frame with the focus.
  * They keep their size. (Owner, 2026-12-24: "not just in login screen but
  * everywhere in kite os".) Rules for one box alone have a class and win. */
+/* No dashed line at the edge where the words of a field run on (the theme's undershoot). */
+entry undershoot.left, entry undershoot.right { background: none; }
 entry, spinbutton {
     border: 1px solid @kite_line;
     border-radius: 5px;

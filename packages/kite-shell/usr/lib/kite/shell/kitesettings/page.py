@@ -36,6 +36,7 @@ class BasePage:
         self.window = window            # the Settings window: parent of dialogs
         self.anchors = {}               # row key -> widget, for the search's jump
         self.on_screen = False
+        self.heading = None             # the label of the page's title, once it is built
         self.visit = 0                  # counts the times it came on screen
         self.telling = False            # a "could not be saved" is up
 
@@ -69,6 +70,11 @@ class BasePage:
         if control is not None:
             widgets.speak_inside(control, widget.title.get_text())
         return widget
+
+    def set_heading(self, text=None):
+        """The words at the page's top: a sub-page's title, or the page's own again."""
+        if self.heading is not None:
+            self.heading.set_text(text or self.title)
 
     def anchor(self, key, widget):
         self.anchors[key] = widget

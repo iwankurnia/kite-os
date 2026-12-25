@@ -330,6 +330,13 @@ def dropdown(items, active=None, on_change=None, width=None):
         if isinstance(cell, Gtk.CellRendererText):
             cell.set_property("ellipsize", Pango.EllipsizeMode.END)
 
+    def side(*_):
+        """With nothing to choose it reads as a value (settings.css), at the
+        right end of its row like the other values (owner, 2026-12-25)."""
+        for cell in combo.get_cells():
+            cell.set_property("xalign", 0.0 if combo.get_sensitive() else 1.0)
+    combo.connect("notify::sensitive", side)
+
     def fill(new_items, new_active=None):
         new_items = [(str(item_id), label) for item_id, label in new_items]
 

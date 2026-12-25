@@ -294,9 +294,9 @@ class Window(Gtk.ApplicationWindow):
         # in the bar's true centre as a compact pill, as Notes' tools do
         # (owner, 2026-12-22). After set_custom_title, which centres it.
         self.header.set_custom_title(widget)
-        # GtkHeaderBar only lets go of it at its end, and the tabs' buttons would then keep the window for good
-        self.header.connect("destroy", lambda *_: widget.destroy())
         if widget is not None:
+            # GtkHeaderBar only lets go of it at its end, and the tabs' buttons would then keep the window for good
+            self.header.connect("destroy", lambda *_: widget.destroy())
             widget.show_all()
 
     def set_title_tabs(self, tabs):
@@ -2401,6 +2401,8 @@ class TitleTabs(Gtk.Box):
     def _scroll_to_active(self):
         self._scroll_source = 0
         adj = self.scroller.get_hadjustment()
+        if adj is None:                             # the window closed meanwhile
+            return False
         for b in self.buttons.values():
             if b.is_active():
                 a = b.get_allocation()
