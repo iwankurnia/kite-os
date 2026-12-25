@@ -338,7 +338,9 @@ class Frame(Gtk.Overlay):
         self.size = (rect.width, rect.height)
         if self.keyboard is not None:
             self.keyboard.fit(rect.width, rect.height)
-        GLib.idle_add(lambda: (self.fit_card(), False)[1])
+            if self.keys:                       # its keys have another height now
+                self.keys = self.keyboard.keys_height()
+        GLib.idle_add(lambda: (self.lift_corners(), self.fit_card(), False)[2])
 
     def fit_card(self):
         """The card's size for the screen, less the on-screen keyboard and the
@@ -449,10 +451,14 @@ class Frame(Gtk.Overlay):
         self.add_overlay(panel)
         panel.show()
 
-    def place_keyboard(self, up):
-        self.keys = self.keyboard.keys_height() if (self.keyboard is not None and up) else 0
+    def lift_corners(self):
+        """The corners' row above the on-screen keyboard."""
         for box in (self.left, self.right):
             box.set_margin_bottom(16 + self.keys)
+
+    def place_keyboard(self, up):
+        self.keys = self.keyboard.keys_height() if (self.keyboard is not None and up) else 0
+        self.lift_corners()
         self.fit_card()
         if self.keyboard is not None:
             self.keyboard.set_reveal_child(bool(up))

@@ -75,6 +75,7 @@ jobs:
         with:
           name: kite-debs
           path: out/debs/*.deb
+          retention-days: 2                     # the release has them; the VM test needs them for an hour
           if-no-files-found: error
 
   publish-debs:
@@ -133,6 +134,7 @@ jobs:
             out/*.iso
             out/*.sha256
           compression-level: 0
+          retention-days: 2                     # 2.4 GB a run: the account's artifact storage was full
       # On a v* tag, the ISO goes straight onto the GitHub release from here, so
       # it never has to be downloaded and uploaded again by hand. A release made
       # beforehand (gh release create vX.Y --prerelease --notes-file ...) keeps
