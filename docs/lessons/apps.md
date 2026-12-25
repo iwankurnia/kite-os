@@ -53,6 +53,9 @@ The lessons' texts: `kite-os-phone/docs/desktop-lessons`. One line each: done / 
   the Text Editor's `match_style` (a scheme file of its own).
   Done now: Screenshot's "Save as" writes whole or not at all (`common.write_over`, which Preview uses too); "Invalid argument" of a FAT card says which signs it does not take;
   `libarchive-tools` among GitHub's test tools (the local test image is made anew once for it).
+- **8, last line, Share without the place**: the desktop has no Share; the one place that hands files to somebody else is Settings > Bluetooth > Send files. When a chosen photo or film says where it was taken, a tick "Leave out where the
+  photos were taken" is there, set (the owner may prefer it unset: `btfiles.py`, one word). Copies are sent, one's own files keep it (`kiteapps/place.py`, the phone's, with its tests). Tried with a stand-in for the Bluetooth service.
+- **Smaller**: was there: a film that does not start with GL, the words for 4 GB on FAT, Music's clock (`kiteapps/ticker.py`), headphones (`kiteshell/unplug.py`).
 
 ## mobile-kit.md
 - **2, contrast and names of icon buttons**: was there (`kite_muted` 0.70, `kite_accent_text`, `kitespoken.py`). Measured again for every accent a wallpaper can give: 5.0:1 at the least.
@@ -66,6 +69,11 @@ The lessons' texts: `kite-os-phone/docs/desktop-lessons`. One line each: done / 
   whether it still gets frames; if not, the bars are put away. Costs two one-shot timers each time a window loses the focus.
 
 ## system.md
+- **7, the wallpaper listed twice**: was there (`appearance.py`, `add_thumbnail` replaces, and nothing is added before the list is read).
 - **16, content of scrollers**: `kiteui.let_go` was there and used in Settings, Files, Notes. Added for the pages and dialogs of Machines, the Phone app, Notes' templates, Video's and Camera's menus. Opening and closing each app four
   times in the app host and counting the widgets left: the Text Editor kept every closed window with its text (its menu held it: `kiteui.menu_of`), Settings kept every closed window (a signal of GTK's settings). Both 0 now, as
   Calculator, Clock, Files, Paint and Sound Recorder.
+
+## Tests
+`tests/shell` whole (four parts, the laptop at load 20): all pass but `test_settings_problems`, `test_existing_apps::test_driver_window_data`, `test_cast_media` and `test_cast_engine`, which fail the same on `claude/interrupted-copies`.
+`tests/notes/run.py` 104, `tests/machines/run.py` 117. In a desk, with a screen: the toolkit's and the touch tests, 182 (two of `test_touch_grab_flash.py` had a stale stand-in: mended). New verb for the desk: `desk swipe`, a finger that flicks.
