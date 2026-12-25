@@ -124,9 +124,11 @@ def test_button_words_keep_the_icon():
     words = [w for w in button.get_child().get_children() if isinstance(w, Gtk.Label)]
     assert len(button.get_child().get_children()) == 2 and words[0].get_text().startswith("Holiday")
     assert words[0].get_ellipsize().value_nick == "end"
-    plain = kiteui.pill_button("Inter")
-    plain.set_label("A font with a name that is far longer than a button should be")
-    assert plain.get_child().get_ellipsize().value_nick == "end"
+    plain = widgets.shrinkable(kiteui.pill_button("Inter"))
+    for text in ("A font with a name that is far longer than a button should be", "Noto Sans"):
+        widgets.button_words(plain, text)
+        assert plain.get_child().get_text() == text
+        assert plain.get_child().get_ellipsize().value_nick == "end"
 
 
 def test_a_page_whose_work_fails_says_so(monkeypatch):

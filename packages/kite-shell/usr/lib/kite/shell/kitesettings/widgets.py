@@ -216,9 +216,12 @@ def sync_rows(card, wanted):
 def measure_rows(card):
     """After rows of CARD came, went or moved: which one is last (it has no
     line under it) changed, and GTK 3 may keep the old height of one, whose
-    line is then not drawn."""
-    for row in card.get_children():
-        row.queue_resize()
+    line is then not drawn. Asked for once the new style is in force."""
+    def again():
+        for row in card.get_children():
+            row.queue_resize()
+        return False
+    GLib.idle_add(again)
 
 
 # ---------------------------------------------------------------- controls --
@@ -442,6 +445,14 @@ def buttons(*children):
     for child in children:
         box.pack_start(child, False, False, 0)
     return box
+
+
+def spinner():
+    """A spinner that takes room only while it turns (start() and stop())."""
+    spin = Gtk.Spinner()
+    spin.set_no_show_all(True)
+    spin.connect("notify::active", lambda *_: spin.set_visible(spin.get_property("active")))
+    return spin
 
 
 def spinner_label(text):

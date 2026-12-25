@@ -14,7 +14,7 @@ Everywhere
 - Sliders and drop-downs beside a value, form fields, ticks and pictures had no name for a screen reader.
 - Mouse and touchpad was blank for one to two and a half seconds (14 programs, one for each setting): `kite-shell-config get` answers several at once (`util.wf_read`).
 - A list to choose from with 3,970 rows held the window up for three seconds: rows are made as they are scrolled to.
-- `Gtk.Button.set_label()` dropped the icon and the limit on long words (a folder's, a font's, a language's name): `button_words`, `shrinkable`; `kiteui.short_words` follows set_label too.
+- `Gtk.Button.set_label()` dropped the icon and the limit on long words (a folder's, a font's, a language's name): `button_words`, `shrinkable`.
 - What a closed dialog or page held in a scroller stayed in memory, passwords too: `kiteui.let_go`.
 - Pages asked their service twice when left and opened again at once, and kept both answers (two scan timers in Network).
 
@@ -36,3 +36,8 @@ By page
 - Backup: a change during a refresh was missed.
 - Date and time: minutes with two digits; "automatic" is not shown as on when nobody can say.
 - About: goes down to 360 px.
+
+## Shared changes asked for (the main session's files, not made here)
+
+- `kitetheme.py`: with GTK's HighContrast theme in use the dark layers must come off, or High contrast in dark mode is black words on a dark page (seen; unreadable). In `Follower.apply()` treat the mode as light for scope "app" while `gtk-theme-name` is HighContrast, and follow `notify::gtk-theme-name`.
+- `kiteui.short_words()`: a pill button's limit is lost at the first `set_label()` (GTK makes a new label). Watch the button's `notify::label` and apply it again.

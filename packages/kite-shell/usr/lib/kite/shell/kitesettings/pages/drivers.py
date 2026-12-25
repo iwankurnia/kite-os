@@ -54,7 +54,7 @@ class Page(BasePage):
         self.button.connect("clicked", self.on_install)
         self.refresh_button = kiteui.pill_button("Check again")
         self.refresh_button.connect("clicked", lambda *_: self.shown())
-        self.spinner = Gtk.Spinner()
+        self.spinner = widgets.spinner()
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         text.pack_start(self.head, False, False, 0)
         text.pack_start(self.line, False, False, 0)

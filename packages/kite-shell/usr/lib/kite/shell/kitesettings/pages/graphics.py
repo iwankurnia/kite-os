@@ -48,7 +48,7 @@ class Page(BasePage):
         self.data = None
         self.head = kiteui.label("", "kite-mode-title", wrap=True)
         self.line = kiteui.label("", "kite-muted", wrap=True)
-        self.spinner = Gtk.Spinner()
+        self.spinner = widgets.spinner()
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         text.pack_start(self.head, False, False, 0)
         text.pack_start(self.line, False, False, 0)

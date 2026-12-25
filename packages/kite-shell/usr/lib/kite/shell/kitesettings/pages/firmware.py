@@ -32,7 +32,7 @@ class Page(BasePage):
         self.busy = False
         self.head = kiteui.label("", "kite-mode-title", wrap=True)
         self.line = kiteui.label("", "kite-muted", wrap=True)
-        self.spinner = Gtk.Spinner()
+        self.spinner = widgets.spinner()
         self.check_button = kiteui.pill_button("Check for updates")
         self.check_button.connect("clicked", lambda _b: self.on_check())
         self.install_button = kiteui.pill_button("Install updates", suggested=True)

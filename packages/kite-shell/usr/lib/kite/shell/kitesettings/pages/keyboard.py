@@ -125,7 +125,9 @@ class Page(BasePage):
         test_box = Gtk.Box()
         test_box.pack_start(self.test, True, True, 0)
 
-        self.keys_pill = kiteui.choice_or_list(kiteui.pill_group(KEY_STYLES, self.on_keys, active="auto"), KEY_STYLES)
+        pill = kiteui.pill_group(KEY_STYLES, self.on_keys, active="auto")
+        pill.set_halign(Gtk.Align.START)
+        self.keys_pill = kiteui.choice_or_list(pill, KEY_STYLES)    # a drop-down in a narrow window
         self.keys_note = widgets.note("")
         keys_card = kiteui.Card()
         keys_card.add_row(self.row("window-keys", "Which keys open Start and do the window actions",

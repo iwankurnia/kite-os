@@ -353,7 +353,7 @@ class SettingsWindow(kiteui.Window):
         scroller = self.built.get(page.id)
         if scroller is None or scroller.trouble is not None:
             return
-        again = kiteui.pill_button("Try again", icon="view-refresh-symbolic")
+        again = kiteui.pill_button("Try again")
         again.connect("clicked", lambda _b: self.try_again(page))
         scroller.trouble = widgets.error_card("This page could not read what it shows.", str(error), again)
         scroller.column.pack_start(scroller.trouble, False, False, 0)

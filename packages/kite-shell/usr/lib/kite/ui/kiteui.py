@@ -596,10 +596,6 @@ def short_words(widget, chars=BUTTON_CHARS):
     fit()
     words.connect("notify::label", fit)
     tooltip_when_cut(words)
-    if widget is not words and not getattr(widget, "kite_short", False):
-        # Gtk.Button.set_label() puts a new label in place of this one
-        widget.kite_short = True
-        widget.connect("notify::label", lambda button, _p: short_words(button, chars))
     return widget
 
 

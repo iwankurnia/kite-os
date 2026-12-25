@@ -50,6 +50,10 @@ def install():
         a = widget.get_accessible()
         if a is not None and a.get_name():
             e["name"] = a.get_name()
+        elif widget.get_ancestor(Gtk.ComboBox) is not None:     # GTK reports the drop-down for its inner button
+            e["name"] = widget.get_ancestor(Gtk.ComboBox).get_accessible().get_name() or ""
+        elif any(isinstance(m, Gtk.Label) for m in widget.list_mnemonic_labels()):      # "labelled by"
+            e["name"] = widget.list_mnemonic_labels()[0].get_text()
         tip = widget.get_tooltip_text()
         if tip:
             e["tooltip"] = tip
@@ -91,9 +95,10 @@ def install():
             w, h = window.get_allocated_width(), window.get_allocated_height()
             describe(window, window, [0, 0, w, h], out, -1)
             focus = window.get_focus()
+            shadow = [max(0, w - window.get_size()[0]), max(0, h - window.get_size()[1])]       # not the window's own size
             found.append({"title": title, "width": w, "height": h, "active": window.is_active(),
                           "class": type(window).__name__, "kind": window.get_window_type().value_nick,
-                          "min": [window.get_preferred_width()[0], window.get_preferred_height()[0]],
+                          "min": [window.get_preferred_width()[0] - shadow[0], window.get_preferred_height()[0] - shadow[1]],
                           "id": hash(window), "focus": "%s %s" % (type(focus).__name__, (focus.get_accessible().get_name() or "")) if focus else None,
                           "widgets": out})
         return {"pid": os.getpid(), "windows": found}

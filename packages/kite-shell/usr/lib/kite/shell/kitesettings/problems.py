@@ -155,8 +155,12 @@ class LogView(Gtk.Box):
         # (a drop-down of the same choices in a narrow window)
         boots = [(i, label) for i, label, _b in journal.BOOTS]
         levels = [(i, label) for i, label, _p in journal.LEVELS]
-        self.boots = kiteui.choice_or_list(kiteui.pill_group(boots, self.on_boot, self.boot), boots)
-        self.levels = kiteui.choice_or_list(kiteui.pill_group(levels, self.on_level, self.level), levels)
+        self.boots = kiteui.pill_group(boots, self.on_boot, self.boot)
+        self.levels = kiteui.pill_group(levels, self.on_level, self.level)
+        for group in (self.boots, self.levels):
+            group.set_halign(Gtk.Align.START)
+        self.boots = kiteui.choice_or_list(self.boots, boots)
+        self.levels = kiteui.choice_or_list(self.levels, levels)
         self.sources = widgets.dropdown([(ANY_SOURCE, "All apps and services")], ANY_SOURCE, self.on_source)
         choices = kiteui.Card()
         choices.add_row(kiteui.Row("Start", "Since the computer was last started, or the time before.",
