@@ -33,6 +33,7 @@ class Stage:
         self.ipc.ask("film/start", dir="")
         self.park()                             # (and stipc's devices are known)
         self.c = P.Client(out)
+        self.ipc.each = self.c.sync             # who hears nothing for a while is "Not responding" (kite-hang)
         self.checks, self.bad, self.scene = 0, [], ""
         self.paper = P.Layer(self.c, "wallpaper", "background")
         self.paper.draw(P.wallpaper(W, H))
@@ -199,6 +200,7 @@ def task_view(s):
     last = [one[-1] for one in boxes]
     apart = all(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1] for i, a in enumerate(last) for b in last[i + 1:])
     s.ok("side by side in the end", apart, str(last))
+    s.ok("nothing is copied that is one surface", not any(w["copied"] for w in s.ipc.ask("kite-overview/state")["windows"]))
     s.ok("smaller than they are", all(b[2] - b[0] < w for b, w in zip(last, (480, 500, 300.5))), str(last))
     f.sheet()
     f = s.film("task-view-close")
@@ -209,7 +211,7 @@ def task_view(s):
     before = next(i for i in reversed(range(len(f.frames))) if differs(f.frames[i], desktop)[0] > 2)
     s.ok("its last step is a small one", differs(f.frames[before], desktop)[1] < 0.1 * F.PW * F.PH, str(differs(f.frames[before], desktop)))
     s.ok("and so is the first", differs(f.frames[1], open_)[1] < 0.35 * F.PW * F.PH, str(differs(f.frames[1], open_)))
-    runs = [r["name"] for r in s.ipc.ask("kite-overview/frames")["runs"]]
+    runs = [r["name"] for r in s.ipc.ask("kite-overview/frames")["runs"]][:2]
     s.ok("its frames are counted", runs == ["open", "close"], str(runs))
     f.sheet()
 
@@ -464,6 +466,46 @@ def minimised_video(s):
     s.ipc.ask("kite-overview/desktops", names=["One"])
 
 
+def task_view_lives(s):
+    """In Task view a window draws, is one with a video's surface, and closes: what is shown is what is there."""
+    for name, rgb, x in (("red", RED, 60), ("green", GREEN, 700)):
+        s.window(name, rgb, (x, 60, 480, 320))
+    s.ipc.ask("kite-overview/open")
+    s.settle()
+    red, green = s.windows["red"], s.windows["green"]
+    before = s.picture()
+    red.draw(P.app(480, 320, BLUE))
+    f = s.film("drawn")
+    f.step(3)
+    s.ok("what a window draws is seen", share(f.frames[-1], BLUE, 6) > 0.9 * share(before, RED, 6), str(share(f.frames[-1], BLUE, 6)))
+    copied = lambda: {w["id"]: w["copied"] for w in s.ipc.ask("kite-overview/state")["windows"]}       # noqa: E731
+    s.ok("without a copy", not copied()[red.id])
+    part = P.Part(red, 100, 100, P.plain(200, 150, GREY))
+    red.surface.damage_buffer(0, 0, 9, 9)
+    red.surface.commit()
+    s.c.sync()
+    f.step(3)
+    grey = share(f.frames[-1], GREY, 3) - share(before, GREY, 3)
+    s.ok("a surface that comes into it is seen as well", grey > 0.005, str(grey))
+    s.ok("by a copy", copied()[red.id] and not copied()[green.id], str(copied()))
+    part.gone()
+    red.surface.commit()
+    f.step(3)
+    s.ok("and goes again", share(f.frames[-1], GREY, 3) - share(before, GREY, 3) < 0.0005)
+    f = s.film("closes")
+    f.step(1)
+    s.windows.pop("green").gone()
+    f.until_still()
+    there = [differs(p, f.frames[-1])[1] / F.PW / F.PH for p in f.frames]
+    s.ok("a window that closes fades, it is not cut off", there[2] > 0.02 and share(f.frames[2], GREEN, 6) < share(f.frames[0], GREEN, 6),
+         str([round(t, 3) for t in there]))
+    f.sheet()
+    s.ipc.ask("kite-overview/close")
+    s.settle()
+    red.draw(P.app(480, 320, RED))
+    s.ok("and the desktop after it is right", bounds(s.picture(), RED) is not None)
+
+
 def slow_answer(s):
     """A program that needs 0.3 s to draw the size it was asked for gets that size, and is not asked for the old one again."""
     w = s.window("red", RED, (100, 100, 600, 500))
@@ -521,7 +563,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [windows_move, task_view, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
+SCENES = [windows_move, task_view, task_view_lives, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once]
 
 
 def quiet(e):

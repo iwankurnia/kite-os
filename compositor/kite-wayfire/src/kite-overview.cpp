@@ -262,6 +262,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         core.connect(&on_other_wset);
         core.connect(&on_mapped);
         core.connect(&on_unmapped);
+        core.connect(&on_pre_unmap);
         core.connect(&on_plugin);
         core.connect(&on_config);
         register_ipc();
@@ -303,6 +304,7 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                        (wf::signal::connection_base_t*)&on_pen_proximity,
                        (wf::signal::connection_base_t*)&on_other_wset,
                        (wf::signal::connection_base_t*)&on_mapped, (wf::signal::connection_base_t*)&on_unmapped,
+                       (wf::signal::connection_base_t*)&on_pre_unmap,
                        (wf::signal::connection_base_t*)&on_plugin, (wf::signal::connection_base_t*)&on_config})
         {
             c->disconnect();
@@ -2319,7 +2321,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
             const auto& b = p.picture->box;
             const double kx = window.w / std::max(1.0, p.at.w), ky = window.h / std::max(1.0, p.at.h);
             const rect_t dst{window.x + b.x * kx, window.y + b.y * ky, b.w * kx, b.h * ky};
-            painter.picture(p.picture->tex(), p.picture->width(), p.picture->height(), true, dst, {0, 0, 1, 1}, alpha);
+            painter.picture(p.picture->tex(), p.picture->width(), p.picture->height(), p.picture->flipped(), dst, p.picture->part,
+                alpha);
         }
     }
 
@@ -4682,6 +4685,24 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
         }
     };
 
+    /** A window is about to go: its picture fades, so there has to be one of our own. */
+    wf::signal::connection_t<wf::view_pre_unmap_signal> on_pre_unmap = [this] (wf::view_pre_unmap_signal *ev)
+    {
+        for (auto& [o, s] : screens)
+        {
+            for (auto& i : s->items)
+            {
+                for (auto& p : i->parts)
+                {
+                    if (p.picture->view.get() == ev->view.get())
+                    {
+                        p.picture->keep();
+                    }
+                }
+            }
+        }
+    };
+
     wf::signal::connection_t<wf::view_unmapped_signal> on_unmapped = [this] (wf::view_unmapped_signal *ev)
     {
         auto view = wf::toplevel_cast(ev->view);
@@ -5004,6 +5025,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                 const auto r = pose(*s, *i, now, open_at(now), f);
                 nlohmann::json w;
                 w["id"]      = i->view->get_id();
+                w["copied"]  = std::any_of(i->parts.begin(), i->parts.end(),
+                    [] (auto& p) { return p.picture->ready() && !p.picture->borrowed(); });
                 w["desktop"] = number_of(std::max(0, place_of(i->desk)));
                 w["output"]  = o->get_id();
                 w["hidden"]  = i->hidden;
@@ -5301,8 +5324,8 @@ class overview_t : public wf::plugin_interface_t, public wf::per_output_tracker_
                     auto& p = *pictures[i];
                     const auto r   = mapped(places.slots[i], card, {0, 0, (double)w, (double)h});
                     const double k = r.w / std::max(1.0, real[i].w);
-                    painter.picture(p.tex(), p.width(), p.height(), true,
-                        {r.x + p.box.x * k, r.y + p.box.y * k, p.box.w * k, p.box.h * k}, {0, 0, 1, 1},
+                    painter.picture(p.tex(), p.width(), p.height(), p.flipped(),
+                        {r.x + p.box.x * k, r.y + p.box.y * k, p.box.w * k, p.box.h * k}, p.part,
                         views[i]->minimized ? MINIMISED : 1.0f);
                 }
             }

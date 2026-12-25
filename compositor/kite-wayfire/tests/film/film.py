@@ -18,6 +18,7 @@ class Ipc:
         self.s = socket.socket(socket.AF_UNIX)
         self.s.settimeout(60)
         self.s.connect(path)
+        self.each = None                # done after every frame
 
     def _read(self, n):
         b = b""
@@ -58,6 +59,8 @@ class Film:
                 self.last = None
             r = self.ipc.ask("film/step", keep=keep, force=keep and self.last is None)
             self.ipc.seen_by = self if keep else None
+            if self.ipc.each:
+                self.ipc.each()
             self.painted.append(r["painted"])
             self.areas.append(r["area"] if r["painted"] else 0)
             if not keep:

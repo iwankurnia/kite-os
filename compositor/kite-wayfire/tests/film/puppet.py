@@ -56,6 +56,7 @@ class Client:
         self.wm.dispatcher["ping"] = lambda wm, serial: wm.pong(serial)
         # (what a program in a sandbox is not shown is None)
         self.shell = self.bind(self.layer.ZwlrLayerShellV1, 3)
+        self.subs = self.bind(self.wl.WlSubcompositor, 1)
         self.inhibitors = self.bind(self.idle.ZwpIdleInhibitManagerV1, 1)
         self.keys, self.presses, self.surfaces = [], [], {}
         self.focus = None
@@ -163,6 +164,29 @@ class Surface:
         self.view.destroy()
         self.surface.destroy()
         del self.client.surfaces[self.name]
+        self.client.sync()
+
+
+class Part:
+    """A subsurface of the Surface OVER at X, Y, as a browser's video."""
+
+    def __init__(self, over, x, y, picture):
+        c = self.client = over.client
+        self.surface = c.compositor.create_surface()
+        self.view = c.viewports.get_viewport(self.surface)
+        self.sub = c.subs.get_subsurface(self.surface, over.surface)
+        self.sub.set_position(x, y)
+        self.sub.set_desync()
+        self.view.set_destination(round(picture.shape[1] / S), round(picture.shape[0] / S))
+        self.surface.attach(c.buffer(picture), 0, 0)
+        self.surface.damage_buffer(0, 0, picture.shape[1], picture.shape[0])
+        self.surface.commit()
+        c.sync()
+
+    def gone(self):
+        self.sub.destroy()
+        self.view.destroy()
+        self.surface.destroy()
         self.client.sync()
 
 
