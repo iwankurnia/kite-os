@@ -30,6 +30,9 @@ The lessons' texts: `kite-os-phone/docs/desktop-lessons`. One line each: done / 
 
 ## mobile-kit.md
 - **2, contrast and names of icon buttons**: was there (`kite_muted` 0.70, `kite_accent_text`, `kitespoken.py`). Measured again for every accent a wallpaper can give: 5.0:1 at the least.
+- **3, lists that glide for touch**: done, every scroller of every KiteOS program and the shell (`ui/kiteglide.py`). GTK still drags the list with kitetouch's hold-to-grab rules; only what follows the lift is replaced, for a finger only.
+  Measured in the sandbox desktop with a made finger, 200 px in 0.12 s: 700 px of gliding where GTK gave 380, then a stop. Files (icons, details), Settings and Start's list tried: a tap while it glides stops it and
+  presses nothing (GTK's own pressed the row), a held chosen file is still dragged, Home and the wheel take over. Nothing runs at rest. How it feels only a real touch screen can say.
 - **6, a colour asked for in the wrong state**: done in Settings, Quick settings, Start's letters, the on-screen keyboard, the Phone app, Machines and Drives. Files' icons left: measured there, 10 µs a call against 6,
   only for icons that are chosen or pointed at, and in the wrong state on purpose (the cell's own state would give the colour of chosen words).
 - **7, a pressed row stays grey**: done (`kitetouch._unpress` looks at row after row first).
