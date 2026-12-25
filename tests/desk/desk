@@ -77,7 +77,7 @@ class Desk:
                 "--symlink", "usr/lib64", "/lib64", "--ro-bind", "/etc", "/etc", "--ro-bind", "/var", "/var", "--ro-bind", "/sys", "/sys",
                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/run", "--dir", "/run/user", "--bind", self.run, "/run/user/%d" % os.getuid(),
                 "--bind", self.dir + "/tmp", "/tmp", "--tmpfs", "/home", "--bind", self.dir + "/home", os.path.expanduser("~"),
-                "--ro-bind", HERE, "/desk", "--tmpfs", "/dev/shm", "--dir", "/run/kite"]
+                "--ro-bind", HERE, "/desk", "--ro-bind", REPO + "/tests", "/tests", "--tmpfs", "/dev/shm", "--dir", "/run/kite"]
         if os.path.isdir("/opt"):
             cmd += ["--ro-bind", "/opt", "/opt"]
         if os.path.isdir("/dev/dri"):
@@ -108,7 +108,7 @@ class Desk:
                    "set": o.set or [], "tools": bool(TOOLS)}
         cmd += ["/usr/bin/python3", "/desk/inside.py", json.dumps(choices)]
         log = open(self.dir + "/log", "w")
-        child = subprocess.Popen(["setsid", "--"] + cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+        child = subprocess.Popen(["setsid", "--", "nice", "-n", "12"] + cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         with open(self.dir + "/pid", "w") as f:
             f.write(str(child.pid))
         end = time.monotonic() + 30
@@ -270,8 +270,11 @@ class Desk:
                     if base is g and best[0].get("role") == "desktop-environment":
                         spot = (g["x"], g["y"])
                     mine.remove(best[0])
+                elif "kl-window" in w["widgets"][0]["classes"]:     # a lock surface fills the screen, and the compositor lists no view for it
+                    spot = (0, 0)
                 out.append((pid, w, spot))
-        return out
+        locked = [o for o in out if o[2] and "kl-window" in o[1]["widgets"][0]["classes"]]
+        return locked or out            # nothing else can be seen or reached while the screen is locked
 
     def find(self, words):
         """The middle of the control with WORDS (its text, name or tooltip) on the screen."""

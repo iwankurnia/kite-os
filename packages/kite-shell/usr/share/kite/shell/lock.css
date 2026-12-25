@@ -241,7 +241,6 @@ popover.kl-menu button:focus {
 /* ---- the login screen's people, bottom left, as Windows 11 ---- */
 button.kl-person {
     min-height: 40px;
-    min-width: 200px;
     padding: 0 12px 0 6px;
     border-radius: 5px;
     border: 1px solid transparent;
