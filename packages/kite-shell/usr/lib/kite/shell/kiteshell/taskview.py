@@ -546,11 +546,16 @@ class TaskView:
     def ask(self, method, data=None):
         """One call to the plug-in: its answer, or None."""
         try:
-            answer = wf.call(PLUGIN + method, data or {})
+            answer = wf.ask(PLUGIN + method, data or {})
             return answer if isinstance(answer, dict) else {}
         except wf.Error as e:
             print("kiteshell.taskview: %s" % e)
             return None
+
+    @staticmethod
+    def tell(method, data=None, then=None):
+        """The same for what needs no answer: nothing waits, also for a compositor that is busy."""
+        return wf.order(PLUGIN + method, data or {}, then)
 
     def on_event(self, event):
         self.model.on_event(event)
@@ -596,7 +601,7 @@ class TaskView:
 
     # ---- the desktop actions (keys, gestures, other programs) ----
     def key_new(self):
-        if self.model.add(then_switch=True) is None:
+        if self.model.add(then_switch=True) is None and self.model.count >= desktops.MAX_DESKTOPS:
             # Not without a word (A3-22).
             self.show_osd(-1, text="%d desktops at most" % desktops.MAX_DESKTOPS)
 
@@ -605,7 +610,7 @@ class TaskView:
 
     def key_step(self, delta):
         if self.open:
-            self.ask("step", {"delta": delta})
+            self.tell("step", {"delta": delta})
         else:
             self.model.step(delta)
 
@@ -635,18 +640,18 @@ class TaskView:
         self.listen()
         self.model.reload()                # another program may have changed the names
         data = {"lift": self.hold_bar(True), "saving": battery_saver(), "follow": bool(follow)}
-        if self.ask("open", data) is None:
+
+        def answered(answer):
+            if answer is None:
+                self.hold_bar(False)
+                if "open" not in plugin_calls():
+                    wf.order("scale/toggle")    # a compositor without the plug-in; with it: it cannot open now
+        if not self.tell("open", data, answered):
             self.hold_bar(False)
-            if "open" in plugin_calls():
-                return                     # it cannot open now
-            try:
-                wf.call("scale/toggle")    # a compositor without the plug-in
-            except wf.Error as e:
-                print("kiteshell.taskview: %s" % e)
 
     def close(self):
         """Escape, Super+W: back to the window that had the focus."""
-        self.ask("close")
+        self.tell("close")
 
     def pressed_on_bar(self, on_button=False):
         """The taskbar calls this for every press on it (see the module's
@@ -690,7 +695,7 @@ class TaskView:
                 bar.hide_peek(now=True)    # a preview lay over the windows it shows
             room = self.hold_bar(True)
             if room:                       # (a gesture opened it: it knows nothing of the bar)
-                self.ask("room", {"lift": room, "saving": battery_saver()})
+                self.tell("room", {"lift": room, "saving": battery_saver()})
         self.desktop_icons(False)
         self.set_text("")
         set_keyboard(self.search, "EXCLUSIVE")
@@ -760,7 +765,7 @@ class TaskView:
             if move in ("prev", "next"):
                 self.key_step(1 if move == "next" else -1)
             else:
-                self.ask("go", {"desktop": 0 if move == "first" else self.model.count - 1})
+                self.tell("go", {"desktop": 0 if move == "first" else self.model.count - 1})
         elif key == Gdk.KEY_F2:
             self.rename_current()
         elif key == Gdk.KEY_Escape:
@@ -769,16 +774,16 @@ class TaskView:
             else:
                 self.close()
         elif nav_direction(key, state) is not None:
-            self.ask("select", {"direction": nav_direction(key, state)})
+            self.tell("select", {"direction": nav_direction(key, state)})
         elif is_close_window_key(key, state):
-            self.ask("close-selected")
+            self.tell("close-selected")
         elif key == Gdk.KEY_BackSpace:
             if self.text:
                 self.search_for(self.text[:-1])
         elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             self.enter()
         elif key == Gdk.KEY_space and not self.text and self.chosen() is not None:
-            self.ask("activate")           # Space with the ring shown, as Windows
+            self.tell("activate")          # Space with the ring shown, as Windows
         else:
             char = typed(key, state)
             if char is not None and (self.text or char != " "):
@@ -794,7 +799,7 @@ class TaskView:
         does, the words go to Start, which knows apps and files."""
         answer = self.ask("state") or {}
         if answer.get("target") is not None:
-            self.ask("activate")
+            self.tell("activate")
         else:
             # (Start goes when a window gets the keyboard, so it waits for that)
             self.for_start = self.text

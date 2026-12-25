@@ -1331,10 +1331,7 @@ class Panel:
         if self.app.lookup_action("task-view") is not None:
             self.app.activate_action("task-view", None)
             return
-        try:
-            wf.call("scale/toggle")
-        except wf.Error as e:
-            print("kiteshell.panel: Task view: %s" % e)
+        wf.order("scale/toggle")
 
     def on_quick(self, button):
         from . import quick
@@ -1347,10 +1344,7 @@ class Panel:
     def on_show_desktop(self, _button):
         from . import wf
         popup.close_all()
-        try:
-            wf.call("wm-actions/toggle_showdesktop")
-        except wf.Error as e:
-            print("kiteshell.panel: Show desktop: %s" % e)
+        wf.order("wm-actions/toggle_showdesktop")
 
     # ---- the bell ----
     def watch_notes(self):
@@ -1426,11 +1420,12 @@ class Panel:
         if view["next"] is None:
             spawn(["kite-settings", "keyboard"])
             return
-        try:
-            self.layout_state = wf.call("kite-keyboard/next")
-        except wf.Error as e:
-            print("kiteshell.panel: keyboard layout: %s" % e)
-        self.show_layouts()
+        wf.order("kite-keyboard/next", then=self.layout_changed)
+
+    def layout_changed(self, state):
+        if state is not None:
+            self.layout_state = state
+            self.show_layouts()
 
     def on_layout_press(self, _button, event):
         if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:

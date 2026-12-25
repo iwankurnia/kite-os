@@ -1,6 +1,8 @@
 """The compositor's IPC (Wayfire), for the shell's modules.
 
-    wf.call("scale/toggle")                 one request, one answer
+    wf.call("window-rules/list-outputs")    a question: one request, one answer, 2 s at most
+    wf.order("scale/toggle")                an order: done as soon as the compositor gets to it; nobody waits
+    wf.ask("kite-overview/add")             an order whose answer is wanted now; it is done even when that takes too long
     wf.views()                              the open app windows, newest focus first
     watch = wf.Watch(callback, ["plugin-activation-state-changed"])
     peek = wf.Watch(callback, method="kite-peek/watch")     # another plug-in's events
@@ -11,8 +13,13 @@
 
 `Watch` keeps one connection open and calls `callback(event_dict)` from the
 GLib main loop for each event: no thread, no timer. Everything here fails
-soft: without a compositor socket `call` raises `wf.Error` and `Watch` simply
-never calls back.
+soft: without a compositor socket `call` and `ask` raise `wf.Error`, `order`
+says False and `Watch` simply never calls back.
+
+`call` hangs up when no answer came in time, and Wayfire never reads what
+somebody asked who has hung up: on a computer that was busy for two seconds a
+click in the taskbar did nothing. What changes something therefore goes through
+`order` or `ask`, which share one connection that stays (`Line`).
 
 Wayfire waits for no reader: when a program stands still for seconds (swapping,
 a sleep) its socket fills up and what follows is thrown away, now and then in
@@ -91,6 +98,146 @@ def call(method, data=None, timeout=2.0):
     if isinstance(answer, dict) and "error" in answer:
         raise Error("%s: %s" % (method, answer["error"]))
     return answer
+
+
+class Line:
+    """One connection that stays, for orders: each waits its turn. Answers are read from the GLib main
+    loop; LOG(text) hears of refusals."""
+    FULL = 1.0                  # s to wait for room in the socket
+
+    def __init__(self, log=lambda _text: None):
+        self.log = log
+        self.sock = self.source = None
+        self.rest, self.waits = b"", []
+        self.asking = False                          # ask() is reading: the others' THEN waits for the main loop
+
+    def _open(self):
+        if self.sock is not None:
+            return True
+        path = socket_path()
+        if not path:
+            return False
+        from gi.repository import GLib
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self.sock.settimeout(self.FULL)
+            self.sock.connect(path)
+        except OSError:
+            self.close()
+            return False
+        self.source = GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+                                        lambda *_a: self._take())
+        return True
+
+    def order(self, method, data=None, then=None):
+        """THEN(answer) when it is done, THEN(None) when it was refused or the compositor went away.
+        -> False when there is no compositor to tell (THEN is not called)."""
+        for _again in range(2):                      # the compositor may be another one by now
+            if not self._open():
+                return False
+            try:
+                self.sock.settimeout(self.FULL)
+                _send(self.sock, method, data)
+            except OSError as e:
+                self.log("%s: %s" % (method, e))
+                self.close()                         # half a message may be in it
+                continue
+            self.waits.append((method, then))
+            return True
+        return False
+
+    def ask(self, method, data=None, timeout=2.0):
+        """The answer. Error when it was refused or takes longer; in the second case it is done all the same."""
+        import select
+        import time
+        found = []
+        if not self.order(method, data, found.append):
+            raise Error("no compositor")
+        end = time.monotonic() + timeout
+        before, self.asking = self.asking, found.append
+        try:
+            while not found and self.sock is not None:
+                left = end - time.monotonic()
+                if left <= 0 or not select.select([self.sock], [], [], left)[0]:
+                    raise Error("%s: no answer yet" % method)
+                self._take()
+        finally:
+            self.asking = before
+        if not found or found[0] is None:
+            raise Error("%s: refused" % method)
+        return found[0]
+
+    def _done(self, then, answer):
+        if then is None:
+            return
+        if self.asking and then != self.asking:
+            from gi.repository import GLib
+            GLib.idle_add(lambda: then(answer) and False)
+            return
+        try:
+            then(answer)
+        except Exception as e:                       # one listener must not cost the others their answer
+            print("kiteshell.wf: %s" % e)
+
+    def _take(self):
+        """What has come. For GLib: whether to go on listening."""
+        sock = self.sock
+        if sock is None:
+            return False
+        try:
+            sock.setblocking(False)
+            part = sock.recv(1 << 16)
+        except BlockingIOError:
+            return True
+        except OSError:
+            part = b""
+        if not part:
+            self.close()
+            return False
+        self.rest += part
+        while self.sock is sock and len(self.rest) >= 4:
+            (size,) = struct.unpack("<I", self.rest[:4])
+            if size > MOST:
+                self.close()
+                return False
+            if len(self.rest) < 4 + size:
+                break
+            text, self.rest = self.rest[4:4 + size], self.rest[4 + size:]
+            method, then = self.waits.pop(0) if self.waits else ("", None)
+            try:
+                answer = json.loads(text.decode())
+            except ValueError:
+                answer = None
+            if isinstance(answer, dict) and "error" in answer:
+                self.log("%s: %s" % (method, answer["error"]))
+                answer = None
+            self._done(then, answer)
+        return self.sock is sock
+
+    def close(self):
+        if self.source is not None:
+            from gi.repository import GLib
+            source, self.source = self.source, None
+            GLib.source_remove(source)
+        if self.sock is not None:
+            self.sock.close()
+            self.sock = None
+        waits, self.waits, self.rest = self.waits, [], b""
+        for _method, then in waits:
+            self._done(then, None)
+
+
+_line = Line(lambda text: print("kiteshell.wf: %s" % text))
+
+
+def order(method, data=None, then=None):
+    """Have the compositor do METHOD, now or as soon as it can: see Line.order."""
+    return _line.order(method, data, then)
+
+
+def ask(method, data=None, timeout=2.0):
+    """As call, for what must be done even when the answer comes too late."""
+    return _line.ask(method, data, timeout)
 
 
 def order_views(views):

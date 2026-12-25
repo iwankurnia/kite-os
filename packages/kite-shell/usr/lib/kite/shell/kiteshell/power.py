@@ -658,10 +658,8 @@ class PowerButton:
 
     def screen_off_now(self):
         from . import wf
-        try:
-            wf.call("kite-power-key/screen-off")
-        except wf.Error as e:
-            log("screen off: %s" % e)
+        if not wf.order("kite-power-key/screen-off"):
+            log("screen off: no compositor")
 
     def lock_then_screen_off(self):
         """kite-lock returns once the lock screen covers everything (0), or
