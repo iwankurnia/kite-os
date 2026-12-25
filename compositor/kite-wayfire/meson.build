@@ -148,6 +148,11 @@ web_icon = executable('web-icon', 'tests/web-icon.cpp',
     include_directories: include_directories('src'))
 test('web-icon', web_icon)
 
+# A title without its app's own name, an app id that is no file (kite-window-title.hpp, meson test).
+window_title = executable('window-title', 'tests/window-title.cpp',
+    include_directories: include_directories('src'))
+test('window-title', window_title)
+
 # kite-power-key's held time and screen-off rules (meson test).
 power_key_state = executable('power-key-state', 'tests/power-key-state.cpp',
     include_directories: include_directories('src'))
