@@ -407,11 +407,11 @@ PAIR_TIMEOUT = 90000        # ms: the person may have to type a code on the devi
 def agent_prompt(method, args, name):
     """What to ask for a BlueZ agent call: None when it is answered at once
     (AuthorizeService, Cancel, Release), else {"kind": "confirm" | "pin" |
-    "passkey" | "display", "title", "detail", "ok"}."""
+    "passkey" | "display", "title", "detail", "ok"} and the "code" to look at, if there is one."""
     title = "Pair with \u201c%s\u201d?" % name
     if method == "RequestConfirmation":
         return {"kind": "confirm", "title": title, "ok": "Pair",
-                "detail": "Check that the device shows this code: %06d" % args[1]}
+                "detail": "Check that the device shows this code:", "code": "%06d" % args[1]}
     if method == "RequestAuthorization":
         return {"kind": "confirm", "title": title, "ok": "Pair", "detail": ""}
     if method == "RequestPinCode":
@@ -422,10 +422,10 @@ def agent_prompt(method, args, name):
                 "detail": "Type the number the device shows."}
     if method == "DisplayPinCode":
         return {"kind": "display", "title": name, "ok": "",
-                "detail": "Type %s on the device, then press Enter on it." % args[1]}
+                "detail": "Type this on the device, then press Enter on it:", "code": args[1]}
     if method == "DisplayPasskey":
         return {"kind": "display", "title": name, "ok": "",
-                "detail": "Type %06d on the device, then press Enter on it." % args[1]}
+                "detail": "Type this on the device, then press Enter on it:", "code": "%06d" % args[1]}
     return None
 
 
@@ -1188,13 +1188,17 @@ class Bluetooth:
         """Reply to the question BlueZ waits on (the page's Pair / Cancel).
         False when the answer was not usable (a code that is not a number)."""
         from gi.repository import GLib
-        prompt, self.prompt = self.prompt, None
+        prompt = self.prompt
         if prompt is None or prompt.get("invocation") is None:
+            self.prompt = None
             return True
         reply = agent_reply(prompt["kind"], accepted, text)
+        if reply is None and accepted:
+            return False                            # not a number: the question stays, to be typed again
+        self.prompt = None
         if reply is None:
             prompt["invocation"].return_dbus_error("org.bluez.Error.Rejected", "Rejected")
-            return not accepted
+            return True
         signature, values = reply
         prompt["invocation"].return_value(GLib.Variant(signature, values) if signature else None)
         return True
@@ -1428,6 +1432,7 @@ def _make_card(app):
             self.icon.set_valign(Gtk.Align.CENTER)
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
             self.name = label("", "row-name", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            tips.when_cut(self, self.name)
             self.sub = label("", "row-sub", xalign=0, wrap=True, lines=2,
                              ellipsize=Pango.EllipsizeMode.END, max_width_chars=20)
             text.pack_start(self.name, False, False, 0)
@@ -1983,8 +1988,9 @@ def _make_card(app):
             the list: a title, a line, a field for a typed code, Pair and
             Cancel. Shown only while BlueZ waits for the answer."""
             self.ask = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "chooser-empty")
-            self.ask_title = label("", xalign=0, wrap=True, max_width_chars=36)
+            self.ask_title = label("", "row-name", "ask-title", xalign=0, wrap=True, max_width_chars=36)
             self.ask_line = label("", xalign=0, wrap=True, max_width_chars=36)
+            self.ask_code = label("", "ask-code", xalign=0, selectable=False)
             self.ask_entry = Gtk.Entry()
             self.ask_entry.connect("activate", lambda _e: self.reply(True))
             buttons = Gtk.Box(spacing=8)
@@ -1995,7 +2001,7 @@ def _make_card(app):
             buttons.pack_end(self.ask_ok, False, False, 0)
             buttons.pack_end(cancel, False, False, 0)
             self.ask_buttons = buttons
-            for w in (self.ask_title, self.ask_line, self.ask_entry, buttons):
+            for w in (self.ask_title, self.ask_line, self.ask_code, self.ask_entry, buttons):
                 self.ask.pack_start(w, False, False, 0)
             self.ask.show_all()
             self.ask.set_no_show_all(True)
@@ -2010,6 +2016,10 @@ def _make_card(app):
                 return
             self.ask_title.set_text(req["title"])
             self.ask_line.set_text(req["detail"])
+            self.ask_line.set_visible(bool(req["detail"]))
+            self.ask_code.set_text(req.get("code", ""))
+            self.ask_code.set_visible(bool(req.get("code")))
+            self.kind = req["kind"]
             typed = req["kind"] in ("pin", "passkey")
             self.ask_entry.set_text("")
             self.ask_entry.set_visible(typed)
@@ -2017,10 +2027,15 @@ def _make_card(app):
             self.ask.set_visible(True)
             if typed:
                 self.ask_entry.grab_focus()
+            elif req["kind"] == "confirm":
+                self.ask_ok.grab_focus()
 
         def reply(self, accepted):
             if not self.card.bluetooth.answer(accepted, self.ask_entry.get_text()):
-                self.ask_line.set_text("That is not a number. Type the digits the device shows.")
+                self.ask_line.set_text("Type the code first." if self.kind == "pin" or not self.ask_entry.get_text().strip()
+                                       else "That is not the number. Type the digits the device shows, six at most.")
+                self.ask_line.set_visible(True)
+                self.ask_entry.grab_focus()
                 return
             self.hide_prompt()
 
