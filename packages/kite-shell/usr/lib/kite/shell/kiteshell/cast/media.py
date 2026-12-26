@@ -208,6 +208,11 @@ class Sender:
             self.pipeline.add(e)
         self.src.link(self.demux)
         self.mux.link(self.pay)
+        # Both places in the muxer before anything flows. One asked for when its stream turned up came
+        # too late when the sound was first: the stream went out with a list of contents (PMT) that
+        # named the sound only, and the display showed no picture.
+        self.places = {pid: self._place(pid) for pid in [VIDEO_PID] + ([AUDIO_PID] if audio else [])}
+        self.demux.connect("no-more-pads", self._no_more_pads)
         self.pay.link(self.sink)
         self.demux.connect("pad-added", self._pad_added)
         self.src.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, self._first_buffer)
@@ -225,22 +230,33 @@ class Sender:
                 self.GLib.idle_add(lambda: self.on_data() and False)
         return self.Gst.PadProbeReturn.REMOVE
 
+    def _place(self, pid):
+        ask = getattr(self.mux, "request_pad_simple", None) or self.mux.get_request_pad
+        return ask("sink_%d" % pid)
+
+    def _no_more_pads(self, _demux):
+        """The recorder has all its streams: a place that nobody took (no sound after all) would keep the muxer waiting."""
+        for pid in [p for p in self.places if p != VIDEO_PID]:
+            target = self.places.pop(pid)
+            if target is not None:
+                self.mux.release_request_pad(target)
+
     def _pad_added(self, _demux, pad):
         Gst = self.Gst
         caps = pad.get_current_caps() or pad.query_caps(None)
         name = caps.get_structure(0).get_name() if caps and caps.get_size() else ""
         if name == "video/x-h264":
             chain = ["queue", "h264parse"]
-            mux_pad = "sink_%d" % VIDEO_PID
+            mux_pad = VIDEO_PID
         elif name.startswith("audio/mpeg") and self.audio:
             chain = ["queue", "aacparse"]
-            mux_pad = "sink_%d" % AUDIO_PID
+            mux_pad = AUDIO_PID
         else:
             chain, mux_pad = ["fakesink"], None
-        if mux_pad and self.mux.get_static_pad(mux_pad) is not None:
-            # tsdemux announced a second stream of that kind (seen once in the
-            # tests): asking mpegtsmux for the same pad again gives NULL, and
-            # linking to it crashed the process. The first stream keeps the pad.
+        target = self.places.pop(mux_pad, None) if mux_pad else None
+        if mux_pad and target is None:
+            # tsdemux announced a second stream of that kind (seen once in the tests; linking it crashed
+            # the process), or the muxer has no place for it. The first stream keeps its place.
             chain, mux_pad = ["fakesink"], None
         elements = []
         for kind in chain:
@@ -254,24 +270,12 @@ class Sender:
             elements.append(e)
         for a, b in zip(elements, elements[1:]):
             a.link(b)
-        if mux_pad:
-            target = self.mux.request_pad_simple(mux_pad) if hasattr(self.mux, "request_pad_simple") \
-                else self.mux.get_request_pad(mux_pad)
-            if target is None:
-                self.log("stream %s: the muxer gave no %s; dropped" % (name, mux_pad))
-                for e in elements:
-                    self.pipeline.remove(e)
-                elements = [Gst.ElementFactory.make("fakesink", None)]
-                elements[0].set_property("sync", False)
-                elements[0].set_property("async", False)
-                self.pipeline.add(elements[0])
-                mux_pad = None
-            else:
-                elements[-1].get_static_pad("src").link(target)
+        if target is not None:
+            elements[-1].get_static_pad("src").link(target)
         for e in elements:
             e.sync_state_with_parent()
         pad.link(elements[0].get_static_pad("sink"))
-        self.log("stream %s -> %s" % (name or "?", mux_pad or "dropped"))
+        self.log("stream %s -> %s" % (name or "?", "sink_%d" % mux_pad if mux_pad else "dropped"))
 
     def _message(self, _bus, msg):
         Gst = self.Gst

@@ -17,5 +17,5 @@ if ! python3 -c 'import pytest' 2>/dev/null; then
 fi
 # No session to talk to: a stray WAYLAND_DISPLAY or DISPLAY would let GTK
 # tests reach the screen of whoever runs this.
-env -u WAYLAND_DISPLAY -u DISPLAY PYTHONDONTWRITEBYTECODE=1 \
+env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME PYTHONDONTWRITEBYTECODE=1 \
     python3 -m pytest -p no:cacheprovider -q tests/shell "$@"
