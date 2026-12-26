@@ -573,6 +573,9 @@ def snapped(s):
     f.sheet(every=3)
 
 
+rounds = 0
+
+
 def hostile(s):
     """Windows, Task view, cards, desktops, a lock screen and clicks in no order at all: it stands, and works afterwards."""
     import random
@@ -584,7 +587,11 @@ def hostile(s):
             return ask(method, **data)
         except RuntimeError:
             return None
-    for seed in range(int(os.environ.get("SEEDS", "3"))):
+    global rounds
+    count = int(os.environ.get("SEEDS", "3"))
+    first, rounds = rounds, rounds + count             # hostile*5: other ones each time
+    out = ask("window-rules/list-outputs")[0]["name"]
+    for seed in range(first, first + count):
         r = random.Random(seed)
         f = s.film("-")
         parts, locked, n = [], False, 0
@@ -592,7 +599,7 @@ def hostile(s):
         for turn in range(260):
             names = list(s.windows)
             w = s.windows[r.choice(names)] if names else None
-            what = r.randrange(24)
+            what = r.randrange(25)
             if what < 4 and len(names) < 7:
                 n += 1
                 w = P.Window(s.c, f"h{seed}.{n}", (r.randrange(256), 90, 90), size=(r.randrange(60, 900), r.randrange(60, 600)))
@@ -655,10 +662,17 @@ def hostile(s):
                 soft("kite-power-key/" + r.choice(["screen-off", "screen-on"]))
             elif what == 23:
                 soft("kite-cover/" + r.choice(["show", "hold", "release"]))
+            elif what == 24:            # turned, as a tablet is: announced and at once done, or only one of the two
+                if r.random() < 0.8:
+                    soft("kite-rotate/prepare")
+                    f.step(r.randrange(3), keep=False)
+                if r.random() < 0.8:
+                    soft("wayfire/set-config-options", **{f"output:{out}/transform": r.choice(["normal", "90", "180", "270"])})
             f.step(r.randrange(4), keep=False)
             if r.random() < 0.8:
                 s.answer()
         soft("stipc/feed_button", combo="BTN_LEFT", mode="release")
+        soft("wayfire/set-config-options", **{f"output:{out}/transform": "normal"})
         soft("kite-cover/release")
         soft("kite-power-key/screen-on")
         soft("kite-switcher/cancel")
