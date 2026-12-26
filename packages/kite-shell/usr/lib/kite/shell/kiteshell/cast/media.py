@@ -143,6 +143,11 @@ def encoder_order(cached=None):
     return ENCODERS
 
 
+WATCH_MS = 1000                 # while a cast runs: is what comes in also sent?
+STUCK_LOOKS = 2                 # that many looks in which it was not: the sound is given up
+NO_PICTURE_MS = 6000            # not one picture that long: the cast ends and says so
+
+
 def free_udp_port():
     """A UDP port nobody uses now: our RTP leaves from it."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -211,6 +216,9 @@ class Sender:
         # Both places in the muxer before anything flows. One asked for when its stream turned up came
         # too late when the sound was first: the stream went out with a list of contents (PMT) that
         # named the sound only, and the display showed no picture.
+        self.sound, self.watch = None, 0            # (the sound's last pad, its place in the muxer) while it is sent
+        self.seen, self.last, self.stuck, self.idle = {"picture": 0, "sent": 0}, (0, 0), 0, 0
+        self.pay.get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER | Gst.PadProbeType.BUFFER_LIST, self._count, "sent")
         self.places = {pid: self._place(pid) for pid in [VIDEO_PID] + ([AUDIO_PID] if audio else [])}
         self.demux.connect("no-more-pads", self._no_more_pads)
         self.pay.link(self.sink)
@@ -222,6 +230,45 @@ class Sender:
 
     def start(self):
         self.pipeline.set_state(self.Gst.State.PLAYING)
+        self.watch = self.GLib.timeout_add(WATCH_MS, self._look)
+
+    # The muxer sends a moment only when each stream has something for it: a sound that was promised and
+    # does not come, comes late or stops (headphones pulled out) held the picture up for good.
+    def _count(self, _pad, _info, what):
+        self.seen[what] += 1
+        return self.Gst.PadProbeReturn.OK
+
+    def _look(self):
+        """Every second while a cast runs: does what comes in also go out?"""
+        came, went = self.seen["picture"], self.seen["sent"]
+        if came != self.last[0] and went == self.last[1]:
+            self.stuck += 1
+        elif went != self.last[1]:
+            self.stuck = 0
+        self.idle = self.idle + 1 if came == 0 else 0
+        self.last = (came, went)
+        if self.stuck >= STUCK_LOOKS and self.sound is not None:
+            self.stuck = 0
+            self.log("the sound stands still: the picture goes on without it")
+            self._drop_sound()
+        elif self.idle * WATCH_MS >= NO_PICTURE_MS:
+            self.watch = 0
+            self.on_error("the screen capture sent no picture")
+            return False
+        return True
+
+    def _drop_sound(self):
+        """The sound's place in the muxer is given back, and what may still come goes nowhere."""
+        out, target = self.sound
+        self.sound = None
+        out.unlink(target)
+        self.mux.release_request_pad(target)
+        away = self.Gst.ElementFactory.make("fakesink", None)
+        away.set_property("sync", False)
+        away.set_property("async", False)
+        self.pipeline.add(away)
+        out.link(away.get_static_pad("sink"))
+        away.sync_state_with_parent()
 
     def _first_buffer(self, _pad, _info):
         if not self.started:
@@ -266,12 +313,22 @@ class Sender:
             if kind == "fakesink":
                 e.set_property("sync", False)
                 e.set_property("async", False)
+            if kind == "queue" and mux_pad == VIDEO_PID:
+                # room for the seconds until a sound that stands still is given up; the recorder writes
+                # both into one pipe, so a full queue here would hold the sound up as well
+                e.set_property("max-size-time", 0)
+                e.set_property("max-size-buffers", 0)
+                e.set_property("max-size-bytes", 32 << 20)
             self.pipeline.add(e)
             elements.append(e)
         for a, b in zip(elements, elements[1:]):
             a.link(b)
         if target is not None:
             elements[-1].get_static_pad("src").link(target)
+            if mux_pad == AUDIO_PID:
+                self.sound = (elements[-1].get_static_pad("src"), target)
+            else:
+                pad.add_probe(Gst.PadProbeType.BUFFER, self._count, "picture")
         for e in elements:
             e.sync_state_with_parent()
         pad.link(elements[0].get_static_pad("sink"))
@@ -294,6 +351,9 @@ class Sender:
             return None
 
     def stop(self):
+        if self.watch:
+            self.GLib.source_remove(self.watch)
+            self.watch = 0
         bus = self.pipeline.get_bus()
         if self.bus_handler:
             bus.disconnect(self.bus_handler)
