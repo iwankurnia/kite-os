@@ -38,6 +38,53 @@ mkdir -p "$T/ext/kite"
 echo "machine=test" > "$T/ext/kite/.kite-storage"
 printf 'EXT_UUID=test-uuid\nEXT_MOUNT=%s\n' "$T/ext" > "$KITE_STORAGE_CONF"
 
+echo "== the power goes in the middle of a move"
+CUT=$T/opt/cutapp; CUTEXT=$T/ext/kite/system$CUT
+whole() { [ "$(cat "$CUT/a" "$CUT/b/c" 2>/dev/null)" = "one two" ]; }
+tidy() { ! find "$T/opt" "$T/ext/kite" -name '*.kite-*' ! -name .kite-storage | grep -q .; }
+made() { rm -rf "$CUT" "$CUT".* "$CUTEXT" "$CUTEXT".*; mkdir -p "$CUT/b"; printf 'one ' > "$CUT/a"; printf two > "$CUT/b/c"; }
+for at in out0 out1 out2 out3 out4 out5; do
+    made
+    KITE_TEST_CUT=$at "$KS" move-dir "$CUT" >/dev/null 2>&1 || true
+    "$KS" verify --repair >/dev/null 2>&1 || true
+    check "cut at $at: the folder is there, whole, with nothing left beside it" bash -c "$(declare -f whole tidy); CUT='$CUT' T='$T'; whole && tidy"
+    "$KS" move-dir "$CUT" >/dev/null 2>&1 || true
+    check "  it can be moved" bash -c "$(declare -f whole tidy); CUT='$CUT' T='$T'; [ -L '$CUT' ] && whole && tidy && grep -q cutapp '$KITE_STATE_DIR/moved.tsv'"
+    "$KS" restore-dir "$CUT" >/dev/null 2>&1 || true
+    check "  and brought back" bash -c "$(declare -f whole tidy); CUT='$CUT' T='$T'; [ ! -L '$CUT' ] && whole && tidy && ! grep -q cutapp '$KITE_STATE_DIR/moved.tsv'"
+done
+for at in back1 back2 back3 back4 back5; do
+    made; "$KS" move-dir "$CUT" >/dev/null
+    KITE_TEST_CUT=$at "$KS" restore-dir "$CUT" >/dev/null 2>&1 || true
+    "$KS" verify --repair >/dev/null 2>&1 || true
+    check "bringing back, cut at $at: the folder is there, whole, with nothing left beside it" bash -c "$(declare -f whole tidy); CUT='$CUT' T='$T'; whole && tidy"
+    "$KS" restore-dir "$CUT" >/dev/null 2>&1 || true
+    check "  and it comes back" bash -c "$(declare -f whole tidy); CUT='$CUT' T='$T'; [ ! -L '$CUT' ] && whole && tidy && ! grep -q cutapp '$KITE_STATE_DIR/moved.tsv'"
+done
+made; KITE_TEST_CUT=out1 "$KS" move-dir "$CUT" >/dev/null 2>&1 || true
+mkdir -p "$CUT"; echo new > "$CUT/profile"      # the app was opened meanwhile and made it anew
+"$KS" verify --repair >/dev/null 2>&1 || true
+check "a folder made anew after the cut is kept beside the real one" bash -c "$(declare -f whole); CUT='$CUT'; whole && [ \"\$(cat '$CUT'.new-*/profile)\" = new ]"
+rm -rf "$CUT".new-*
+made; KITE_TEST_CUT=back1 bash -c '"$0" move-dir "$1" >/dev/null; KITE_TEST_CUT=back1 "$0" restore-dir "$1"' "$KS" "$CUT" >/dev/null 2>&1 || true
+mv "$T/ext/kite" "$T/ext/away"; "$KS" verify --repair >/dev/null 2>&1 || true; mv "$T/ext/away" "$T/ext/kite"
+"$KS" verify --repair >/dev/null 2>&1 || true
+check "cut while the disk is taken away too: whole once it is back" bash -c "$(declare -f whole tidy); CUT='$CUT' T='$T'; whole && tidy"
+"$KS" restore-dir "$CUT" >/dev/null 2>&1 || true
+made; flock "$KITE_STATE_DIR/moving.lock" sleep 8 & sleep 0.3
+KITE_TEST_CUT=out1 true; printf 'out\tdata\tfolder\t-\t%s\t%s\t%s\t1\n' "$CUT" "$CUTEXT" "$CUT.kite-moving" > "$KITE_STATE_DIR/moving.tsv"; mv "$CUT" "$CUT.kite-moving"
+"$KS" verify --repair --quiet >/dev/null 2>&1 || true
+check "a move that goes on is not taken for a broken one" test -d "$CUT.kite-moving"
+wait; "$KS" verify --repair --quiet >/dev/null 2>&1 || true
+check "  one that is over is" bash -c "$(declare -f whole); CUT='$CUT'; whole"
+ln -s "$T/opt" "$T/way"; ( exec 8>>"$CUT/open"; sleep 6 ) & sleep 0.3
+"$KS" move-dir "$T/way/cutapp" >/dev/null 2>&1 && said=moved || said=refused
+check "in use, through a link on the way: refused" test "$said" = refused
+wait; rm -rf "$T/way"; made; printf 'x' > "$CUT/tab"; mv "$CUT" "$CUT"$'\t'x
+"$KS" move-dir "$CUT"$'\t'x >/dev/null 2>&1 && said=moved || said=refused
+check "a tab in the name: refused, and nothing happened" bash -c "[ $said = refused ] && [ -d '$CUT'\$'\\t'x ]"
+rm -rf "$CUT"*
+
 echo "== move-dir / restore-dir (system folder)"
 APP=$T/opt/fakeapp
 mkdir -p "$APP/bin" "$APP/share"

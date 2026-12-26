@@ -126,6 +126,35 @@ state_del() {
 }
 state_lines() { [ -f "$STATE" ] && cat "$STATE" || true; }
 
+# What is on its way, while it is: written down before a folder loses its name, taken
+# out when it has its place. A move that was broken off (the power, a shutdown) is
+# undone or finished from it, by the next kite-storage of any kind (heal).
+MOVING=$STATE_DIR/moving.tsv
+moving_add() {
+    mkdir -p "$STATE_DIR"
+    [ -f "$MOVING" ] || : > "$MOVING"
+    { cat "$MOVING"; printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:--}" "$5" "$6" "$7" "$8"; } | replace_file "$MOVING"
+    sync -f "$MOVING"
+}
+moving_del() {
+    [ -f "$MOVING" ] || return 0
+    awk -F'\t' -v o="$1" '$5 != o' "$MOVING" | replace_file "$MOVING"
+    [ -s "$MOVING" ] || rm -f "$MOVING"
+}
+# One move at a time: apt's hook must not take one that goes on for one that was broken off.
+move_lock() { mkdir -p "$STATE_DIR"; exec 9>"$STATE_DIR/moving.lock"; flock "$@" 9; }
+move_unlock() { exec 9>&-; }          # (what was started meanwhile has it closed)
+# No shutdown in the middle: whoever asks for one is told why not.
+hold_on() {
+    HOLDER=
+    [ -d /run/systemd/system ] && command -v systemd-inhibit >/dev/null || return 0
+    systemd-inhibit --what=shutdown --mode=block --who="App Centre" --why="A folder is being moved" \
+        tail --pid=$$ -f /dev/null 9>&- >/dev/null 2>&1 &     # (it ends with this program, however that ends)
+    HOLDER=$!
+}
+let_go() { [ -z "${HOLDER:-}" ] || kill "$HOLDER" 2>/dev/null || true; HOLDER=; }
+cut_here() { [ "${KITE_TEST_CUT:-}" != "$1" ] || kill -KILL $$; }       # (tests: the power goes at this moment)
+
 # --------------------------------------------------------- external disk --
 ext_root() { echo "$EXT_MOUNT/kite"; }
 
@@ -191,7 +220,7 @@ make_trash() {
     while IFS=: read -r user _ uid gid _; do
         (( uid >= 1000 && uid < 60000 )) || continue
         mkdir -m 700 "$EXT_MOUNT/.Trash-$uid" 2>/dev/null || continue
-        chown "$uid:$gid" "$EXT_MOUNT/.Trash-$uid" || rmdir "$EXT_MOUNT/.Trash-$uid"
+        chown -h "$uid:$gid" "$EXT_MOUNT/.Trash-$uid" || rmdir "$EXT_MOUNT/.Trash-$uid"
     done < <(getent passwd)
 }
 
@@ -232,12 +261,15 @@ copy_verified() {
     fi
 }
 
-# The programs that have a file open for writing in DIR ("brave, code"): what
-# they write after it was moved would go with the old copy.
+# The programs that have a file open for writing in DIR ("brave, code"), or mapped
+# so: what they write after it was moved would go with the old copy. /proc knows real
+# paths alone (~/.config may be a link).
 writers() {
-    local dir=${1//\\/\\\\} pid pids
+    local dir pid pids
+    dir=$(realpath -- "$1" 2>/dev/null) || dir=$1
+    dir=${dir//\\/\\\\}
     dir=${dir//\*/\\*}; dir=${dir//\?/\\?}; dir=${dir//\[/\\[}
-    pids=$(find /proc/[0-9]*/fd -maxdepth 1 -lname "$dir/*" -perm -200 2>/dev/null | cut -d/ -f3 | sort -u || true)
+    pids=$(find /proc/[0-9]*/fd /proc/[0-9]*/map_files -maxdepth 1 -lname "$dir/*" -perm -200 2>/dev/null | cut -d/ -f3 | sort -u || true)
     [ -z "$pids" ] || for pid in $pids; do cat "/proc/$pid/comm" 2>/dev/null || true; done | sort -u | paste -sd, | sed 's/,/, /g'
 }
 no_writers() {
@@ -248,7 +280,8 @@ no_writers() {
 
 # The verified copy NEW gets what changed in OLD since: new, changed and
 # deleted files. OLD has another name by now, so nothing new is opened in it.
-catch_up() { [ -z "$(writers "$1")" ] && rsync -aHAX --delete "$1/" "$2/"; }
+# Times to the nanosecond: a file saved again within the second was taken for the same.
+catch_up() { [ -z "$(writers "$1")" ] && rsync -aHAX --modify-window=-1 --delete "$1/" "$2/" && sync -f "$2"; }
 
 # A name for the folder while it is on its way (a kept one is not touched).
 moving_name() {
@@ -261,7 +294,7 @@ moving_name() {
 # it after SINCE (a program that stands in the folder itself, say).
 drop_moved() {
     local old=$1 since=$2 late
-    late=$(find "$old" -xdev ! -type d -newerct "@$since" -print -quit)
+    late=$(find "$old" -xdev ! -type d -newerct "@$since" -print -quit 2>/dev/null) || late=unknown
     if [ -n "$late" ] || [ -n "$(writers "$old")" ]; then
         warn "$old is kept: something was written to it while it was moved, and may be only there"
         return 0
@@ -269,13 +302,63 @@ drop_moved() {
     rm -rf --one-file-system "$old"
 }
 
-# Move directory ORIG to EXT and leave a symlink behind.
+# What was broken off is undone where the folder has no name yet, and finished where it
+# has its place. Nothing is deleted that is not whole somewhere else.
+heal() {
+    [ -f "$MOVING" ] || return 0
+    move_lock -n || { move_unlock; return 0; }          # somebody is at it: nothing was broken off
+    local op kind pkg user orig ext moving since aside
+    while IFS=$'\t' read -r op kind pkg user orig ext moving since; do
+        [ -n "${since:-}" ] || continue
+        [ "$user" != - ] || user=
+        if [ "$op" = out ]; then
+            if [ -L "$orig" ]; then                     # in its place already: only the old copy was left
+                state_add "$kind" "$pkg" "$user" "$orig" "$ext"
+                [ ! -d "$moving" ] || drop_moved "$moving" "$since"
+            elif [ -d "$moving" ]; then
+                if [ -e "$orig" ]; then                 # a program made a new one meanwhile
+                    [ -z "$(writers "$orig")" ] || { warn "$orig: a move was broken off, and what was in it is in $moving; close the programs that use the folder"; continue; }
+                    aside="$orig.new-$(date +%Y%m%d%H%M%S)"
+                    if ! rmdir "$orig" 2>/dev/null; then
+                        mv -T "$orig" "$aside"
+                        warn "$orig was made anew after a move had been broken off: that one is $aside now"
+                    fi
+                fi
+                mv -T "$moving" "$orig"
+                state_del "$orig"
+                ! ext_ready || rm -rf "$ext"            # (the unfinished copy)
+                log "a move that was broken off is undone: $orig is in its place"
+            elif [ -d "$orig" ] && ext_ready; then
+                rm -rf "$ext"                           # (it had not begun: the copy alone was made)
+            fi
+        else
+            if [ -L "$orig" ]; then
+                ext_ready || continue                   # the disk is away: later
+                [ -e "$ext" ] || [ ! -d "$moving" ] || mv -T "$moving" "$ext"
+                rm -rf "$orig.kite-restoring" "$orig.kite-restored"
+                log "bringing back $orig was broken off: it is on the external disk as before"
+            else
+                if [ ! -e "$orig" ] && [ -d "$orig.kite-restored" ]; then mv -T "$orig.kite-restored" "$orig"; fi
+                [ -d "$orig" ] || { warn "$orig is missing; look for $orig.kite-restored and $moving"; continue; }
+                state_del "$orig"
+                if ext_ready && [ -d "$moving" ]; then drop_moved "$moving" "$since"; fi
+                log "restored: $orig"
+            fi
+        fi
+        moving_del "$orig"
+    done < <(cat "$MOVING")
+    move_unlock
+}
+
+# Move directory ORIG to EXT and leave a symlink behind; KIND PKG USER: its record.
 relocate_dir() {
-    local orig=$1 ext=$2 moving since
+    local orig=$1 ext=$2 kind=$3 pkg=$4 user=$5 moving since
     [ -L "$orig" ] && { log "already on the external disk: $orig"; return 0; }
     [ -d "$orig" ] || die "not a directory: $orig"
+    [[ "$orig" != *[$'\t\n']* ]] || die "$orig: a folder with a tab or a line break in its name cannot be moved"
     ! [ "$orig" -ef "$ext" ] || die "$orig is on the external disk already"
     no_writers "$orig"
+    move_lock -w 5 || die "another folder is being moved: try again when that is done"
     if [ -e "$ext" ]; then
         local stale
         stale="$ext.stale-$(date +%Y%m%d%H%M%S)"
@@ -289,50 +372,81 @@ relocate_dir() {
 
     log "copying $orig (${need} MiB) to the external disk…"
     copy_verified "$orig" "$ext"
+    hold_on
     moving=$(moving_name "$orig")
-    mv -T "$orig" "$moving"
     since=$(date +%s.%N)
+    moving_add out "$kind" "$pkg" "$user" "$orig" "$ext" "$moving" "$since"
+    cut_here out0
+    mv -T "$orig" "$moving"
+    cut_here out1
     if ! catch_up "$moving" "$ext"; then
         mv -T "$moving" "$orig" || die "$orig could not be moved; everything in it is in $moving"
         rm -rf "$ext"
-        die "$orig is in use or could not be compared again: close the apps that use it and try again — nothing was changed"
+        moving_del "$orig"
+        die "$orig is in use, or the disk is full: close the apps that use it, make room and try again — nothing was changed"
     fi
+    cut_here out2
+    state_add "$kind" "$pkg" "$user" "$orig" "$ext"     # (before the link: a link without a record comes back never)
+    cut_here out3
     if ! ln -sT "$ext" "$orig"; then
+        state_del "$orig"
         mv -T "$moving" "$orig" || die "could not create the link for $orig; everything in it is in $moving"
         rm -rf "$ext"
+        moving_del "$orig"
         die "could not create the link for $orig — rolled back"
     fi
+    cut_here out4
     drop_moved "$moving" "$since"
+    cut_here out5
+    moving_del "$orig"
+    let_go
+    move_unlock
     log "moved: $orig -> $ext"
 }
 
-# Bring a relocated directory back to the internal disk.
+# Bring a relocated directory back to the internal disk, and take its record out.
 unrelocate_dir() {
     local orig=$1 ext=$2 moving since
     if [ ! -L "$orig" ]; then
+        [ -d "$orig" ] || die "$orig is missing; what was in it should be in $ext"
         log "already on the internal disk: $orig"
+        state_del "$orig"
         return 0
     fi
     [ -d "$ext" ] || die "the external copy $ext is missing (is the disk connected?)"
     no_writers "$ext"
+    move_lock -w 5 || die "another folder is being moved: try again when that is done"
     local need have
     need=$(dir_mib "$ext")
     have=$(free_mib "$(dirname "$orig")")
     (( have > need + 256 )) || die "not enough internal space to bring back $orig (${need} MiB needed, ${have} MiB free)"
     log "copying $orig (${need} MiB) back to the internal disk…"
-    rm -rf "$orig.kite-restoring"
+    rm -rf "$orig.kite-restoring" "$orig.kite-restored"
     copy_verified "$ext" "$orig.kite-restoring"
+    hold_on
     moving=$(moving_name "$ext")
-    mv -T "$ext" "$moving"
     since=$(date +%s.%N)
+    moving_add back - - - "$orig" "$ext" "$moving" "$since"
+    mv -T "$ext" "$moving"
+    cut_here back1
     if ! catch_up "$moving" "$orig.kite-restoring"; then
         mv -T "$moving" "$ext"
         rm -rf "$orig.kite-restoring"
-        die "$orig is in use or could not be compared again: close the apps that use it and try again — nothing was changed"
+        moving_del "$orig"
+        die "$orig is in use, or the disk is full: close the apps that use it, make room and try again — nothing was changed"
     fi
+    cut_here back2
+    mv -T "$orig.kite-restoring" "$orig.kite-restored"  # (whole: heal may put it in its place)
+    cut_here back3
     rm -f "$orig"
-    mv -T "$orig.kite-restoring" "$orig"
+    cut_here back4
+    mv -T "$orig.kite-restored" "$orig"
+    cut_here back5
+    state_del "$orig"
     drop_moved "$moving" "$since"
+    moving_del "$orig"
+    let_go
+    move_unlock
     log "restored: $orig"
 }
 
@@ -478,8 +592,7 @@ move_data() {
             install -d -o "$user" -g "$(id -gn "$user")" -m 700 "$orig"
         fi
         mk_user_parents "$user" "$(dirname "$ext")"
-        relocate_dir "$orig" "$ext"
-        state_add data "$pkg" "$user" "$orig" "$ext"
+        relocate_dir "$orig" "$ext" data "$pkg" "$user"
         n=$((n + 1))
     done < <(data_dirs_for "$pkg" "$home")
     (( n > 0 )) || log "no settings/data folders found for $pkg yet — open the app once, then try again"
@@ -491,7 +604,6 @@ restore_data() {
         [ -n "${orig:-}" ] || continue
         [ "$kind" = data ] && [ "$p" = "$pkg" ] && [ "$u" = "$user" ] || continue
         unrelocate_dir "$orig" "$ext"
-        state_del "$orig"
     done <<< "$(state_lines)"
 }
 
@@ -629,8 +741,7 @@ move_app_dirs() {
     local path size ext n=0
     while IFS=$'\t' read -r path size; do
         ext=$(ext_path_for_system "$path")
-        relocate_dir "$path" "$ext"
-        state_add app "$main" "" "$path" "$ext"
+        relocate_dir "$path" "$ext" app "$main" ""
         n=$((n + 1))
     done < <(candidates_for "$@")
     if (( n == 0 )); then
@@ -659,7 +770,6 @@ cmd_restore_app() {
             [ -n "${orig:-}" ] || continue
             [ "$kind" = app ] && [ "$p" = "$pkg" ] || continue
             unrelocate_dir "$orig" "$ext"
-            state_del "$orig"
         done <<< "$(state_lines)"
         remove_desktop_overrides "$pkg"
     done
@@ -858,13 +968,11 @@ cmd_move_dir() {
         local rel=${dir#"$home"/}
         ext=$(ext_path_for_user "$user" "$rel")
         mk_user_parents "$user" "$(dirname "$ext")"
-        relocate_dir "$dir" "$ext"
-        state_add data folder "$user" "$dir" "$ext"
+        relocate_dir "$dir" "$ext" data folder "$user"
     else
         [ "$dir" != "$home" ] || die "refusing to move a whole home folder"
         ext=$(ext_path_for_system "$dir")
-        relocate_dir "$dir" "$ext"
-        state_add data folder "" "$dir" "$ext"
+        relocate_dir "$dir" "$ext" data folder ""
     fi
 }
 
@@ -875,7 +983,6 @@ cmd_restore_dir() {
     while IFS=$'\t' read -r kind p u orig ext; do
         [ -n "${orig:-}" ] && [ "$orig" = "$dir" ] || continue
         unrelocate_dir "$orig" "$ext"
-        state_del "$orig"
         return 0
     done <<< "$(state_lines)"
     die "$dir is not on the external disk"
@@ -925,7 +1032,8 @@ cmd_verify() {
             if (( repair )) && ext_ready; then
                 # (a person's own folder is kept beside it, relocate_dir: the files may be only there)
                 [ "$kind" != app ] || rm -rf "$ext"
-                relocate_dir "$orig" "$ext"
+                [ "$user" != - ] || user=
+                relocate_dir "$orig" "$ext" "$kind" "$pkg" "$user"
             fi
         elif [ ! -e "$orig" ]; then
             warn "$orig is missing"
@@ -1246,6 +1354,9 @@ main() {
     case "$cmd" in
         setup|install|qt-parts|move-*|restore-*|update|remove|flatpak-install|flatpak-remove|flatpak-update|flatpak-clean)
             keep_going ;;
+    esac
+    case "$cmd" in
+        install|move-*|restore-*|update|remove|verify) [ "$(id -u)" -ne 0 ] || heal ;;
     esac
     case "$cmd" in
         status) cmd_status ;;
