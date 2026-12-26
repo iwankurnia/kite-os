@@ -595,7 +595,7 @@ python3 -m http.server 8099 --bind 127.0.0.1 --directory "$HERE/../wifi" >/dev/n
 sleep 1
 rvm 'curl -fsS --max-time 20 -o /tmp/wifi.py http://10.0.2.2:8099/wifi.py && modprobe mac80211_hwsim radios=4 && sleep 3 && timeout 400 python3 /tmp/wifi.py; echo "wifi.py ended with $?"; modprobe -r mac80211_hwsim' 460 > "$OUT/installed-wifi.txt"
 kill "$WEB" 2>/dev/null
-while IFS= read -r line; do row INFO "Wi-Fi of software: ${line%%:*}" "$(short "${line#*:}")"
+while read -r verdict line; do row INFO "Wi-Fi of software: ${line%%: *}" "$verdict: $(short "$line")"
 done < <(grep -E '^(ok|FAIL|\?\?)  ' "$OUT/installed-wifi.txt" || echo "??  no answer: $(short "$(tail -n 3 "$OUT/installed-wifi.txt")")")
 vm 'tail -n 80 ~/.local/state/kite/session.log 2>/dev/null' 30 > "$OUT/installed-session-log.txt"
 k stop "$VM"

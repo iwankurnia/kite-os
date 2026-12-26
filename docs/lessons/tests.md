@@ -7,7 +7,7 @@ Branch claude/lessons-tests, 26 December 2026. One line a lesson, then what each
 | mobile-kit 1, pictures of every window at each push | Done: `tests/desk/pictures`, `.github/workflows/pictures.yml` |
 | browser 2, a test compositor for the shell's and the apps' windows | Done with it: the desk (`tests/desk/desk`) now also runs without KiteOS and without a graphics chip, in a container (`tests/desk/ci`) |
 | audit-kit's table, a memory test that proves itself | Done: `tests/desk/memory` |
-| modem 1, network code against simulated Wi-Fi cards | Done at each push in a container (`tests/wifi`); in the VM test for information only |
+| modem 1, network code against simulated Wi-Fi cards | Done at each push in a container (`tests/wifi`); in the VM test for information only: on the released 2026.12.19 (run 51856829192, 40 s of 23 minutes) all steps came to an answer, and the one that failed is the fault in that release (devices not counted). After two or three releases it may be made red there |
 | motion 1, films | Not here: the compositor's helper |
 
 ## The workflow "Pictures"
