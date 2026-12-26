@@ -1,15 +1,16 @@
 #!/bin/bash
 # From a released KiteOS to the packages of this checkout and back, with the kite-update that is
-# installed out there: in a container of debian:trixie that has the released packages in /rel
-# (and installed), the new ones in /new, and this checkout in /repo.
-#   released.sh OLD-TAG NEW-TAG [CUTS]
+# out there: is what is new installable by it, its new Debian packages too? By hand, with a network:
+#   gh release download v2026.12.19 -p 'kite-*' -D rel; scripts/build-packages.sh new     (only what has a new version)
+#   docker build: FROM debian:trixie, rel at /rel, a policy-rc.d that says 101, APT::Install-Recommends "false",
+#       apt-get install /rel/kite-{system,desktop,shell,storage,wayfire,wayfire-plugins,cage,qt-style,firewall}_*.deb procps openssl
+#   docker run --rm -v $PWD:/repo:ro -v $PWD/rel:/rel:ro -v $PWD/new:/new:ro IMAGE bash /repo/tests/update/released.sh v2026.12.19 v2026.12.20
 set -euo pipefail
-old=$1 new=$2 cuts=${3:-0}
+old=$1 new=$2
 [ -f /.dockerenv ] || [ -f /run/.containerenv ] || { echo "not here" >&2; exit 2; }
 hub="python3 /repo/tests/update/hub.py"
 have() { dpkg-query -W -f '${Package} ${db:Status-Abbrev} ${Version}\n' 'kite-*' | grep -v '^kite-.* un'; }
 $hub setup
-grep -v 127.0.0.1 /etc/hosts > /dev/null
 mkdir -p "/srv/hub/releases/$old" "/srv/hub/releases/$new"
 cp /rel/kite-* "/srv/hub/releases/$old/"
 cp /rel/kite-*.deb "/srv/hub/releases/$new/"
@@ -39,4 +40,3 @@ kite-update --previous 2>&1 | tail -8
 have | diff /tmp/before - && echo "as before"
 echo "--- dpkg --audit:"; dpkg --audit
 echo "release noted: $(cat /var/lib/kite/release 2>/dev/null)"
-if [ "$cuts" = 0 ]; then exit 0; fi
