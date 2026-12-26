@@ -34,7 +34,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
-from kiteapps import common, imglist, preview as pv  # noqa: E402
+from kiteapps import common, imglist, keepinfo, preview as pv  # noqa: E402
 from kitefiles import names, thumbs  # noqa: E402
 
 APP_ID = "org.kiteos.Preview"
@@ -367,7 +367,8 @@ def make_app():
             px = apply_geometry(bake(px, shapes), step)
         return px, tail
 
-    def write_picture(px, path, fmt, quality):
+    def write_picture(px, path, fmt, quality, original=None, touched=False):
+        """ORIGINAL: the file whose picture PX is, for its date, camera and colours; TOUCHED: see keepinfo."""
         def write(tmp):
             if fmt == "pdf":
                 w, h = px.get_width(), px.get_height()
@@ -380,7 +381,7 @@ def make_app():
                 return
             out = flatten(px) if pv.needs_flatten(fmt, px.get_has_alpha()) else px
             keys, values = pv.saver_options(fmt, quality)
-            out.savev(tmp, pv.format_info(fmt)[3], keys, values)
+            keepinfo.save(out, tmp, pv.format_info(fmt)[3], keys, values, original, touched)
         common.write_over(path, write)
 
     def read_pdf(path, password):
@@ -3914,10 +3915,10 @@ def make_app():
             path, kind, state = self.path, self.kind, self.img_hist.state
             self.writing_state = state
             if kind == "image":
-                make, quality = self.picture_maker(), self.settings["jpeg_quality"]
+                make, quality, touched = self.picture_maker(), self.settings["jpeg_quality"], pv.touched(state[0])
 
                 def work():
-                    write_picture(make(), path, pv.format_of_path(path), quality)
+                    write_picture(make(), path, pv.format_of_path(path), quality, path, touched)
             else:
                 writer, password = self.pdf_writer(), self.sources[0]["password"]
 
@@ -4034,6 +4035,7 @@ def make_app():
 
         def export(self, target, fmt, quality, then=None):
             whole = self.kind == "pdf" and fmt == "pdf"
+            original, touched = (self.path, pv.touched(self.img_hist.state[0])) if self.kind == "image" else (None, False)
             if self.kind == "image":
                 make = self.picture_maker()
             else:
@@ -4046,7 +4048,7 @@ def make_app():
                 if whole:
                     writer.write_pdf(target)
                 else:
-                    write_picture(make(), target, fmt, quality)
+                    write_picture(make(), target, fmt, quality, original, touched)
 
             def done(_result):
                 self.say("Exported “%s”" % names.base(target))

@@ -17,7 +17,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 import kiteprint  # noqa: E402
 import kiteui  # noqa: E402
 
-from kiteapps import common, imglist  # noqa: E402
+from kiteapps import common, imglist, keepinfo  # noqa: E402
 from kitefiles import names  # noqa: E402
 
 from . import canvas as canvas_mod  # noqa: E402
@@ -75,7 +75,7 @@ def load_picture(path):
     return pb
 
 
-def write_picture(pb, path, fmt, quality):
+def write_picture(pb, path, fmt, quality, original=None):
     """Write PB to PATH through a file beside it, renamed into place once it is
     on the disk. A link stays one (what it leads to is written), and a file marked
     read-only stays as it is: the rename would not have asked."""
@@ -88,7 +88,8 @@ def write_picture(pb, path, fmt, quality):
     os.close(fd)
     try:
         keys, values = core.saver_options(fmt, quality)
-        pb.savev(tmp, core.format_info(fmt)[3], keys, values)
+        # (the date, the camera and the colours' profile of the photo that was opened: kiteapps/keepinfo.py)
+        keepinfo.save(pb, tmp, core.format_info(fmt)[3], keys, values, original, touched=True)
         try:
             os.chmod(tmp, os.stat(path).st_mode & 0o7777)
         except OSError:
@@ -895,7 +896,8 @@ class PaintWindow(kiteui.Window):
             pb = now.pop()
             if isinstance(pb, cairo.Surface):
                 pb = pixbuf_from_surface(pb)
-            write_picture(pb, path, fmt, quality)
+            write_picture(pb, path, fmt, quality, original)
+        original = self.path if self.path and os.path.isfile(self.path) else None
         token = c.history.token()
         quality = self.s["jpeg_quality"]
         self.saving = True

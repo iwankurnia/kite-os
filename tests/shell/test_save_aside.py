@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import sys
 import time
 
@@ -24,6 +25,14 @@ def photo(path):
     data = b"".join(line[y % 97:y % 97 + W * 3 - 97] + line[:97] for y in range(H))
     px = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8, W, H, W * 3)
     px.savev(str(path), "jpeg", ["quality"], ["88"])
+    from kiteapps import keepinfo
+    turn = struct.pack("<HHIHH", 0x0112, 3, 1, 1, 0)
+    assert keepinfo.exif(b"Exif\0\0II*\0" + struct.pack("<IH", 8, 1) + turn + bytes(4), str(path), W, H)
+
+
+def has_exif(path):
+    from kiteapps import keepinfo
+    return keepinfo.read(str(path)) is not None
 
 
 def size(path):
@@ -72,7 +81,7 @@ def body_picture(files):
     out["once"] = win.writing == []
     until(lambda: win.writing is None)
     out["hold-up"] = beat.end()
-    out["saved"], out["clean"] = size(files["a"]), not win.dirty()
+    out["saved"], out["clean"], out["date kept"] = size(files["a"]), not win.dirty(), has_exif(files["a"])
     win.push_image(steps=(("rotate", 180),))
     win.save()
     win.push_image(steps=win.img_hist.state[0] + (("flip", "h"),))      # work goes on meanwhile
@@ -200,6 +209,9 @@ def body_paint(files):
     win._write(files["b"], "png")
     until(lambda: not win.saving)
     out.update(saved=size(files["b"]), saving=beat.end())
+    win._write(files["a"], "jpeg")
+    until(lambda: not win.saving)
+    out["date kept"] = has_exif(files["a"])
     return out
 
 
@@ -229,7 +241,7 @@ def body_screenshot(files):
 def check(name, got):
     print(name, got)
     if name == "picture":
-        assert got["at once"] and got["once"] and got["clean"] and got["saved"] == [H, W] and got["still to save"] and got["left"] == [], got
+        assert got["at once"] and got["once"] and got["clean"] and got["date kept"] and got["saved"] == [H, W] and got["still to save"] and got["left"] == [], got
         assert got["waits"] and got["whole"] == [H, W] and got["hold-up"] < 0.3, got
     elif name == "drawing":
         assert set(got.values()) == {True}, got
@@ -244,7 +256,7 @@ def check(name, got):
         assert got["at once"] == [] and got["files"] == 1 and got["waits"] and got["same"] and got["whole"] and got["gone"], got
     elif name == "paint":
         assert got["pending"] and [tuple(p) for p in got["pasted"]] == [(W, H)] and got["hold-up"] < 0.6, got
-        assert got["saved"] == [W, H] and got["saving"] < 0.4, got
+        assert got["saved"] == [W, H] and got["saving"] < 0.4 and got["date kept"], got
 
 
 def made(folder):

@@ -188,6 +188,11 @@ def with_extension(path, fmt):
     return stem + format_info(fmt)[2]
 
 
+def touched(steps):
+    """Was something cut off or painted over (not only turned, resized or its colours changed)?"""
+    return any(step[0] not in ("rotate", "flip", "resize") for step in steps)
+
+
 def saver_options(fmt, quality):
     """(keys, values) for GdkPixbuf.Pixbuf.savev."""
     q = str(max(10, min(100, int(quality))))
