@@ -45,3 +45,6 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SMALL M2.** With two jobs the side bar says "Copying “Windows 11 Enterpris…": "and 1 more" stands after the name and is what is cut.
 
 (Firewall: nothing found. Cast page: opens, words fine; a real display is not there on a desk.)
+
+## KiteOS in another language (desks under ar_EG, ja_JP, de_DE)
+- **SHOULD L1. The login screen does not use the computer's language at all,** though Settings says "The login screen and new accounts use it" and "The login screen ... now use Hindi": its words and its date ("Sunday 27 December") are English under every language, and the lock screen's date too, while the calendar one press away says "الأحد 27 ديسمبر 2026", "Sonntag". `kitelock/clock.py` has the English names built in. Either the date follows the formats, as the calendar does, or the sentence goes. Pictures ar.png, ar4.
