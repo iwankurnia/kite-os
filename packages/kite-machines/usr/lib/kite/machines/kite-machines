@@ -129,6 +129,9 @@ def make_app():
                     self.sidebar.add(row)
                 self.rows[page_id] = row
             self.sidebar.connect("row-selected", self.on_row_selected)
+            self.sidebar.connect("row-activated", self.on_row_again)
+            self.sidebar.connect("button-press-event", lambda *_a: setattr(self, "row_was", self.current))
+            self.sidebar.connect("key-press-event", lambda *_a: setattr(self, "row_was", self.current))
             side.pack_start(self.sidebar, True, True, 0)
             self.settings_list.set_margin_bottom(12)
             from kitemachines import ui_foot
@@ -177,6 +180,12 @@ def make_app():
                 if field is not None and field.get_mapped():
                     field.grab_focus()
                     return True
+            views = getattr(page, "view_stack", None)
+            if views and getattr(views[-1], "escapes", False) and (
+                    event.keyval in (Gdk.KEY_Escape, Gdk.KEY_Back) or
+                    event.keyval == Gdk.KEY_Left and event.state & Gdk.ModifierType.MOD1_MASK):
+                page.back()
+                return True
             if event.keyval == Gdk.KEY_F5 and page is not None:
                 self._call(page, "shown")
                 return True
@@ -203,6 +212,12 @@ def make_app():
         def on_row_selected(self, _box, row):
             if row is not None and row.page_id != self.current:
                 self.show_page(row.page_id)
+
+        def on_row_again(self, _box, row):
+            """A press on the page that is open already leads to its list."""
+            page = self.pages.get(self.current)
+            if row.page_id == self.current == getattr(self, "row_was", None):
+                self._call(page, "home" if hasattr(page, "home") else "close_detail")
 
         def show_page(self, page_id, **kw):
             if page_id not in PAGE_IDS:

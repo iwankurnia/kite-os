@@ -20,3 +20,15 @@
 **The hostile look at the end** found and mended, all in this branch's own work: a KiteOS package that only stands for another (`Provides: kite-desktop`) looked like one that `Breaks` refuses, which would have stopped every update; Debian's wayfire on hold; a killed `find`; a note for a folder that could not get its name.
 
 **Only a real computer can show:** a disk pulled out in the middle, a real sssd, the menu's colours on a screen, btrfs, how long `find` takes on a slow disk with a large home (rsync reads the same folders right after it).
+
+## After the two auditors of 2026.12.22 (27 December, later)
+- **S1. root does what is a person's AS that person.** kite-storage: `whose` says whose a folder is (their home, or root's alone all the way up), `own` runs each mv, ln, rm, cp, find, rsync as them (`setpriv`, a session of its own, no new rights); root keeps only the records. A folder that leads out of the home, or with another
+  account's files in it, is refused. The top of the external disk and KiteOS's folders on it are made root's (sticky, as /tmp: everybody's files stay theirs). `tests/test-storage-owner.sh`: the auditor's three proofs, all 14 cuts, both ends, a link that is swapped all the time while root works.
+- **The same class elsewhere:** Files' changes as an administrator (`kite-file-access`) go through open folders, not names, and through nobody else's links; the login screen's picture is read as whoever asked, once, and looked into as nobody; files that App Centre installs are read as whoever asked. Looked through and
+  left: kite-font-install (opens once, takes fonts only), kite-setup-apply (homes it has just made), kite-machines' and kite-firewall's scripts (runuser, or no names of files), kite-face, kite-signin, kite-update, backup and restore (never root).
+  **Stays:** Task Manager as administrator draws in the asking person's session with their theme: whoever owns that session can press its buttons anyway.
+- **S7** a language file that names no language wins over none, either way round. **S8** asks no second time without the guard (the password that was given is there). **S9** a note is looked into as its owner. **S10** `lacking()` knows what installed packages stand for. **U1** a refusal because of what is kept back is not offered again.
+- **B1** ends at 200 folders, 30,000 links in a moment, hears Stop. **T1** the two cuts of test-storage.sh ran in a sub-shell, whose `$$` is the script: it ended itself, and as the first process of a container it did not, so neither was a cut.
+- **A1 to A4** Uninstall has the keyboard; the frame is on the page that is open; "Kept twice" in words; both folders selected in one window of Files (`kite-files --select PATH ...`, new). **K1 to K3** a line each, what is lost first with a warning sign, "Show all" for the names. **M1, M2** a job has Back, Escape, Alt+Left, and
+  "Virtual machines" leads to the list; two jobs: the list has both.
+- Tests for C1, C10 and C13 that notice when a mend is taken out (tried: seven, one by one).

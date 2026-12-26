@@ -1973,6 +1973,11 @@ def lacking(paths, installed=None):
             new[fields["Package"]] = fields
             for name in (fields.get("Provides") or "").split(","):
                 provided.add(name.split("(")[0].strip())
+    rows = run(["dpkg-query", "-W", "-f", "${Package}\t${Provides}\n", "kite-*"], capture=True).stdout or ""
+    for name, _tab, names in (row.partition("\t") for row in rows.splitlines()):
+        if name in have and name not in new:         # one that stays as it is
+            provided.update(n.split("(")[0].strip() for n in names.split(","))
+    provided.discard("")
     have.update((name, fields.get("Version", "")) for name, fields in new.items())
 
     def fits(rule):
@@ -2007,6 +2012,24 @@ def new_needs(release, gaps, not_these):
         if m and m.group(1) in names:
             out.append((m.group(1), installed_version(m.group(1)) or "new", m.group(2), asset))
     return out
+
+
+# An update that was refused because of what is kept back is not offered again and again by the
+# desktop ("Updates are ready"): not until there is another release or something else is kept back.
+def note_refusal(tag, held):
+    try:
+        with open(cache_dir("refused.json"), "w") as f:
+            json.dump({"tag": tag, "held": sorted(held)}, f)
+    except OSError:
+        pass
+
+
+def was_refused(tag, held):
+    try:
+        with open(cache_dir("refused.json")) as f:
+            return bool(held) and json.load(f) == {"tag": tag, "held": sorted(held)}
+    except (OSError, ValueError):
+        return False
 
 
 def gap_words(tag, gaps, held):
@@ -2234,6 +2257,8 @@ def do(args):
     for pkg in sorted(held) if not as_json else ():
         print(KEPT_BACK % (pkg, pkg))
     if as_json:
+        if was_refused(tag, held):
+            todo = []
         return answer("updates" if todo else "current", "", tag, todo)
     if not todo:
         print("KiteOS is up to date (latest release %s)." % tag)
@@ -2273,6 +2298,8 @@ def do(args):
         return 1
     if gaps:                                 # (an upload that is not finished: half of it must not go in)
         forget_pending()
+        if held:
+            note_refusal(tag, held)
         print(gap_words(tag, gaps, held), file=sys.stderr)
         return 1
     keep_previous(todo, releases, downloads, tag)
