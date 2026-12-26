@@ -1,0 +1,49 @@
+Description: A request over IPC with a value of the wrong kind gets an error, not the session's end
+ What a method's JSON throws (a word where a number is expected) went up
+ through the event loop, where nobody catches it. Now the program that asked
+ is told, as since Wayfire 0.10 (03ba88ee), and the log says what it asked. A
+ program that has not read its events for so long that the socket is full is
+ disconnected: it got a part of a message before, and took all that followed
+ for something else.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2026-12-27
+
+--- a/plugins/ipc/ipc.cpp
++++ b/plugins/ipc/ipc.cpp
+@@ -133,7 +133,19 @@
+ void wf::ipc::server_t::handle_incoming_message(
+     client_t *client, nlohmann::json message)
+ {
+-    client->send_json(method_repository->call_method(message["method"], message["data"], client));
++    // A value of the wrong kind throws, in here or in the method, and what is thrown through the event loop
++    // ends the session.
++    nlohmann::json answer;
++    try {
++        answer = method_repository->call_method(message["method"], message["data"], client);
++    } catch (const std::exception& e)
++    {
++        LOGE("IPC: ", message.dump(-1, ' ', false, nlohmann::detail::error_handler_t::ignore).substr(0, 300),
++            ": ", e.what());
++        answer = json_error(std::string("The request could not be used: ") + e.what());
++    }
++
++    client->send_json(std::move(answer));
+ }
+ 
+ /* --------------------------- Per-client code ------------------------------*/
+@@ -306,9 +318,12 @@
+     }
+ 
+     uint32_t len = serialized.length();
+-    if (write_exact(fd, (char*)&len, 4))
++    if (!write_exact(fd, (char*)&len, 4) || !write_exact(fd, serialized.data(), len))
+     {
+-        write_exact(fd, serialized.data(), len);
++        // It has not read for a long time. After a part of a message it would take everything that follows
++        // for something else: better a connection that ends, and is made again.
++        LOGE("IPC client ", this, " does not read what it asked for: its connection is ended");
++        shutdown(fd, SHUT_RDWR);
+     }
+ }
+ 

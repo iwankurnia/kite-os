@@ -11,6 +11,8 @@
 # The source version is pinned: when Debian moves on (a security update), the
 # download fails here on purpose; check the patches still apply, then update
 # the version below and raise the KiteOS revision.
+# Beside the packages: OUT_DIR/symbols/<package>-symbols_<version>.tar.xz, with which
+# scripts/explain-crash.sh turns the record of a crash into lines of source.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$REPO/out/debs}
@@ -84,5 +86,13 @@ for p in "${PATCHED[@]}"; do
     (cd "$dir" && dpkg-buildpackage -b -us -uc -j"$(nproc)" >"$WORK/$pkg.log" 2>&1) \
         || { tail -n 40 "$WORK/$pkg.log" >&2; exit 1; }
     cp "$SRC/${bin}_${new}_"*.deb "$OUT/"
+    # What a crash's record is read with (scripts/explain-crash.sh); no computer gets it.
+    if compgen -G "$SRC/$bin-dbgsym_${new}_*.deb" >/dev/null; then
+        mkdir -p "$WORK/sym/root" "$WORK/sym/debug" "$OUT/symbols"
+        dpkg-deb -x "$(ls "$SRC/${bin}_${new}_"*.deb)" "$WORK/sym/root"
+        dpkg-deb -x "$(ls "$SRC/$bin-dbgsym_${new}_"*.deb)" "$WORK/sym/debug"
+        "$REPO/scripts/keep-symbols.sh" "$WORK/sym/root" "$WORK/sym/debug/usr/lib/debug" "$OUT/symbols/$bin-symbols_$new.tar.xz"
+        rm -rf "$WORK/sym"
+    fi
     echo "built $OUT/$(cd "$SRC" && ls "${bin}_${new}_"*.deb)"
 done

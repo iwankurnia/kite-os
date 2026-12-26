@@ -162,13 +162,14 @@ class Surface:
         if before:                  # the compositor has its own copy
             before.destroy()
 
-    def gone(self):
+    def gone(self, sync=True):
         if self.last:
             self.last.destroy()
         self.view.destroy()
         self.surface.destroy()
         del self.client.surfaces[self.name]
-        self.client.sync()
+        if sync:
+            self.client.sync()
 
 
 class Part:
@@ -195,7 +196,7 @@ class Part:
 
 
 class Window(Surface):
-    def __init__(self, client, name, rgb=(90, 90, 90), app_id=None, size=(480, 320), picture=None):
+    def __init__(self, client, name, rgb=(90, 90, 90), app_id=None, size=(480, 320), picture=None, parent=None):
         super().__init__(client, name)
         self.rgb, self.free, self.picture = rgb, size, picture or app
         self.xs = client.wm.get_xdg_surface(self.surface)
@@ -206,6 +207,8 @@ class Window(Surface):
         self.top.dispatcher["close"] = lambda top: setattr(self, "closed", True)
         self.top.set_title(name)
         self.top.set_app_id(app_id or name)
+        if parent:
+            self.top.set_parent(parent.top)
         self.serial = None
         self.surface.commit()
         client.sync()
@@ -230,20 +233,22 @@ class Window(Surface):
         else:
             self.draw(self.picture(w, h, self.rgb))
 
-    def gone(self):
+    def gone(self, sync=True):
         self.top.destroy()
         self.xs.destroy()
-        super().gone()
+        super().gone(sync)
 
 
 class Layer(Surface):
-    def __init__(self, client, name, layer, size=(0, 0), anchor=15, zone=-1):
+    def __init__(self, client, name, layer, size=(0, 0), anchor=15, zone=-1, keyboard=0):
         super().__init__(client, name)
         self.ls = client.shell.get_layer_surface(self.surface, None, LAYERS[layer], name)
         self.ls.dispatcher["configure"] = self._configure
         self.ls.set_size(*size)
         self.ls.set_anchor(anchor)
         self.ls.set_exclusive_zone(zone)
+        if keyboard:
+            self.ls.set_keyboard_interactivity(keyboard)
         self.surface.commit()
         client.sync()
 
