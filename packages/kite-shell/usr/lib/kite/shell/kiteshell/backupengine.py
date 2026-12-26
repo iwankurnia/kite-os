@@ -556,6 +556,7 @@ def should_run(config, state, power, present, running=False, now_ts=None):
 # --------------------------------------------------------- rsync output --
 PROGRESS_RE = re.compile(r"^\s*([\d,.]+)\s+(\d{1,3})%")
 STAT_RE = re.compile(r"^(Total file size|Total transferred file size):\s*([\d,.]+)")
+VANISHED_RE = re.compile(r'^[a-z ]+ has vanished: "(.*)"$', re.DOTALL)
 SKIP_RE = re.compile(r'^skipping non-regular file "')
 
 
@@ -578,6 +579,16 @@ def parse_stats(lines):
         if m:
             out["total" if m.group(1) == "Total file size" else "changed"] = _number(m.group(2))
     return out
+
+
+def _shown(name):
+    """A name that can be shown and printed, whatever bytes are in it."""
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def _plain_names(raw):
+    """A line of rsync's with the names as they are: in English it writes “é” as \\#303\\#251."""
+    return re.sub(rb"\\#([0-3][0-7]{2})", lambda m: bytes([int(m.group(1), 8)]), raw).decode("utf-8", "surrogateescape")
 
 
 def read_excludes(path):
@@ -627,21 +638,33 @@ def inside(path, folder):
 class Moved:
     """A folder of the home that App Centre moved to the external disk."""
 
-    def __init__(self, rel, source):
+    def __init__(self, rel, source, disk=None):
         self.rel = rel                  # its place in the home: "Videos", ".config/BraveSoftware"
         self.source = source            # where its files are
         self.there = os.path.isdir(source)
+        self.disk = self.there or bool(disk) and os.path.isfile(os.path.join(disk, "kite", ".kite-storage"))   # the disk is there
 
-    def argument(self, root=None):
+    def argument(self, root=None, stage=None):
         """The folder for rsync --relative: what follows "/./" is its place
-        in the backup. ROOT: an older backup to take it from instead."""
-        return "%s/./%s" % ((root or self.source[:-len(self.rel) - 1]).rstrip("/"), self.rel)
+        in the backup. ROOT: an older backup to take it from instead. STAGE():
+        a folder for a link of that name, where its place on the disk has
+        another (its last slash: the folder the link leads to)."""
+        if root or self.source.endswith("/" + self.rel):
+            return "%s/./%s" % ((root or self.source[:-len(self.rel) - 1]).rstrip("/"), self.rel)
+        link = os.path.join(stage(), self.rel)
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(self.source, link)
+        return "%s/./%s/" % (stage(), self.rel)
 
 
 def moved_folders(home):
     """([Moved], [path from HOME of one that cannot be found again]) from
     kite-storage's list: kind, package, user, the place in the home, the
-    place on the disk. Only what is a link to that place now."""
+    place on the disk. Only what is a link to that place now. Where a folder
+    above it is a link itself (~/.config leads to ~/dotfiles/config), its place
+    is the real one: rsync would write through that link, into the home. When
+    that link leads out of the home the folder is not in the home at all; the
+    link is named (links_out)."""
     found, lost = [], []
     try:
         with open(moved_path(), encoding="utf-8", errors="surrogateescape") as f:
@@ -649,12 +672,20 @@ def moved_folders(home):
     except OSError:
         return [], []
     home = home.rstrip("/")
+    real_home = os.path.realpath(home)
     for row in rows:
         if len(row) != 5 or row[0] != "data" or not row[3].startswith(home + "/") or not os.path.islink(row[3]):
             continue
-        rel = os.path.relpath(row[3], home)
-        if os.readlink(row[3]) == row[4] and row[4].endswith("/" + rel):
-            found.append(Moved(rel, row[4]))
+        place = os.path.join(os.path.realpath(os.path.dirname(row[3])), os.path.basename(row[3]))
+        if not inside(place, real_home):
+            continue
+        rel, named = os.path.relpath(place, real_home), os.path.relpath(row[3], home)
+        if rel in [m.rel for m in found] + lost:
+            continue
+        if os.readlink(row[3]) == row[4] and row[4].endswith("/" + named):
+            # <disk>/kite/home/<user>/<named>
+            disk = os.path.dirname(os.path.dirname(os.path.dirname(row[4][:-len(named) - 1])))
+            found.append(Moved(rel, row[4], disk))
         elif not inside(link_target(row[3]), home):
             lost.append(rel)
     return found, lost
@@ -667,31 +698,93 @@ def link_target(path):
 
 # What a link in the home may lead to without being anybody's files: the system's own
 NOT_FILES = ("/usr", "/etc", "/lib", "/lib64", "/bin", "/sbin", "/opt", "/proc", "/sys", "/dev", "/tmp", "/var/tmp",
-             "/nix", "/run")
+             "/nix", "/run", "/app", "/snap", "/var/lib/flatpak", "/var/lib/snapd")
 
 
-def links_out(home):
-    """The links in the home's top folder that lead out of it: {name: where}."""
-    out = {}
-    homes = {home.rstrip("/"), os.path.realpath(home)}
+# Where containers keep what people put in them (Podman's and Docker's own)
+VOLUMES = (".local/share/containers/storage/volumes", ".local/share/docker/volumes")
+
+
+class Tree:
+    """What `find` saw in a folder, by its place in the home."""
+
+    def __init__(self):
+        self.dirs = []                  # every folder rsync will go into, the outer ones first
+        self.links = {}                 # the symbolic links: {place: where they lead, by their words}
+        self.volumes = []               # folders that are a file system of their own (a btrfs subvolume, a mount)
+
+
+def plain_excludes():
+    """The folders that both exclude lists leave out by their whole name."""
+    return [p.strip("/") for p in read_excludes(excludes_path()) + read_excludes(own_excludes_path())
+            if p.startswith("/") and p.endswith("/") and not re.search(r"[*?[\\]", p)]
+
+
+def look_through(top, rel="", run=None, tree=None):
+    """Walk TOP, the folder at REL in the home, without the folders that are
+    left out by name: Tree. As rsync, not into other file systems. The disk
+    reads nothing here that rsync does not read as well."""
+    tree = tree or Tree()
+    top = os.path.realpath(top)
+
+    def literal(path):                          # for find's -path
+        return re.sub(r"([\\*?[])", r"\\\1", path)
+    argv = ["find", top, "-xdev"]
+    skip = [p[len(rel) + 1:] if rel else p for p in plain_excludes() if not rel or p.startswith(rel + "/")]
+    if skip:
+        argv += ["("] + sum((["-o", "-path", literal(os.path.join(top, p))] for p in skip), [])[1:] + [")", "-prune", "-o"]
+    argv += ["-type", "d", "-printf", "d%D\\0%P\\0\\0", "-o", "-type", "l", "-printf", "l\\0%P\\0%l\\0"]
+    out = (run or _output)(gentle(argv)).split(b"\0")
+    device = None
+    for n in range(0, len(out) - 2, 3):
+        what, name, to = out[n].decode("ascii", "replace"), os.fsdecode(out[n + 1]), os.fsdecode(out[n + 2])
+        place = os.path.join(rel, name) if name else rel
+        if what == "l":
+            tree.links[place] = os.path.normpath(os.path.join(top, os.path.dirname(name), to))
+        elif not name:
+            device = what
+        elif what != device:
+            tree.volumes.append(place)
+        else:
+            tree.dirs.append(place)
+    return tree
+
+
+def _output(argv):
     try:
-        with os.scandir(home) as entries:
-            links = sorted(e.name for e in entries if e.is_symlink())
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
     except OSError:
-        return out
-    for name in links:
-        to = link_target(os.path.join(home, name))
+        return b""
+
+
+def links_out(home, links, moved=()):
+    """Of LINKS ({place: where}) those that lead out of the home and of the
+    folders MOVED out of it: {place: where}. One deeper in the home only if
+    there is something, or where drives come and go: programs keep many that
+    were never anybody's files (a lock, Wine's drive Z:)."""
+    out = {}
+    homes = {home.rstrip("/"), os.path.realpath(home)} | {m.source for m in moved}
+    for name, to in sorted(links.items()):
         if any(inside(to, h) for h in homes):
             continue
         if any(inside(to, place) for place in NOT_FILES) and not inside(to, "/run/media"):
+            continue
+        if "/" in name and (any(inside(h, to) for h in homes) or "/dosdevices/" in name or
+                            any(inside(name, tree) for tree in VOLUMES) or
+                            not (drives_place(to) or os.path.exists(to))):
             continue
         out[name] = to
     return out
 
 
+def drives_place(path):
+    """PATH is where drives come and go."""
+    return any(inside(path, place) for place in ("/media", "/mnt", "/run/media"))
+
+
 def on_other_drive(path, home, mounts):
     """PATH is on another file system than the home, or where drives come and go."""
-    if any(inside(path, place) for place in ("/media", "/mnt", "/run/media")):
+    if drives_place(path):
         return True
     a, b = _mount_of(path, mounts), _mount_of(os.path.realpath(home), mounts)
     return a is not None and b is not None and a["source"] != b["source"]
@@ -737,15 +830,22 @@ def not_excluded(folders, links, excludes):
         return set(folders) | set(links)
 
 
+def turned_real(dirs, newest):
+    """Of the folders DIRS (outer ones first) those that were links in the
+    backup NEWEST: compared with what the link leads to, rsync would join the
+    backup to files in use there."""
+    out = []
+    for rel in dirs if newest else ():
+        if os.path.islink(os.path.join(newest, rel)) and not any(inside(rel, o) for o in out):
+            out.append(rel)
+    return out
+
+
 def link_on_the_way(root, rel):
     """REL or a folder it is in is a link in the backup ROOT (made before
     2026-12-26, when a moved folder went in as the link)."""
     parts = rel.split("/")
     return any(os.path.islink(os.path.join(root, *parts[:n + 1])) for n in range(len(parts)))
-
-
-# Where containers keep what people put in them (Podman's and Docker's own)
-VOLUMES = (".local/share/containers/storage/volumes", ".local/share/docker/volumes")
 
 
 def closed_volumes(home, stop=lambda: False):
@@ -953,27 +1053,16 @@ def problem_words(state):
 
 def _names(names):
     """"“Pictures”", "“Pictures” and “Work”", "“A”, “B” and 3 more"."""
-    shown = ["“%s”" % n for n in names]
+    shown = ["“%s”" % _shown(n) for n in names]
     if len(shown) > 3:
         shown = shown[:2] + ["%d more" % (len(shown) - 2)]
     return shown[0] if len(shown) == 1 else "%s and %s" % (", ".join(shown[:-1]), shown[-1])
 
 
-def turned_real(home, newest):
-    """The names at the top of HOME that are folders now and were links in the backup NEWEST: compared with what the
-    link leads to, rsync could join the backup to files in use there."""
-    try:
-        names = os.listdir(newest) if newest else []
-    except OSError:
-        return []
-    return [n for n in names if os.path.islink(os.path.join(newest, n)) and os.path.isdir(os.path.join(home, n))
-            and not os.path.islink(os.path.join(home, n))]
-
-
 def elsewhere_words(state):
     """What the last backup says about folders that are not in the home
     itself: a list of sentences. STATE["elsewhere"]: {"out", "link", "off",
-    "part", "before", "same"}, each a list of paths from the home; STATE["whole"]:
+    "part", "before", "gone", "gonepart", "gonebefore", "volume", "same"}, each a list of paths from the home; STATE["whole"]:
     when each folder on the external disk was last copied to this drive without a fault."""
     said = state.get("elsewhere")
     lists = {key: [str(n) for n in value] for key, value in said.items() if isinstance(value, list) and value} \
@@ -996,9 +1085,34 @@ def elsewhere_words(state):
     copied = " (copied %s)" % when_words(min(dates)) if dates else ""
     say("before", "is on the external disk, which was not connected: this backup has it as it was before" + copied,
         "are on the external disk, which was not connected: this backup has them as they were before" + copied)
+    dates = [whole[n] for n in lists.get("gonebefore", []) if isinstance(whole.get(n), (int, float))]
+    copied = " (copied %s)" % when_words(min(dates)) if dates else ""
+    say("gone", "is missing from the external disk and is not in this backup",
+        "are missing from the external disk and are not in this backup")
+    say("gonepart", "is missing from the external disk, and only a part of it is in this backup",
+        "are missing from the external disk, and only a part of them is in this backup")
+    say("gonebefore", "is missing from the external disk: this backup has it as it was before" + copied,
+        "are missing from the external disk: this backup has them as they were before" + copied)
+    say("volume", "is a file system of its own and is not in this backup",
+        "are file systems of their own and are not in this backup")
     say("same", "is kept on the same drive as this backup: if that drive fails, both are lost",
         "are kept on the same drive as this backup: if that drive fails, both are lost")
     return out
+
+
+def vanished_words(state):
+    """["3 files were gone before they could be copied."], or []: no fault, programs do that all day."""
+    n = state.get("vanished")
+    if not isinstance(n, int) or n < 1:
+        return []
+    return ["1 file was gone before it could be copied." if n == 1 else "%d files were gone before they could be copied." % n]
+
+
+def everything(state):
+    """All that is in the home is in the last backup, as it was then."""
+    said = state.get("elsewhere")
+    return not (state.get("problems") or state.get("vanished") or state.get("skipped_links")) and \
+        not (isinstance(said, dict) and any(said[key] for key in said if key != "same"))
 
 
 def summary(info, now=None):
@@ -1023,8 +1137,8 @@ def summary(info, now=None):
     notes = []
     if result == "ok" and state.get("problems"):
         notes.append(problem_words(state))
-    elsewhere = elsewhere_words(state) if result == "ok" else []
-    notes += elsewhere
+    if result == "ok":
+        notes += vanished_words(state) + elsewhere_words(state)
     if result == "ok" and state.get("skipped_links"):
         n = state["skipped_links"]
         notes.append("%d shortcut%s (symbolic link%s) left out: this drive cannot keep them."
@@ -1033,8 +1147,10 @@ def summary(info, now=None):
         notes.append(("Plug in %s to back up." if (info.get("config") or {}).get("uuid") else
                       "Connect to %s to back up.") % ((info.get("config") or {}).get("label") or "the drive"))
     elif isinstance(last, (int, float)) and not due(state):
-        notes.append("Everything else is backed up." if state.get("problems") or elsewhere
-                     else "Your files are backed up.")
+        if everything(state):
+            notes.insert(0, "Your files are backed up.")
+        else:
+            notes.append("Everything else is backed up.")
     return head, " ".join(notes)
 
 
@@ -1055,6 +1171,8 @@ class Run:
         self.proc = None
         self.problems = self.skipped = 0
         self.problem_names = []
+        self.vanished = []                      # what was there when rsync looked and gone when it came to copy it
+        self.stage = None
         self.stopping = False
         self.last_progress = 0.0
         self.progress = {}
@@ -1107,11 +1225,37 @@ class Run:
         finally:
             for s, handler in old.items():
                 signal.signal(s, handler)
+            if self.stage:
+                shutil.rmtree(self.stage, ignore_errors=True)       # (links alone: none is followed)
             try:
                 os.remove(progress_path())
             except OSError:
                 pass
             lock.release()
+
+    def stage_folder(self):
+        if self.stage is None:
+            self.stage = tempfile.mkdtemp(prefix="kite-backup-")
+        return self.stage
+
+    def look(self, argv):
+        """What a program prints, ended when the backup is stopped."""
+        try:
+            self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         start_new_session=True, preexec_fn=_die_with_parent)
+        except OSError:
+            return b""
+        if self.stopping:
+            self.on_term(None, None)
+        return self.proc.communicate()[0]
+
+    def not_whole(self, folder):
+        """Did something of the moved FOLDER escape: gone when rsync came to
+        it, but there again now, or gone with the folder it was in (renamed)?"""
+        tops = [folder.source] + ([os.path.join(self.stage, folder.rel)] if self.stage else [])
+        return not os.path.isdir(folder.source) or any(
+            inside(path, top) and (os.path.lexists(path) or not os.path.isdir(os.path.dirname(path)))
+            for path in self.vanished for top in tops)
 
     def run(self, auto):
         config = read_config()
@@ -1170,8 +1314,13 @@ class Run:
         # time such a folder is copied on its own, without the older backup.
         first = [(m, folder) for m, folder in moved if folder is not None and newest
                  and link_on_the_way(newest, m.rel)]
-        # The same for a folder of the home that was a link when the last backup was made.
-        first += [(None, self.source.rstrip("/") + "/./" + name) for name in turned_real(self.source, newest)]
+        # The same for a folder, however deep, that was a link when the last backup was made.
+        turned = [rel for rel in turned_real(self.tree.dirs, newest) if not any(inside(rel, m.rel) for m, _folder in first)]
+        if len(turned) > 200:                   # (all at once: no older backup to compare with is safe too)
+            newest, turned = None, []
+        for rel in turned:
+            within = next((folder for m, folder in moved if folder is not None and inside(rel, m.rel)), None)
+            first.append((None, (within.split("/./", 1)[0] if within else self.source.rstrip("/")) + "/./" + rel))
         sources = [folder for m, folder in moved if folder is not None and (m, folder) not in first]
 
         def leave(paths):                       # not sent; a copy from a time when it could be read stays
@@ -1194,11 +1343,11 @@ class Run:
         stats = parse_stats(lines)
         skipped = self.skipped
         if first and code in (0, 23, 24) and not self.stopping:
-            problems, names, partly = self.problems, self.problem_names, code
+            problems, names, partly = self.problems, self.problem_names, code       # (vanished: added up)
             code, lines, errors = self.rsync(gentle(
                 rsync + rsync_options(family) + ["--relative", "--no-implied-dirs"] + leave(closed) + extra +
                 [folder for _m, folder in first] + [work + "/"]))
-            code = code or partly
+            code = partly if code in (0, 24) and partly else code
             self.problems, self.problem_names = self.problems + problems, names + self.problem_names
             stats = {key: n + parse_stats(lines)[key] for key, n in stats.items()}
         if self.stopping:
@@ -1215,7 +1364,7 @@ class Run:
         for m, folder in moved:                 # (a part of it, by a run that was stopped, is no copy)
             if m.there and folder is not None:
                 whole.pop(m.rel, None)
-                if code in (0, 24) and not self.problems:
+                if code in (0, 24) and not self.problems and not self.not_whole(m):
                     whole[m.rel] = time.time()
         whole = drives[drive] = {rel: at for rel, at in whole.items() if rel in {m.rel for m, _folder in moved}}
         name = unique_name(root, when)
@@ -1235,7 +1384,7 @@ class Run:
                     skipped_links=skipped if one_copy(family) else 0,
                     problems=len(closed) + (max(1, self.problems) if code == 23 else 0),
                     problem_names=(list(dict.fromkeys(volume_name(p) for p in closed)) +
-                                   (self.problem_names if code == 23 else []))[:3],
+                                   (self.problem_names if code == 23 else []))[:3], vanished=len(self.vanished),
                     label=config.get("label") or "")
         self.emit("done", stats["total"], stats["changed"], skipped, name)
         return OK
@@ -1245,30 +1394,41 @@ class Run:
         it, or None: left as it is)], what to tell the person, the excludes)."""
         moved, lost = moved_folders(self.source)
         excludes = exclude_args(self.source, root, moved)
-        links = {n: to for n, to in links_out(self.source).items() if n not in {m.rel for m in moved}}
+        self.tree = look_through(self.source, run=self.look)
+        for m in moved:
+            if m.there:
+                look_through(m.source, m.rel, self.look, self.tree)
+        links = {n: to for n, to in links_out(self.source, self.tree.links, moved).items() if n not in {m.rel for m in moved}}
         links.update({rel: link_target(os.path.join(self.source, rel)) for rel in lost})
         mounted = mounts_in(self.source, mounts)
-        wanted = not_excluded([m.rel for m in moved] + mounted, list(links), excludes)
+        volumes = [rel for rel in self.tree.volumes if not any(inside(rel, m) for m in mounted)]
+        wanted = not_excluded([m.rel for m in moved] + mounted + volumes, list(links), excludes)
         other = {n for n, to in links.items() if on_other_drive(to, self.source, mounts)}
         out = {"out": [n for n in list(links) + mounted if n in wanted and (n in other or n not in links)],
-               "link": [n for n in links if n in wanted and n not in other], "off": [], "part": [], "before": [], "same": []}
+               "link": [n for n in links if n in wanted and n not in other], "volume": [n for n in volumes if n in wanted],
+               "off": [], "part": [], "before": [], "gone": [], "gonepart": [], "gonebefore": [], "same": []}
         use = []
         for m in moved:
             if m.rel not in wanted:             # a cache: not in a backup wherever it is
                 continue
             if m.there:
-                use.append((m, m.argument()))
+                use.append((m, m.argument(stage=self.stage_folder)))
                 on = mount_for_path(m.source, mounts)
                 if on is not None and on["source"] == (mount_for_path(dest["path"], mounts) or {}).get("source"):
                     out["same"].append(m.rel)
             elif newest and os.path.isdir(os.path.join(newest, m.rel)) and not link_on_the_way(newest, m.rel):
                 use.append((m, m.argument(newest)))         # unchanged files: hard links, no room
-                out["before" if m.rel in whole else "part"].append(m.rel)
+                out[self.away(m, "before" if m.rel in whole else "part")].append(m.rel)
             else:
                 use.append((m, None))
                 kept = os.path.isdir(os.path.join(root, IN_PROGRESS, m.rel))     # (also of a run that was stopped)
-                out["off" if not kept else "before" if m.rel in whole and one_copy(dest["family"]) else "part"].append(m.rel)
+                out[self.away(m, "off" if not kept else "before" if m.rel in whole and one_copy(dest["family"]) else "part")].append(m.rel)
         return use, {key: names for key, names in out.items() if names}, excludes
+
+    @staticmethod
+    def away(folder, how):
+        """HOW a folder that is not there is said: its disk is there, or that is away too."""
+        return how if not folder.disk else {"off": "gone", "part": "gonepart", "before": "gonebefore"}[how]
 
     def rsync(self, argv):
         """Run rsync; (exit status, its output lines, its error lines)."""
@@ -1286,8 +1446,12 @@ class Run:
             self.on_term(None, None)
         def drain_errors():
             for raw in self.proc.stderr:
-                line = raw.decode("utf-8", "replace").rstrip("\n")
-                if line.startswith("rsync:"):           # one file or folder that could not be copied
+                line = _plain_names(raw.rstrip(b"\n"))
+                gone = VANISHED_RE.match(line)
+                if gone:                                # (a folder is said once; what was in it was not looked at yet)
+                    self.vanished.append(os.path.normpath(gone.group(1)))
+                line = _shown(line)
+                if line.startswith("rsync:"):         # one file or folder that could not be copied
                     self.problems += 1
                     name = re.search(r'"(.+)"', line)
                     if name and len(self.problem_names) < 3:
