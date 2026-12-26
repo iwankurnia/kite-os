@@ -67,7 +67,10 @@ class _Ended(Exception):
 class Conflict:
     """What the clash question shows. `choices` is what may be answered:
     Replace for a file over a file, Merge for a folder over a folder, Keep
-    both and Skip always."""
+    both and Skip always. A folder that comes to where a link to a folder is
+    goes into that folder (a folder from a backup, back to its place in the
+    home, where App Centre left a link to the external disk); a link that
+    leads nowhere (that disk is gone) may be replaced by it."""
 
     def __init__(self, src, dst, src_st, dst_st, op):
         self.src, self.dst, self.op = src, dst, op
@@ -77,9 +80,15 @@ class Conflict:
         self.src_mtime, self.dst_mtime = src_st.st_mtime, dst_st.st_mtime
         self.name = os.path.basename(dst)
         self.folder = os.path.dirname(dst)
+        self.dead_link = False
+        self.linked = self.src_is_dir and stat.S_ISLNK(dst_st.st_mode)
+        if self.linked:
+            self.dead_link = not os.path.exists(dst)
+            # (never into itself, through the link)
+            self.dst_is_dir = os.path.isdir(dst) and not names.is_inside(os.path.realpath(dst), src)
         same_kind = self.src_is_dir == self.dst_is_dir
         self.choices = []
-        if same_kind and not self.src_is_dir:
+        if same_kind and not self.src_is_dir or self.dead_link:
             self.choices.append(REPLACE)
         if same_kind and self.src_is_dir:
             self.choices.append(MERGE)
@@ -610,6 +619,8 @@ class Job:
 
         if self.op == "move" and fast and answer != MERGE:
             if answer == REPLACE:
+                if stat.S_ISDIR(st.st_mode):     # over a link that leads nowhere
+                    os.unlink(target)
                 os.replace(src, target)          # a file over a file, chosen
             else:
                 try:
@@ -629,6 +640,9 @@ class Job:
             return target
 
         if stat.S_ISDIR(st.st_mode):
+            if answer == REPLACE:                   # a link that leads nowhere
+                os.unlink(target)
+                self.result.replaced.append(target)
             return self._folder(src, target, st, answer == MERGE)
 
         if stat.S_ISREG(st.st_mode):

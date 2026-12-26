@@ -853,3 +853,64 @@ def test_a_name_that_a_card_does_not_take_is_explained():
     import errno
     said = engine._message(OSError(errno.EINVAL, "Invalid argument"))
     assert "Invalid" not in said and "?" in said and "card" in said
+
+
+# ------------------------- a folder comes to where a link to a folder is --
+def linked_home(tmp_path):
+    """A backup's Videos, and a home whose Videos App Centre moved to a disk."""
+    write(str(tmp_path / "backup" / "Videos" / "old.mp4"), b"old")
+    write(str(tmp_path / "backup" / "Videos" / "same.mp4"), b"backup")
+    write(str(tmp_path / "disk" / "Videos" / "same.mp4"), b"disk")
+    home = tmp_path / "home"
+    home.mkdir()
+    os.symlink(str(tmp_path / "disk" / "Videos"), str(home / "Videos"))
+    return tmp_path / "backup" / "Videos", home, tmp_path / "disk" / "Videos"
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_a_folder_goes_into_the_folder_a_link_stands_for(tmp_path, op):
+    videos, home, disk = linked_home(tmp_path)
+    asked = []
+
+    def ask(c):
+        asked.append((c.name, c.kind, tuple(c.choices)))
+        return (engine.MERGE if c.kind == "folder" else engine.REPLACE), False
+    res = job(op, [videos], home, conflict=ask).run()
+    assert res.ok, res.failed
+    assert asked == [("Videos", "folder", (engine.MERGE, engine.KEEP, engine.SKIP)),
+                     ("same.mp4", "file", (engine.REPLACE, engine.KEEP, engine.SKIP))]
+    assert os.path.islink(str(home / "Videos"))                 # still kept on the disk
+    assert read(str(disk / "old.mp4")) == b"old" and read(str(disk / "same.mp4")) == b"backup"
+    assert os.path.exists(str(videos)) == (op == "copy")
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_a_folder_takes_the_place_of_a_link_that_leads_nowhere(tmp_path, op):
+    videos, home, disk = linked_home(tmp_path)
+    os.rename(str(tmp_path / "disk"), str(tmp_path / "unplugged"))
+    asked = []
+
+    def ask(c):
+        asked.append((c.dead_link, tuple(c.choices)))
+        return engine.REPLACE, False
+    res = job(op, [videos], home, conflict=ask).run()
+    assert res.ok, res.failed
+    assert asked == [(True, (engine.REPLACE, engine.KEEP, engine.SKIP))]
+    assert not os.path.islink(str(home / "Videos")) and read(str(home / "Videos" / "old.mp4")) == b"old"
+    assert read(str(tmp_path / "unplugged" / "Videos" / "same.mp4")) == b"disk"
+
+
+def test_a_folder_is_not_merged_into_itself_through_a_link(tmp_path):
+    write(str(tmp_path / "data" / "Videos" / "in" / "a"), b"a")
+    home = tmp_path / "home"
+    home.mkdir()
+    for to in ("data/Videos", "data/Videos/in"):
+        os.symlink(str(tmp_path / to), str(home / "Videos"))
+        asked = []
+
+        def ask(c):
+            asked.append(tuple(c.choices))
+            return engine.SKIP, False
+        job("copy", [tmp_path / "data" / "Videos"], home, conflict=ask).run()
+        assert asked == [(engine.KEEP, engine.SKIP)]
+        os.unlink(str(home / "Videos"))
