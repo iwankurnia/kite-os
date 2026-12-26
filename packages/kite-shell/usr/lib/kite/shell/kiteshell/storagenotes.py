@@ -18,7 +18,7 @@ no timer):
     Moving it was broken off, and the two copies are not the same. Look at
     both before you delete one.                        [Show both folders]
 
-The button opens both in Files. The names of the notes that were told are kept
+The button shows both in Files, selected beside each other. The names of the notes that were told are kept
 in ~/.local/state/kite/storage-notes. App Centre > Storage lists the same notes
 for as long as the other folder is there.
 
@@ -182,20 +182,13 @@ class Notes:
 
 
 def show_folders(paths):
-    """Both in Files, a window each; the one that is not there (its disk is
-    away) as the nearest folder above it that is."""
+    """Both in Files, selected in one window (two tabs when they are in two places)."""
     from gi.repository import GLib
-    there = []
-    for path in paths:
-        while not os.path.isdir(path) and path != "/":
-            path = os.path.dirname(path)
-        if path not in there:
-            there.append(path)
     program = shutil.which("kite-files")
     if not program:
         return
     try:
-        started = GLib.spawn_async([program] + there, flags=GLib.SpawnFlags.DEFAULT)
+        started = GLib.spawn_async([program, "--select", *paths], flags=GLib.SpawnFlags.DEFAULT)
         from . import appscope
         appscope.spawned(started, "kite-files")
     except GLib.Error as e:

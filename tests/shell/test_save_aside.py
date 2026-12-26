@@ -171,12 +171,16 @@ def body_answers(files):
     import kiteui
     said = []
     kiteui.message = lambda _w, title, *_a, **_k: said.append(title)
-    os.chmod(files["a"], 0o444)
+    replace = os.replace
+
+    def refused(*_a, **_k):                     # (a read-only file would not do: root writes that)
+        raise PermissionError(13, "refused")
+    os.replace = refused
     win.push_image(steps=win.img_hist.state[0] + (("rotate", 90),))
     win._delete_event()
     until(lambda: win.writing is None)
     out["failed"] = [len(said), win.gone, win.dirty()]
-    os.chmod(files["a"], 0o644)
+    os.replace = replace
     win.ask_save = lambda: "discard"
     win._delete_event()
     until(lambda: win.gone)
@@ -242,6 +246,30 @@ def body_paint(files):
     win._write(files["a"], "jpeg")
     until(lambda: not win.saving)
     out["date kept"] = has_exif(files["a"])
+    return out
+
+
+def body_paint_closed(files):
+    """Closed while it saves: it closes when that is done, and asks when something was drawn meanwhile."""
+    from kitepaint import dialogs, raster
+    app = program("kite-paint").make_app()
+    app.register(None)
+    asked, out = [], {}
+    dialogs.ask_save = lambda _w, name: asked.append(name) or "discard"
+    for drawn in (True, False):
+        win = app.window(reuse=False)
+        win.show_all()
+        win.open_path(files["a"])
+        until(lambda: win.canvas.width == W)
+        gone = []
+        win.connect("destroy", lambda *_: gone.append(1))
+        win._write(files["a"], "jpeg")
+        win.close()
+        until(lambda: win.close_after_save)
+        if drawn:
+            win.canvas._step("Clear", lambda before: raster.fill_region(win.canvas.surface, raster.Region((0, 0, 50, 50)), "#FF0000", before))
+        until(lambda: gone)
+        out["drawn" if drawn else "same"] = [len(asked), len(gone)]
     return out
 
 
@@ -324,6 +352,8 @@ def check(name, got):
         assert got["at once"] == [] and got["files"] == 1 and got["waits"] and got["same"] and got["whole"] and got["gone"], got
     elif name == "another":
         assert got == {"as": "one", "own names": ["one", "two"], "shown": True}, got
+    elif name == "paint_closed":
+        assert got == {"drawn": [1, 1], "same": [1, 1]}, got
     elif name == "paint":
         assert got["pending"] and [tuple(p) for p in got["pasted"]] == [(W, H)] and got["hold-up"] < 0.6, got
         assert got["saved"] == [W, H] and got["saving"] < 0.4 and got["date kept"], got
@@ -376,6 +406,10 @@ def test_no_save_is_dropped_when_another_picture_is_taken(tmp_path):
 
 def test_paint_copies_aside(tmp_path):
     run_one("paint", tmp_path)
+
+
+def test_paint_closed_while_it_saves(tmp_path):
+    run_one("paint_closed", tmp_path)
 
 
 if __name__ == "__main__":

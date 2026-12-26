@@ -22,3 +22,13 @@
 - Costs on battery: one small request an hour and at each connection; no process and no timer in the shell. Only while the page is open the shell asks every 10 s, at most 15 minutes.
 - Stays: a VPN that is on hides the page; the notification says to switch it off, it is not switched off for the person. The sign-in window stays after signing in (it may show a code) and goes with the network.
 - Only a real hotel shows whether its page likes the window.
+
+## After the two audits (docs/lessons/audit-22-*.md), 27 December, morning
+- **W1** the card leaves the list of notifications too, also one that an earlier session left; W2 the lock and login pages' sign; W3 "Sign in" is open when Quick settings' Wi-Fi page opens. A drop of 15 s or a sleep no longer closes the page somebody types in, and the way online is watched again after it.
+- **S2** the update looks for Debian's own mask (an empty 20-connectivity-debian.conf) and makes KiteOS's beside it. **S3, S6** `download_restrictions: 3` without the question (with it the file is written before anybody answers), `--incognito`: a page that downloads and stores 400 MB by itself left nothing on the disk and 2 MB in /run/user. **S5** one page for each time somebody joins.
+- **S4** what the shell sends itself is escaped once, in its server (`notify.py`: the sender is the shell); every other program of KiteOS escapes its own; tests/shell/test_notify_markup.py finds each one that forgets.
+- **R1 to R11** the list compares without accents, whole words before beginnings, and knows what people say (bahasa, farsi, uk, holland). The work belongs to no page (`Job`): closed and opened again it is there, with Cancel (a line on `kite-language --watch`'s input: root's program cannot be signalled); with nobody looking, a notification says how it went.
+- **L1, L4** kitedate.py (CLDR's forms, the C library's names): 27. Dezember 2026, 2026年12月27日, on the calendar, the lock and login screens, in Files, Recorder, Photos. Without a choice in Settings the figures follow the region too, and the login clock its 12 hours.
+- **The password window and the lock screen in other languages** (the auditor could not look): polkit answered in the desktop's language, and "Authentifizierung ist nötig, um ..." was nothing `message_phrase()` knows; PAM's modules in the lock screen too, so a refused finger was not seen as one. Both are asked in English now; looked at under German and Japanese.
+- A full disk is called so by kite-language.
+- Merged from claude/all-storage and claude/all-apps, theirs taken where both had mended it: S7, L3.

@@ -102,7 +102,7 @@ check("signing in is noticed", until(lambda: beyond() == "full", 30), "%.1f s af
 check("and told", told[-1][0] == "You are online" and not gone, str(told[-1]))
 check("the window stays (it may show a code)", windows[0].ident is not None)
 subprocess.run(["nmcli", "con", "down", "hotel"], check=True, stdout=subprocess.DEVNULL)
-check("gone with the network", until(lambda: windows[0].ident is None, 10))
+check("gone with the network", until(lambda: windows[0].ident is None, 25))
 
 print("== joined by itself: told, not opened")
 by_hand[0] = False

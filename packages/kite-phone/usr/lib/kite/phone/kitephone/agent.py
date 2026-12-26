@@ -214,7 +214,7 @@ class Agent(extras.PhoneExtras):
         self.emit("Message", GLib.Variant("(ss)", (kind, text)))
         if notify:
             try:
-                Gio.Subprocess.new(["notify-send", "-a", "Phone", "-i", "phone", "Phone", text],
+                Gio.Subprocess.new(["notify-send", "-a", "Phone", "-i", "phone", "Phone", GLib.markup_escape_text(text)],
                                    Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
             except GLib.Error:
                 pass

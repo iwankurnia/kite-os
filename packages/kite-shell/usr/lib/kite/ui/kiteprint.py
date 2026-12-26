@@ -125,7 +125,7 @@ def _tell(app, title, text):
     """An app without a place of its own for it: a notification."""
     if app is not None:
         note = Gio.Notification.new("“%s”" % title)
-        note.set_body(text)
+        note.set_body(GLib.markup_escape_text(text))      # (a body is markup, a file's name is not)
         note.set_icon(Gio.ThemedIcon.new("printer-symbolic"))
         app.send_notification("printed", note)
 

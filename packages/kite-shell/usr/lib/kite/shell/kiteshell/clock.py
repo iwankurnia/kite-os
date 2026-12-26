@@ -57,7 +57,15 @@ and a finger's swipe does not drag the days.
 Costs while idle: one wake a minute.
 """
 import datetime
+import os
+import sys
 import time
+
+_UI = os.environ.get("KITE_UI_LIB") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ui")
+if _UI not in sys.path:
+    sys.path.append(_UI)
+import kitedate  # noqa: E402
 
 DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August",
@@ -67,7 +75,7 @@ _REFERENCE_MONDAY = datetime.date(2001, 1, 1)          # a Monday
 
 
 def date_order(value=None):
-    """shell.ini's date_order (or VALUE): "dmy", "mdy" or "ymd"."""
+    """shell.ini's date_order (or VALUE): "dmy", "mdy" or "ymd"; the region's where none is chosen."""
     if value is None:
         try:
             from . import shellconf
@@ -75,7 +83,7 @@ def date_order(value=None):
         except Exception:
             value = None
     value = str(value or "").strip().lower()
-    return value if value in ORDERS else "dmy"
+    return value if value in ORDERS else kitedate.region_order()
 
 
 def _locale_name(fmt, when, fallback):
@@ -183,14 +191,9 @@ def day_text(now):
 
 
 def long_date_text(now, order=None):
-    """"1 December 2026"; "December 1, 2026" (mdy); "2026 December 1" (ymd)."""
-    order = date_order(order)
-    month = month_name(now.month)
-    if order == "mdy":
-        return "%s %d, %d" % (month, now.day, now.year)
-    if order == "ymd":
-        return "%d %s %d" % (now.year, month, now.day)
-    return "%d %s %d" % (now.day, month, now.year)
+    """The date in words as the region writes it: "1 December 2026",
+    "December 1, 2026" (mdy), "1. Dezember 2026", "2026年12月1日" (kitedate.py)."""
+    return kitedate.date(now, date_order(order))
 
 
 def ms_to_midnight(now):
@@ -222,11 +225,7 @@ def step_month(year, month, delta):
 
 
 def month_title(year, month, order=None):
-    # the month's name on its own: in a date some languages bend it (Russian "января" for "январь")
-    name = _locale_name("%OB", datetime.date(2001, month, 1), MONTH_NAMES[month - 1])
-    if date_order(order) == "ymd":
-        return "%d %s" % (year, name)
-    return "%s %d" % (name[:1].upper() + name[1:], year)
+    return kitedate.month(year, month, date_order(order))
 
 
 # ------------------------------------------------- paging the month
@@ -485,9 +484,7 @@ def ago_text(then, now, twenty_four=True, order=None):
         return time_text(a, twenty_four)
     if (b.date() - a.date()).days == 1:
         return "Yesterday"
-    if date_order(order) == "mdy":
-        return "%s %d" % (month_abbr(a.month), a.day)
-    return "%d %s" % (a.day, month_abbr(a.month))
+    return kitedate.date(a, date_order(order), short=True, year=False)
 
 
 def app_label(note):

@@ -90,7 +90,14 @@ def test_told_once_and_opened_once(hotel):
     assert hotel.cards[1] == ("You are online", None, True) and not hotel.part.timer
     assert hotel.windows[0].ident                # the page may show a code
     hotel.status.say(None, None)
-    assert hotel.windows[0].ident is None and hotel.part.window is None and not hotel.gone
+    assert hotel.windows[0].ident and hotel.part.going       # dropped for a moment, perhaps
+    hotel.status.say("/2", "full")
+    assert not hotel.part.going
+    hotel.status.say(None, None)
+    from gi.repository import GLib
+    GLib.source_remove(hotel.part.going)
+    hotel.part.gone()
+    assert hotel.windows[0].ident is None and hotel.part.window is None
 
 
 def test_not_by_itself_when_locked_or_not_by_hand(hotel):
@@ -110,6 +117,93 @@ def test_another_network_takes_card_and_page_away(hotel):
     assert hotel.gone and hotel.windows[0].ident is None and len(hotel.cards) == 1
     hotel.status.say("/3", "limited", "Cafe")
     assert len(hotel.cards) == 1                # no internet: the icon says it, no card
+
+
+def test_a_network_that_drops_the_computer_opens_one_page(hotel, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    hotel.part.by_hand = netcheck.joined_by_hand
+    netcheck.joining("Hotel")
+    for n in range(20):
+        hotel.status.say("/%d" % n, "portal")
+        hotel.status.say(None, None)
+    assert len(hotel.windows) == 1 and hotel.windows[0].ident
+    netcheck.joining("Hotel")                   # joined again by hand: once more
+    hotel.windows[0].send_signal(15)
+    hotel.status.say("/21", "portal")
+    assert len(hotel.windows) == 2
+
+
+def test_sleep_with_the_page_open(hotel):
+    hotel.status.say("/1", "portal")
+    hotel.by_hand = False                       # (that joining has had its page)
+    hotel.status.say(None, None)                # asleep: NetworkManager lets the network go
+    assert hotel.part.going and not hotel.part.timer
+    hotel.status.say("/2", None)                # awake: a new connection to the same hotel
+    hotel.status.say("/2", "portal")
+    assert not hotel.part.going and hotel.windows[0].ident and len(hotel.windows) == 1 and hotel.part.timer
+    hotel.status.say("/2", "full")
+    assert hotel.cards[-1][0] == "You are online" and not hotel.part.timer
+
+
+class Bus:
+    """The shell's own server as Card sees it: each Notify is one more in the list."""
+
+    def __init__(self):
+        self.list, self.answers, self.n = [], [], 40
+
+    def signal_subscribe(self, *_a):
+        return 1
+
+    def call(self, _name, _path, _iface, method, args, _type, _flags, _ms, _cancel, done, *data):
+        assert method == "Notify"
+        self.n += 1
+        app_name, _id, icon, title = args.unpack()[:4]
+        if not args.unpack()[6].get("transient"):
+            self.list.append({"id": self.n, "app_name": app_name, "app_icon": icon, "summary": title})
+        self.answers.append((self.n, done, data))
+
+    def answer(self):
+        """The numbers come back, a little later."""
+        from gi.repository import GLib
+        for n, done, data in self.answers:
+            self.now = n
+            done(self, None, *data)
+        self.answers = []
+
+    def call_finish(self, _result):
+        from gi.repository import GLib
+        return GLib.Variant("(u)", (self.now,))
+
+
+def test_the_card_goes_out_of_the_list_too(monkeypatch):
+    from kiteshell import notify
+    bus = Bus()
+    bus.list = [{"id": 7, "app_name": "Network", "app_icon": netsignin.ICON, "summary": "of the last session"},
+                {"id": 8, "app_name": "Files", "app_icon": "x", "summary": "another"}]
+    monkeypatch.setattr(notify, "history", lambda: list(bus.list))
+    monkeypatch.setattr(notify, "dismiss", lambda n: bus.list.__setitem__(slice(None), [r for r in bus.list if r["id"] != n]))
+    card = netsignin.Card(type("App", (), {"get_dbus_connection": lambda _s: bus})(), None)
+    assert [r["id"] for r in bus.list] == [8]
+    card.show("“Hotel” wants you to sign in", "", action="Sign in")
+    bus.answer()
+    assert len(bus.list) == 2
+    card.show("You are online", "", passing=True)
+    bus.answer()
+    assert [r["id"] for r in bus.list] == [8]
+    card.show("“Hotel” wants you to sign in", "", action="Sign in")
+    card.withdraw()                             # over before its number came
+    bus.answer()
+    assert [r["id"] for r in bus.list] == [8]
+
+
+def test_the_lock_and_login_pages_sign():
+    from kitelock import system
+    say = lambda state, on=True, kind="802-11-wireless": system.network_text(  # noqa: E731
+        {"State": 60, "PrimaryConnectionType": kind, "Connectivity": state, "ConnectivityCheckAvailable": True,
+         "ConnectivityCheckEnabled": on})
+    assert say(2) == ("network-wireless-no-route-symbolic", "Sign-in needed")
+    assert say(3, kind="802-3-ethernet") == ("network-wired-no-route-symbolic", "No internet")
+    assert say(4)[1] == "Connected to Wi-Fi" and say(2, on=False)[1] == "Connected to Wi-Fi"
 
 
 def test_it_does_not_ask_for_ever(hotel):
@@ -162,6 +256,9 @@ def test_the_page_opens_in_a_browser_of_its_own(tmp_path):
     assert argv[0] == "brave-browser-stable" and argv[-1] == "--app=" + tool.URL and tool.URL.startswith("http://")
     assert "--no-proxy-server" in argv and "--user-data-dir=" + str(tmp_path) in argv
     assert json.loads((tmp_path / "Local State").read_text())["dns_over_https"]["mode"] == "off"
+    # nothing of the page's on this computer: no file saved (3: none at all), no store beside the browser's memory
+    prefs = json.loads((tmp_path / "Default" / "Preferences").read_text())
+    assert prefs["download_restrictions"] == 3 and not prefs["download"]["prompt_for_download"] and "--incognito" in argv
     argv = tool.command(str(tmp_path), tool.URL, lambda name: name == "firefox-esr")
     assert argv[0] == "firefox-esr" and 'user_pref("network.proxy.type", 0);' in (tmp_path / "user.js").read_text()
     assert tool.command(str(tmp_path), tool.URL, lambda _name: None) is None

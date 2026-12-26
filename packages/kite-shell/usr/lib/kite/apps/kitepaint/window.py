@@ -647,13 +647,14 @@ class PaintWindow(kiteui.Window):
     def _clipboard(self):
         return Gtk.Clipboard.get_for_display(self.get_display(), Gdk.SELECTION_CLIPBOARD)
 
-    def _to_clipboard(self, pixels):
-        """A large picture is made ready on a thread; paste() here does not wait for it."""
+    def _to_clipboard(self, pixels, own):
+        """A large picture is made ready on a thread; paste() here does not wait for it. OWN: PIXELS were made for this
+        and nobody draws on them (another copy of 24 megapixels takes 0.1 s)."""
         if not common.is_large(pixels.get_width(), pixels.get_height()):
             self.copying = None
             common.copy_now(pixbuf_from_surface(pixels))
             return
-        pixels = self.copying = raster.copy_surface(pixels)
+        pixels = self.copying = pixels if own else raster.copy_surface(pixels)
 
         def over(_error=None):
             if self.copying is pixels:
@@ -661,18 +662,20 @@ class PaintWindow(kiteui.Window):
         common.copy_picture(lambda: pixbuf_from_surface(pixels), over, over)
 
     def copy(self):
+        own = self.canvas.floating is None      # else they are the floating selection's, which goes on being changed
         pixels = self.canvas.selected_pixels()
         if pixels is None:
             return False
-        self._to_clipboard(pixels)
+        self._to_clipboard(pixels, own)
         self.say("Copied %d × %d px" % (pixels.get_width(), pixels.get_height()))
         return True
 
     def cut(self):
+        own = self.canvas.floating is None
         pixels = self.canvas.cut()
         if pixels is None:
             return False
-        self._to_clipboard(pixels)
+        self._to_clipboard(pixels, own)
         self.sync_ui()
         return True
 
@@ -915,14 +918,9 @@ class PaintWindow(kiteui.Window):
             self._title()
             if then:
                 then()
-            closing = self.close_after_save and not c.dirty()     # nothing changed while it saved
-            if closing:
+            if self.close_after_save:
                 self.close_after_save = False
-                self.closing = True
-                self.destroy()
-            elif self.close_after_save:
-                self.close_after_save = False
-                self.say("Saved; something changed since, so the window stays open")
+                self.close()                    # it asks when something was drawn while it saved
 
         def failed(e):
             self.saving = False

@@ -1694,9 +1694,11 @@ def _make_card(app):
             self.added = {}                     # ssid -> the connection just made for it
             self.ask_again = set()              # ssids whose password was wrong: ask for it
             self.due = 0
+            self.offered = False
 
         # ---- while shown ----
         def entered(self):
+            self.offered = False
             client = self.card.status.client
             self.device = None
             if client is not None and client.get_nm_running():
@@ -1783,6 +1785,10 @@ def _make_card(app):
                                  network_subtitle(net, bool(self.busy.get(net["ssid"])), network.get("internet")
                                                   if network.get("ssid") == net["ssid"] else None))
                 row.badge.set_visible(net["secured"])
+                if net["active"] and network.get("internet") == netcheck.PORTAL and not self.offered:
+                    self.offered = True             # "Sign in" is what somebody comes for: open, once a visit
+                    if not row.expanded():
+                        self.toggle_row(row)
                 if row.expanded():
                     self.fill_body(row)
 

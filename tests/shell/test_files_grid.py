@@ -178,6 +178,34 @@ def test_clicks_and_keys():
 
 
 @screen
+def test_ctrl_and_drag_takes_the_held_file_along():
+    """Ctrl means "copy" as well as "this one too": a chosen file that is held leaves the choice at the lift, not at the press."""
+    window, view, _store = shown(50)
+    begun = []
+    view.targets, view.actions = Gtk.TargetList.new([]), Gdk.DragAction.COPY
+    view.drag_begin_with_coordinates = lambda *_a: begun.append(set(view.chosen))
+    for n, state in ((1, 0), (2, CONTROL), (3, CONTROL)):
+        click(view, n, state)
+    assert view.chosen == {1, 2, 3}
+
+    def drag(n):
+        x, y = middle(view, n)
+        view.event(event(view, Gdk.EventType.BUTTON_PRESS, x, y, CONTROL))
+        view.event(event(view, Gdk.EventType.MOTION_NOTIFY, x + 60, y + 60, CONTROL | BUTTON))
+        view.event(event(view, Gdk.EventType.BUTTON_RELEASE, x + 60, y + 60, CONTROL))
+    drag(2)
+    assert begun == [{1, 2, 3}] and view.chosen == {1, 2, 3}
+    drag(5)                                     # one that was not chosen comes along
+    assert begun[-1] == {1, 2, 3, 5}
+    click(view, 2, CONTROL)                     # without a drag it leaves, as ever
+    assert view.chosen == {1, 3, 5}
+    click(view, 3)
+    drag(3)                                     # the only one
+    assert begun[-1] == {3}
+    window.destroy()
+
+
+@screen
 def test_the_band_in_the_view():
     window, view, _store = shown(200)
     click(view, 0)

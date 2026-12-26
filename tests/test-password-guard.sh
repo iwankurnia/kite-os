@@ -171,6 +171,9 @@ check "  a wrong one does not" not login nonsense
 check "  and it is asked for once, right or wrong" [ "$(asked greetd sam sam-right)$(asked greetd sam nonsense)" = 11 ]
 check "  giving up while asked is not asked again ($(asked greetd sam -))" [ "$(asked greetd sam -)" = 1 ]
 : > $T/sam~greetd
+mv $G $G.away
+check "  without the program too: asked for once, right or wrong" [ "$(asked greetd sam sam-right)$(asked greetd sam nonsense)" = 11 ]
+mv $G.away $G
 pam-auth-update --package --disable unix
 check "sss is alone now" not grep -qE '^[^#]*pam_unix.so (try_first|nullok)' /etc/pam.d/common-auth
 check "the right password opens" login sam-right

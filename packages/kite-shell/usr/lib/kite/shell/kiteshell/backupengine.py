@@ -556,6 +556,7 @@ def should_run(config, state, power, present, running=False, now_ts=None):
 # --------------------------------------------------------- rsync output --
 PROGRESS_RE = re.compile(r"^\s*([\d,.]+)\s+(\d{1,3})%")
 STAT_RE = re.compile(r"^(Total file size|Total transferred file size):\s*([\d,.]+)")
+NAMES_KEPT = 100                # of the files that could not be copied
 VANISHED_RE = re.compile(r'^[a-z ]+ has vanished: "(.*)"$', re.DOTALL)
 SKIP_RE = re.compile(r'^skipping non-regular file "')
 
@@ -630,6 +631,12 @@ def exclude_args(home, dest_root, moved=()):
 
 
 # ------------------------------------------ what is not in the home itself --
+def inside_any(places):
+    """inside() for many paths and the same PLACES: a function of the path."""
+    same, under = frozenset(p.rstrip("/") or "/" for p in places), tuple(p.rstrip("/") + "/" for p in places)
+    return lambda path: path in same or path.startswith(under)
+
+
 def inside(path, folder):
     """PATH is FOLDER or lies in it (by the words: no links are followed)."""
     return path == folder or path.startswith(folder.rstrip("/") + "/")
@@ -766,22 +773,23 @@ def links_out(home, links, moved=()):
     were never anybody's files (a lock, Wine's drive Z:)."""
     out = {}
     homes = {home.rstrip("/"), os.path.realpath(home)} | {m.source for m in moved}
+    at_home, systems, volume, drives = (inside_any(p) for p in (homes, NOT_FILES, VOLUMES, DRIVES))
     for name, to in sorted(links.items()):
-        if any(inside(to, h) for h in homes):
+        if at_home(to) or systems(to) and not inside(to, "/run/media"):
             continue
-        if any(inside(to, place) for place in NOT_FILES) and not inside(to, "/run/media"):
-            continue
-        if "/" in name and (any(inside(h, to) for h in homes) or "/dosdevices/" in name or
-                            any(inside(name, tree) for tree in VOLUMES) or
-                            not (drives_place(to) or os.path.exists(to))):
+        if "/" in name and (any(inside(h, to) for h in homes) or "/dosdevices/" in name or volume(name) or
+                            not (drives(to) or os.path.exists(to))):
             continue
         out[name] = to
     return out
 
 
+DRIVES = ("/media", "/mnt", "/run/media")
+
+
 def drives_place(path):
     """PATH is where drives come and go."""
-    return any(inside(path, place) for place in ("/media", "/mnt", "/run/media"))
+    return any(inside(path, place) for place in DRIVES)
 
 
 def on_other_drive(path, home, mounts):
@@ -810,9 +818,10 @@ def mounts_in(home, mounts):
     return [rel for rel in dict.fromkeys(out) if not any(rel != o and inside(rel, o) for o in out)]
 
 
-def not_excluded(folders, links, excludes):
+def not_excluded(folders, links, excludes, stop=lambda: False):
     """The paths of FOLDERS and LINKS (from the home) that EXCLUDES let
-    through, as rsync itself reads them: it copies a tree of empty ones."""
+    through, as rsync itself reads them: it copies a tree of empty ones.
+    Nothing when STOP() says so meanwhile."""
     if not folders and not links:
         return set()
     try:
@@ -822,6 +831,8 @@ def not_excluded(folders, links, excludes):
             for rel in folders:
                 os.makedirs(os.path.join(here, rel), exist_ok=True)
             for rel in links:
+                if stop():
+                    return set()
                 os.makedirs(os.path.dirname(os.path.join(here, rel)), exist_ok=True)
                 os.symlink("nowhere", os.path.join(here, rel))
             subprocess.run([env("KITE_BACKUP_RSYNC", "rsync"), "-rl"] + excludes + [here + "/", there + "/"],
@@ -832,14 +843,21 @@ def not_excluded(folders, links, excludes):
         return set(folders) | set(links)
 
 
+TURNED_MOST = 200
+
+
 def turned_real(dirs, newest):
     """Of the folders DIRS (outer ones first) those that were links in the
     backup NEWEST: compared with what the link leads to, rsync would join the
     backup to files in use there."""
     out = []
     for rel in dirs if newest else ():
-        if os.path.islink(os.path.join(newest, rel)) and not any(inside(rel, o) for o in out):
+        if out and inside(rel, out[-1]):            # (what is in a folder comes right after it)
+            continue
+        if os.path.islink(os.path.join(newest, rel)):
             out.append(rel)
+            if len(out) > TURNED_MOST:              # (the caller does without the older backup then)
+                break
     return out
 
 
@@ -1061,45 +1079,58 @@ def _names(names):
     return shown[0] if len(shown) == 1 else "%s and %s" % (", ".join(shown[:-1]), shown[-1])
 
 
-def elsewhere_words(state):
-    """What the last backup says about folders that are not in the home
-    itself: a list of sentences. STATE["elsewhere"]: {"out", "link", "off",
-    "part", "before", "gone", "gonepart", "gonebefore", "volume", "same"}, each a list of paths from the home; STATE["whole"]:
-    when each folder on the external disk was last copied to this drive without a fault."""
+class Note:
+    """One thing the last backup says: its WORDS, whether something is LOST when the computer is
+    (not in the backup, and nobody chose that), and all the NAMES it is about."""
+
+    def __init__(self, words, lost=False, names=()):
+        self.words, self.lost, self.names = words, lost, [_shown(str(n)) for n in names]
+
+
+# STATE["elsewhere"]: {key: [paths from the home]}, in the order it is told: what is lost first.
+# (key, lost?, the words for one, the words for several; {copied}: when it was)
+ELSEWHERE = (
+    ("gone", True, "is missing from the external disk and is not in this backup",
+     "are missing from the external disk and are not in this backup"),
+    ("gonepart", True, "is missing from the external disk, and only a part of it is in this backup",
+     "are missing from the external disk, and only a part of them is in this backup"),
+    ("off", True, "is on the external disk, which was not connected, and is not in this backup",
+     "are on the external disk, which was not connected, and are not in this backup"),
+    ("part", True, "is on the external disk, which was not connected, and only a part of it is in this backup",
+     "are on the external disk, which was not connected, and only a part of them is in this backup"),
+    ("gonebefore", True, "is missing from the external disk: this backup has it as it was before{copied}",
+     "are missing from the external disk: this backup has them as they were before{copied}"),
+    ("before", False, "is on the external disk, which was not connected: this backup has it as it was before{copied}",
+     "are on the external disk, which was not connected: this backup has them as they were before{copied}"),
+    ("out", False, "is on another drive and is not in this backup", "are on other drives and are not in this backup"),
+    ("volume", False, "is kept apart from the rest of your home folder on the disk and is not in this backup",
+     "are kept apart from the rest of your home folder on the disk and are not in this backup"),
+    ("link", False, "leads to a place outside your home folder and is not in this backup",
+     "lead to places outside your home folder and are not in this backup"),
+    ("same", False, "is kept on the same drive as this backup: if that drive fails, both are lost",
+     "are kept on the same drive as this backup: if that drive fails, both are lost"),
+)
+
+
+def elsewhere_notes(state):
+    """[Note] about folders that are not in the home itself. STATE["whole"]: when each folder on
+    the external disk was last copied to this drive without a fault."""
     said = state.get("elsewhere")
     lists = {key: [str(n) for n in value] for key, value in said.items() if isinstance(value, list) and value} \
         if isinstance(said, dict) else {}
+    whole = state.get("whole") if isinstance(state.get("whole"), dict) else {}
     out = []
-
-    def say(key, one, many):
+    for key, lost, one, many in ELSEWHERE:
         names = lists.get(key)
         if names:
-            out.append("%s %s." % (_names(names), one if len(names) == 1 else many))
-    say("out", "is on another drive and is not in this backup", "are on other drives and are not in this backup")
-    say("link", "leads to a place outside your home folder and is not in this backup",
-        "lead to places outside your home folder and are not in this backup")
-    say("off", "is on the external disk, which was not connected, and is not in this backup",
-        "are on the external disk, which was not connected, and are not in this backup")
-    say("part", "is on the external disk, which was not connected, and only a part of it is in this backup",
-        "are on the external disk, which was not connected, and only a part of them is in this backup")
-    whole = state.get("whole") if isinstance(state.get("whole"), dict) else {}
-    dates = [whole[n] for n in lists.get("before", []) if isinstance(whole.get(n), (int, float))]
-    copied = " (copied %s)" % when_words(min(dates)) if dates else ""
-    say("before", "is on the external disk, which was not connected: this backup has it as it was before" + copied,
-        "are on the external disk, which was not connected: this backup has them as they were before" + copied)
-    dates = [whole[n] for n in lists.get("gonebefore", []) if isinstance(whole.get(n), (int, float))]
-    copied = " (copied %s)" % when_words(min(dates)) if dates else ""
-    say("gone", "is missing from the external disk and is not in this backup",
-        "are missing from the external disk and are not in this backup")
-    say("gonepart", "is missing from the external disk, and only a part of it is in this backup",
-        "are missing from the external disk, and only a part of them is in this backup")
-    say("gonebefore", "is missing from the external disk: this backup has it as it was before" + copied,
-        "are missing from the external disk: this backup has them as they were before" + copied)
-    say("volume", "is a file system of its own and is not in this backup",
-        "are file systems of their own and are not in this backup")
-    say("same", "is kept on the same drive as this backup: if that drive fails, both are lost",
-        "are kept on the same drive as this backup: if that drive fails, both are lost")
+            dates = [whole[n] for n in names if isinstance(whole.get(n), (int, float))]
+            copied = " (copied %s)" % when_words(min(dates)) if dates else ""
+            out.append(Note("%s %s." % (_names(names), (one if len(names) == 1 else many).replace("{copied}", copied)), lost, names))
     return out
+
+
+def elsewhere_words(state):
+    return [n.words for n in elsewhere_notes(state)]
 
 
 def vanished_words(state):
@@ -1117,43 +1148,51 @@ def everything(state):
         not (isinstance(said, dict) and any(said[key] for key in said if key != "same"))
 
 
-def summary(info, now=None):
-    """(headline, detail) for the top of Settings > Backup."""
+def notes(state):
+    """Everything the last backup has to say, [Note]: what is lost first."""
+    if state.get("last_result") != "ok":
+        return []
+    out = [Note(problem_words(state), True, state.get("problem_names") or [])] if state.get("problems") else []
+    out += elsewhere_notes(state) + [Note(words) for words in vanished_words(state)]
+    if state.get("skipped_links"):
+        n = state["skipped_links"]
+        out.append(Note("%d shortcut%s (symbolic link%s) left out: this drive cannot keep them."
+                        % (n, "" if n == 1 else "s", "" if n == 1 else "s")))
+    return sorted(out, key=lambda note: not note.lost)
+
+
+def report(info, now=None):
+    """(headline, a line, [Note]) for the top of Settings > Backup."""
     state = info.get("state") or {}
     if info.get("running"):
         p = info.get("progress") or {}
         if p.get("phase") == "copying":
             return ("Backing up… %d %%" % int(p.get("percent") or 0),
-                    "%s copied. You can keep working." % format_size(p.get("bytes") or 0))
+                    "%s copied. You can keep working." % format_size(p.get("bytes") or 0), [])
         if p.get("phase") == "cleaning":
-            return "Backing up… finishing", "Old backups are thinned out."
-        return "Backing up…", "Looking at what changed since the last backup."
+            return "Backing up… finishing", "Old backups are thinned out.", []
+        return "Backing up…", "Looking at what changed since the last backup.", []
     if not info.get("configured"):
-        return "Not set up", "Choose a drive or folder to back up your home folder to."
+        return "Not set up", "Choose a drive or folder to back up your home folder to.", []
     last = state.get("last_ok")
     head = ("Last backup: %s (%s)" % (when_words(last, now), format_size(state.get("last_size") or 0))
             if isinstance(last, (int, float)) else "No backup yet")
-    result = state.get("last_result")
-    if result in ("failed", "removed", "stopped") and (state.get("last_attempt") or 0) >= (last or 0):
-        return head, state.get("last_error") or "The last backup did not finish."
-    notes = []
-    if result == "ok" and state.get("problems"):
-        notes.append(problem_words(state))
-    if result == "ok":
-        notes += vanished_words(state) + elsewhere_words(state)
-    if result == "ok" and state.get("skipped_links"):
-        n = state["skipped_links"]
-        notes.append("%d shortcut%s (symbolic link%s) left out: this drive cannot keep them."
-                     % (n, "" if n == 1 else "s", "" if n == 1 else "s"))
+    if state.get("last_result") in ("failed", "removed", "stopped") and (state.get("last_attempt") or 0) >= (last or 0):
+        return head, state.get("last_error") or "The last backup did not finish.", []
+    line = ""
     if not info.get("present"):
-        notes.append(("Plug in %s to back up." if (info.get("config") or {}).get("uuid") else
-                      "Connect to %s to back up.") % ((info.get("config") or {}).get("label") or "the drive"))
+        line = ("Plug in %s to back up." if (info.get("config") or {}).get("uuid") else
+                "Connect to %s to back up.") % ((info.get("config") or {}).get("label") or "the drive")
     elif isinstance(last, (int, float)) and not due(state):
-        if everything(state):
-            notes.insert(0, "Your files are backed up.")
-        else:
-            notes.append("Everything else is backed up.")
-    return head, " ".join(notes)
+        line = "Your files are backed up." if everything(state) else "Everything else is backed up."
+    return head, line, notes(state)
+
+
+def summary(info, now=None):
+    """(headline, all the rest in one line)."""
+    head, line, said = report(info, now)
+    words = [note.words for note in said]
+    return head, " ".join(filter(None, [line] + words if line.startswith("Your files are") else words + [line]))
 
 
 # --------------------------------------------------------------------- run --
@@ -1319,8 +1358,9 @@ class Run:
         first = [(m, folder) for m, folder in moved if folder is not None and newest
                  and link_on_the_way(newest, m.rel)]
         # The same for a folder, however deep, that was a link when the last backup was made.
-        turned = [rel for rel in turned_real(self.tree.dirs, newest) if not any(inside(rel, m.rel) for m, _folder in first)]
-        if len(turned) > 200 or not self.tree.whole:        # (or nobody knows: no older backup to compare with is safe too)
+        turned = turned_real(self.tree.dirs, newest)
+        many, turned = len(turned) > TURNED_MOST, [rel for rel in turned if not any(inside(rel, m.rel) for m, _folder in first)]
+        if many or not self.tree.whole:        # (or nobody knows: no older backup to compare with is safe too)
             newest, turned = None, []
         for rel in turned:
             within = next((folder for m, folder in moved if folder is not None and inside(rel, m.rel)), None)
@@ -1388,7 +1428,7 @@ class Run:
                     skipped_links=skipped if one_copy(family) else 0,
                     problems=len(closed) + (max(1, self.problems) if code == 23 else 0),
                     problem_names=(list(dict.fromkeys(volume_name(p) for p in closed)) +
-                                   (self.problem_names if code == 23 else []))[:3], vanished=self.gone,
+                                   (self.problem_names if code == 23 else []))[:NAMES_KEPT], vanished=self.gone,
                     label=config.get("label") or "")
         self.emit("done", stats["total"], stats["changed"], skipped, name)
         return OK
@@ -1406,7 +1446,7 @@ class Run:
         links.update({rel: link_target(os.path.join(self.source, rel)) for rel in lost})
         mounted = mounts_in(self.source, mounts)
         volumes = [rel for rel in self.tree.volumes if not any(inside(rel, m) for m in mounted)]
-        wanted = not_excluded([m.rel for m in moved] + mounted + volumes, list(links), excludes)
+        wanted = not_excluded([m.rel for m in moved] + mounted + volumes, list(links), excludes, lambda: self.stopping)
         other = {n for n, to in links.items() if on_other_drive(to, self.source, mounts)}
         out = {"out": [n for n in list(links) + mounted if n in wanted and (n in other or n not in links)],
                "link": [n for n in links if n in wanted and n not in other], "volume": [n for n in volumes if n in wanted],
@@ -1460,7 +1500,7 @@ class Run:
                 if line.startswith("rsync:"):         # one file or folder that could not be copied
                     self.problems += 1
                     name = re.search(r'"(.+)"', line)
-                    if name and len(self.problem_names) < 3:
+                    if name and len(self.problem_names) < NAMES_KEPT:
                         self.problem_names.append(os.path.basename(name.group(1).rstrip("/")))
                 errors.append(line)
                 del errors[:-200]

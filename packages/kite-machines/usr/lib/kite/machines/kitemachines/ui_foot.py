@@ -34,7 +34,7 @@ class Work(Gtk.Button):
 
     def show_work(self, tasks):
         if tasks:
-            words = tasks[0].title if len(tasks) == 1 else "%s and %d more" % (tasks[0].title, len(tasks) - 1)
+            words = tasks[0].title if len(tasks) == 1 else "%d jobs: %s" % (len(tasks), tasks[0].title)
             if words != self.title.get_text():
                 self.title.set_text(words)
                 self.set_tooltip_text(words)

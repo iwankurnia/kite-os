@@ -8,7 +8,7 @@ import time
 import unicodedata
 from urllib.parse import quote, unquote, urlparse
 
-from kiteapps.common import kitetime
+from kiteapps.common import kitedate, kitetime
 
 # ------------------------------------------------------------------ sizes --
 
@@ -72,15 +72,15 @@ def format_date(ts, now=None):
     if (t.tm_year, t.tm_yday) == (y.tm_year, y.tm_yday):
         return "Yesterday, %s" % kitetime.clock(t)
     if t.tm_year == n.tm_year:
-        return "%d %s, %s" % (t.tm_mday, time.strftime("%b", t), kitetime.clock(t))
-    return "%d %s %d" % (t.tm_mday, time.strftime("%b", t), t.tm_year)
+        return "%s, %s" % (kitedate.date(t, short=True, year=False), kitetime.clock(t))
+    return kitedate.date(t, short=True)
 
 
 def format_date_long(ts):
     if not ts:
         return "Unknown"
     t = time.localtime(ts)
-    return "%d %s %d, %s" % (t.tm_mday, time.strftime("%b", t), t.tm_year, kitetime.clock(t))
+    return "%s, %s" % (kitedate.date(t, short=True), kitetime.clock(t))
 
 
 def format_mode(mode):
@@ -209,6 +209,17 @@ def path_of_row(text):
     if text.isascii():
         return text
     return "".join(chr(ord(c) - _WHOLE + _HALF) if _WHOLE + 0x80 <= ord(c) <= _WHOLE + 0xFF else c for c in text)
+
+
+def kind_of_empty(name):
+    """What a file with nothing in it is, by its name: the system says "Empty document" of all of them, with a program's
+    cogwheel, also of the text file that was just made. One whose name says nothing is a text to be written, too."""
+    from gi.repository import Gio
+    kind = Gio.content_type_guess(name, None)[0] or ""
+    return "text/plain" if kind in ("", "application/octet-stream", EMPTY) else kind
+
+
+EMPTY = "application/x-zerosize"
 
 
 def is_hidden(name):

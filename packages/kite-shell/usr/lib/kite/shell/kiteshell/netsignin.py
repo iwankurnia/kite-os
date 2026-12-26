@@ -9,8 +9,8 @@ it; this module waits for that, with no timer of its own:
 * While the page's window is open, NetworkManager is asked every 10 s, at most
   for 15 minutes: signing in shows at once. Otherwise it asks by itself, ever
   more slowly.
-* Online: the notification says so for a moment and goes. Another network, or
-  none: it goes, and so does the window of the page.
+* Online: the notification says so for a moment and goes, out of the list too.
+  Another network, or none for 15 s: so does the window of the page.
 
 No internet without a sign-in page is told by the icon, Quick settings and
 Settings > Network, not by a notification.
@@ -24,8 +24,10 @@ from . import netcheck
 NOTIFY = "org.freedesktop.Notifications"
 NOTIFY_PATH = "/org/freedesktop/Notifications"
 APP_NAME = "Network"
+ICON = "network-wireless-no-route-symbolic"
 ASK_S = 10
 ASK_TIMES = 90
+GONE_S = 15
 VPN_KINDS = ("vpn", "wireguard", "tun")
 
 
@@ -51,10 +53,12 @@ class SignIn:
         self.open_page, self.locked = open_page, locked or (lambda: False)
         self.by_hand = by_hand or netcheck.joined_by_hand
         self.wants = None           # the connection (its path) that wants a sign-in
+        self.name = None            # and its network
         self.told = set()           # connections whose page has opened by itself
         self.window = None          # the page's process
         self.timer = 0
         self.left = 0
+        self.going = 0              # the timer that closes the page of a network that is gone
         status.listen(self.changed)
         self.changed()
 
@@ -69,13 +73,15 @@ class SignIn:
         here, state = network.get("connection"), network.get("internet")
         if state == netcheck.PORTAL and here:
             if self.wants != here:
-                self.close_page()               # (another network's)
+                if self.name != (network.get("ssid") or ""):
+                    self.close_page()           # another network's
                 self.wants = here
-                name = network.get("ssid") or ""
+                name = self.name = network.get("ssid") or ""
                 self.notify(*message(name, self.vpn()), action="Sign in")
                 log("%s wants a sign-in" % (name or "the network"))
                 if here not in self.told and not self.locked() and self.by_hand(name):
                     self.told.add(here)
+                    netcheck.joined()           # once for each time somebody joins, not for each time it drops
                     self.sign_in()
         elif self.wants and self.wants == here and state != netcheck.FULL:
             pass                                # unknown for a moment while it is asked again
@@ -86,10 +92,29 @@ class SignIn:
                 self.stop_asking()              # the window stays: it may show a code or how long it lasts
             else:
                 self.withdraw()
-                self.close_page()
+                self.stop_asking()
             self.wants = None
-        elif self.window is not None and not here:
-            self.close_page()                   # signed in, and gone from that network since
+        if self.window is not None:
+            self.follow_page(here, network.get("ssid") or "")
+            if self.wants and self.window is not None and not self.timer:
+                self.keep_asking()              # back after sleep, or after a drop: somebody still signs in
+
+    def follow_page(self, here, name):
+        """The page's window goes with its network, not when the network only
+        drops the computer for a moment (somebody may be typing in it)."""
+        if here and name == self.name:
+            if self.going:
+                GLib.source_remove(self.going)
+                self.going = 0
+        elif here:
+            self.close_page()
+        elif not self.going:
+            self.going = GLib.timeout_add_seconds(GONE_S, self.gone)
+
+    def gone(self):
+        self.going = 0
+        self.close_page()
+        return False
 
     def vpn(self):
         client = self.status.client
@@ -105,6 +130,9 @@ class SignIn:
             return
         if self.window is None:                 # (a second start only brings the first one's window forward)
             self.window = process
+        self.keep_asking()
+
+    def keep_asking(self):
         self.stop_asking()
         self.left = ASK_TIMES
         self.timer = GLib.timeout_add_seconds(ASK_S, self.ask)
@@ -118,6 +146,9 @@ class SignIn:
 
     def close_page(self):
         self.stop_asking()
+        if self.going:
+            GLib.source_remove(self.going)
+            self.going = 0
         if self.window is not None:
             self.window.send_signal(15)
 
@@ -161,8 +192,15 @@ class Card:
     def __init__(self, app, on_sign_in):
         self.app, self.on_sign_in = app, on_sign_in
         self.id = 0
-        self.closing = False
+        self.turn = 0               # the latest card asked for; an earlier one's number may still come
         self.signal = 0
+        # What it says is over with the network: one that a shell before this one
+        # left in the list goes too.
+        from . import notify
+        self.dismiss = notify.dismiss
+        for record in notify.history():
+            if record.get("app_name") == APP_NAME and record.get("app_icon") == ICON:
+                self.dismiss(record["id"])
 
     def session(self):
         bus = self.app.get_dbus_connection() if self.app is not None else None
@@ -180,25 +218,28 @@ class Card:
         bus = self.session()
         if bus is None:
             return
-        self.closing = False
+        self.withdraw()                         # out of the list too: it is not so any more
+        self.turn += 1
         hints = {"urgency": GLib.Variant("y", 1), "category": GLib.Variant("s", "network"),
                  "desktop-entry": GLib.Variant("s", "kite-settings")}
         if passing:
             hints["transient"] = GLib.Variant("b", True)
         bus.call(NOTIFY, NOTIFY_PATH, NOTIFY, "Notify",
-                 GLib.Variant("(susssasa{sv}i)", (APP_NAME, self.id, "network-wireless-no-route-symbolic" if action
+                 GLib.Variant("(susssasa{sv}i)", (APP_NAME, 0, ICON if action
                                                   else "network-wireless-symbolic", title, body,
                                                   ["default", action, "sign-in", action] if action else [], hints, -1)),
-                 GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, -1, None, self.on_shown)
+                 GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, -1, None, self.on_shown, self.turn)
 
-    def on_shown(self, bus, result):
+    def on_shown(self, bus, result, turn):
         try:
-            self.id = bus.call_finish(result).unpack()[0]
+            number = bus.call_finish(result).unpack()[0]
         except GLib.Error as e:
             log("notification: %s" % e.message)
             return
-        if self.closing:
-            self.withdraw()
+        if turn == self.turn:
+            self.id = number
+        else:                                   # over before it came up
+            self.dismiss(number)
 
     def on_action(self, _bus, _sender, _path, _iface, _signal, params):
         note, action = params.unpack()
@@ -206,11 +247,10 @@ class Card:
             self.on_sign_in()
 
     def withdraw(self):
-        self.closing = True
-        bus = self.session()
-        if self.id and bus is not None:
-            bus.call(NOTIFY, NOTIFY_PATH, NOTIFY, "CloseNotification", GLib.Variant("(u)", (self.id,)), None,
-                     Gio.DBusCallFlags.NONE, -1, None, None)
+        """The card goes, and its line in the list of notifications."""
+        self.turn += 1
+        if self.id:
+            self.dismiss(self.id)
             self.id = 0
 
 

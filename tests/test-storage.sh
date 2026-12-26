@@ -71,10 +71,12 @@ rm -rf "$CUT".new-*
 # written to at the last moment, and the power goes before it has its name, or before it is told
 for at in late1 late2; do
     made; rm -rf "$KITE_STATE_DIR/notes"
-    ( set +u; . "$KS"; eval "real_$(declare -f moving_drop)"
-      # shellcheck disable=SC2317  # relocate_dir calls it
-      moving_drop() { real_moving_drop "$@"; echo late > "$CUT.kite-moving/late"; }
-      export KITE_TEST_CUT=$at; cmd_move_dir "$CUT" ) >/dev/null 2>&1 || true
+    # (a shell of its own: the cut ends $$, which in "( )" is this script)
+    # shellcheck disable=SC2016
+    KS=$KS CUT=$CUT KITE_TEST_CUT=$at bash -c 'set +u; . "$KS"; eval "real_$(declare -f moving_drop)"
+        moving_drop() { real_moving_drop "$@"; echo late > "$CUT.kite-moving/late"; }
+        cmd_move_dir "$CUT"; echo "not cut" > "$KITE_STATE_DIR/not-cut"' >/dev/null 2>&1 || true
+    check "(the power went at $at)" test ! -e "$KITE_STATE_DIR/not-cut"
     "$KS" heal >/dev/null 2>&1 || true
     check "written to late, cut at $at: kept, and told once" bash -c "grep -qx late '$CUT'.kept-*/late && [ \"\$(cat '$KITE_STATE_DIR'/notes/* | wc -l)\" = 1 ] &&
         [ -e \"\$(cut -f3 '$KITE_STATE_DIR'/notes/*)/late\" ] && ! ls '$KITE_STATE_DIR'/notes/.[0-9]* 2>/dev/null"
@@ -369,13 +371,17 @@ check "... once: a line put back by hand is left alone" grep -qxF "$old_line" "$
 
 echo "== a folder of a person's that is a real folder again"
 mkdir -p "$T/ext/kite/home/kitetest/Videos" "$H/Videos"
-echo old > "$T/ext/kite/home/kitetest/Videos/only-there"; echo new > "$H/Videos/new"
+echo old > "$T/ext/kite/home/kitetest/Videos/only-there"; echo new > "$H/Videos/new"; chown -R kitetest: "$H/Videos" "$T/ext/kite/home/kitetest/Videos"
 printf 'data\tfolder\tkitetest\t%s\t%s\n' "$H/Videos" "$T/ext/kite/home/kitetest/Videos" > "$KITE_STATE_DIR/moved.tsv"
 "$KS" verify --repair --quiet 2>/dev/null || true
 check "goes back to the external disk, and what was there is kept beside it" bash -c \
     "[ -L '$H/Videos' ] && [ -e '$H/Videos/new' ] && grep -qx old '$T/ext/kite/home/kitetest/Videos.stale-'*/only-there"
 check "... and told" grep -qxP "older\t$H/Videos\t$T/ext/kite/home/kitetest/Videos.stale-\d+" "$KITE_STATE_DIR"/notes/*
 : > "$KITE_STATE_DIR/moved.tsv"
+
+echo "== names that an ordinary account changes under root"
+"$REPO/tests/test-storage-owner.sh" > "$T/owner" 2>&1 || true
+check "$(tail -1 "$T/owner")" grep -q ' 0 failed$' "$T/owner"; grep FAIL "$T/owner" || true
 
 echo "== a folder that changes while it is moved"
 # CHANGE runs on the folder that is copied, right after the copy was compared
@@ -389,7 +395,7 @@ moving_with() {
 }
 V=$H/Films E=$T/ext/kite/home/kitetest/Films
 films() { rm -rf "$V" "$E"; mkdir -p "$V/a"; echo one > "$V/a/1"; echo two > "$V/a/2"; echo three > "$V/3"; chown -R kitetest: "$V"; }
-change='echo later > a/1; rm a/2; mkdir -p b; echo new > b/4; ln -s 3 link'
+change='echo later > a/1; rm a/2; mkdir -p b; echo new > b/4; ln -s 3 link; chown -hR kitetest: .'
 latest() { [ "$(cat "$1/a/1")" = later ] && [ ! -e "$1/a/2" ] && [ "$(cat "$1/b/4")" = new ] && [ "$(readlink "$1/link")" = 3 ] && [ "$(cat "$1/3")" = three ]; }
 nothing_left() { ! ls -d "$V".kite-* "$E".kite-* >/dev/null 2>&1; }
 films
@@ -417,7 +423,7 @@ check "a file that is only read is no reason" test -L "$V"
 exec 7<&-
 if "$KS" move-dir "$V/a" --user kitetest >/dev/null 2>&1; then bad "a folder in a moved folder was moved again"
 else check "a folder in a moved folder stays where it is" test -e "$V/a/1"; fi
-mkdir -p "$H/Outer/inner"; "$KS" move-dir "$H/Outer/inner" --user kitetest >/dev/null
+mkdir -p "$H/Outer/inner"; chown -R kitetest: "$H/Outer"; "$KS" move-dir "$H/Outer/inner" --user kitetest >/dev/null
 if "$KS" move-dir "$H/Outer" --user kitetest >/dev/null 2>&1; then bad "a folder with a moved one in it should be refused"
 else check "a folder with a moved one in it is refused" test -d "$H/Outer/inner" -a ! -L "$H/Outer"; fi
 "$KS" restore-dir "$H/Outer/inner" >/dev/null; "$KS" restore-dir "$V" >/dev/null
