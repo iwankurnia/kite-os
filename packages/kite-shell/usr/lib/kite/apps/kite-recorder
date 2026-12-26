@@ -360,6 +360,8 @@ def make_app():
             self.play_tick = ticker.Ticker(self, self._play_tick, period=0.25, align=False)
             self.seen = ticker.Seen(self.wave, self._seen_changed)
             self.connect("delete-event", self._delete)
+            self.gone = False
+            self.connect("destroy", lambda *_: setattr(self, "gone", True))
             self.connect("destroy", self._destroyed)
             self.connect("key-press-event", self._key)
             # a microphone plugged in while the window was in the background shows up when it comes back
@@ -588,6 +590,8 @@ def make_app():
         # ---- recording ----
         def load_mics(self):
             def done(found):
+                if self.gone:                           # closed while they were looked for
+                    return
                 mics, default = found
                 current = self.settings.get("device", "")
                 self.mic.handler_block_by_func(self._mic_changed)
