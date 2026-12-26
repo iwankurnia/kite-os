@@ -73,6 +73,10 @@ CATALOGUE_LIMIT = 40             # results from the AppStream catalogue (ranked,
 SHOT_LIMIT = 3                   # screenshots fetched for an app page
 SHOT_WIDTH = 624                 # the catalogue's thumbnail nearest to this is used
 GIB = 1024 ** 3
+# apt's and flatpak's words are read here (what is installed, how far it is),
+# so they run in English; pkexec and sudo hand LC_ALL on to root's side too.
+# LANG stays the person's: kite-storage and kite-update fetch the lists of
+# apps by it, with the descriptions in that language.
 C_ENV = dict(os.environ, LC_ALL="C.UTF-8")
 # Flatpak and Flathub (owner, 2026-12-20: on every machine, Debian first)
 FLATPAK = os.environ.get("KITE_FLATPAK", "flatpak")
@@ -3949,7 +3953,7 @@ class AppCentre:
                 rc = self.stream(["pkexec"] + argv, progress=progress)
                 if rc == 127 or (rc == 126 and ping):
                     # No polkit agent (or it went away): sudo with our password box.
-                    env = dict(os.environ, SUDO_ASKPASS=self.self_path, KITE_ASKPASS="1")
+                    env = dict(C_ENV, SUDO_ASKPASS=self.self_path, KITE_ASKPASS="1")
                     self.log("No polkit agent answered; asking for the password with sudo.\n")
                     rc = self.stream(["sudo", "-A", "-E"] + argv, env, progress=progress)
             if rc != 0:
@@ -3957,7 +3961,7 @@ class AppCentre:
         GLib.idle_add(self.progress_finish, rc == 0, done_text if rc == 0 else fail_text, after,
                       rc == 126 and not ping)
 
-    def stream(self, argv, env=None, progress=None):
+    def stream(self, argv, env=C_ENV, progress=None):
         self.log("$ %s\n" % " ".join(shlex.quote(a) for a in argv))
         try:
             p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

@@ -859,10 +859,21 @@ def env_noninteractive():
     return dict(os.environ, DEBIAN_FRONTEND="noninteractive")
 
 
+def env_lists():
+    """For "apt-get update": it fetches the descriptions of the apps in the
+    language it runs in and throws the others away, so App Centre's LC_ALL
+    (which makes apt speak English, for App Centre to read) is not for it."""
+    env = env_noninteractive()
+    if env.get("LC_ALL") == "C.UTF-8":
+        del env["LC_ALL"]
+    return env
+
+
 def run(cmd, capture=False, cwd=None):
     """Run a command; its output goes straight to ours unless captured."""
     try:
-        return subprocess.run(cmd, env=env_noninteractive(), text=True, cwd=cwd,
+        env = env_lists() if cmd[:2] == ["apt-get", "update"] else env_noninteractive()
+        return subprocess.run(cmd, env=env, text=True, cwd=cwd,
                               stdout=subprocess.PIPE if capture else None,
                               stderr=subprocess.STDOUT if capture else None)
     except OSError as e:

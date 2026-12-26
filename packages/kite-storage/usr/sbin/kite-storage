@@ -707,7 +707,7 @@ cmd_qt_parts() {
     (( ${#parts[@]} > 0 )) || return 0
     log "Qt apps are installed: adding what lets them look and work like the rest of KiteOS (${parts[*]})"
     local get=(env DEBIAN_FRONTEND=noninteractive apt-get "${DPKG_KEEP[@]}" -y -q install "${parts[@]}")
-    "${get[@]}" || { apt-get -q update && "${get[@]}"; } || die "could not add ${parts[*]}; the next update tries again"
+    "${get[@]}" || { apt_update -q && "${get[@]}"; } || die "could not add ${parts[*]}; the next update tries again"
     apt-mark auto "${parts[@]}" >/dev/null || true
 }
 
@@ -1005,11 +1005,18 @@ clear_unneeded() {
     (( ${#kernels[@]} == 0 )) || DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" -y purge "${kernels[@]}"
 }
 
+# apt fetches the descriptions of the apps in the language it runs in, and
+# throws those of other languages away: App Centre's LC_ALL (which makes apt
+# speak English, for App Centre to read) is not for this.
+apt_update() {
+    if [ "${LC_ALL:-}" = C.UTF-8 ]; then env -u LC_ALL apt-get "$@" update; else apt-get "$@" update; fi
+}
+
 # App Centre's "Check for updates". Fails when a list could not be fetched
 # (apt alone only warns and says all is well).
 cmd_refresh() {
     need_root
-    apt-get -q -o APT::Update::Error-Mode=any update
+    apt_update -q -o APT::Update::Error-Mode=any
 }
 
 cmd_update() {
@@ -1019,7 +1026,7 @@ cmd_update() {
         mkdir -p "$(ext_root)/apt-archives/partial"
         aptopts+=(-o "Dir::Cache::archives=$(ext_root)/apt-archives/")
     fi
-    apt-get update
+    apt_update
     before=$(unneeded) || told=0
     # Old kernels go even when they were unneeded before: the automatic
     # security updates install new ones and never remove any, so nothing else
