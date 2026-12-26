@@ -16,8 +16,10 @@ One line a lesson: done / was there / left out and why. "Costs" is what it takes
 - **Two at once: done**, a lock in /run. **A download that breaks off is tried again twice: done.**
 - GitHub's cache in a workflow: was no matter here, no workflow of kite-os uses it.
 - In a virtual machine with the packages of 2026.12.19 installed (the whole system, GRUB, greetd): its own kite-update brought the new
-  packages and what they need of Debian's; the machine switched off at eight and four moments of the update after that, without a network
-  at the next start: finished each time before the login page, `dpkg --verify` clean, 25 s longer at worst on a busy computer.
+  packages and what they need of Debian's; the machine switched off at some twenty moments of the update after that, without a network
+  at the next start: finished each time before the login page, `dpkg --verify` clean, some 30 s longer at worst. The start-up picture stays meanwhile and says "KiteOS is finishing
+  an update. Please leave the computer on." (pictures taken; before, a text console with "login:" stood there). Nothing of the start but the sign-in waits for it, so a maintainer script that
+  restarts a service cannot lock it up; ten minutes are the limit. `--previous` in the VM: the packages and the boot line as they were.
   What was unpacked in the update *from* 2026.12.19 itself cannot be helped: the old kite-update keeps nothing.
 - `tests/update/released.sh`: 2026.12.19 to this checkout and back, in a container, with the kite-update out there. Good, both ways.
 
@@ -62,6 +64,11 @@ One line a lesson: done / was there / left out and why. "Costs" is what it takes
 - **3, `file`, so that xdg-open finds the app: done**, a dependency of kite-shell. In a container: a PDF was "unknown" and is `application/pdf`, for Preview.
 - **modem 2, ModemManager where there is a modem: done**, with kite-system, started by udev. In the VM it is disabled and does not run. A real modem was not here.
   Modems that are only a serial port, and built-in ones their maker has locked (FCC unlock), need a hand: docs/USING.md.
+
+## Left out
+- A switch for each device that may wake the laptop, SoundWire amplifiers, the kernel's pressure report in place of earlyoom, a page in Settings for kite-small-start: larger than what was asked, or
+  a taste of the owner's. `usb-modeswitch` for old USB modems that first show a CD: `sudo apt install usb-modeswitch`.
+- Not tried anywhere: an encrypted disk and the Chromebook with the new boot line; a computer that runs out of memory; a signature by a real key; a laptop with a modem, with such an amplifier, on a metered network.
 
 ## New Debian packages
 kite-system: modemmanager (with libmbim, libqmi, libqrtr), mobile-broadband-provider-info. kite-shell: file (libmagic). 2.7 MB to fetch, 22 MB on the disk of a bare system. They are Depends, which the kite-update of 2026.12.19 brings (tried).
