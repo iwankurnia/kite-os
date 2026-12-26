@@ -969,7 +969,7 @@ def elsewhere_words(state):
     """What the last backup says about folders that are not in the home
     itself: a list of sentences. STATE["elsewhere"]: {"out", "link", "off",
     "part", "before", "same"}, each a list of paths from the home; STATE["whole"]:
-    when each folder on the external disk was last copied without a fault."""
+    when each folder on the external disk was last copied to this drive without a fault."""
     said = state.get("elsewhere")
     lists = {key: [str(n) for n in value] for key, value in said.items() if isinstance(value, list) and value} \
         if isinstance(said, dict) else {}
@@ -1155,7 +1155,10 @@ class Run:
                             label=config.get("label") or "", phase="scanning")
         self.emit("start", family, dest["path"])
         closed = closed_volumes(self.source, lambda: self.stopping)
-        whole = dict(state["whole"]) if isinstance(state.get("whole"), dict) else {}
+        # which folder of the external disk this drive has whole, and since when: each drive has its own copy
+        drives = state.get("whole_on") if isinstance(state.get("whole_on"), dict) else {}
+        drives, drive = dict(drives), str(config.get("uuid") or "")
+        whole = dict(drives[drive]) if isinstance(drives.get(drive), dict) else {}
         moved, elsewhere, excludes = self.look_elsewhere(mounts, root, newest, dest, whole)
         # In a backup from before 2026-12-26 a moved folder is the link: to compare with "the same file
         # there" would be to compare with the file itself, and on the same drive to link to it. The first
@@ -1179,6 +1182,9 @@ class Run:
             argv += ["--relative", "--no-implied-dirs"] + keep + extra + [self.source.rstrip("/") + "/./"] + sources
         else:
             argv += keep + extra + [self.source.rstrip("/") + "/"]
+        if one_copy(family):                    # it is changed in place: not whole from here on, if this run is stopped
+            drives[drive] = {rel: at for rel, at in whole.items() if rel not in {m.rel for m, folder in moved if m.there and folder is not None}}
+            write_state(whole=drives[drive], whole_on=drives)
         code, lines, errors = self.rsync(gentle(argv + [work + "/"]))
         stats = parse_stats(lines)
         skipped = self.skipped
@@ -1206,7 +1212,7 @@ class Run:
                 whole.pop(m.rel, None)
                 if code in (0, 24) and not self.problems:
                     whole[m.rel] = time.time()
-        whole = {rel: at for rel, at in whole.items() if rel in {m.rel for m, _folder in moved}}
+        whole = drives[drive] = {rel: at for rel, at in whole.items() if rel in {m.rel for m, _folder in moved}}
         name = unique_name(root, when)
         try:
             os.rename(work, os.path.join(root, name))
@@ -1220,7 +1226,7 @@ class Run:
             print("kite-backup: prune: %s" % e, file=sys.stderr)
         write_state(last_ok=time.time(), last_snapshot=name, last_size=stats["total"],
                     last_change=stats["changed"], last_result="ok", last_error="",
-                    last_attempt=started, last_seconds=round(time.time() - started), elsewhere=elsewhere, whole=whole,
+                    last_attempt=started, last_seconds=round(time.time() - started), elsewhere=elsewhere, whole=whole, whole_on=drives,
                     skipped_links=skipped if one_copy(family) else 0,
                     problems=len(closed) + (max(1, self.problems) if code == 23 else 0),
                     problem_names=(list(dict.fromkeys(volume_name(p) for p in closed)) +

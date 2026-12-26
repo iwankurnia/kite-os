@@ -1046,3 +1046,34 @@ def test_a_link_that_is_a_folder_now_shares_nothing(tmp_path, sandbox):
     (dest / "films" / "one").write_text("TWO")
     with open(kept, encoding="utf-8") as f:
         assert f.read() == "one"
+
+
+def test_whole_is_said_of_the_drive_that_has_it(tmp_path, sandbox, monkeypatch):
+    """Two drives by turns; and one with a single copy, whose run was stopped in the middle."""
+    home = fake_home(tmp_path)
+    (home / "Videos").mkdir()
+    (home / "Videos" / "one").write_text("1")
+    disk = external(tmp_path, home, "Videos")
+    (tmp_path / "usb").mkdir()
+    mounts = two_drives(tmp_path, fstype="exfat")
+    E.write_config(uuid="USB", label="STICK")
+    assert run_backup(home, mounts, day=18) == 0
+    state = E.read_state()
+    assert list(state["whole_on"]) == ["USB"] and list(state["whole"]) == ["Videos"]
+    other = dict(state["whole_on"], OTHER={"Videos": 5.0})
+    E.write_state(whole_on=other)
+
+    run = E.Run(source=str(home), out=io.StringIO(), now=datetime.datetime(2026, 12, 19, 10, 0), mounts=mounts)
+    seen = []
+
+    def stopped(_argv):
+        seen.append(E.read_state()["whole_on"])
+        run.stopping = True
+        return 20, [], []
+    monkeypatch.setattr(run, "rsync", stopped)
+    assert run() == E.STOPPED
+    assert seen == [{"USB": {}, "OTHER": {"Videos": 5.0}}]           # written down before anything is changed
+    os.rename(disk, tmp_path / "away")
+    assert run_backup(home, mounts, day=20) == 0
+    assert "only a part of it is in this backup" in " ".join(E.elsewhere_words(E.read_state()))
+    assert E.read_state()["whole_on"]["OTHER"] == {"Videos": 5.0}

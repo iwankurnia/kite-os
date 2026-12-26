@@ -224,6 +224,7 @@ class Side:
         hands_off = time.monotonic() - self.touched > HANDS_OFF
         if hands_off and not self.slider.is_settling():
             self.slider.set_quietly(min(100, chosen["percent"]))
+            self.last_percent = chosen["percent"]
             self.show_level(chosen["percent"], chosen["muted"])
         self.mute.set_quietly(chosen["muted"])
         if not self.inputs:

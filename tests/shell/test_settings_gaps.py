@@ -175,6 +175,9 @@ def test_proxy_form():
     assert netconf.check_proxy({"mode": "auto", "url": "p.example"})
     assert netconf.check_proxy({"mode": "manual", "host": "proxy.example.com", "port": "3128"}) == ""
     assert netconf.check_proxy({"mode": "manual", "host": "proxy.example.com", "port": "70000"})
+    assert netconf.check_proxy({"mode": "manual", "host": "[fd00::1]", "port": "3128"}) == ""
+    for host in ("http://proxy.example.com", "proxy.example.com:8080", "proxy/"):
+        assert netconf.check_proxy({"mode": "manual", "host": host, "port": "3128"})
     assert netconf.ignore_list("localhost, 127.0.0.1;.example.com") == ["localhost", "127.0.0.1", ".example.com"]
 
 

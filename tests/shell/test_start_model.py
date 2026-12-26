@@ -346,3 +346,13 @@ def test_a_folder_gets_a_name_of_its_own():
     assert data.free_name(cfg, "Tools") == "Tools" and data.free_name(cfg, "Work") == "Work 3"
     new = data.rename_folder(cfg, "Play", data.free_name(cfg, "Work"))
     assert new["folders"]["Work 3"] == ids("e", "f") and new["folders"]["Work"] == ids("a", "b")
+
+
+def test_a_row_called_just_that_comes_before_an_app_with_the_word_among_its_keywords():
+    from kiteshell import startdata
+    app = {"name": "Settings", "generic": "Settings"}
+    proxy = {"page": "network", "row": "proxy", "title": "Proxy"}
+    more = {"page": "network", "row": "x", "title": "Proxy for something"}
+    assert startdata.page_before([more, proxy], app, "proxy") is proxy
+    assert startdata.page_before([proxy], app, "prox") is None
+    assert startdata.page_before([proxy], {"name": "Proxy Manager", "generic": ""}, "proxy") is None

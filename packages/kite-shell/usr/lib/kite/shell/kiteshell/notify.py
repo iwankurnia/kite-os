@@ -1364,6 +1364,7 @@ def _make_server(app):
             self.watch_apps()
             self.cards = {}                   # id -> Card
             self.win = None
+            self.room = 0                     # what a card at the right takes (step_aside)
             self.top = False                  # the cards come down from the top (the tablet layout)
             self.shading = False              # a full-screen shade is open: no cards (shade())
             self.box = None
@@ -1719,6 +1720,8 @@ def _make_server(app):
             self.box.show()
             win.add(self.box)
             self.win = win
+            if self.room:
+                self.step_aside(self.room)
             return win
 
         def draw_shadows(self, win, cr):
@@ -1874,6 +1877,7 @@ def _make_server(app):
 
         def step_aside(self, room):
             """kiteshell.popup: ROOM px at the right are taken by a card that is open there (0: none any more)."""
+            self.room = room                    # (the first card of the session makes the window: window())
             if self.win is None or self.top or not GtkLayerShell.is_supported():
                 return
             from . import screens

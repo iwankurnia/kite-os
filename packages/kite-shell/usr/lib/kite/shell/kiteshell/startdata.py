@@ -670,12 +670,16 @@ def page_before(pages, app, query):
     """The page of Settings (startpages.Index.search) that Enter means before
     APP, the best app for QUERY, or None. It is when a page is called just that
     ("sound"), or when a title has the word and the app only its keywords do
-    ("bluetooth"). Never a row of a page: "update" is not the firmware's."""
+    ("bluetooth"). A row of a page only when it is called just that ("proxy")
+    and the app is not: "update" is not the firmware's."""
     q = query.strip().lower()
     name = "%s %s" % (app["name"].lower(), app.get("generic", "").lower())
     exact = next((p for p in pages if not p["row"] and p["title"].lower() == q), None)
     if exact is not None and app["name"].lower() != q:
         return exact
+    row = next((p for p in pages if p["title"].lower() == q), None)
+    if row is not None and q not in name:
+        return row
     titled = any(begins(p["title"].replace("-", ""), q) for p in pages)
     return pages[0] if titled and q not in name and not pages[0]["row"] else None
 

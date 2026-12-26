@@ -107,7 +107,8 @@ def ask_proxy(parent, current):
     form.drop("mode", "Use a proxy", list(netconf.PROXY_MODES), current.get("mode", "none"))
     form.entry("url", "Script address", current.get("url", ""), "http://proxy.example.com/proxy.pac",
                show_when=("mode", ("auto",)))
-    form.entry("host", "Proxy server", current.get("host", ""), "proxy.example.com", show_when=("mode", ("manual",)))
+    form.entry("host", "Proxy server", current.get("host", ""), "proxy.example.com", show_when=("mode", ("manual",)),
+               hint="Its name or address alone, without http:// and the port.")
     form.entry("port", "Port", current.get("port", ""), "8080", show_when=("mode", ("manual",)))
     form.entry("ignore", "Not for these addresses", current.get("ignore", ""), "localhost, 127.0.0.1, .example.com",
                show_when=("mode", ("manual",)), hint="Separate them with commas.")
