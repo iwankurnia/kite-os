@@ -76,6 +76,7 @@ def make_app():
     import cairo
 
     common.use_toolkit()
+    import kiteprint
     import kitetouch
     import kiteui
 
@@ -2292,6 +2293,7 @@ def make_app():
             can_copy = bool(self.text_selection) if self.kind == "pdf" else (usable and self.base is not None)
             items = [("Save", "document-save-symbolic", self.save, have and dirty, "Ctrl+S"),
                      ("Export…", "document-save-as-symbolic", self.export_dialog, usable, "Ctrl+Shift+S"),
+                     ("Print…", "document-print-symbolic", self.print_document, usable, "Ctrl+P"),
                      None,
                      ("Copy", "edit-copy-symbolic", self.copy, can_copy, "Ctrl+C"),
                      ("Slideshow", "kite-preview-slideshow-symbolic", self.start_slideshow, have, "F5"),
@@ -3871,6 +3873,57 @@ def make_app():
                 surf.finish()
             common.write_over(target, write)
 
+        # -- printing (kiteprint.py has the dialog, the paper and the errors) --
+        def print_document(self, export=None, ended=None):
+            """EXPORT, ENDED: a PDF without a dialog, for the tests."""
+            if self.kind is None or self.failed_picture():
+                return
+            if self.kind == "pdf":
+                self._print_pdf(export, ended)
+            else:
+                self.ensure_full(lambda: self._print_picture(export, ended))
+
+        def _print_pdf(self, export, ended):
+            pages, annots = self.pdf_pages(), self.pdf_annots()
+            files = [(s["path"], s["password"]) for s in self.sources]
+            sizes = [pv.rotated_size(*self.pdf_size(src, idx), rot) for src, idx, rot in pages]
+            docs = {}                   # the drawing thread's own: Poppler is not to be used by two at a time
+
+            def draw(cr, n, _chosen):
+                src, idx, rot = pages[n]
+                if src not in docs:
+                    path, password = files[src]
+                    docs[src] = Poppler.Document.new_from_file(file_uri(path), password)
+                page = docs[src].get_page(idx)
+                rotate_ctx(cr, rot, *page.get_size())
+                page.render_for_printing(cr)
+                for s, i, a in annots:
+                    if (s, i) == (src, idx):
+                        self._draw_annot(cr, a)
+            kiteprint.pages(self, names.base(self.path), sizes, draw, current=self.pdf_view.current_page(),
+                            export=export, said=self.say, ended=ended)
+
+        def _print_picture(self, export, ended):
+            try:
+                px = self.final_picture()
+            except (GLib.Error, MemoryError) as e:
+                kiteui.message(self, "Could not print", gerror(e), error=True)
+                return
+            w, h = px.get_width(), px.get_height()
+
+            def draw(cr, _n, _chosen):
+                fine = pv.PRINT_DPI / 72.0 * abs(cr.user_to_device_distance(pv.PICTURE_POINT, 0)[0])
+                shown = px                      # no more pixels than the paper can show: a photo is 100 MB otherwise
+                if fine < 0.8:
+                    shown = px.scale_simple(max(1, round(w * fine)), max(1, round(h * fine)), GdkPixbuf.InterpType.HYPER)
+                    if shown is None:
+                        raise MemoryError
+                cr.scale(pv.PICTURE_POINT * w / shown.get_width(), pv.PICTURE_POINT * h / shown.get_height())
+                Gdk.cairo_set_source_pixbuf(cr, shown, 0, 0)
+                cr.paint()
+            kiteprint.pages(self, names.base(self.path), [(w * pv.PICTURE_POINT, h * pv.PICTURE_POINT)], draw, how="fit",
+                            export=export, said=self.say, ended=ended, tab="Picture")
+
         # -- the Inspector --
         def refresh_inspector(self):
             if not self.inspector_rev.get_reveal_child():
@@ -4359,7 +4412,7 @@ def make_app():
             if ctrl:
                 k = Gdk.keyval_to_lower(key)
                 actions = {Gdk.KEY_o: self.open_dialog, Gdk.KEY_s: (self.export_dialog if shift else self.save),
-                           Gdk.KEY_e: self.export_dialog, Gdk.KEY_z: (self.redo if shift else self.undo),
+                           Gdk.KEY_e: self.export_dialog, Gdk.KEY_p: self.print_document, Gdk.KEY_z: (self.redo if shift else self.undo),
                            Gdk.KEY_y: self.redo, Gdk.KEY_c: (None if typing else self.copy),
                            Gdk.KEY_l: lambda: self.rotate(-90), Gdk.KEY_r: lambda: self.rotate(90),
                            Gdk.KEY_k: self.crop, Gdk.KEY_i: lambda: self.show_inspector(not self.inspector_rev.get_reveal_child()),

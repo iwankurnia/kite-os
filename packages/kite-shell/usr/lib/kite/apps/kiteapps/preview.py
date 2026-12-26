@@ -16,6 +16,9 @@ import time
 
 from . import common, imglist
 
+PICTURE_POINT = 72.0 / 96.0     # points a pixel takes on paper at "Real size": 96 pixels an inch, as Paint prints
+PRINT_DPI = 300.0               # a printed picture has no more pixels an inch than this
+
 # ----------------------------------------------------------------- kinds --
 PDF_EXTS = {".pdf"}
 IMAGE_EXTS = set(imglist.IMAGE_EXTS)
