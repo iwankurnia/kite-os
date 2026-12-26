@@ -312,6 +312,7 @@ moving_with() {
     local change=$1; shift
     ( set +u; . "$KS"
       eval "whole_$(declare -f copy_verified)"
+      # shellcheck disable=SC2317  # cmd_move_dir calls it
       copy_verified() { whole_copy_verified "$@"; (cd "$1" && eval "$change"); }
       "$@" )
 }
