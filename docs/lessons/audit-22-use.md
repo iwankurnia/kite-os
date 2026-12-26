@@ -39,3 +39,9 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SHOULD K1. What a backup left out is one run-on paragraph** beside the button: up to a dozen sentences, one after another, all in the same pale grey, with "“Videos” is missing from the external disk and is not in this backup" (a loss) looking like "“Projects” leads to a place outside" (a detail). A line each, what is lost first and marked. Picture w.png, the middle one.
 - **SMALL K2.** "“folder 0”, “folder 1” and 38 more lead to places outside your home folder": which 38 can be seen nowhere.
 - **SMALL K3.** "is a file system of its own and is not in this backup" is no sentence for a person at home.
+
+## Machines
+- **MUST M1. A click on the job in the side bar is a trap:** the page of the job has no way back but Cancel. "Virtual machines" (picked already), Escape, Alt+Left, going to Images and back: always the job's page, until it ends. So for as long as a download runs no other machine can be started, stopped or seen, and the second of two jobs cannot be looked at. (`ui_foot.Work` → `show_page("vms", action="task")` → `show_task`; `view_stack` is only emptied by `back`.) Picture y.png.
+- **SMALL M2.** With two jobs the side bar says "Copying “Windows 11 Enterpris…": "and 1 more" stands after the name and is what is cut.
+
+(Firewall: nothing found. Cast page: opens, words fine; a real display is not there on a desk.)
