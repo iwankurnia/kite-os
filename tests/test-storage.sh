@@ -74,7 +74,7 @@ for at in late1 late2; do
     ( set +u; . "$KS"; eval "real_$(declare -f moving_drop)"
       # shellcheck disable=SC2317  # relocate_dir calls it
       moving_drop() { real_moving_drop "$@"; echo late > "$CUT.kite-moving/late"; }
-      KITE_TEST_CUT=$at; cmd_move_dir "$CUT" ) >/dev/null 2>&1 || true
+      export KITE_TEST_CUT=$at; cmd_move_dir "$CUT" ) >/dev/null 2>&1 || true
     "$KS" heal >/dev/null 2>&1 || true
     check "written to late, cut at $at: kept, and told once" bash -c "grep -qx late '$CUT'.kept-*/late && [ \"\$(cat '$KITE_STATE_DIR'/notes/* | wc -l)\" = 1 ] &&
         [ -e \"\$(cut -f3 '$KITE_STATE_DIR'/notes/*)/late\" ] && ! ls '$KITE_STATE_DIR'/notes/.[0-9]* 2>/dev/null"
@@ -424,6 +424,7 @@ else check "a folder with a moved one in it is refused" test -d "$H/Outer/inner"
 # something written to the old folder at the last moment (by a program that stands in it)
 mkdir -p "$T/late/x"; since=$(date +%s.%N); sleep 0.05; echo x > "$T/late/x/y"
 rm -rf "$KITE_STATE_DIR/notes"
+# shellcheck disable=SC2034  # drop_moved's callers have these
 ( . "$KS"; orig=$H/Films user=kitetest; drop_moved "$T/late" "$since" "$H/Films" ) > "$T/said" 2>&1
 check "a folder something was written to at the last moment is kept, beside the other" bash -c "[ ! -e '$T/late' ] && [ -e '$H/Films'.kept-*/x/y ]"
 check "... App Centre is told so" grep -q "^kite-storage: partial: “$H/Films” was moved, but .*“$H/Films.kept-" "$T/said"
@@ -434,6 +435,7 @@ check "... which stays while both are there" bash -c "[ -e '$KITE_STATE_DIR'/not
 rm -rf "$H/Films".kept-*; "$KS" heal
 check "... and goes with the other one" bash -c "! ls '$KITE_STATE_DIR'/notes/* 2>/dev/null"
 mkdir -p "$T/late"; sleep 0.05
+# shellcheck disable=SC2034
 ( . "$KS"; orig=$T/late; drop_moved "$T/late" "$(date +%s.%N)" "$T/late" )
 check "... and else it goes" test ! -e "$T/late"
 

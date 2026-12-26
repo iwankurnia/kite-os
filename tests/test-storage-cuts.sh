@@ -27,7 +27,8 @@ told() {                # each folder that was kept beside another has its note,
     local d
     while read -r d; do
         [ "$(cat "$T/state/notes/"[0-9]* 2>/dev/null | cut -f3 | grep -cxF "$d")" = 1 ] || { say "nobody is told of $d after $1"; return 1; }
-    done < <(find "$T/opt/" "$T/ext/" \( -name '*.kept-*' -o -name '*.new-*' -o -name '*.stale-*' \) -prune 2>/dev/null | sed 's,//,/,')
+    done < <(find "$T/opt/" "$T/ext/" \( -name '*.kept-*' -o -name '*.new-*' -o -name '*.stale-*' \) -prune 2>/dev/null |
+        sed 's,//,/,; s,/ext/second/,/ext/kite/,')          # (the disk with another name, below)
 }
 quiet() { ( "$@"; exit $? ) >> "$T/said" 2>&1; }          # (a shell of its own: "Killed" goes to the file too)
 

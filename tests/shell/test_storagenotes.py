@@ -83,7 +83,8 @@ def test_what_is_no_note_or_somebody_elses(tmp_path):
     assert storagenotes.notes(str(tmp_path / "none")) == []
     assert max(len(storagenotes.message(why, "/home/me/Videos")[1]) for why in storagenotes.WORDS) < 140      # four lines of a card
     assert storagenotes.message("new", "/home/me/A\udce9")[0] == "There are two of “A\ufffd” now"
-    assert not storagenotes.gone("/no/such/disk/kite/home/me/Videos")
+    assert not storagenotes.gone("/home/me/Videos", "/mnt/no-such-disk/kite/home/me/Videos")
+    assert storagenotes.gone("/no/Videos", "/no/Videos.kept-1")
 
 
 def test_app_centre_lists_them_while_both_are_there(tmp_path):

@@ -190,12 +190,14 @@ note_out() {
 }
 notes_left() { compgen -G "$NOTES/[0-9]*" >/dev/null || compgen -G "$NOTES/.[0-9]*" >/dev/null; }
 # (with the lock) Notes a cut left half way: given out where the other folder came to be.
-# One whose other folder was deleted since has done its work.
+# One whose other folder was deleted since has done its work (on the external disk
+# nobody can tell: another disk may have its place now. Those go after half a year).
 notes_heal() {
     local f other _
     for f in "$NOTES"/[0-9]*; do
         IFS=$'\t' read -r _ _ other < "$f" || other=
-        [ -n "$other" ] && { [ -e "$other" ] || [ -L "$other" ] || [ ! -d "$(dirname "$other")" ]; } || rm -f "$f"
+        [ -n "$other" ] && { [ -e "$other" ] || [ -L "$other" ] || [ ! -d "$(dirname "$other")" ] ||
+            { [[ "$other" == "$EXT_MOUNT"/* ]] && [ -z "$(find "$f" -mtime +180)" ]; }; } || rm -f "$f"
     done
     for f in "$NOTES"/.[0-9]*; do
         IFS=$'\t' read -r _ _ other < "$f" || other=

@@ -77,9 +77,10 @@ def notes(folder=None):
     return out
 
 
-def gone(other):
-    """Was OTHER deleted or put away already? Not when all of its disk is away."""
-    return not os.path.lexists(other) and os.path.isdir(os.path.dirname(other))
+def gone(folder, other):
+    """Was OTHER deleted or put away already? Only where it was beside FOLDER:
+    the external disk may be away, or another one in its place."""
+    return os.path.dirname(folder) == os.path.dirname(other) and not os.path.lexists(other)
 
 
 def shown(path):
@@ -129,7 +130,7 @@ class Notes:
             if new:
                 write_seen(self.state, {n[0] for n in all_notes})
             for name, why, folder, other in new:
-                if not gone(other):
+                if not gone(folder, other):
                     self.show(name, why, folder, other)
         except Exception as e:           # never in the shell's way
             log("not checked (%s: %s)" % (type(e).__name__, e))
