@@ -29,7 +29,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
-from kiteapps import common, screenrec, shots  # noqa: E402
+from kiteapps import common, screenrec, shots, ticker  # noqa: E402
 
 
 def capture_feedback():
@@ -306,10 +306,8 @@ def make_app():
             self.rec_plan = None      # what is being recorded (geometry, sound, chip)
             self.rec_log = None       # wf-recorder's messages, in XDG_RUNTIME_DIR
             self.video_path = None    # the recording just made
-            self.tick = 0             # the elapsed-time timer: only while the recording page shows
             self.overdue = 0          # SIGTERM, then SIGKILL, if wf-recorder does not finish after Pause or Stop
             self.tray = []            # the Pause/Resume and Stop buttons on the taskbar, while it records
-            self.iconified = False
             self.closed = False
 
             self.stack = Gtk.Stack()
@@ -318,6 +316,7 @@ def make_app():
             self.stack.add_named(self._build_capture(), "capture")
             self.stack.add_named(self._build_result(), "result")
             self.stack.add_named(self._build_recording(), "recording")
+            self.ticker = ticker.Ticker(self.elapsed_label, self._tick, next_delay=lambda: 1 - self.session.elapsed() % 1)
             self.stack.add_named(self._build_video(), "video")
             self.add(self.stack)
 
@@ -335,7 +334,6 @@ def make_app():
             self.connect("delete-event", self.on_delete)
             self.connect("map", lambda *_: self.update_tick())
             self.connect("unmap", lambda *_: self.update_tick())
-            self.connect("window-state-event", self.on_window_state)
             # Back to taking another (the "Take another" button): XF86Back,
             # which a touch screen's swipe in from the left edge sends
             # (kite-edge), and Alt+Left.
@@ -598,17 +596,12 @@ def make_app():
             if where:
                 print("kite-screenshot: the recording was left in %s" % where, file=sys.stderr)
             self.notice.stop_listening()
-            for source in (self.tick, self.overdue):
-                if source:
-                    GLib.source_remove(source)
-            self.tick = self.overdue = 0
+            self.ticker.set_running(False)
+            if self.overdue:
+                GLib.source_remove(self.overdue)
+            self.overdue = 0
             self.drop_log()
             self.drop_temp()
-
-        def on_window_state(self, _w, event):
-            self.iconified = bool(event.new_window_state & Gdk.WindowState.ICONIFIED)
-            self.update_tick()
-            return False
 
         # ---- taking the picture ----
         def take(self):
@@ -903,21 +896,14 @@ def make_app():
             self.sync_tray()
 
         def update_tick(self):
-            """The elapsed time is counted once a second only while it can be
-            seen and runs: the window shown, not minimised, on the recording
-            page, not paused."""
-            want = (self.session.state == screenrec.RECORDING and self.get_mapped() and not self.iconified
-                    and self.stack.get_visible_child_name() == "recording")
-            if want and not self.tick:
-                self._tick()
-                self.tick = GLib.timeout_add_seconds(1, self._tick)
-            elif not want and self.tick:
-                GLib.source_remove(self.tick)
-                self.tick = 0
+            """The elapsed time is counted once a second only while it runs and can be seen: the window shown, on
+            the recording page, not paused; minimised or covered it gets no frames, and the ticker rests by itself
+            (GTK 3 tells no Wayland window that it is minimised)."""
+            self.ticker.set_running(self.session.state == screenrec.RECORDING and self.get_mapped()
+                                    and self.stack.get_visible_child_name() == "recording")
 
         def _tick(self):
             self.elapsed_label.set_text(screenrec.clock_text(self.session.elapsed()))
-            return True
 
         # ---- pause, resume, stop ----
         def toggle_pause(self):
