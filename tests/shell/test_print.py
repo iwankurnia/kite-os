@@ -426,6 +426,13 @@ def test_the_closing_words_name_the_file():
     assert words("Office", "file:///home/u/x.pdf") == "Sent to the printer"
 
 
+def test_the_preview_is_not_called_like_its_document():
+    import kiteprint
+    assert kiteprint.preview_name("Report.odt") == "Report (print preview).pdf"
+    assert kiteprint.preview_name("a/b.pdf") == "a-b (print preview).pdf" and kiteprint.preview_name("...") == "Pages (print preview).pdf"
+    assert len(kiteprint.preview_name("\U0001f600" * 200).encode()) <= 255
+
+
 def test_nothing_of_one_document_is_kept_for_the_next():
     import kiteprint
     assert set(kiteprint.ONCE) >= {"n-copies", "page-ranges", "print-pages"}

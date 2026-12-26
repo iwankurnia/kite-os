@@ -204,6 +204,12 @@ def run(window, name, make, export=None, said=None, ended=None):
 
 
 # ------------------------------------------------------- the Preview button --
+def preview_name(title):
+    """The file's name is what its window is called: never the same as the document's own window. At most 255 bytes."""
+    name = (os.path.splitext(title)[0].replace("/", "-").strip(". ") or "Pages")[:58]
+    return name + " (print preview).pdf"
+
+
 def _preview(op, showing, context, _parent, title, make):
     """The same pages as a PDF, shown by KiteOS's Preview (GTK would start evince); it prints them too. They lie
     in the session's own folder, in memory, and go with the sign-out, or an hour later at the next preview."""
@@ -222,8 +228,7 @@ def _preview(op, showing, context, _parent, title, make):
 
     def go():
         try:
-            path = os.path.join(tempfile.mkdtemp(prefix="kite-print-", dir=top),
-                                (os.path.splitext(title)[0].replace("/", "-").strip(". ") or "Pages")[:100] + ".pdf")
+            path = os.path.join(tempfile.mkdtemp(prefix="kite-print-", dir=top), preview_name(title))
         except OSError as e:
             shown(e, None)
             return False
