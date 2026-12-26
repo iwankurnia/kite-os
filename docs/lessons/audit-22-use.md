@@ -34,3 +34,8 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SMALL A2.** `--page` and `--app`: the page is right, but the keyboard's frame is drawn round "Home" in the side bar.
 - **SMALL A3.** "Kept twice": the row is a path ("/home/kite/Videos.kept-20261227031500"), cut at its end, where the only part is that tells the two apart; a long name shows neither. "Show both" (and the notification's button) opens two windows almost on top of each other on 1366 x 768, so one sees one folder: side by side would show both. Picture u.png.
 - **SMALL A4.** "Calculator is not in this list. It did not come from Debian or Flathub ...": "Debian" is no word for a person at home, and Brave, Claude and VS Code are in the list without having come from it. Its button is "OK" where the other questions say "Close".
+
+## Settings > Backup
+- **SHOULD K1. What a backup left out is one run-on paragraph** beside the button: up to a dozen sentences, one after another, all in the same pale grey, with "“Videos” is missing from the external disk and is not in this backup" (a loss) looking like "“Projects” leads to a place outside" (a detail). A line each, what is lost first and marked. Picture w.png, the middle one.
+- **SMALL K2.** "“folder 0”, “folder 1” and 38 more lead to places outside your home folder": which 38 can be seen nowhere.
+- **SMALL K3.** "is a file system of its own and is not in this backup" is no sentence for a person at home.
