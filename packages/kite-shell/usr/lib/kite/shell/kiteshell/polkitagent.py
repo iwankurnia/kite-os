@@ -143,6 +143,7 @@ ACTIONS = {
     "org.bluez.": "change the Bluetooth settings",
     "org.kiteos.power": "change the power mode",
     "org.kiteos.hotspot": "turn the mobile hotspot on or off",
+    "org.kiteos.proxy": "use a proxy for updates and App Centre",
     "org.kiteos.drivers": "install drivers and firmware",
     "org.kiteos.graphics": "change the graphics driver",
     "org.kiteos.signin": "change how you sign in",
