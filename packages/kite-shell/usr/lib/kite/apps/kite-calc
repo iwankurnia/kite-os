@@ -159,6 +159,9 @@ def make_app():
             if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
                 self.equals()
                 return True
+            if event.keyval in (Gdk.KEY_KP_Decimal, Gdk.KEY_KP_Separator):
+                self.type_text(calcparse.decimal_mark())        # the number pad has one mark, whatever its layout calls it
+                return True
             if not event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
                 self.begin(chr(Gdk.keyval_to_unicode(event.keyval)))
             return False
