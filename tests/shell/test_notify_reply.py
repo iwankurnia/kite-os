@@ -28,11 +28,13 @@ bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 server = notify.start(app)
 server.on_dnd(app.lookup_action("do-not-disturb"), GLib.Variant("b", True))
 ask = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
-loop, heard, ids = GLib.MainLoop(), [], {}
+loop, heard, private, ids = GLib.MainLoop(), [], [], {}
 # (the sender has a connection of its own: it can leave)
 other = Gio.DBusConnection.new_for_address_sync(Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None),
     Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+# BUS is a stranger that listens to everything; what only the sender hears is in PRIVATE
 bus.signal_subscribe(None, ask[2], None, ask[1], None, 0, lambda *a: heard.append([a[4]] + list(a[5].unpack())))
+other.signal_subscribe(None, ask[2], "NotificationReplied", ask[1], None, 0, lambda *a: private.append(list(a[5].unpack())))
 
 def spin(ms=120):
     GLib.timeout_add(ms, loop.quit)
@@ -71,14 +73,15 @@ send("plain", ("default", "Open")); out["plain"] = told()
 send("chat", %r); out["chat"] = told(); n = ids["chat"]
 out["list"] = [r["reply"] is not None for r in server.history()]
 out["empty"] = server.reply(n, "  ")
-out["sent"] = server.reply(n, " yes "); spin(); out["answer"] = told()
+out["sent"] = server.reply(n, " yes "); spin(); out["answer"] = told(); out["private"] = list(private)
 out["twice"] = server.reply(n, "yes"); spin(); out["after"] = told()
 out["unread"] = [notify.is_unread(r) for r in server.history()]
 """ % (CHAT,), tmp_path)
     assert out["plain"] == [["NotificationClosed", 1, notify.EXPIRED]]
     assert out["chat"] == [] and out["list"] == [True, False]
     assert out["empty"] is False and out["sent"] is True and out["twice"] is False
-    assert out["answer"] == [["NotificationReplied", 2, "yes"], ["NotificationClosed", 2, notify.DISMISSED]] and out["after"] == []
+    assert out["private"] == [[2, "yes"]]                   # the app that asked, and nobody else, hears the words
+    assert out["answer"] == [["NotificationClosed", 2, notify.DISMISSED]] and out["after"] == []
     assert out["unread"] == [False, True]
 
 
@@ -124,3 +127,16 @@ def test_a_buttons_click_is_not_a_click_on_the_card_too():
         text = f.read()
     click = text[text.index("def on_click("):text.index("class Notifications(")]
     assert click.index("Gtk.get_event_widget(event)") < click.index('self.owner.invoke(self.note.id, "default")')
+
+
+def test_the_keyboard_and_the_words_go_to_nobody_else():
+    """A second message rebuilds the card while somebody types elsewhere (a password was sent to a chat so); and an answer
+    is for the app that asked, not for every program on the bus."""
+    with open(notify.__file__, encoding="utf-8") as f:
+        text = f.read()
+    fill = text[text.index("        def fill(self):"):text.index("        # ---- an answer ----")]
+    assert "had = typed is not None and self.owner.win is not None and self.owner.win.is_active()" in fill
+    assert "self.start_reply(typed, had)" in fill
+    begin = text[text.index("        def start_reply(self"):text.index("        def stop_reply(self")]
+    assert begin.index("if keys:") < begin.index("typing(True)") < begin.index("grab_focus")
+    assert text.count('emit_dbus("NotificationReplied", GLib.Variant("(us)", (note_id, text)), to)') == 1

@@ -1077,6 +1077,7 @@ def _make_server(app):
         def fill(self):
             note = self.note
             typed = self.answer.entry.get_text() if self.answer is not None else None
+            had = typed is not None and self.owner.win is not None and self.owner.win.is_active()
             self.answer = None
             old = self.event.get_child()
             if old is not None:
@@ -1178,14 +1179,16 @@ def _make_server(app):
             self.card = card
             if typed is not None:
                 if note.reply is not None:
-                    self.start_reply(typed)     # the next message came while the answer to the last is typed
+                    # The next message came while the answer to the last is typed. The keyboard only if the card
+                    # still had it: somebody may be typing elsewhere by now, a password even.
+                    self.start_reply(typed, had)
                 else:
                     self.owner.typing(False)
 
         # ---- an answer ----
-        def start_reply(self, text=""):
-            """The field in the buttons' place. No time runs for this card
-            until it is sent or given up."""
+        def start_reply(self, text="", keys=True):
+            """The field in the buttons' place, with the keyboard (KEYS). No
+            time runs for this card until it is sent or given up."""
             from . import replybox
             note = self.note
             if self.answer is not None or self.owner.cards.get(note.id) is not self:
@@ -1196,8 +1199,9 @@ def _make_server(app):
             self.row.hide()
             self.card.pack_start(self.answer, False, False, 0)
             self.answer.show_all()
-            self.owner.typing(True)
-            self.answer.entry.grab_focus_without_selecting()
+            if keys:
+                self.owner.typing(True)
+                self.answer.entry.grab_focus_without_selecting()
 
         def stop_reply(self):
             """Given up (Escape): the buttons again."""
@@ -1490,11 +1494,12 @@ def _make_server(app):
                 print("kiteshell.notify: %s: %s: %s" % (method, type(e).__name__, e), file=sys.stderr)
                 invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(e))
 
-        def emit_dbus(self, name, variant):
+        def emit_dbus(self, name, variant, to=None):
+            """To everybody on the bus, as the specification has it, or only TO one."""
             if self.connection is None:
                 return
             try:
-                self.connection.emit_signal(None, OBJECT_PATH, BUS_NAME, name, variant)
+                self.connection.emit_signal(to, OBJECT_PATH, BUS_NAME, name, variant)
             except GLib.Error as e:
                 print("kiteshell.notify: %s" % e.message, file=sys.stderr)
 
@@ -1547,9 +1552,11 @@ def _make_server(app):
             if not text or not self.takes_answer(note_id):
                 return False
             self.drafts.pop(note_id, None)
-            self.emit_dbus("NotificationReplied", GLib.Variant("(us)", (note_id, text)))
             note = self.store.find(note_id)
             rec = self.store.past_record(note_id) or {}
+            # what somebody wrote is for the app that asked alone
+            to = rec.get("sender") or getattr(note, "sender", "") or None
+            self.emit_dbus("NotificationReplied", GLib.Variant("(us)", (note_id, text)), to)
             if note is not None and note.resident and note_id in self.cards:
                 self.cards[note_id].stop_reply()
             elif not rec.get("resident"):

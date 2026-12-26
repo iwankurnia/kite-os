@@ -36,9 +36,21 @@ def test_junk_is_no_wait(folder, junk):
     assert tries.left("sam", now=1000) == 0
 
 
-def test_never_longer_than_the_guard_makes_anybody_wait(folder):
-    (folder / "sam").write_text("5 99999999\n")
-    assert tries.left("sam", now=1000) == 900
+def test_a_clock_that_went_back_shuts_nobody_out(folder):
+    """One wrong password while the clock was ahead kept the right one from the login screen for hours: a wait longer
+    than that count's own is none, and PAM (whose guard writes the file anew) has the word."""
+    for wrong, own in ((1, 0), (4, 0), (5, 30), (6, 60), (7, 120), (8, 300), (9, 900), (40, 900)):
+        (folder / "sam").write_text("%d %d\n" % (wrong, 1000 + 25200))
+        assert tries.left("sam", now=1000) == 0
+        (folder / "sam").write_text("%d %d\n" % (wrong, 1000 + own))
+        assert tries.left("sam", now=1000) == own
+    with open(os.path.join(PKG, "usr", "lib", "kite", "kite-password-guard"), encoding="utf-8") as f:
+        guard = f.read()
+    assert "FREE=%d " % tries.FREE in guard
+    assert [int(n) for n in re.findall(r"echo (\d+) ;;", guard.split("waits()", 1)[1].split("esac")[0])] == list(tries.WAITS)
+
+
+def test_other_files_are_no_wait(folder):
     (folder / "folder").mkdir()
     assert tries.left("folder") == 0 and tries.left("../../etc/passwd") == 0 and tries.left("") == 0
 

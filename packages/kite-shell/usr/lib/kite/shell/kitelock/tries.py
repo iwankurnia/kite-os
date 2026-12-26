@@ -16,7 +16,8 @@ import re
 import time
 
 FOLDER = os.environ.get("KITE_TRIES", "/var/lib/kite/tries")
-MOST = 15 * 60                  # s: the guard never makes anybody wait longer
+FREE = 4                        # as in kite-password-guard: so many wrong ones cost nothing,
+WAITS = (30, 60, 120, 300, 900)     # s: and the fifth, the sixth, ... these
 _PLAIN = re.compile(r"^[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*$")
 
 
@@ -37,9 +38,13 @@ def left(name, service=None, asker=None, now=None):
             wrong, until = (int(part) for part in f.read(64).split())
     except (OSError, ValueError):
         return 0
-    if wrong <= 0:
+    if wrong <= FREE:
         return 0
-    return int(max(0, min(MOST, until - (time.time() if now is None else now))) + .999)
+    own = WAITS[min(wrong - FREE, len(WAITS)) - 1]
+    seconds = until - (time.time() if now is None else now)
+    # Longer than this count ever waits: the clock was put back since. The screen lets the password through
+    # to PAM, whose guard judges the same and writes the file anew; it kept somebody out for hours before.
+    return 0 if seconds > own + 2 else int(max(0, seconds) + .999)
 
 
 def is_wait(text):

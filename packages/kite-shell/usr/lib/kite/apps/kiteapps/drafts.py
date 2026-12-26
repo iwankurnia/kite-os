@@ -3,7 +3,8 @@ that a crash, a power cut or a sign-out does not take it, and closing the last
 window asks nothing: the next start of Text Editor has it again. No GTK.
 
 One JSON file for each changed document in ~/.local/state/kite/text-drafts,
-readable by its owner only: path (None: never saved), text, encoding, newline.
+readable by its owner only: path (None: never saved), text, encoding, newline,
+and disk, what the file was when it was read or saved last (state()).
 It goes when the text is saved or its tab is closed ("Don't save" means it)."""
 import os
 import uuid
@@ -24,6 +25,15 @@ def delay(length):
     return FEW_S if length < LONG else MANY_S
 
 
+def state(path):
+    """[when it was changed, its size] of the file PATH, or None: not there."""
+    try:
+        st = os.stat(path)
+        return [st.st_mtime_ns, st.st_size]
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 class Draft:
     """One document's. keep() may run in another thread; what drop() has let
     go meanwhile does not come back."""
@@ -32,13 +42,14 @@ class Draft:
         self.file = file or os.path.join(folder(), uuid.uuid4().hex + ".json")
         self.turn = 0
 
-    def keep(self, turn, path, text, encoding, newline):
+    def keep(self, turn, path, text, encoding, newline, disk=None):
         """True when it is on the disk."""
         if turn != self.turn:
             return False
         try:
             os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
-            common.save_json(self.file, {"path": path, "text": text, "encoding": encoding, "newline": newline},
+            common.save_json(self.file, {"path": path, "text": text, "encoding": encoding, "newline": newline,
+                                         "disk": disk},
                              sync=True)
         except OSError as e:
             print("kite-text: the draft is not kept: %s" % e)
@@ -73,10 +84,24 @@ def left():
             path = data.get("path")
             out.append((Draft(file), {"path": path if isinstance(path, str) else None, "text": data["text"],
                                       "encoding": str(data.get("encoding") or "utf-8"),
-                                      "newline": data["newline"] if data.get("newline") in ("\n", "\r\n", "\r") else "\n"}))
+                                      "newline": data["newline"] if data.get("newline") in ("\n", "\r\n", "\r") else "\n",
+                                      "changed": _changed(file, path, data)}))
         else:
             try:                    # it may be the only copy of somebody's words: out of the way, not gone
                 os.replace(file, file + ".bad")
             except OSError:
                 pass
     return out
+
+
+def _changed(file, path, data):
+    """Has another program changed PATH since the draft FILE (its DATA) was begun?"""
+    now = state(path) if isinstance(path, str) else None
+    if now is None:
+        return False
+    if "disk" in data:
+        return data["disk"] != now
+    try:                            # of a Text Editor that did not write that down
+        return now[0] > os.stat(file).st_mtime_ns
+    except OSError:
+        return True

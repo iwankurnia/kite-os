@@ -1823,6 +1823,8 @@ class FilesWindow(kiteui.Window):
                 (window, wanted), self.app.undo_next = following[0], following[1:]
                 GLib.idle_add(lambda: (window.undo(wanted), False)[1])
             if failed:
+                # the steps before it count on this one: undone alone they would take the wrong things
+                self.app.undos.clear()
                 kiteui.message(self, "Some things could not be put back",
                                "\n".join("%s: %s" % (names.base(p), m) for p, m in failed[:6]), error=True)
             elif record.stopped:
