@@ -96,7 +96,7 @@ if [ "$1" = configure ]; then
     # which hid what Settings wrote later. The newer of the two counts.
     old=/etc/default/locale new=/etc/locale.conf
     if [ -f "$old" ] && [ ! -L "$old" ]; then
-        if [ ! -s "$new" ] || [ "$old" -nt "$new" ]; then
+        if [ ! -s "$new" ] || [ -n "$(find "$old" -newer "$new")" ]; then
             cp "$old" "$new.kite-new" && mv -T "$new.kite-new" "$new" || true
         fi
         if [ -s "$new" ]; then

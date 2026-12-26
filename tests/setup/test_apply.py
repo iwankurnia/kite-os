@@ -267,6 +267,15 @@ def test_extras_and_update(tmp):
         assert rc == 2, (bad, out)
     rc, out = apply(tmp, "update")
     assert rc == 0 and "kite-shell 2.1.71 -> 2.1.72" in out, out
+    assert not [c for c in fixture.calls(tmp) if c["cmd"] == "kite-language"]
+
+
+def test_the_languages_letters_come_with_the_first_update(tmp):
+    prepared(tmp)
+    assert apply(tmp, "locale", "en_GB.UTF-8", "de_DE.UTF-8")[0] == 0
+    assert apply(tmp, "update")[0] == 0
+    assert [c["args"] for c in fixture.calls(tmp) if c["cmd"] == "kite-language"] == \
+        [["add", "--letters", "en_GB.UTF-8", "de_DE.UTF-8"]]
 
 
 def test_signin_needs_the_account_and_enrols_it(tmp):

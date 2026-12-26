@@ -20,8 +20,8 @@ fi
 # `locale -a`: a locale.conf brought from another computer, or a language
 # taken off since) is left out, so the system's own is used instead: passing
 # it on makes every shell warn "setlocale: cannot change locale" and apps
-# fall back to untranslated C anyway. Add it with
-# `sudo dpkg-reconfigure locales` and it is used from the next sign-in.
+# fall back to untranslated C anyway. Settings > Region and language adds it
+# (kite-language), and it is used from the next sign-in.
 locale_conf="${XDG_CONFIG_HOME:-$HOME/.config}/kite/locale.conf"
 if [ -r "$locale_conf" ]; then
     # "id_ID.UTF-8" and "id_ID.utf8" are the same locale: compare in lower

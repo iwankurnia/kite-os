@@ -21,7 +21,7 @@ NetworkManager --log-level=INFO > /tmp/nm.log 2>&1 &
 for _ in $(seq 50); do nmcli -t -f RUNNING general 2>/dev/null | grep -q running && break; sleep 0.2; done
 cp /shell/usr/lib/NetworkManager/conf.d/*.conf /usr/lib/NetworkManager/conf.d/
 nmcli general reload
-export XDG_RUNTIME_DIR=/tmp/run; mkdir -p -m 700 $XDG_RUNTIME_DIR
+export XDG_RUNTIME_DIR=/tmp/run; mkdir -m 700 $XDG_RUNTIME_DIR
 python3 /t/check.py
 status=$?
 [ $status = 0 ] || tail -40 /tmp/nm.log

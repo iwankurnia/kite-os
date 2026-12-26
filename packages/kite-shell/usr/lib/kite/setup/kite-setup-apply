@@ -63,6 +63,7 @@ SUDOERS = "etc/sudoers.d/kite-setup"
 GREETD = "etc/kite/greetd.toml"
 DROPIN = "etc/systemd/system/greetd.service.d/kite.conf"
 HELPER = "/usr/lib/kite/setup/kite-setup-apply"
+LANGUAGE = "/usr/lib/kite/kite-language"
 SETUP_CAGE = "/usr/lib/kite/setup/kite-setup-cage"
 SESSION = "/usr/lib/kite/shell/kite-session"
 CLEANUP_UNIT = "kite-setup-cleanup.service"
@@ -670,9 +671,28 @@ def cmd_signin(args):
 
 
 # -------------------------------------------------------------- update --
+def language_letters():
+    """The letters of the language chosen before, now that there is a network
+    (a few MB for Thai, Hindi, Japanese ...; nothing for most). Settings
+    offers them again when this does not work."""
+    chosen = dict(line.split("=", 1) for line in (read("etc/locale.conf") or "").splitlines() if re.match("[A-Z_]+=", line))
+    lang = chosen.get("LANG", "")
+    formats = chosen.get("LC_TIME", lang)
+    known = world.supported(ROOT)
+    if lang not in known or formats not in known or lang.startswith(("C.", "en_")) and formats.startswith("en_"):
+        return
+    try:
+        rc, out = run([LANGUAGE, "add", "--letters", lang, formats], timeout=900)
+    except Refused:
+        return
+    if rc != 0:
+        print("kite-setup-apply: kite-language: %s" % out.strip()[-300:], file=sys.stderr)
+
+
 def cmd_update(args):
     if args:
         raise Refused("say: update")
+    language_letters()
     rc, _out = run(["kite-update"], stream=True, timeout=3600)
     if rc != 0:
         raise RuntimeError("KiteOS could not be updated now; App Centre's Updates page does it later")
