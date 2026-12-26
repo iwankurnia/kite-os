@@ -73,3 +73,11 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - Not seen: the wheel over sliders and boxes (a desk has no wheel; only its test), Screenshot with a large screen, a finger that drags a file.
 
 Looked at besides, nothing to mend: Region, Network and Battery at 360 x 400, also dark with text at 125 %; Quick settings' Wi-Fi with "Sign in", dark at 125 %; the notification with a VPN on; nothing opens over a locked screen; "No internet" after five seconds and gone at once; changes of network seven in a row; an app of KiteOS has no "Uninstall" in Start.
+
+# Second look (27 December 2026, from 05:30, at 13f17cef; the compositor is the installed one)
+Pictures 2*.png in the same folder.
+
+- **Region: R1 to R11 hold.** Every word of R1 finds its language, `uk` the United Kingdom first; the list says "Ready on this computer" and "More languages"; Cancel before the password and in the middle of the letters both end with "Nothing was changed."; closed and opened again the work is there with Cancel; with nobody looking a notification says it is ready.
+  - **SMALL N1 (new).** `hindi` has "Fiji Hindi" before "Hindi (India)" (the alphabet, both being whole words), and Enter takes the first. A name that begins with the word should come before one that has it inside.
+- **L1, L4 hold.** Looked at on the login page under en_US ("5:35 am · Sunday, December 27"), ja, de and none ("Sunday 27 December": the day first); worked out for 19 regions and for no region at all: never a month first without one.
+  - **SMALL N2 (new).** en_CA says "2026 December 7" (its figures' order used for words); CLDR has "December 7, 2026" there. fa_IR likewise.
