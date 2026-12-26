@@ -53,3 +53,6 @@ Branch `claude/lessons-shell`; the lessons' texts are in kite-os-phone's `docs/d
 `tests/local/run.sh`: lint, package build, tests/test-shell.sh (4,135 passed, 2 failed), setup, howdy, password guard. The two: `test_a_guard_started_from_an_app_becomes_part_of_the_desktop` (known without real root) and
 `test_start_is_frosted_too` (it looks for a comment in start.py that went with the new Start on claude/interrupted-copies; nothing of this branch).
 For the next kite-wayfire-plugins' changelog: `kite-touchpad: a short tap is no right click because the compositor was busy`.
+
+- **shell 15 (26 December, 09:40), a compositor that is busy at the sign-in is no compositor without plug-ins**: done. `wf.methods()` waits up to 15 s more, once in the shell's life (all who ask at the start go through it); a queue that is full is
+  waited at (`wf.knock`); the power key is asked for again every 5 s, also after a cut connection (`PowerButton.take_key`); the taskbar's previews and vibration ask again; the login page's scale goes on beside it. `tests/shell/test_wf_busy.py`.

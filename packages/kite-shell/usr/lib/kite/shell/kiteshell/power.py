@@ -316,7 +316,7 @@ class KeyWatch:
             raise OSError("no compositor socket")
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(2.0)
-        self.sock.connect(path)
+        wf.knock(self.sock, path, 2.0)
         return wf
 
     def start(self):
@@ -401,22 +401,47 @@ class PowerButton:
         except GLib.Error as e:
             log("no system bus (%s)" % e.message)
         self.watch_power()
-        self.keys = KeyWatch(self.key)
-        self.keys.on_closed = self.release
-        try:
-            self.keys.start()
-        except OSError as e:
-            # Without the key the inhibitor would make the button do nothing.
-            log("power key not taken, logind keeps it (%s)" % e)
-            self.keys = None
-            return self
-        self.inhibit()
+        self.take_key()
         return self
+
+    AGAIN_S, MOST = 5, 60               # a compositor that had no time to answer is asked again
+    again = 0
+
+    def take_key(self, tried=0):
+        """From the compositor; once more when it was busy, or when the connection was cut."""
+        self.again = 0
+        keys = KeyWatch(self.key)
+        try:
+            keys.start()
+        except (OSError, ValueError) as e:
+            # Without the key the inhibitor would make the button do nothing.
+            keys.close()
+            if tried == 0:
+                log("power key not taken, logind keeps it (%s)" % e)
+            if isinstance(e, (TimeoutError, BlockingIOError)) and tried < self.MOST:
+                self.again = GLib.timeout_add_seconds(self.AGAIN_S, lambda: self.take_key(tried + 1) and False)
+            return
+        if tried:
+            log("power key taken at last")
+        self.keys = keys
+        keys.on_closed = self.lost
+        self.inhibit()
+
+    def lost(self):
+        """The connection is gone: with the compositor, or cut while this program stood still."""
+        self.keys = None
+        self.release()
+        if not self.again:
+            self.again = GLib.timeout_add_seconds(self.AGAIN_S, lambda: self.take_key(1) and False)
 
     def stop(self):
         self.stop_timers()
+        if self.again:
+            GLib.source_remove(self.again)
+            self.again = 0
         if self.keys is not None:
             keys, self.keys = self.keys, None
+            keys.on_closed = None
             keys.close()
         self.release()
         self.release_lid()

@@ -820,7 +820,10 @@ class Taskbar:
         error); its events are watched from then on."""
         if self.peek is None:
             from . import wf
-            self.peek = "kite-peek/show" in wf.methods()
+            offered = wf.methods()
+            if not offered:                     # busy: asked again at the next button
+                return False
+            self.peek = "kite-peek/show" in offered
             if self.peek and self.peek_watch is None:
                 self.peek_watch = wf.Watch(self.on_peek_event, method="kite-peek/watch",
                                            again=lambda: self.set_peek_for(None))

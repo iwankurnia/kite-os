@@ -31,6 +31,7 @@ import json
 import os
 import socket
 import struct
+import time
 
 
 MOST = 32 << 20                 # bytes of one message: more is text read as a length, after a cut
@@ -39,6 +40,10 @@ AGAIN_MS = (1000, 2000, 5000, 15000, 60000)      # tries for a new connection; t
 
 class Error(Exception):
     pass
+
+
+class Busy(Error):
+    """The compositor is there and had no time to answer: no "no"."""
 
 
 def socket_path():
@@ -83,6 +88,19 @@ def _receive(sock):
     return json.loads(_read(sock, size).decode())
 
 
+def knock(sock, path, seconds):
+    """Connect. One that stands still has no room for more callers after a while and refuses the next at once:
+    asked again for as long as SECONDS (then BlockingIOError)."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return sock.connect(path)
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.05)
+
+
 def call(method, data=None, timeout=2.0):
     path = socket_path()
     if not path:
@@ -90,9 +108,11 @@ def call(method, data=None, timeout=2.0):
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout)
-            s.connect(path)
+            knock(s, path, timeout)
             _send(s, method, data)
             answer = _receive(s)
+    except (TimeoutError, BlockingIOError) as e:
+        raise Busy("compositor did not answer: %s" % e)
     except (OSError, ValueError) as e:
         raise Error("compositor did not answer: %s" % e)
     if isinstance(answer, dict) and "error" in answer:
@@ -121,7 +141,7 @@ class Line:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             self.sock.settimeout(self.FULL)
-            self.sock.connect(path)
+            knock(self.sock, path, self.FULL)
         except OSError:
             self.close()
             return False
@@ -149,7 +169,6 @@ class Line:
     def ask(self, method, data=None, timeout=2.0):
         """The answer. Error when it was refused or takes longer; in the second case it is done all the same."""
         import select
-        import time
         found = []
         if not self.order(method, data, found.append):
             raise Error("no compositor")
@@ -250,13 +269,24 @@ def views():
     return order_views(call("window-rules/list-views"))
 
 
+_patience = 15.0                # s in this program's life that methods() waits beyond the usual two
+
+
 def methods():
     """The IPC methods this compositor offers (a set; empty when it cannot
-    tell), to see whether an optional plug-in such as kite-peek is there."""
+    tell), to see whether an optional plug-in such as kite-peek is there.
+    Most ask once, as the shell starts, and a compositor that was busy just
+    then was taken for one without the plug-ins until the next sign-in: no
+    Task view, no edge swipes, no "Not responding". So it gets its time; there
+    is nothing to show without it anyway."""
+    global _patience
+    began = time.monotonic()
     try:
-        answer = call("list-methods")
+        answer = call("list-methods", timeout=2.0 + _patience)
     except Error:
         return set()
+    finally:
+        _patience = max(0.0, _patience - max(0.0, time.monotonic() - began - 2.0))
     return set(answer.get("methods", [])) if isinstance(answer, dict) else set()
 
 
@@ -282,7 +312,7 @@ class Watch:
             from gi.repository import GLib
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.settimeout(2.0)
-            self.sock.connect(path)
+            knock(self.sock, path, 2.0)
             _send(self.sock, self.method, self.data)
             _receive(self.sock)                      # the "ok" answer
             self.source = GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT,
