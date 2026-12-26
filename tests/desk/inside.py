@@ -94,7 +94,7 @@ env.update(WLR_HEADLESS_OUTPUTS="1")
 if O["app"]:
     with open("/tmp/wayfire.ini", "w") as f:
         f.write("[core]\nplugins = place ipc ipc-rules stipc wm-actions grid xdg-activation\nxwayland = false\n[input]\ncursor_theme = none\n")
-    env.update(XDG_CURRENT_DESKTOP="KiteOS", KITE_SESSION="wayland", _WAYFIRE_SOCKET=RUN + "/kite-wayfire.socket")
+    env.update(XDG_CURRENT_DESKTOP="KiteOS:GNOME", KITE_SESSION="wayland", _WAYFIRE_SOCKET=RUN + "/kite-wayfire.socket")
     # icons, letters and accent of a KiteOS account (the session does this itself)
     subprocess.run(["/usr/lib/kite/shell/kite-shell-init"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     main = start(["wayfire", "-c", "/tmp/wayfire.ini"])
@@ -103,7 +103,7 @@ else:
 wait(lambda: main.poll() is not None or os.path.exists(RUN + "/wayland-1") and os.path.exists(RUN + "/kite-wayfire.socket"), 15, "the compositor did not start")
 if main.poll() is not None or not os.path.exists(RUN + "/wayland-1"):
     sys.exit("desk: the compositor ended with %s" % main.poll())
-env.update(WAYLAND_DISPLAY="wayland-1", XDG_CURRENT_DESKTOP="KiteOS", XDG_SESSION_TYPE="wayland", KITE_SESSION="wayland", GDK_BACKEND="wayland",
+env.update(WAYLAND_DISPLAY="wayland-1", XDG_CURRENT_DESKTOP="KiteOS:GNOME", XDG_SESSION_TYPE="wayland", KITE_SESSION="wayland", GDK_BACKEND="wayland",
            WAYFIRE_SOCKET=RUN + "/kite-wayfire.socket",
            XDG_DATA_DIRS="/usr/local/share:/usr/share/kite/shell/xdg:/usr/share/kite/xdg:/usr/share",
            XDG_CONFIG_DIRS="/usr/share/kite/shell/xdg-config:/usr/share/kite/xdg-config:/etc/xdg")

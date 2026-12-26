@@ -55,7 +55,9 @@ if [ -r "$locale_conf" ]; then
 fi
 
 export XDG_SESSION_TYPE=wayland
-export XDG_CURRENT_DESKTOP=KiteOS
+# GNOME as the second name, as other desktops on GTK have it: programs that know only the great ones ask GNOME's settings
+# then (the proxy: Brave, GLib, libproxy) and its keyring (Electron apps wrote passwords down in the clear before).
+export XDG_CURRENT_DESKTOP=KiteOS:GNOME
 export XDG_SESSION_DESKTOP=kite
 export KITE_SESSION=wayland
 

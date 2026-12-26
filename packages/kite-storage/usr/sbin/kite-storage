@@ -61,6 +61,11 @@ export EXT_FSTYPE
 # shellcheck disable=SC1090
 [ -r "$CONF" ] && . "$CONF"
 EXT_MOUNT=${KITE_EXT_MOUNT:-$EXT_MOUNT}
+# The proxy of Settings > Network (kite-proxy writes it down for root): apt has a file of its own, Flatpak asks the environment.
+while IFS='=' read -r name value; do
+    case $name in http_proxy|https_proxy|no_proxy) [ -n "${!name:-}" ] || export "$name=$value" ;; esac
+done < <(cat "${KITE_PROXY_FILE:-/etc/kite/proxy}" 2>/dev/null || true)
+unset name value
 
 log()  { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
 warn() { printf '%s: warning: %s\n' "$PROG" "$*" >&2; }

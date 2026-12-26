@@ -1984,8 +1984,21 @@ def finish():
     return rc
 
 
+def use_proxy(path=None):
+    """The proxy of Settings > Network (kite-proxy keeps it for root), for this program and what it starts."""
+    try:
+        with open(path or os.environ.get("KITE_PROXY_FILE", "/etc/kite/proxy"), encoding="ascii", errors="replace") as f:
+            rows = [row.strip().split("=", 1) for row in f if "=" in row and not row.startswith("#")]
+    except OSError:
+        return
+    for name, value in rows:
+        if name in ("http_proxy", "https_proxy", "no_proxy"):
+            os.environ.setdefault(name, value)
+
+
 def main(args):
     global LOCKED
+    use_proxy()
     mine = LOCKED is None
     try:
         return do(args)

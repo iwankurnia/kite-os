@@ -23,6 +23,7 @@ connection "KiteOS hotspot" in mode "ap", shared IPv4, WPA2; beside the Wi-Fi
 connection on cards that can do both, through a second interface; it never
 starts by itself); this page has its own Controller only while on screen.
 """
+import os
 import shutil
 
 import gi
@@ -32,7 +33,7 @@ from gi.repository import Gio, GLib, GObject, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import hotspot, net, netconf, netdialogs, widgets, wifipanel  # noqa: E402
+from .. import hotspot, net, netconf, netdialogs, util, widgets, wifipanel  # noqa: E402
 from ..formdialog import FormDialog  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
@@ -967,6 +968,22 @@ class Page(BasePage):
         settings.set_string("mode", mode)
         Gio.Settings.sync()
         self.show_proxy()
+        self.proxy_for_root(mode)
+
+    def proxy_for_root(self, mode):
+        """Updates and App Centre work as root, which has none of a person's settings: kite-proxy writes it down there."""
+        argv = root_proxy_argv(mode)
+        if argv is None:
+            if mode == "auto":
+                self.say("Apps use the setup script. Updates and App Centre cannot: they need a proxy server set by hand.")
+            return
+
+        def done(answer):
+            code, _said = answer
+            if code in (126, 127) or code:
+                self.say("Apps follow this. For updates and App Centre an administrator's password is needed: save the proxy again."
+                         if code in (126, 127) else "Apps follow this. It could not be set for updates and App Centre.", "error")
+        kiteui.run_async(lambda: util.run(argv, timeout=300), done)
 
 
 def open_editor():
@@ -983,6 +1000,19 @@ def open_editor():
 def proxy_schema():
     source = Gio.SettingsSchemaSource.get_default()
     return source.lookup("org.gnome.system.proxy", True) if source is not None else None
+
+
+def root_proxy_argv(mode, kept="/etc/kite/proxy"):
+    """What has to be told to kite-proxy, or None: nothing."""
+    tool = "/usr/sbin/kite-proxy"
+    if not os.path.exists(tool):
+        return None
+    if mode == "manual":
+        import kiteproxy
+        found = kiteproxy.env()
+        if found:
+            return ["pkexec", tool, "set", found["https_proxy"], "--not", found.get("no_proxy", "")]
+    return ["pkexec", tool, "off"] if os.path.exists(kept) else None
 
 
 def proxy_settings():
