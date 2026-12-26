@@ -137,7 +137,8 @@ class Page(BasePage):
 
         about = widgets.note("Backups are not encrypted: anyone with the drive can read them. Caches, the "
                              "Trash and container images are left out; containers' volumes are in, "
-                             "except files that only the container may read. Each backup is a dated "
+                             "except files that only the container may read. Folders that App Centre keeps on "
+                             "the external disk are in; other drives and network folders are not. Each backup is a dated "
                              "folder; files that did not change are shared between them, so a backup costs only what changed. Old backups are thinned "
                              "out: every one from the last day, one a day for two weeks, one a week for three "
                              "months, one a month after that, and the oldest go first when the drive is "
