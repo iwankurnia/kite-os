@@ -244,6 +244,9 @@ def test_the_page_opens_in_a_browser_of_its_own(tmp_path):
     assert argv[0] == "brave-browser-stable" and argv[-1] == "--app=" + tool.URL and tool.URL.startswith("http://")
     assert "--no-proxy-server" in argv and "--user-data-dir=" + str(tmp_path) in argv
     assert json.loads((tmp_path / "Local State").read_text())["dns_over_https"]["mode"] == "off"
+    # nothing of the page's on this computer: no file saved (3: none at all), no store beside the browser's memory
+    prefs = json.loads((tmp_path / "Default" / "Preferences").read_text())
+    assert prefs["download_restrictions"] == 3 and not prefs["download"]["prompt_for_download"] and "--incognito" in argv
     argv = tool.command(str(tmp_path), tool.URL, lambda name: name == "firefox-esr")
     assert argv[0] == "firefox-esr" and 'user_pref("network.proxy.type", 0);' in (tmp_path / "user.js").read_text()
     assert tool.command(str(tmp_path), tool.URL, lambda _name: None) is None
