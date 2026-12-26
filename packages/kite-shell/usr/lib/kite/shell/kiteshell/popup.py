@@ -299,6 +299,17 @@ def toasts(show):
         print("kiteshell.popup: notification pop-ups: %s" % e)
 
 
+def toasts_aside(room):
+    """The cards stand ROOM px from the right edge: beside a card that is open there, an alarm's lay over its sliders."""
+    try:
+        from . import notify
+        server = notify.server()
+        if server is not None:
+            server.step_aside(room)
+    except Exception as e:
+        print("kiteshell.popup: notification pop-ups: %s" % e)
+
+
 def shade_toasts(open_):
     """A shade or a card under the status bar opened (OPEN_) or closed: the notification cards step away
     while it is open (kiteshell.notify, shade())."""
@@ -479,6 +490,8 @@ class Popup:
         _current = self
         self.mark_anchor(anchor)
         toasts(False)
+        for soon in (60, 300):                    # (and when it has slid in)
+            GLib.timeout_add(soon, self.move_toasts)
         try:
             self.shown()
         except Exception as e:
@@ -512,6 +525,7 @@ class Popup:
         self.mark_anchor(None)
         if _current is None:
             toasts(True)
+            toasts_aside(0)
             if self.shade or self.dropping:
                 shade_toasts(False)
                 autohide.hold("field", False)
@@ -600,6 +614,17 @@ class Popup:
         rect.x, rect.y, rect.width, rect.height = x, y, w, h
         self.card_rect = (x, y, w, h)
         return True
+
+    def move_toasts(self):
+        """Once the card has its size (a taskbar's, at the right)."""
+        if not self.is_open or self.shade or self.dropping or self.window is None:
+            return False
+        area = self.card.get_allocation()
+        x, _y, w, _h = self.card_rect if self.overlay is not None else (area.x, area.y, area.width, area.height)
+        width = self.window.get_allocated_width()
+        if w > 1 and x + w / 2.0 > width / 2.0:
+            toasts_aside(width - x)
+        return False
 
     def cover_other_monitors(self, display, mine):
         for i in range(display.get_n_monitors()):

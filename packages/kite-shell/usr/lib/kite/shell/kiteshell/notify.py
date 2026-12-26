@@ -140,6 +140,7 @@ EXPIRED, DISMISSED, CLOSED, UNDEFINED = 1, 2, 3, 4      # NotificationClosed rea
 NAMESPACE = "kite-notify"
 CARD_WIDTH = 360
 GAP = 8                  # px between cards, and to the taskbar and the screen's edge
+CARD_WIDE = 420          # px that a stack of cards takes with its room, when none has been seen yet
 ROOM = 48                # px of clear window above and left of the stack: the room the
                          # cards' soft shadow needs (GTK draws a 24 px blur over 40 px wide;
                          # the taskbar and the screen's edge, GAP away, cut it below and
@@ -1867,6 +1868,16 @@ def _make_server(app):
                     if note is None or not self.stays_up(note):
                         self.close(note_id, EXPIRED)
 
+        def step_aside(self, room):
+            """kiteshell.popup: ROOM px at the right are taken by a card that is open there (0: none any more)."""
+            if self.win is None or self.top or not GtkLayerShell.is_supported():
+                return
+            from . import screens
+            monitor = screens.main_monitor()
+            wide = monitor.get_geometry().width if monitor is not None else 0
+            need = self.win.get_allocated_width() if self.win.get_visible() else CARD_WIDE
+            GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.RIGHT, room if room + need <= wide else 0)
+
         def suppress(self, on):
             """kiteshell.popup: a panel pop-up opened (ON) or closed. The
             cards no longer step aside for it (owner, 2026-12-08: they stay
@@ -1982,6 +1993,10 @@ def _make_server(app):
             acted = key != "default" or has_default
             if acted:
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
+            else:                               # as a click in the list: the app that sent it
+                rec = self.store.past_record(note_id)
+                if rec is not None:
+                    self.start_app(rec)
             if not note.resident or not acted:
                 self.close(note_id, DISMISSED)
             self.opened(note_id)                # it stays in the list (a history), read

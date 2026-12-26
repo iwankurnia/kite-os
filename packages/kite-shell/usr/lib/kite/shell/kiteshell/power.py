@@ -721,6 +721,10 @@ class PowerButton:
 
     @staticmethod
     def run(cmd):
+        from . import sessionend
+        if sessionend.takes(cmd):
+            sessionend.start(cmd[1])
+            return
         try:
             GLib.spawn_async(cmd, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
                              | GLib.SpawnFlags.STDERR_TO_DEV_NULL)

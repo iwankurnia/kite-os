@@ -815,6 +815,12 @@ def reset_desktop():
         build()
     for key, value in DEFAULT_THEME.items():
         gsettings_set(key, value)
+    # High contrast is a theme and a key that apps ask: without it Settings said "off" and apps stayed in contrast.
+    try:
+        subprocess.run(["gsettings", "reset", "org.gnome.desktop.a11y.interface", "high-contrast"], timeout=5,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
     # The accent from KiteOS's wallpaper again (in the background: it waits
     # a few seconds before tidying the old theme copy away).
     try:

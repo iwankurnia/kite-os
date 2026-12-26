@@ -129,7 +129,7 @@ class Page(BasePage):
     title = "Battery"
     icon = "battery-symbolic"
     keywords = ("power", "battery saver", "performance", "balanced", "charge", "charging", "sleep", "suspend",
-                "screen off", "lock", "idle", "energy", "mode", "health", "battery health", "cycle", "capacity")
+                "screen off", "screensaver", "lock", "idle", "energy", "mode", "health", "battery health", "cycle", "capacity")
     rows = (("mode", "Power mode", "battery saver balanced best performance"),
             ("level", "Battery", "charge level percent time left"),
             ("percentage", "Show battery percentage", "battery percent per cent number charge taskbar status bar icon"),

@@ -262,6 +262,7 @@ class Shell(Gtk.Application):
 
 
 def main(argv):
+    GLib.set_application_name("KiteOS")         # who a notification of the shell's own is from
     app = Shell()
     try:
         app.register(None)

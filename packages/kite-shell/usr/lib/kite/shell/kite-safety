@@ -79,8 +79,9 @@ COMMANDS = {
     "retry": ["kite-desktop-restart"],
     "lock": ["kite-lock"],
     "terminal": ["kite-terminal"],
-    "reboot": ["systemctl", "reboot"],
-    "poweroff": ["systemctl", "poweroff"],
+    # (kiteshell/sessionend.py says why when it is refused)
+    "reboot": ["python3", os.path.join(HERE, "kiteshell", "sessionend.py"), "reboot"],
+    "poweroff": ["python3", os.path.join(HERE, "kiteshell", "sessionend.py"), "poweroff"],
 }
 
 for path in (UI_LIB, SHELL_LIB, HERE):

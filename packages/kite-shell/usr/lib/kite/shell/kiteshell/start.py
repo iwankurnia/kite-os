@@ -1309,7 +1309,10 @@ def _make_start(app):
                     print("kiteshell.start: sign out: %s" % e, file=sys.stderr)
                     sid = os.environ.get("XDG_SESSION_ID")
                     cmd = ["loginctl", "terminate-session", sid] if sid else None
-            if cmd:
+            from . import sessionend
+            if cmd and sessionend.takes(cmd):
+                sessionend.start(cmd[1])
+            elif cmd:
                 try:
                     GLib.spawn_async(cmd, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL)
                 except GLib.Error as e:

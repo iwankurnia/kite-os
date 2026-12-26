@@ -354,7 +354,7 @@ def tile_text(view):
         return "Turning off…"
     if view["phase"] == ON:
         return "Hotspot: %s" % count_words(view["devices"]) if view.get("devices") else "Hotspot on"
-    return "Mobile hotspot"
+    return "Hotspot: did not start" if view.get("error") else "Mobile hotspot"
 
 
 def state_words(view):

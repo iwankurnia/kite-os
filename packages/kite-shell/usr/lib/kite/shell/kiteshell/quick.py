@@ -1193,6 +1193,9 @@ class Bluetooth:
 def run(argv):
     """Start a program and forget it. False when it is not there."""
     from gi.repository import GLib
+    from . import sessionend
+    if sessionend.takes(argv):
+        return sessionend.start(argv[1])
     try:
         GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL |
                          GLib.SpawnFlags.STDERR_TO_DEV_NULL)
@@ -3794,7 +3797,10 @@ def _make_card(app):
 
         def toggle_wifi(self):
             network = self.status.network
-            if network:
+            client = self.status.client
+            if network and not network["wifi_on"] and client is not None and not client.wireless_hardware_get_enabled():
+                self.say("Wi-Fi is switched off at the computer", "Press the key with the aeroplane or the aerial on it, or use the computer's switch.")
+            elif network:
                 self.status.set_wifi(not network["wifi_on"])
 
         # ---- the mobile hotspot (kiteshell.hotspot; the Controller is Status's) ----
@@ -3894,7 +3900,28 @@ def _make_card(app):
         def toggle_vpn(self):
             state = vpn_state(self.vpns)
             if state is not None and state["target"]:
-                self.vpn_switch(state["target"], state["action"] == "connect")
+                self.vpn_switch(state["target"], state["action"] == "connect",
+                                lambda error: error and self.say("The VPN did not connect", error))
+
+        def say(self, title, text):
+            """What went wrong with a tile: the tile itself has no room for it, and the card may be closed by now."""
+            note = Gio.Notification.new(title)
+            note.set_body(text)
+            self.app.send_notification("quick-settings", note)
+
+        def follow_vpn(self, active):
+            """NetworkManager has begun; whether it gets anywhere shows later."""
+            NM = self.NM
+
+            def changed(connection, state, reason):
+                if state == NM.ActiveConnectionState.ACTIVATED or state == NM.ActiveConnectionState.DEACTIVATED:
+                    connection.disconnect(handler)
+                if state == NM.ActiveConnectionState.DEACTIVATED and reason != NM.ActiveConnectionStateReason.USER_DISCONNECTED:
+                    words = {NM.ActiveConnectionStateReason.LOGIN_FAILED: "The name or the password was refused.",
+                             NM.ActiveConnectionStateReason.NO_SECRETS: "It needs a password: connect it in Settings > VPN.",
+                             NM.ActiveConnectionStateReason.CONNECT_TIMEOUT: "The server did not answer."}
+                    self.say("The VPN did not connect", words.get(reason, "Settings > VPN has its details."))
+            handler = active.connect("state-changed", changed)
 
         def vpn_switch(self, uuid, on, done=None):
             """Connect (ON) or disconnect the VPN UUID; DONE(error text or
@@ -3904,7 +3931,9 @@ def _make_card(app):
             def finish(result, how):
                 error = None
                 try:
-                    how(result)
+                    active = how(result)
+                    if on and active is not None and hasattr(active, "get_state_flags"):
+                        self.follow_vpn(active)
                 except GLib.Error as e:
                     error = e.message
                     print("kiteshell.quick: VPN: %s" % error)
@@ -4118,10 +4147,13 @@ def _make_card(app):
             self.show_power()
 
         def on_power_done(self, process, result):
+            asked = self.power.running
             try:
                 process.wait_finish(result)
             except GLib.Error:
                 pass
+            if process.get_if_exited() and process.get_exit_status() not in (0, 126) and asked != self.power_in_force():     # (126: closed)
+                self.say("The power mode did not change", "The computer refused it. Settings > Troubleshoot > System log says more.")
             # a choice made meanwhile runs now, even with the card closed
             self.run_power(self.power.finished(self.power_in_force()))
 
