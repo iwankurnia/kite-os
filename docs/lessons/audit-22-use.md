@@ -13,6 +13,7 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SMALL R7.** "Use mine" for a language that is ready says "Making the language ready" while it works. "KiteOS itself is in English only", yet "The login screen ... now use Hindi": what it changes there (dates) is not said.
 - **SMALL R8.** "Sign out now? All your apps are closed." reads as if they were closed already: "will be closed".
 - **SMALL R9.** The row with the turning circle: circle and words stand 2 and 4 px further left than those of the rows above (pictures b4, c4). "The disk is full" ends without a full stop after a sentence that has one.
+- **SMALL R11.** Text at 125 %: the list of languages stays 420 px wide and cuts the English names, the ones that are looked for: "German (Germa…", "Lingála (Repibiki demokratiki ya Kongó) · …". Picture Ob.png.
 - **SMALL R10.** Between Choose and "Add this language?" a second or more passes with nothing to see (`kite-language missing`), and the button can be pressed again meanwhile.
 
 ## Hotel Wi-Fi
@@ -52,3 +53,23 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SHOULD L3. Calculator, German formats: "1.000*2" is 2.** "1.234,56" and "1.234.567" are understood, a single "1.000", the way every bill there writes a thousand, silently is 1. Ask or say it, at least ("1.000 read as 1"). Picture ca.png. "3,14.15" is answered with "Unexpected '0.15'", which nobody typed.
 - **SMALL L4.** The calendar's date is put together from English pieces: "27 12月 2026" and "12月 2026" (year first: "2026 12月 27") for 2026年12月27日 and 2026年12月; "27 Dezember 2026" without its full stop after 27; "2026 Dezember 27" with the year first. Each region has its own form for it (GLib's or ICU's).
 - Fine: nothing turned round, nothing cut; Start, Quick settings, desktop, Settings, dialogs, lock and login pages, letters of ar, ja, de.
+
+## Files, the new view
+- **MUST F1. Ctrl+drag of chosen files leaves out the one held:** choose file 1, 2 and 3, hold Ctrl, drag file 2 into a folder: 1 and 3 are copied, 2 is not, nothing says so. With one chosen file nothing at all happens, though its picture hangs on the pointer. The press takes the held file out of the choice at once (`grid.py`); it should do so when the button is let go without a drag, as a plain click on one of several does now. Also with the drag begun first it works.
+- **SHOULD F2. The pointer shows "+" (a copy) while files are moved:** dragging without a key into a folder of the same disk shows the plus and then says "Moved 2 items". Pictures G4, J.png.
+- **SMALL F3.** Dragging several shows the picture and name of one of them and no number.
+- **SMALL F4.** Menus name the key "Return" ("Open  Return", "Ctrl+Return"); every sentence of KiteOS says Enter.
+- **SHOULD F5. Changing to Details throws away the choice of files:** three chosen in Icons, still three in Tiles; Ctrl+Shift+6: one; back in Icons: one. (Sorting, F5, a new file and another tab keep it.)
+- **SHOULD F6. High contrast: chosen files can hardly be seen,** a pale blue behind the name (in Tiles without any line round it), where every other list of KiteOS has a dark outline. Pictures Oa.png, Ob.png.
+- **SMALL F7.** An empty text file, as New > Text makes it, has the page with the cogwheel of a program ("Empty document"), whatever its name ends in. Picture M.png.
+- Fluid: 5,000 files on this busy laptop: everything under 135 ms, sorting by size 128 and 220 ms.
+- Good: rubber band, also with Ctrl; Shift, Ctrl, Home, End, Page Down, typed names, Ctrl+Space; renaming, undo and redo; dragging into folders, to the side bar, the Trash, the desktop; right click on one, several, none; tap, long press.
+
+## Preview, Paint, printing, Video
+- **SMALL P1.** Paint: Select all and Copy of a picture of 24 megapixels holds the window up for 390 ms (saving it 55 ms, a stroke 5 ms).
+- **SMALL P2.** Paint, closed while it saves and something was drawn meanwhile: it says "the window closes when it is done", then stays open, with small words at the foot. The usual question (Save / Don't save) at that point would be plainer. Nothing is lost.
+- **SMALL P3.** The print window: its first table heading, the narrow one with the picture of the printer, has no name for a screen reader (GTK's own). After Preview the print window is gone: Ctrl+P and all choices again.
+- Good: Ctrl+S twice in Preview, closing right after it, both photos whole; subtitles stand above the bar while paused, also at 360 x 400 and after a jump; the preview's title.
+- Not seen: the wheel over sliders and boxes (a desk has no wheel; only its test), Screenshot with a large screen, a finger that drags a file.
+
+Looked at besides, nothing to mend: Region, Network and Battery at 360 x 400, also dark with text at 125 %; Quick settings' Wi-Fi with "Sign in", dark at 125 %; the notification with a VPN on; nothing opens over a locked screen; "No internet" after five seconds and gone at once; changes of network seven in a row; an app of KiteOS has no "Uninstall" in Start.
