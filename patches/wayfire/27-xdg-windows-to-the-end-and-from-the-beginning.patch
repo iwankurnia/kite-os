@@ -6,6 +6,10 @@ Description: Windows and menus are not used after their end, nor told anything b
  parent, which can go before the menu does; it is a weak one now, as in
  Wayfire 0.10.
  .
+ A menu with a menu of its own, too: closing the one took the keyboard from it,
+ and that closed both once more, from inside, so that wlroots went on with a
+ freed menu. A menu is closed from the idle now, never from another event.
+ .
  And one with the beginning: a window or menu got a configure event before its
  first commit (its size when it was maximised, its place, its decoration). A
  program may answer that, draw, and hide again, which wlroots 0.18 holds for
@@ -219,15 +223,23 @@ Last-Update: 2026-12-27
      {
          // 'toplevel' popups are responsible for closing their popup tree when the parent loses focus.
          // Note: we shouldn't close nested popups manually, since the parent popups will destroy them as well.
-@@ -120,6 +121,7 @@ wayfire_xdg_popup::wayfire_xdg_popup(wlr_xdg_popup *popup) : wf::view_interface_
+@@ -120,6 +121,15 @@ wayfire_xdg_popup::wayfire_xdg_popup(wlr_xdg_popup *popup) : wf::view_interface_
      }
  
      on_surface_commit.set_callback([&] (void*) { commit(); });
 +    on_surface_commit.connect(&popup->base->surface->events.commit); // the first one is soon
++    idle_close.set_callback([&] ()
++    {
++        auto keep = shared_from_this();
++        if (this->popup && is_mapped())
++        {
++            wlr_xdg_popup_destroy(this->popup);
++        }
++    });
  
      LOGI("New xdg popup");
      this->main_surface = std::make_shared<wf::scene::wlr_surface_node_t>(popup->base->surface, true);
-@@ -152,16 +154,22 @@ wayfire_xdg_popup::wayfire_xdg_popup(wlr_xdg_popup *popup) : wf::view_interface_
+@@ -152,16 +162,22 @@ wayfire_xdg_popup::wayfire_xdg_popup(wlr_xdg_popup *popup) : wf::view_interface_
      });
      parent_app_id_changed.set_callback([=] (auto)
      {
@@ -255,7 +267,7 @@ Last-Update: 2026-12-27
  }
  
  wayfire_xdg_popup::~wayfire_xdg_popup() = default;
-@@ -172,15 +180,15 @@ std::shared_ptr<wayfire_xdg_popup> wayfire_xdg_popup::create(wlr_xdg_popup *popu
+@@ -172,15 +188,15 @@ std::shared_ptr<wayfire_xdg_popup> wayfire_xdg_popup::create(wlr_xdg_popup *popu
  
      self->surface_root_node = std::make_shared<wayfire_xdg_popup_node>(self);
      self->set_surface_root_node(self->surface_root_node);
@@ -274,7 +286,7 @@ Last-Update: 2026-12-27
      {
          close();
          return;
-@@ -188,7 +196,7 @@ void wayfire_xdg_popup::map()
+@@ -188,7 +204,7 @@ void wayfire_xdg_popup::map()
  
      update_position();
  
@@ -283,7 +295,7 @@ Last-Update: 2026-12-27
      auto target_layer = wf::scene::layer::UNMANAGED;
      if ((int)parent_layer > (int)wf::scene::layer::WORKSPACE)
      {
-@@ -197,6 +205,7 @@ void wayfire_xdg_popup::map()
+@@ -197,6 +213,7 @@ void wayfire_xdg_popup::map()
  
      wf::scene::readd_front(get_output()->node_for_layer(target_layer), get_root_node());
  
@@ -291,7 +303,7 @@ Last-Update: 2026-12-27
      on_surface_commit.connect(&popup->base->surface->events.commit);
      priv->set_mapped_surface_contents(main_surface);
      priv->set_mapped(main_surface->get_surface());
-@@ -229,7 +238,6 @@ void wayfire_xdg_popup::unmap()
+@@ -229,7 +246,6 @@ void wayfire_xdg_popup::unmap()
  
      priv->unset_mapped_surface_contents();
      priv->set_mapped(nullptr);
@@ -299,7 +311,7 @@ Last-Update: 2026-12-27
  
      emit_view_unmap();
      priv->set_enabled(false);
-@@ -237,13 +245,22 @@ void wayfire_xdg_popup::unmap()
+@@ -237,13 +253,22 @@ void wayfire_xdg_popup::unmap()
  
  void wayfire_xdg_popup::commit()
  {
@@ -323,7 +335,7 @@ Last-Update: 2026-12-27
      {
          return;
      }
-@@ -274,13 +291,18 @@ void wayfire_xdg_popup::unconstrain()
+@@ -274,13 +299,18 @@ void wayfire_xdg_popup::unconstrain()
          auto as_popup = dynamic_cast<wayfire_xdg_popup*>(toplevel_parent);
          if (as_popup)
          {
@@ -343,7 +355,7 @@ Last-Update: 2026-12-27
      if (!get_output() || !toplevel_parent)
      {
          return;
-@@ -295,11 +317,13 @@ void wayfire_xdg_popup::unconstrain()
+@@ -295,21 +325,23 @@ void wayfire_xdg_popup::unconstrain()
  
  void wayfire_xdg_popup::destroy()
  {
@@ -353,11 +365,25 @@ Last-Update: 2026-12-27
      on_new_popup.disconnect();
      on_ping_timeout.disconnect();
      on_reposition.disconnect();
++    idle_close.disconnect();
 +    popup->base->data = nullptr;
      popup = nullptr;
  }
  
-@@ -430,6 +454,29 @@ void create_xdg_popup(wlr_xdg_popup *popup)
+ void wayfire_xdg_popup::close()
+ {
+     LOGC(VIEWS, "Closing xdg-popup ", self(), " ", is_mapped());
+-    if (is_mapped())
+-    {
+-        wlr_xdg_popup_destroy(popup);
+-    }
++    /* Not from here: a menu that goes away moves the keyboard, and that closes the menu it belongs to, with it once
++     * more, while wlroots is still at it. (Nor from the commit that shows it.) */
++    idle_close.run_once();
+ }
+ 
+ void wayfire_xdg_popup::ping()
+@@ -430,6 +462,29 @@ void create_xdg_popup(wlr_xdg_popup *popup)
  
  static wlr_xdg_shell *xdg_handle = nullptr;
  static wf::wl_listener_wrapper on_xdg_created;
@@ -387,7 +413,7 @@ Last-Update: 2026-12-27
  
  void wf::init_xdg_shell()
  {
-@@ -449,12 +496,18 @@ void wf::init_xdg_shell()
+@@ -449,12 +504,18 @@ void wf::init_xdg_shell()
              }
          });
          on_xdg_created.connect(&xdg_handle->events.new_toplevel);
@@ -417,3 +443,11 @@ Last-Update: 2026-12-27
      wlr_xdg_popup *popup;
      void map();
      void unmap();
+@@ -66,6 +66,7 @@ class wayfire_xdg_popup : public wf::view_interface_t
+     wf::geometry_t geometry{100, 100, 0, 0};
+ 
+     wf::wl_listener_wrapper on_surface_commit;
++    wf::wl_idle_call idle_close;
+     std::shared_ptr<wf::scene::wlr_surface_node_t> main_surface;
+     std::shared_ptr<wayfire_xdg_popup_node> surface_root_node;
+ 

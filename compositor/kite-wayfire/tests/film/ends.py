@@ -61,6 +61,42 @@ def closed_menu(s):
     stands(s, "its surface asks for the keyboard and to keep the screen on")
 
 
+def menu_in_a_menu(s):
+    """Menus of menus, opened while Alt+Tab's card, or Task view, has the keyboard: when it is given back they are closed, each once."""
+    other = program(s)
+    s.window("one", BLUE)
+    s.window("two", GREY)
+    for how, begin, end in (("Alt+Tab", "kite-switcher/next", "kite-switcher/cancel"), ("Task view", "kite-overview/open", "kite-overview/close"),
+                            ("a program closes them", None, None)):
+        w = P.Window(other, "with menus", GREY)
+        s.wait(lambda: other.sync() or s.view("with menus") is not None)
+        s.ipc.ask("window-rules/focus-view", id=s.view("one")["id"])
+        if begin:
+            s.ipc.ask(begin)
+            s.settle()
+        menus = [P.Popup(w, (20, 20, 200, 150), grab=True)]
+        for _ in range(3):
+            menus.append(P.Popup(menus[-1], (100, 40, 180, 150), BLUE, grab=True))
+        s.settle()
+        other.sync()
+        if end:
+            s.ipc.ask(end)
+        else:
+            for m in reversed(menus):
+                m.gone()
+        s.settle()
+        for _ in range(3):
+            other.sync()
+        s.ok(f"{how}: the window's program goes on", s.view("with menus") is not None)
+        if end:
+            s.ok(f"{how}: its menus are closed", all(m.closed for m in menus), str([m.closed for m in menus]))
+            for m in reversed(menus):
+                m.gone()
+        w.gone()
+    s.reset()
+    stands(s, "windows open as ever")
+
+
 def half_a_window(s):
     """A window that closes while it has been asked for another size, and whose program takes its time between the two halves of the end."""
     for wait in (0.05, 0.7):
@@ -483,4 +519,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back]
+ENDS = [closed_menu, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back]

@@ -267,9 +267,9 @@ class Window(Surface):
 
 
 class Popup(Surface):
-    """A menu over the window OVER, at the box AT."""
+    """A menu over the window (or the menu) OVER, at the box AT; GRAB: as menus are, it takes the keyboard."""
 
-    def __init__(self, over, at, rgb=(70, 90, 70)):
+    def __init__(self, over, at, rgb=(70, 90, 70), grab=False):
         c = over.client
         super().__init__(c, "menu of " + over.name)
         x, y, w, h = at
@@ -282,6 +282,8 @@ class Popup(Surface):
         self.closed, asked = False, []
         self.xs.dispatcher["configure"] = lambda _xs, serial: asked.append(serial)
         self.pop.dispatcher["popup_done"] = lambda _p: setattr(self, "closed", True)
+        if grab:
+            self.pop.grab(c.seat, 1)
         self.surface.commit()
         c.sync()
         c.sync()
