@@ -8,3 +8,7 @@
 6. NotificationReplied went to the whole bus: to the sender only.
 7. A failed undo drops the steps before it. 8. No message over ssh. 9. A guard file that cannot be written refuses nobody. 11. `1e999` in a note; a source's empty mount point is not the drive.
 10. **Left:** a computer whose PAM has no "unix" profile but sss alone (company accounts set up by hand): the wait's profile makes sss the second one, which does not ask. Not tried with a login; no KiteOS computer is set up so. If one ever is: `pam-auth-update --disable kite-password-wait`.
+
+## Second round (at 722d1bc0)
+The mends of 1, 2, 4, 5, 6 held; patch 19 and the rest of the compositor held. Mended after it: Text Editor compares the file itself at each save (it forgot its warning when closed without an answer, and noticed nothing behind a link or within 0.6 s of
+its own saving); photos with fill bytes; a hand-made note; patch 24, a dark screen that a screen tool switched off for good.

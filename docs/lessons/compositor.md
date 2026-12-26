@@ -43,3 +43,6 @@ the driver had never seen the shaders).
 - kite-shell's Depends: `kite-wayfire-plugins (>= 0.5.43)`; its Recommends: `kite-wayfire (>= 0.9.0-5+kite3)`. Nothing breaks when only one of them is new.
 - An updated computer needs a sign-out: the compositor and its plug-ins are loaded at the sign-in.
 - After the merge take `claude/lessons-compositor` out of the branches in films.yml.
+- **Found by the first auditor (patch 24):** while a screen was dark, any request of wlr-randr's kind (a turn, another screen's place) switched it off for good, in every KiteOS so far: a dark screen is told of as "off", and the tool gives that back. It stays dark now, and
+  a key lights it. Asked "off" for a screen that is dark, it is therefore only dark until the next key.
+- Known (patch 22): a program nobody may look into (file capabilities, `sudo -E grim` in Terminal) gets none of the shell's protocols, as a sandboxed one.
