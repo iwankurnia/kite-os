@@ -71,7 +71,8 @@ class Client:
         self.pointer = self.seat.get_pointer()
         self.pointer.dispatcher["button"] = lambda p, serial, time, button, state: self.presses.append((button, int(state)))
         texts = self.bind(self.ti.ZwpTextInputManagerV3, 1)
-        self.field = texts.get_text_input(self.seat) if texts else None
+        self.new_field = lambda: texts.get_text_input(self.seat)
+        self.field = self.new_field() if texts else None
         self.display.roundtrip()
 
     def _global(self, registry, name, interface, version):

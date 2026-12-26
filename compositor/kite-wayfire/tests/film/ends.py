@@ -2,6 +2,7 @@
 Wayfire or an old build can be shown to fall over each; most need the address sanitiser to be caught every time."""
 import json
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -320,34 +321,50 @@ def odd_requests(s):
     stands(s, "the others go on")
 
 
-TYPES = """
-import sys, time
-sys.path.insert(0, sys.argv[2])
-import puppet as P
-print("begins", flush=True)
-P.Client(sys.argv[1])
+X_HIDES = """
+import sys
+from Xlib import X, display
+d = display.Display()
+w = d.screen().root.create_window(0, 0, 300, 200, 0, X.CopyFromParent, background_pixel=0x3250c8)
+w.set_wm_name("once")
+w.map()
+d.sync()
 print("there", flush=True)
+sys.stdin.readline()
+w.unmap()
+d.sync()
+print("hidden", flush=True)
+sys.stdin.readline()
 """
 
 
 def types_at_once(s):
-    """An X11 window closes while it is being resized; just then a program with a text field starts."""
+    """An X11 window hides while it is being resized; just then a program with a text field starts."""
     display = s.ipc.ask("stipc/get_xwayland_display")["display"]
-    from scenes import X_ONCE
-    here = os.path.dirname(os.path.abspath(__file__))
-    for n in range(8):
-        x = subprocess.Popen([sys.executable, "-c", X_ONCE], env=dict(os.environ, DISPLAY=display), text=True,
+    fields = []
+    for _ in range(4):
+        x = subprocess.Popen([sys.executable, "-c", X_HIDES], env=dict(os.environ, DISPLAY=display), text=True,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         x.stdout.readline()
         s.wait(lambda: s.view("once") is not None and s.view("once")["activated"])
-        for i in range(6):
-            s.ipc.ask("window-rules/configure-view", id=s.view("once")["id"], geometry=dict(x=40, y=40, width=300 + 90 * i, height=200 + 70 * n))
+        server = int(subprocess.run(["pgrep", "-n", "Xwayland"], capture_output=True, text=True).stdout)
+        os.kill(server, signal.SIGSTOP)         # it hears of the size and of the end at once, and never draws the size
+        s.ipc.ask("window-rules/configure-view", id=s.view("once")["id"], geometry=dict(x=40, y=40, width=700, height=500))
+        x.stdin.write("\n")
+        x.stdin.flush()
+        time.sleep(0.1)
+        os.kill(server, signal.SIGCONT)
+        x.stdout.readline()
+        for _ in range(30):                     # (the window is let go of after half a second)
+            fields.append(s.c.new_field())
+            s.c.sync()
+            s.ipc.ask("window-rules/list-views")
+            time.sleep(0.02)
         x.kill()
-        t = subprocess.run([sys.executable, "-c", TYPES, s.out, here], text=True, capture_output=True, timeout=30)
-        s.ok("the program starts", "there" in t.stdout, t.stderr[-200:])
-        s.ipc.ask("window-rules/list-views")
         x.wait()
         s.wait(lambda: s.view("once") is None)
+    for f in fields:
+        f.destroy()
     stands(s, "windows open as ever")
 
 
