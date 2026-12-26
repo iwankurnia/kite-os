@@ -1427,6 +1427,9 @@ GC=$REPO/packages/kite-system/etc/default/grub.d/kite.cfg
 check "GRUB: hidden 1 s menu normally, 5 s menu after a failed boot (valid shell)" bash -c \
     "( . '$GC'; [ \"\$GRUB_TIMEOUT\" = 1 ] && [ \"\$GRUB_TIMEOUT_STYLE\" = hidden ] && [ \"\$GRUB_RECORDFAIL_TIMEOUT\" = 5 ] )"
 GF=$REPO/packages/kite-system/etc/grub.d/01_kite_failed_boot
+GB=$REPO/packages/kite-system/etc/grub.d/06_kite_black
+check "GRUB's menu is black, unless somebody has a picture, a theme or colours of their own" bash -c \
+    "[ -x '$GB' ] && '$GB' | grep -qx 'set menu_color_normal=light-gray/black' && [ -z \"\$(GRUB_THEME=/x '$GB')\$(GRUB_BACKGROUND=/x '$GB')\$(GRUB_COLOR_NORMAL=red/blue '$GB')\" ]"
 check "GRUB failed-boot script is executable, POSIX sh, sorts after 00_header" bash -c "[ -x '$GF' ] && sh -n '$GF' && [ \"\$(printf '%s\n' 00_header 01_kite_failed_boot 10_linux | sort | sed -n 2p)\" = 01_kite_failed_boot ]"
 mkdir -p "$T/grub"
 fake_probe() { printf '#!/bin/sh\ncase "$1" in --target=abstraction) printf "%%s\\n" "%s" ;; --target=fs) echo %s ;; esac\nexit %s\n' "$1" "$2" "${3:-0}" > "$T/grub/probe"; chmod 755 "$T/grub/probe"; }
