@@ -1,0 +1,253 @@
+"""What ended the session once, each done on purpose (found by tests/film/crowd). One scene each, so that Debian's
+Wayfire or an old build can be shown to fall over each; most need the address sanitiser to be caught every time."""
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+import film as F
+import puppet as P
+from film import H, W
+
+BLUE, GREY = (50, 80, 200), (70, 70, 74)
+
+
+def stands(s, what):
+    """Wayfire is there, and still shows a window that opens."""
+    s.settle()
+    w = s.window("after", BLUE)
+    s.ok(what, s.view("after")["mapped"])
+    s.windows.pop("after").gone()
+    s.settle()
+    return w
+
+
+def closed_menu(s):
+    """A menu that is closed because another program's window came, and its program that uses its surface once more."""
+    other = P.Client(s.out)
+    for _ in range(4):
+        w = P.Window(other, "with a menu", GREY)
+        menu = P.Popup(w, (20, 20, 200, 150))
+        s.settle()
+        other.sync()
+        s.ok("the menu is open", menu.drawn != (0, 0) and not menu.closed)
+        s.window("comes", BLUE)
+        s.wait(lambda: other.sync() or menu.closed)
+        s.ok("another program's window closes it", menu.closed)
+        for _ in range(20):                     # what the freed menu lay in is used for something else
+            s.window(f"n{_}", GREY, size=(60, 60))
+        token = other.token(menu.surface)
+        other.activation.activate(token, menu.surface)
+        wish = other.inhibitors.create_inhibitor(menu.surface)
+        other.sync()
+        wish.destroy()
+        menu.gone()
+        w.gone()
+        s.reset()
+    stands(s, "its surface asks for the keyboard and to keep the screen on")
+
+
+def half_a_window(s):
+    """A window that closes while it has been asked for another size, and whose program takes its time between the two halves of the end."""
+    for wait in (0.05, 0.7):
+        w = s.window("half", BLUE, (100, 100, 400, 300))
+        s.ipc.ask("window-rules/configure-view", id=w.id, geometry=dict(x=50, y=50, width=700, height=500))
+        w.top.destroy()
+        s.c.sync()
+        end = time.monotonic() + wait
+        while time.monotonic() < end:           # the time the size may take runs out in here
+            s.film("-").step(keep=False)
+            s.ipc.ask("window-rules/list-views")
+            time.sleep(0.01)
+        w.xs.destroy()
+        P.Surface.gone(s.windows.pop("half"))
+        stands(s, f"{wait} s between the two")
+
+
+def before_the_beginning(s):
+    """Nothing is said to a window or a menu before its first commit, or its program could do what wlroots takes for impossible."""
+    s.window("under", GREY)
+    for kind in ("window", "maximised", "menu"):
+        surface = s.c.compositor.create_surface()
+        xs = s.c.wm.get_xdg_surface(surface)
+        told = []
+        xs.dispatcher["configure"] = lambda _xs, serial: told.append(serial)
+        if kind == "menu":
+            place = s.c.wm.create_positioner()
+            place.set_size(100, 100)
+            place.set_anchor_rect(1, 1, 10, 10)
+            role = xs.get_popup(s.windows["under"].xs, place)
+        else:
+            role = xs.get_toplevel()
+            if kind == "maximised":
+                role.set_maximized()
+        deco = s.c.decorations.get_toplevel_decoration(role) if kind != "menu" else None
+        for _ in range(3):
+            s.c.sync()
+        s.ok(f"a {kind}: nothing before its first commit", not told, str(told))
+        if told:                                # drawn and hidden again: an assertion in wlroots 0.18
+            xs.ack_configure(told[-1])
+            surface.attach(s.c.buffer(P.plain(60, 60, BLUE)), 0, 0)
+            surface.commit()
+            surface.attach(None, 0, 0)
+            surface.commit()
+            s.c.sync()
+        else:
+            surface.commit()
+            s.c.sync()
+            s.c.sync()
+            s.ok(f"a {kind}: told after it", bool(told))
+        if deco:
+            deco.destroy()
+        role.destroy()
+        xs.destroy()
+        surface.destroy()
+        s.c.sync()
+    s.reset()
+    stands(s, "windows open as ever")
+
+
+def no_room(s):
+    """Panels with margins larger than the screen, and one that changes its layer first of all."""
+    for zone in (0, 100):
+        p = P.Layer(s.c, "kite-popup", "top", size=(0, 0) if zone == 0 else (0, 100), anchor=15 if zone == 0 else 1 | 4 | 8, zone=zone,
+                    margin=(H, W, H, W))
+        s.settle()
+        s.ok("told its least size", p.size[0] >= 1 and p.size[1] >= 1, str(p.size))
+        p.draw(P.plain(40, 40, GREY))
+        s.settle()
+        p.gone()
+        s.settle()
+    p = P.Layer(s.c, "kite-popup", "top", size=(100, 100), anchor=0, zone=0)
+    p.draw(P.plain(100, 100, GREY))
+    p.ls.set_layer(0)
+    p.surface.commit()
+    s.c.sync()
+    p.gone()
+    for _ in range(3):
+        q = P.Layer(s.c, "kite-popup", "top", size=(100, 100), anchor=0, zone=0)      # all panels are arranged anew
+        q.draw(P.plain(100, 100, GREY))
+        q.gone()
+    stands(s, "panels came and went")
+
+
+def fill_the_other_screen(s):
+    """A question that asks to fill the other screen fills the one its window is on; asked to go there, its window goes along."""
+    there = s.ipc.ask("wayfire/create-headless-output", width=640, height=480)["output"]
+    try:
+        s.c.outputs.clear()
+        s.c.registry.dispatcher["global"] = s.c._global
+        s.c.sync()
+        main = s.window("main", GREY)
+        q = s.window("question", BLUE, parent=main, size=(300, 200))
+        here = s.view("main")["output-id"]
+        for out in s.c.all_outputs():
+            q.top.set_fullscreen(out)
+            s.settle()
+            s.ok("it stays on its window's screen", s.view("question")["output-id"] == here)
+            q.top.unset_fullscreen()
+            s.settle()
+        s.ipc.ask("window-rules/configure-view", id=q.id, output_id=there["id"])
+        s.settle()
+        s.ok("sent there: both go", {s.view(n)["output-id"] for n in ("main", "question")} == {there["id"]})
+    finally:
+        s.ipc.ask("wayfire/destroy-headless-output", output=there["name"])
+    s.settle()
+    s.reset()
+    stands(s, "the other screen has gone again")
+
+
+def raw(s):
+    k = socket.socket(socket.AF_UNIX)
+    k.settimeout(10)
+    k.connect(s.path)
+
+    def ask(**m):
+        b = json.dumps(m).encode()
+        k.sendall(struct.pack("=I", len(b)) + b)
+    return k, ask
+
+
+def read(k):
+    """Messages until the connection ends; whether each of them was whole."""
+    data, out = b"", []
+    try:
+        while True:
+            part = k.recv(1 << 20)
+            if not part:
+                break
+            data += part
+    except TimeoutError:
+        return out, False
+    while len(data) >= 4 and len(data) >= 4 + struct.unpack("=I", data[:4])[0]:
+        n = struct.unpack("=I", data[:4])[0]
+        out.append(json.loads(data[4:4 + n]))
+        data = data[4 + n:]
+    return out, True
+
+
+def odd_requests(s):
+    """Requests over IPC that cannot be used are answered; who does not read is cut off, and not left with a part."""
+    k, ask = raw(s)
+    ipc = F.Ipc(s.path)
+    for method, data in ((5, {}), (None, {}), ("window-rules/list-views", 3), ("window-rules/focus-view", {"id": "x"}), ("wayfire/set-config-options", [1])):
+        ask(method=method, data=data)
+        n = struct.unpack("=I", k.recv(4, socket.MSG_WAITALL))[0]
+        answer = json.loads(k.recv(n, socket.MSG_WAITALL))
+        s.ok(f"{method} {data}: an answer", isinstance(answer, (dict, list)))
+    k.close()
+    ipc.ask("window-rules/list-views")
+
+    k, ask = raw(s)
+    ask(method="window-rules/events/watch", data={"events": ["view-title-changed"]})
+    w = s.window("talks", BLUE)
+    for n in range(600):                        # nobody reads
+        w.top.set_title(f"talks {n}")
+        if n % 20 == 0:
+            s.c.sync()
+    s.c.sync()
+    s.settle()
+    got, ended = read(k)
+    s.ok("who stood still is cut off", ended and 20 < len(got) < 600, f"{len(got)} {ended}")
+    names = [m["view"]["title"] for m in got if "view" in m and m["view"]["title"].startswith("talks ")]
+    s.ok("and has heard all until then", names == [f"talks {n}" for n in range(len(names))], str(names[:3]))
+    k.close()
+    s.reset()
+    stands(s, "the others go on")
+
+
+TYPES = """
+import sys, time
+sys.path.insert(0, sys.argv[2])
+import puppet as P
+print("begins", flush=True)
+P.Client(sys.argv[1])
+print("there", flush=True)
+"""
+
+
+def types_at_once(s):
+    """An X11 window closes while it is being resized; just then a program with a text field starts."""
+    display = s.ipc.ask("stipc/get_xwayland_display")["display"]
+    from scenes import X_ONCE
+    here = os.path.dirname(os.path.abspath(__file__))
+    for n in range(8):
+        x = subprocess.Popen([sys.executable, "-c", X_ONCE], env=dict(os.environ, DISPLAY=display), text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        x.stdout.readline()
+        s.wait(lambda: s.view("once") is not None and s.view("once")["activated"])
+        for i in range(6):
+            s.ipc.ask("window-rules/configure-view", id=s.view("once")["id"], geometry=dict(x=40, y=40, width=300 + 90 * i, height=200 + 70 * n))
+        x.kill()
+        t = subprocess.run([sys.executable, "-c", TYPES, s.out, here], text=True, capture_output=True, timeout=30)
+        s.ok("the program starts", "there" in t.stdout, t.stderr[-200:])
+        s.ipc.ask("window-rules/list-views")
+        x.wait()
+        s.wait(lambda: s.view("once") is None)
+    stands(s, "windows open as ever")
+
+
+ENDS = [closed_menu, half_a_window, before_the_beginning, no_room, fill_the_other_screen, odd_requests, types_at_once]

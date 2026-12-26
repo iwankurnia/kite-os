@@ -24,7 +24,8 @@ def protocols(folder):
     std = "/usr/share/wayland-protocols/"
     files = ["/usr/share/wayland/wayland.xml", std + "stable/xdg-shell/xdg-shell.xml", std + "stable/viewporter/viewporter.xml",
              std + "staging/ext-session-lock/ext-session-lock-v1.xml", std + "unstable/text-input/text-input-unstable-v3.xml",
-             std + "unstable/idle-inhibit/idle-inhibit-unstable-v1.xml", os.path.join(HERE, "protocols", "wlr-layer-shell-unstable-v1.xml")]
+             std + "unstable/idle-inhibit/idle-inhibit-unstable-v1.xml", std + "staging/xdg-activation/xdg-activation-v1.xml",
+             std + "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml", os.path.join(HERE, "protocols", "wlr-layer-shell-unstable-v1.xml")]
     out = os.path.join(folder, "proto")
     if not os.path.exists(os.path.join(out, "__init__.py")):
         os.makedirs(out, exist_ok=True)
@@ -33,7 +34,7 @@ def protocols(folder):
     sys.path.insert(0, folder)
     return [importlib.import_module("proto." + n) for n in
             ("wayland", "xdg_shell", "viewporter", "ext_session_lock_v1", "text_input_unstable_v3", "idle_inhibit_unstable_v1",
-             "wlr_layer_shell_unstable_v1")]
+             "xdg_activation_v1", "xdg_decoration_unstable_v1", "wlr_layer_shell_unstable_v1")]
 
 
 LAYERS = {"background": 0, "bottom": 1, "top": 2, "overlay": 3}
@@ -41,8 +42,8 @@ LAYERS = {"background": 0, "bottom": 1, "top": 2, "overlay": 3}
 
 class Client:
     def __init__(self, folder):
-        self.wl, self.xdg, self.vp, self.sl, self.ti, self.idle, self.layer = protocols(folder)
-        self.names = {}
+        self.wl, self.xdg, self.vp, self.sl, self.ti, self.idle, self.act, self.deco, self.layer = protocols(folder)
+        self.names, self.outputs = {}, []
         self.display = Display()
         self.display.connect()
         self.registry = self.display.get_registry()
@@ -58,6 +59,8 @@ class Client:
         self.shell = self.bind(self.layer.ZwlrLayerShellV1, 3)
         self.subs = self.bind(self.wl.WlSubcompositor, 1)
         self.inhibitors = self.bind(self.idle.ZwpIdleInhibitManagerV1, 1)
+        self.activation = self.bind(self.act.XdgActivationV1, 1)
+        self.decorations = self.bind(self.deco.ZxdgDecorationManagerV1, 1)
         self.keys, self.presses, self.surfaces = [], [], {}
         self.focus = None
         self.display.roundtrip()
@@ -73,12 +76,29 @@ class Client:
 
     def _global(self, registry, name, interface, version):
         self.names[interface] = (name, version)
+        if interface == "wl_output":
+            self.outputs.append(name)
 
     def bind(self, cls, version):
         if cls.name not in self.names:
             return None
         name, there = self.names[cls.name]
         return self.registry.bind(name, cls, min(version, there))
+
+    def all_outputs(self):
+        """Every screen there has been."""
+        return [self.registry.bind(name, self.wl.WlOutput, 1) for name in self.outputs]
+
+    def token(self, surface):
+        """What a program shows to be let to the front."""
+        got = []
+        t = self.activation.get_activation_token()
+        t.dispatcher["done"] = lambda _t, word: got.append(word)
+        t.set_surface(surface)
+        t.commit()
+        self.sync()
+        t.destroy()
+        return got[0]
 
     def _name(self, surface):
         return next((n for n, s in self.surfaces.items() if s.surface == surface), None)
@@ -239,14 +259,45 @@ class Window(Surface):
         super().gone(sync)
 
 
+class Popup(Surface):
+    """A menu over the window OVER, at the box AT."""
+
+    def __init__(self, over, at, rgb=(70, 90, 70)):
+        c = over.client
+        super().__init__(c, "menu of " + over.name)
+        x, y, w, h = at
+        place = c.wm.create_positioner()
+        place.set_size(w, h)
+        place.set_anchor_rect(x, y, 1, 1)
+        self.xs = c.wm.get_xdg_surface(self.surface)
+        self.pop = self.xs.get_popup(over.xs, place)
+        place.destroy()
+        self.closed, asked = False, []
+        self.xs.dispatcher["configure"] = lambda _xs, serial: asked.append(serial)
+        self.pop.dispatcher["popup_done"] = lambda _p: setattr(self, "closed", True)
+        self.surface.commit()
+        c.sync()
+        c.sync()
+        if asked:
+            self.xs.ack_configure(asked[-1])
+            self.draw(plain(w, h, rgb))
+
+    def gone(self, sync=True):
+        self.pop.destroy()
+        self.xs.destroy()
+        super().gone(sync)
+
+
 class Layer(Surface):
-    def __init__(self, client, name, layer, size=(0, 0), anchor=15, zone=-1, keyboard=0):
+    def __init__(self, client, name, layer, size=(0, 0), anchor=15, zone=-1, keyboard=0, margin=None):
         super().__init__(client, name)
         self.ls = client.shell.get_layer_surface(self.surface, None, LAYERS[layer], name)
         self.ls.dispatcher["configure"] = self._configure
         self.ls.set_size(*size)
         self.ls.set_anchor(anchor)
         self.ls.set_exclusive_zone(zone)
+        if margin:
+            self.ls.set_margin(*margin)
         if keyboard:
             self.ls.set_keyboard_interactivity(keyboard)
         self.surface.commit()
