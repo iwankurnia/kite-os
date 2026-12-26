@@ -868,7 +868,7 @@ def crowd(s):
     s.ipc.ask("film/end")                       # in real time
     env = dict(os.environ, DISPLAY=s.ipc.ask("stipc/get_xwayland_display")["display"])
     try:
-        for seed in range(1, int(os.environ.get("SEEDS", "3")) + 1):
+        for seed in range(1, int(os.environ.get("CROWD_SEEDS", "3")) + 1):      # (half a minute each)
             many = [subprocess.Popen(argv + [str(seed), seconds] + more, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     for argv, more in (([os.environ["CROWD_BIN"]], ["5"]), ([sys.executable, "-B", here + "/xcrowd.py"], []))]
             with tempfile.TemporaryFile("w+") as said:

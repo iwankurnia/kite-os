@@ -1,6 +1,6 @@
 # Everything still open, area compositor (branch claude/all-compositor, for KiteOS 2026.12.22)
 
-New: **kite-wayfire** patches 25 to 37, **kite-wayfire-plugins** (kite-overview, kite-decor, kite-place, kite-peek), small parts of **kite-shell** (kite-session, crashnotice, journal, report, randr). Built with the
+New: **kite-wayfire** patches 25 to 38, **kite-wayfire-plugins** (kite-overview, kite-decor, kite-place, kite-peek), small parts of **kite-shell** (kite-session, crashnotice, journal, report, randr). Built with the
 packages' own scripts, filmed at 100 % and 125 % and with the address sanitiser, and tried on the desk (`--over`) beside the released build.
 
 | Point | State |
@@ -31,8 +31,9 @@ screens that come and go) ran under the sanitiser. Each fault it found is mended
 5. A window closes while it is asked for another size, and the time for that runs out between the two halves of its end (27); the moment is very short.
 6. A window or a menu configured before its first commit that shows itself and hides (27), also one that wlroots configures by itself: an assertion.
 7. Two windows made each other's parents (37): the session stood still, or ended with a full stack.
-8. Panels with margins larger than the screen, a panel's first change of layer (29). 9. A dialog asked to fill another screen (31): the session ended, with 0. 10. An IPC request with a value of the wrong kind (30).
-11. A full-screen surface without a picture (32), and a listener that takes itself away over a click (34): by reading, no crash seen.
+8. A screen unplugged while a window on it is just opening and has a dialog older than itself (38): an assertion of Wayfire's own, named by patch 33's record.
+9. Panels with margins larger than the screen, a panel's first change of layer (29). 10. A dialog asked to fill another screen (31): the session ended, with 0. 11. An IPC request with a value of the wrong kind (30).
+12. A full-screen surface without a picture (32), and a listener that takes itself away over a click (34): by reading, no crash seen.
 
 **That one of them was the crash of that morning is not proved, and cannot be any more.** Compared too with what upstream mended since (Wayfire 0.9 to December 2026, wlroots 0.18.2 to 0.18.3 and later): 27, 29 and 30 take over e7ae118b,
 4fa04d44, 220a7a43, a1d73f58, f3086016, 03ba88ee; of wlroots' nothing that applies is left.
@@ -56,4 +57,4 @@ Two real screens (Super+P with Task view open; locked, with the lid closed and a
 - No new dependency for computers. An updated one needs a sign-out for all of it.
 - build-iso.yml's publish job now also needs the artifact `kite-symbols` (made by `debs`), and puts it on the release beside the packages; `kite-packages.sha256` lists only .debs, as before.
 - The films' image has python3-xlib now (its cache key changes with the Dockerfile).
-- To tell the phone's project: patches 26 to 30, 34 and 37 are for it as well, and tests/film/lists.c.
+- To tell the phone's project: patches 26 to 30, 34, 37 and 38 are for it as well, and tests/film/lists.c.

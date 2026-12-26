@@ -267,6 +267,43 @@ def fill_the_other_screen(s):
     stands(s, "the other screen has gone again")
 
 
+def opening_as_the_screen_goes(s):
+    """Windows that are just opening (maximised, and slow with that size), with questions older than they are, on a screen that is unplugged."""
+    there = s.ipc.ask("wayfire/create-headless-output", width=W, height=H)["output"]
+    c = program(s)
+    try:
+        s.ipc.ask("stipc/move_cursor", x=there["geometry"]["x"] + W // 2, y=there["geometry"]["y"] + H // 2)
+        s.ipc.ask("stipc/feed_button", combo="BTN_LEFT", mode="full")
+        s.settle()
+        for _ in range(3):
+            older = [P.Window(c, "question", BLUE, size=(200, 100)) for _ in range(2)]
+            main = P.Window.__new__(P.Window)
+            P.Surface.__init__(main, c, "opening")
+            main.xs = c.wm.get_xdg_surface(main.surface)
+            main.top = main.xs.get_toplevel()
+            asked = []
+            main.xs.dispatcher["configure"] = lambda _xs, serial, asked=asked: asked.append(serial)
+            main.top.set_maximized()
+            main.surface.commit()
+            c.sync()
+            c.sync()
+            main.xs.ack_configure(asked[-1])
+            main.draw(P.plain(300, 200, GREY))  # not the size it was asked for: Wayfire waits for that, half a second
+            for q in older:
+                q.top.set_parent(main.top)
+            c.sync()
+    finally:
+        s.ipc.ask("wayfire/destroy-headless-output", output=there["name"])
+    s.wait(lambda: c.sync(), 1.2)
+    left = [v for v in s.ipc.ask("window-rules/list-views") if v["title"] == "question"]
+    s.ok("the questions are on the other one", len(left) == 6 and all(v["output-id"] not in (-1, there["id"]) for v in left), str([v["output-id"] for v in left]))
+    c.display.disconnect()
+    s.wait(lambda: not any(v["title"] == "question" for v in s.ipc.ask("window-rules/list-views")))
+    s.park()
+    s.reset()
+    stands(s, "windows open as ever")
+
+
 def the_other_screen_instead(s):
     """Super+P from "only this screen" to "only that one": Task view goes along, and an only screen that goes closes it."""
     def configure(**modes):
@@ -520,4 +557,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back]
+ENDS = [closed_menu, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back]
