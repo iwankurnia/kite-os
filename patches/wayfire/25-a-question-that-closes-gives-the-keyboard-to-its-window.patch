@@ -60,7 +60,7 @@ Last-Update: 2026-12-27
      auto focus = wf::get_core().scene()->keyboard_refocus(priv->active_output);
 --- a/src/view/toplevel-view.cpp
 +++ b/src/view/toplevel-view.cpp
-@@ -153,6 +153,11 @@ void wf::toplevel_view_interface_t::set_toplevel_parent(wayfire_toplevel_view ne
+@@ -153,6 +153,11 @@
  
          wf::scene::readd_front(parent->get_root_node(), this->get_root_node());
          check_refocus_parent(parent);

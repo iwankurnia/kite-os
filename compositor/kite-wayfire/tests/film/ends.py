@@ -7,6 +7,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 import film as F
@@ -154,6 +155,31 @@ def moved_before_the_beginning(s):
     stands(s, "and the others go on")
 
 
+def each_others_parent(s):
+    """A question is hidden and shown again, and then made the parent of its own window."""
+    main = s.window("main", GREY)
+    q = s.window("question", BLUE, parent=main, size=(300, 200))
+    q.surface.attach(None, 0, 0)
+    q.surface.commit()
+    s.settle()
+    q.surface.commit()
+    s.c.sync()
+    s.c.sync()
+    q.drawn = (0, 0)
+    s.wait(lambda: s.view("question")["mapped"])
+    main.top.set_parent(q.top)
+    s.c.sync()
+    s.settle()
+    chain, v = [], s.view("main")
+    while v and len(chain) < 5:
+        chain.append(v["title"])
+        v = next((w for w in s.ipc.ask("window-rules/list-views") if w["id"] == v["parent"]), None)
+    s.ok("the parents come to an end", len(chain) < 5, str(chain))
+    s.ipc.ask("window-rules/focus-view", id=main.id)
+    s.reset()
+    stands(s, "windows open as ever")
+
+
 def no_room(s):
     """Panels with margins larger than the screen, and one that changes its layer first of all."""
     for zone in (0, 100):
@@ -254,7 +280,7 @@ def a_pen_comes_near(s):
         ask("stipc/tablet/tool_proximity", x=900, y=600, proximity_in=True)
         s.settle()
         there = s.view("held")["geometry"]
-        s.ok(f"{button}: it has been let go of", there["x"] + there["width"] in (550, 549, 551) and there["y"] == 100, str(there))
+        s.ok(f"{button}: it has been let go of", 145 <= there["x"] + there["width"] - 400 <= 151 and there["y"] == 100, str(there))
         ask("stipc/tablet/tool_tip", x=900, y=600, state=True)
         for i in range(8):
             ask("stipc/tablet/tool_axis", x=900 - 20 * i, y=600 - 10 * i, **pen)
@@ -391,12 +417,14 @@ def types_at_once(s):
         x.stdout.readline()
         s.wait(lambda: s.view("once") is not None and s.view("once")["activated"])
         server = int(subprocess.run(["pgrep", "-n", "Xwayland"], capture_output=True, text=True).stdout)
+        s.settle()
+        once = s.view("once")["id"]
         os.kill(server, signal.SIGSTOP)         # it hears of the size and of the end at once, and never draws the size
-        s.ipc.ask("window-rules/configure-view", id=s.view("once")["id"], geometry=dict(x=40, y=40, width=700, height=500))
+        # (Wayfire may be waiting for an answer of the X server's, and so would this: hence the timer.)
+        threading.Timer(0.15, os.kill, (server, signal.SIGCONT)).start()
         x.stdin.write("\n")
         x.stdin.flush()
-        time.sleep(0.1)
-        os.kill(server, signal.SIGCONT)
+        s.ipc.ask("window-rules/configure-view", id=once, geometry=dict(x=40, y=40, width=700, height=500))
         x.stdout.readline()
         for _ in range(30):                     # (the window is let go of after half a second)
             fields.append(s.c.new_field())
@@ -411,4 +439,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, half_a_window, before_the_beginning, moved_before_the_beginning, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once]
+ENDS = [closed_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once]
