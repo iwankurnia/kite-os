@@ -297,6 +297,7 @@ def make_app():
             self.delay = 0
             self.temp = None          # the picture just taken (not yet saved)
             self.saved_path, self.copied = None, False
+            self.kept_app = None
             self.saving = None        # while it is being saved: what comes after it
             self.windows = None       # which there are to pick (None: nobody can say)
             self.looking = False      # ... or not yet
@@ -675,10 +676,7 @@ def make_app():
             takes its time), then THEN(path). THEN is not called when it could not be written."""
             if not self.temp:
                 return
-            if self.saving is not None:                 # one at a time; what comes meanwhile waits
-                self.saving.append((self.temp, target, then))
-                return
-            if self.saved_path and not target:
+            if self.saving is None and self.saved_path and not target:
                 if then is not None:
                     then(self.saved_path)
                 return
@@ -688,8 +686,14 @@ def make_app():
             except OSError as e:
                 kiteui.message(self, "Could not save the screenshot", e.strerror or str(e), error=True)
                 return
+            if self.saving is not None:                 # one at a time; what comes meanwhile waits, with its picture
+                self.saving.append((temp, source, target, then))
+                return
+            self.write(temp, source, target, then)
+
+        def write(self, temp, source, target, then):
             self.saving = []
-            app = self.get_application()
+            app = self.kept_app = self.get_application() or self.kept_app       # (none any more once the window has gone)
             app.hold()
 
             def write(tmp):
@@ -710,22 +714,35 @@ def make_app():
                 waiting, self.saving = self.saving, None
                 try:
                     if self.closed:
-                        return
-                    if error is not None:
+                        pass                            # (what waits is written all the same)
+                    elif error is not None:
                         kiteui.message(self, "Could not save the screenshot", getattr(error, "strerror", None) or str(error), error=True)
-                        return
-                    if self.temp == temp:
+                    elif self.temp == temp:
                         self.saved_path = path
                         self.caption.set_text("Saved as %s" % os.path.basename(path))
                         self.save_button.set_sensitive(False)
-                    if then is not None:
+                    if error is None and then is not None and not self.closed:
                         then(path)
-                    for of, where, after in waiting:
-                        if of == self.temp and not self.closed:
-                            self.save(where, after)
+                    self.go_on(waiting)
                 finally:
                     app.release()
             kiteui.run_async(work, end, lambda e: end(None, e))
+
+        def go_on(self, waiting):
+            """The next of the saves that came in meanwhile, also of a picture taken before the one shown now."""
+            if self.saving is not None:                 # what came after the last one has begun a save of its own
+                self.saving.extend(waiting)
+                return
+            while waiting:
+                of, source, target, then = waiting.pop(0)
+                if of == self.temp and self.saved_path and target is None:
+                    source.close()                      # Save twice: it is there
+                    if then is not None and not self.closed:
+                        then(self.saved_path)
+                    continue
+                self.write(of, source, target, then)
+                self.saving.extend(waiting)
+                return
 
         def save_as(self):
             if not self.temp:

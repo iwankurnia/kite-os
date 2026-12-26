@@ -268,6 +268,41 @@ def body_screenshot(files):
     return out
 
 
+def body_another(files):
+    """Save, "Save as…", and another picture is taken while the first is still being written: nothing is dropped."""
+    app = program("kite-screenshot-app").make_app()
+    app.register(None)
+    app.activate()
+    win = app.get_windows()[0]
+    from kiteapps import shots
+    folder = os.path.dirname(files["a"]) + "/shots2"
+    shots.pictures_dir = lambda: folder
+    from gi.repository import GdkPixbuf
+
+    def take(name):
+        taken = "%s.%s" % (files["a"], name)
+        shutil.copyfile(files["a"], taken)
+        with open(taken, "ab") as f:
+            f.write(name.encode())                          # (which one it is)
+        win._taken((taken, GdkPixbuf.Pixbuf.new_from_file_at_scale(files["a"], 100, 100, True), (None, W, H)))
+
+    def which(path):
+        with open(path, "rb") as f:
+            f.seek(-3, 2)
+            return f.read().decode()
+    target = os.path.dirname(files["a"]) + "/as.png"
+    take("one")
+    win.save()
+    win.save(target=target)
+    take("two")
+    win.save()
+    until(lambda: os.path.isdir(folder) and len(os.listdir(folder)) == 2 and win.saving is None)
+    out = {"as": which(target) if os.path.exists(target) else None,
+           "own names": sorted(which(os.path.join(folder, n)) for n in os.listdir(folder)), "shown": win.saved_path is not None}
+    win.destroy()
+    return out
+
+
 def check(name, got):
     print(name, got)
     if name == "picture":
@@ -287,6 +322,8 @@ def check(name, got):
         assert not got["dirty"] and [p[0] > p[1] for p in got["pages"]] == [False, True, False], got
     elif name == "screenshot":
         assert got["at once"] == [] and got["files"] == 1 and got["waits"] and got["same"] and got["whole"] and got["gone"], got
+    elif name == "another":
+        assert got == {"as": "one", "own names": ["one", "two"], "shown": True}, got
     elif name == "paint":
         assert got["pending"] and [tuple(p) for p in got["pasted"]] == [(W, H)] and got["hold-up"] < 0.6, got
         assert got["saved"] == [W, H] and got["saving"] < 0.4 and got["date kept"], got
@@ -331,6 +368,10 @@ def test_a_pdf_is_saved_aside(tmp_path):
 
 def test_a_screenshot_is_saved_aside(tmp_path):
     run_one("screenshot", tmp_path)
+
+
+def test_no_save_is_dropped_when_another_picture_is_taken(tmp_path):
+    run_one("another", tmp_path)
 
 
 def test_paint_copies_aside(tmp_path):
