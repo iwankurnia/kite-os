@@ -21,7 +21,7 @@ def test_a_draft_is_there_until_it_is_dropped():
     draft.keep(draft.turn, "/home/me/a.txt", "one\ntwo 🪁", "utf-8", "\r\n")
     (again, kept), = drafts.left()
     assert kept == {"path": "/home/me/a.txt", "text": "one\ntwo 🪁", "encoding": "utf-8", "newline": "\r\n",
-                    "changed": False}
+                    "disk": None, "changed": False}
     assert stat.S_IMODE(os.stat(again.file).st_mode) == 0o600
     again.drop()
     assert drafts.left() == []
@@ -54,7 +54,7 @@ def test_a_draft_knows_that_the_file_has_changed(sandbox, tmp_path):
     file = tmp_path / "notes.txt"
     file.write_text("old")
     one = drafts.Draft()
-    assert one.keep(one.turn, str(file), "mine", "utf-8", "\n", drafts.state(str(file)))
+    assert one.keep(one.turn, str(file), "mine", "utf-8", "\n", drafts.look(str(file)))
     assert [kept["changed"] for _d, kept in drafts.left()] == [False]
     file.write_text("newer words")
     assert [kept["changed"] for _d, kept in drafts.left()] == [True]
@@ -78,3 +78,34 @@ def test_a_draft_knows_that_the_file_has_changed(sandbox, tmp_path):
     assert [kept["changed"] for _d, kept in drafts.left()] == [False]
     os.utime(file, (time.time() + 60,) * 2)
     assert [kept["changed"] for _d, kept in drafts.left()] == [True]
+
+
+def test_a_file_is_known_again_by_its_words(tmp_path):
+    file = tmp_path / "a.txt"
+    assert drafts.look(str(file)) is None and drafts.look(None) is None and drafts.same(None, None)
+    file.write_text("words")
+    one = drafts.look(str(file))
+    os.utime(file, (1000, 1000))
+    assert drafts.same(one, drafts.look(str(file)))                 # only touched
+    file.write_text("wordz")
+    os.utime(file, ns=(one[0], one[0]))
+    assert not drafts.same(one, drafts.look(str(file)))             # the same time and size
+    assert not drafts.same(one, None) and not drafts.same(None, one) and not drafts.same("junk", one) and not drafts.same([1], one)
+    link = tmp_path / "link"
+    link.symlink_to(file)
+    assert drafts.same(drafts.look(str(link)), drafts.look(str(file)))
+
+
+def test_the_question_stays_until_it_is_answered(sandbox, tmp_path):
+    """A draft that is taken up and closed again without an answer still knows the older file."""
+    file = tmp_path / "notes.txt"
+    file.write_text("old")
+    one = drafts.Draft()
+    one.keep(one.turn, str(file), "mine", "utf-8", "\n", drafts.look(str(file)))
+    file.write_text("newer")
+    for _ in range(3):
+        (draft, kept), = drafts.left()
+        assert kept["changed"]
+        draft.drop()
+        again = drafts.Draft()
+        again.keep(again.turn, str(file), kept["text"], "utf-8", "\n", kept["disk"])

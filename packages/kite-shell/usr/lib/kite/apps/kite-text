@@ -156,10 +156,9 @@ def make_app():
             self.encoding = "utf-8"
             self.newline = "\n"
             self.loading = False
-            self.saving = False
             self.monitor = None
-            self.disk = None            # the file as it was read or saved last (drafts.state)
-            self.newer = False          # another program changed it since: asked about before it is written over
+            self.disk = None            # the file as it was read or saved last (drafts.look)
+            self.mine = None            # the file as another program made it, when "Keep mine" was the answer to it
             self.draft = drafts.Draft()
             self.draft_timer = 0
             self.draft_busy = False
@@ -301,15 +300,22 @@ def make_app():
             self.buffer.set_modified(True)
             self.set_language()
             self.watch()
-            self.disk, self.newer = drafts.state(self.path), kept["changed"]
-            if self.newer:
+            self.disk = kept["disk"]            # (as the draft knew it: the question stays until it is answered)
+            if kept["changed"]:
                 self.tell("This was not saved the last time, and another program has changed “%s” since. Reload shows what is in the file now." % self.name())
             else:
                 self.tell("This was not saved the last time Text Editor was open. Here it is again.")
 
         def keep_mine(self):
-            self.newer = False                  # said so: saving asks no more
+            self.mine = drafts.look(self.path)  # said so: saving asks no more about this one
             self.banner.hide()
+
+        def changed_outside(self):
+            """Has another program changed the file since it was read or saved
+            here? Looked at, not remembered: no notice comes from a network
+            drive, or for a file behind a link."""
+            now = drafts.look(self.path) if self.path else None
+            return now is not None and not drafts.same(self.disk, now) and not (self.mine and drafts.same(self.mine, now))
 
         def tell(self, words):
             self.banner_text.set_text(words)
@@ -325,11 +331,10 @@ def make_app():
             path = self.path
 
             def work():
-                return drafts.state(path), textio.read_text(path)       # (first: what is written meanwhile counts as newer)
+                return drafts.look(path), textio.read_text(path)       # (first: what is written meanwhile counts as newer)
 
             def finished(result):
                 self.disk, (text, enc, nl) = result
-                self.newer = False
                 self.encoding, self.newline = enc, nl
                 self.buffer.begin_not_undoable_action()
                 self.buffer.set_highlight_syntax(len(text) < BIG_FILE)
@@ -402,34 +407,27 @@ def make_app():
             target = path or self.path
             if not target or self.loading:      # half read: it would write the file empty
                 return False
-            if self.newer and (not path or textio.same_file(path, self.path)) and os.path.exists(self.path) and not kiteui.confirm(
+            if self.path and (not path or textio.same_file(path, self.path)) and self.changed_outside() and not kiteui.confirm(
                     self.win, "Write over the newer “%s”?" % self.name(),
                     "Another program changed the file after you began. Saving replaces what it wrote.", ok="Write over it", destructive=True):
                 return False
             start, end = self.buffer.get_bounds()
             text = self.buffer.get_text(start, end, True)
-            self.saving = True
             try:
                 self.encoding = textio.write_text(target, text, self.encoding, self.newline)
             except OSError as e:
-                self.saving = False
                 kiteui.message(self.win, "Could not save “%s”" % textio.display_name(target),
                                getattr(e, "strerror", None) or str(e), error=True)
                 return False
             self.path = target
-            self.disk, self.newer = drafts.state(target), False
+            self.disk = drafts.look(target)
             self.buffer.set_modified(False)
             self.forget()
             self.set_language()
             self.watch()
             self.banner.hide()
-            GLib.timeout_add(600, self._saved_done)      # let our own change event pass
             self.win.doc_state_changed(self)
             return True
-
-        def _saved_done(self):
-            self.saving = False
-            return False
 
         # ---- changes on disk (a monitor only for files that are open) ----
         def watch(self):
@@ -437,7 +435,7 @@ def make_app():
             if not self.path:
                 return
             try:
-                self.monitor = Gio.File.new_for_path(self.path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+                self.monitor = Gio.File.new_for_path(os.path.realpath(self.path)).monitor_file(Gio.FileMonitorFlags.NONE, None)
                 self.monitor.connect("changed", self._disk_changed)
             except GLib.Error:
                 self.monitor = None
@@ -448,12 +446,11 @@ def make_app():
                 self.monitor = None
 
         def _disk_changed(self, _mon, _file, _other, event):
-            if self.saving or self.loading:
+            if self.loading:
                 return
             if event == Gio.FileMonitorEvent.CHANGES_DONE_HINT:
-                if drafts.state(self.path) == self.disk:
+                if not self.changed_outside():
                     return                      # our own saving, or only touched
-                self.newer = True
                 self.tell("“%s” was changed by another program." % self.name())
             elif event == Gio.FileMonitorEvent.DELETED and not os.path.exists(self.path):
                 self.tell("“%s” was deleted from the disk. Saving will write it again." % self.name())

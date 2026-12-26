@@ -199,7 +199,7 @@ def _entries():
             with open(path, encoding="ascii") as f:
                 data = json.load(f)
             entry = Entry(path, data["op"], data["sources"], data["dest"], data["point"], int(data["started"]),
-                          data.get("there", ()), data.get("from", ()))
+                          list(data.get("there", ())), list(data.get("from", ())))
             good = entry.op in ("copy", "move") and entry.sources and isinstance(entry.sources, list) and \
                 all(isinstance(p, str) and p.startswith("/") for p in entry.sources + [entry.dest, entry.point])
             working = data["boot"] == _boot() and data["born"] is not None and _born(int(data["pid"])) == data["born"]

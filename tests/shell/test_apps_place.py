@@ -76,3 +76,11 @@ def test_kinds_that_are_not_looked_at_are_named(tmp_path):
     assert not place.unsure(put(tmp_path / "a.webp", webp)) and place.unsure(put(tmp_path / "b.webp", webp + b"EXIF" + struct.pack("<I", 0)))
     for path in (put(tmp_path / "c.jpg", exif()), put(tmp_path / "x.txt", b"words"), str(tmp_path / "none")):
         assert not place.unsure(path)
+
+
+def test_fill_bytes_before_a_part(tmp_path):
+    whole = exif()
+    path = put(tmp_path / "f.jpg", whole[:2] + b"\xff" * 5 + whole[2:])
+    assert place.found(path)
+    now = open(place.without(path, str(tmp_path / "g.jpg")), "rb").read()
+    assert struct.pack("<6I", 52, 1, 30, 1, 0, 1) not in now and len(now) == len(whole) + 5

@@ -31,6 +31,9 @@ def _segments(f):
     while True:
         at = f.tell()
         head = f.read(4)
+        while head[:2] == b"\xff\xff" and len(head) == 4:       # the standard allows FFs to fill up before a part
+            head = head[1:] + f.read(1)
+            at += 1
         if len(head) < 4 or head[0] != 0xff or head[1] in (0xd9, 0xda):
             return
         size = struct.unpack(">H", head[2:])[0]
