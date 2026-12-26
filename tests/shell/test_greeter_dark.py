@@ -81,3 +81,36 @@ def test_the_key_that_lights_it_is_not_typed():
     handler = text[text.index("def on_key("):]
     assert handler.index("if self.dark.key(event):") < handler.index("hide_on_typing") < handler.index("take_typing")
     assert "self.dark.close()" in text[text.index("        def quit(self):"):]
+
+
+def test_a_laptop_on_battery_is_told_from_one_that_is_plugged_in(tmp_path, monkeypatch):
+    root = tmp_path / "class" / "power_supply"
+
+    def supply(name, **files):
+        (root / name).mkdir(parents=True, exist_ok=True)
+        for key, value in files.items():
+            (root / name / key).write_text(value + "\n")
+    monkeypatch.setenv("KITE_SYS", str(tmp_path))
+    assert not dark.on_battery()                                    # nothing there: a desktop computer
+    supply("hid-mouse", type="Battery", scope="Device")
+    assert not dark.on_battery()                                    # a wireless mouse is no laptop
+    supply("BAT0", type="Battery")
+    supply("AC", type="Mains", online="1")
+    assert not dark.on_battery()
+    supply("AC", online="0")
+    assert dark.on_battery()
+
+
+def test_sleep_is_asked_for_politely(monkeypatch):
+    """Not over somebody's inhibitor, and without a question on the login screen."""
+    asked = []
+
+    class Logind:
+        def call(self, *args):
+            asked.append((args[3], args[4].unpack()))
+    one = dark.Dark.__new__(dark.Dark)
+    one.bus = Logind()
+    monkeypatch.setattr(dark, "on_battery", lambda: False)
+    assert one.sleep() and not asked
+    monkeypatch.setattr(dark, "on_battery", lambda: True)
+    assert one.sleep() and asked == [("Suspend", (False,))]

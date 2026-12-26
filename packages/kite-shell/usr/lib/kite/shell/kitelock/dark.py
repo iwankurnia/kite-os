@@ -12,8 +12,14 @@ computer to sleep; on a lit page it does that, as before.
 The brightness it had is kept in a file too, so that a login screen that ended
 in the dark does not leave the next one without light (mend()).
 
+On battery the laptop sleeps after SLEEP seconds: signed out and left with its
+lid open it ran until the battery was empty. logind is asked as anybody would
+ask it, so it says no while something must not be cut off (an update), and
+while somebody else is signed in too.
+
 Costs one timer, set anew for what is left of the time: not one for each key.
-Nothing wakes while it is dark but the clock's minute.
+Nothing wakes while it is dark but the clock's minute, and the question about
+sleep every few minutes, which ends in sleep on battery.
 """
 import json
 import os
@@ -22,10 +28,28 @@ import time
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 AFTER = float(os.environ.get("KITE_SIGN_IN_DARK_S") or 60)
+SLEEP = float(os.environ.get("KITE_SIGN_IN_SLEEP_S") or 300)
 KEPT = os.path.join(os.environ.get("KITE_COVER_DIR") or "/var/cache/kite-cover", "backlight")
 LOGIN = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
 SESSION = ("org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session")
 MOVED = 3                       # px: what a resting mouse may tremble
+
+
+def on_battery():
+    from kiteshell import idlepolicy
+    root = os.path.join(os.environ.get("KITE_SYS", "/sys"), "class", "power_supply")
+
+    def read(name, key):
+        try:
+            with open(os.path.join(root, name, key), encoding="utf-8") as f:
+                return f.read().strip()
+        except (OSError, UnicodeDecodeError):
+            return ""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return False
+    return idlepolicy.power_source(None, [(read(n, "type"), read(n, "online") == "1") for n in names if read(n, "scope") != "Device"])
 
 
 class Backlight:
@@ -104,6 +128,7 @@ class Dark:
         self.window, self.screen, self.busy, self.bus, self.after = window, screen, busy, bus, after
         self.darkened = darkened or (lambda: None)
         self.last, self.spot, self.button, self.asked = time.monotonic(), None, None, False
+        self.sleeper = 0
         self.backlight = Backlight(bus)
         self.backlight.mend()
         self.cloth = Gtk.EventBox(above_child=True, app_paintable=True)
@@ -183,11 +208,24 @@ class Dark:
         self.cloth.show()
         self.darkened()
         self.backlight.off()
+        if self.bus is not None and not self.sleeper:
+            self.sleeper = GLib.timeout_add(int(max(1, SLEEP - self.after) * 1000), self.sleep)
         if self.bus is not None and not self.asked and self.button is None:
             self.asked = True
             self.bus.call_with_unix_fd_list(*LOGIN, "Inhibit", GLib.Variant("(ssss)", (
                 "handle-power-key", "Sign-in", "The power button lights the screen", "block")), GLib.VariantType.new("(h)"),
                 Gio.DBusCallFlags.NONE, 3000, None, None, self.on_inhibited)
+
+    def sleep(self):
+        """Nobody came. Not plugged in: then it is asked again later (somebody may pull the cable)."""
+        if on_battery():
+            self.bus.call(*LOGIN, "Suspend", GLib.Variant("(b)", (False,)), None, Gio.DBusCallFlags.NONE, 10000, None, None)
+        return True
+
+    def stay_awake(self):
+        if self.sleeper:
+            GLib.source_remove(self.sleeper)
+            self.sleeper = 0
 
     def on_inhibited(self, bus, result):
         self.asked = False
@@ -206,6 +244,7 @@ class Dark:
 
     def light(self, wait=False):
         self.last = time.monotonic()
+        self.stay_awake()
         if self.dark:
             self.backlight.on(wait)
             self.cloth.hide()
