@@ -15,6 +15,9 @@ A folder above may be a link by then.
 - Mend: what belongs to a person is done as that person (`setpriv --reuid … --regid … --init-groups` for every mv, ln, rm, rmdir, mktemp in their home, in heal and verify too): the kernel then says no. At the least: refuse, in each of those functions, when `realpath` of the
   folder above differs from its name, or when it is not the person's; the record then keeps the real path. A test with these three cases.
 
+**U2. MEDIUM (OLD, since the releases are numbered by year): “go back” without a kept update never works.** `kite-update:1521`, `release_before()` takes only releases whose first number is the line's (`key[0] != major`): the line is 2 (kite-shell 2.*), the tags are v2026.*. With GitHub's real list: “Cannot tell which KiteOS release is installed: no 2.x release on GitHub has
+kite-shell 2.1.90”, for 2.1.72, 2.1.88 and 2.1.90 alike. It meets who installed from the USB stick and has not updated since, and whoever goes back a second time. (With undo.json of the last update it works.) Mend: `key[0] < major`, as `newest_of_line`; a test with calendar tags.
+
 **S2. MEDIUM: an own “no” to the internet check is not heard.** Debian's documented way to switch it off is an empty `/etc/NetworkManager/conf.d/20-connectivity-debian.conf`. KiteOS's file has another name (21-kite-connectivity.conf), so the update switches
 the hourly request on again for whoever did that (`NetworkManager --print-config`: uri, interval=3600). `enabled=false` or `uri=` in any file of theirs are heard. Mend: kite-shell's postinst, when that file exists and is empty and there is no 21-… in /etc, makes an empty
 /etc/NetworkManager/conf.d/21-kite-connectivity.conf; or name the file 20-connectivity-debian.conf's way (same name, so the same mask covers both).
@@ -34,7 +37,7 @@ Mend: `--incognito`/`--guest` for the profile (its quota is then a share of the 
 Also: where /etc/locale.conf is a link to default/locale (older Debian) `mv` refuses (“are the same file”), nothing is lost, but /etc/default/locale.kite-new stays; the same with a full disk (an empty /etc/locale.conf.kite-new). Mend: `rm -f` of both names at the end.
 
 **S8. SMALL: with the guard gone there are two questions, and the right password at the second is refused.** kite-password-ask: guard missing, not executable or crashing: unix asks, the password is wrong, pam_userdb asks again; the right one there goes to sss, ldap and the counter, none of which lets a local person in. A right one at the first question
-works in each case. Mend: `pam_unix.so use_first_pass nodelay` in the ask profile's place after the question is not worth it; say it in the profile, or let the ask line stand only when `/usr/lib/kite/kite-password-guard` is there (`success=1 open_err=1`… of pam_exec cannot be told apart: leave).
+works in each case. Not worth a change of the stack (pam_exec cannot tell “no” from “not there”); it needs a damaged KiteOS. Say it in the profile.
 
 **S9. SMALL: notes are a way to ask root whether a file exists.** The note belongs to the person (`note()`, chown), so they can write another path into it, `/root/x`: `notes_heal` lets the note stay when that exists and deletes it when not. Mend: leave it root's and give the person's group/an ACL the reading, or `chown root:"$(id -g)"` with 440 where the
 group is the person's own; else take only an `other` that lies beside the folder or on the external disk.
@@ -42,3 +45,56 @@ group is the person's own; else take only an `other` that lies beside the folder
 **S10. SMALL: lacking() does not see what an installed package provides.** `kite-update:1974` collects Provides of the new files only. A new package with `Depends: kite-desktop` (virtual, from kite-shell) in a release that has no new kite-shell would refuse the whole update for everybody, with “not complete on GitHub”. No package of today
 does that: every one of the 512 sets of optional packages, and 2026.12.18 to .21 to the coming one, pass. Mend: `dpkg-query -W -f '${Package}\t${Provides}\n' 'kite-*'` into `provided`. A Conflicts with a name a *new* package provides is not seen either (apt then refuses: harmless).
 
+**T1. HIGH for the release: `tests/test-storage.sh` kills itself, so 113 of its 143 checks, all 224 cuts among them, do not run, and `tests/run-all.sh` ends there with 137.** Line 74 loads kite-storage into a sub-shell with KITE_TEST_CUT set; `cut_here` (kite-storage:207) kills `$$`, which in a
+sub-shell is the test script itself. The last line it prints is “... and told once, to the administrators”; started by name or by `bash`, the same. With `$BASHPID` in that place all 143 pass (142 when started as `bash tests/…`: one looks for its own name). Mend: `kill -KILL $BASHPID`, or `bash -c` for the sub-shell.
+
+**G1. HIGH (new): Files crashes when a screen reader, or anything else on the accessibility bus, still holds an item of a window or tab that was closed.** `kitefiles/grid.py:884` gives its own `do_get_accessible`, so GTK does not know the object and never tells it that the view is gone (`gtk_accessible_set_widget(NULL)`): `Spoken` keeps
+a pointer to freed memory, and `do_get_name:977`, `get_n_children`, `ref_state_set` read it. Shown: window with 30 items, `ref_accessible_child(3)`, window destroyed, `get_name()`: segmentation fault each time (at-spi2-atk keeps each object it handed out for some seconds). All windows of Files are one program: they all go, a copy that runs too.
+Mend, tried: `view.connect("destroy", lambda v: v._spoken and v._spoken.set_widget(None))`: 101 windows, 70,000 children asked for, garbage collection, freed memory filled with junk: nothing. The function that is put into the class by hand held in all of it. A test of this belongs in test_files_grid.py.
+
+**K1. MEDIUM (new): what was cut off or made unreadable can stay in the saved photo.** `kiteapps/keepinfo.py`, `_Tiff.empty:91`: a range that runs past the end of the Exif block is left alone altogether. A small picture whose length is written 10 bytes too long, or a maker's block that says it is longer than it is (both are found in real
+files), stays in the new file, whole: only the way to it is gone. Proved with `_right()`: `b"TTTT" in out`, `b"SECRET" in out`. Mend: cut the range at the end of the block (`stop = min(start + size, len)`); and where a length makes no sense, raise ValueError (no Exif at all). The third and later lists (IFD2, behind the small picture's) are not emptied either.
+20,000 damaged Exif blocks otherwise: no exception, no picture that cannot be opened, 11 ms at the worst.
+
+**V1. MEDIUM (OLD): the cast stands still for good when its sound does not come, comes later or stops.** `kiteshell/cast/media.py:211`: the muxer waits for each place that is taken. Fed with real MPEG-TS: sound in the list of contents but never sent: 0 packets; sound from the middle on: 0 packets, also after it has begun (the picture's queue is full, tsdemux
+stands, the sound cannot pass); sound that stops after a third: the picture stops with it. No error, no end: `on_error` is never called. The version before this change does the same. New is one case only: sound without any picture (a PMT with the sound alone) sent the sound before, now nothing, and nobody is told.
+The change itself holds: picture alone with sound promised goes out (`no-more-pads` gives the place back), stopping never hangs. Mend: a picture's queue without a limit of time (`max-size-time=0 max-size-buffers=0`, some MB), and a watch: no packet for 2 s while the picture comes: give the sound's place back; no picture at all for 5 s: `on_error`.
+
+**J1. SMALL: Redo can take another file out of the Trash.** `kitefiles/undo.py`, `Again._restore`: it looks at the *name* in the Trash only. Copy a.txt, Undo, empty the Trash, delete another a.txt on the desktop: it gets the same name there, and Redo puts “somebody's other file” where the copy was. Mend: keep `_which()` (or the info file's text) of the item in the step.
+
+**B1. SMALL: two loops of Backup grow with the square.** `turned_real` (backupengine.py:835): 16,000 folders that were links in the last backup: 37 s, before the caller sees that they are more than 200 and lets it be; `links_out:762` asks `realpath(home)` and all of NOT_FILES for each link: 30,000 links out of the home: 25 s, and 8 s in `not_excluded`. Neither hears “Stop”.
+Mend: end `turned_real` at 201; compare the start of a path once.
+The usual: 300,000 files in 3,300 folders: `find` takes 4 to 5 s (this laptop, busy; at its lowest priority), `turned_real` 0.02 s; with 100,000 folders more 11 s and 1.1 s; 44 MB of memory.
+
+**L1. SMALL: words of kite-language on a full disk** are localedef's (“cannot add to locale archive: No such file or directory”, “error -7”): “The disk is full” is only said for files of its own. The languages that were there go on working.
+
+**U1. SMALL: “Updates are ready” for what cannot be installed.** `--check --json` does not ask lacking(): with kite-shell kept back (apt-mark hold) and kite-notes, kite-machines or kite-phone there, the whole update is refused each time (said plainly), and the notification comes back all the same.
+
+**A1. SMALL: Screenshot forgets a save that waits.** `kite-screenshot-app`, `end()`: of the saves that came in while one was being written, those of an earlier picture are dropped without a word (Save, “Save as…”, take another, on a slow card).
+
+## Tests that do not notice when a mend is undone (asked for by the coordinator)
+Each mend taken out alone in a copy; the files that belong to it run (kite-tests image, with a display).
+- **C13** (App Centre at the app): the test knows `app_of_launcher` and that the words `--app` stand in two files. Not noticed: the open App Centre does not go to Installed or to the app (`go`), the menu does not open (`point_at`), “is not in this list” is never said.
+- **C1**: not noticed: the shell does not start `storagenotes` (taken out of app.py), no watch on the folder (only told at the next sign-in), App Centre's “Kept twice” is empty.
+- **C10**: not noticed: colours that are not wanted any more stay in grub.cfg (postinst, `return 1`). The other four are.
+- **C14**: nothing is noticed in the run that counts: `tests/test-machines.sh` starts no display, and the one test of the side bar's line returns without a word where there is none (with Xvfb it notices). Also with a display not noticed: closing asks nothing, the line is not in the window, the page tells nobody of its jobs, stopped jobs are not waited for; and C16's number in overview.py.
+  Mend: xvfb-run as in test-shell.sh, and a skipped test should say so.
+- **C1 and C2 in kite-storage** (note given out, for whom, healed, thrown away, the line for App Centre, the folder's name): each is noticed, but only once T1 is mended. As it is now the checks of “written to late” (C2) never run.
+
+## What was tried and held
+- **PAM**, real pam-auth-update and real logins: unix alone, unix + sss + ldap, sss + ldap without unix (asked once, the counter works), fprintd without a reader, a stand-in for a good and a bad face before the password, both with unix off; guard missing, not executable, crashing, a folder: a right password always gets in (guard that always says 0:
+  nobody, as before); sudo in a terminal; five wrong at sudo do not close login; from 2026.12.21 up, down (common-auth to the letter as before), up again, purge (Debian's own lines). An own word in the managed block survives.
+- **The update**, real packages of 2026.12.21 to this checkout's with raised versions, by the kite-update that is out there: without and with notes, machines, phone, firewall, wifi-channels, git-credentials; `--previous`, forward, `--repair`. Cut with kill -9 at 14 moments (first unpacking to the last trigger), then `--finish` or `--previous` without
+  the internet, `--repair`, or a new update: each time in order, a second update to the newest, and `--previous` to exactly what was there. Login had its language and password at each cut.
+- **lacking()**: all 512 sets of optional packages; 2026.12.18, .19, .20 and .21 to the next; odd Depends (no blanks, `:any`, alternatives with Debian's, virtual names with versions, epochs, own Breaks/Provides, held): no false alarm but S10. **drop_never_set_up()**: took only the package that could not be set up; an upgraded one, one that others need, one removed before
+  and there again, all stayed.
+- **Backup**: 400 random homes, four runs each (0 to 2 of them with 2026.12.21's engine): folders to and from the external disk, folders that become links and back, files that become folders, hard links, names with line breaks, wildcards, bytes that are no letters, the backup inside the home, on the external disk, elsewhere, that disk away: each backup equals the home (content, mode,
+  time, links), no file shared with one in use, the home untouched.
+- **Continue, Undo, Redo** in Files: 1,800 random copies and moves (half on a stand-in for FAT: 2 s times, no links), killed at a random step, meddled with (new, edited with the old time, deleted, source edited), gone on with (some killed again), Undo/Redo/Undo with new files put in between: nothing of the person's gone.
+- **kite-language**: stopped and killed at 14 moments, read-only /etc, full disk, odd words: never without a language. **06_kite_black**: 17 odd /etc/default/grub: it ends well, and no words that are no colours get into the menu (`exec sleep` or `kill $$` there stop grub-mkconfig itself before).
+- **The sign-in window** in a real Chromium: no file:// page, no windows of its own opening, no program for mailto:, vscode:, kite:, no full screen, gone with its profile when ended; nothing of the everyday profile. **Preview** while it saves: next picture, closing, saving twice, Trash and PDF edits all wait (read, not run).
+- **kite-power wake**: only keys of devices that are there; the kernel's names cleaned.
+
+Only hardware can show: a reader or camera with a face, a hotel, the cast to a display.
+
+The attack scripts (none in the repository) are in ~/.cache/audit22/t on the Linux laptop: link.sh S1, a11y2.py G1, misc2.py K1 and J1, cast2.py V1, hostile.sh S3 and S6, flap.py S5, lack.py, cut.sh, bfuzz.py, jfuzz.py, pam.sh, mut.sh.

@@ -117,7 +117,7 @@ def gather():
 
 
 # (the lid and the power button always may, so they have no switch)
-WAKE_WORDS = {"keyboard": "Any key", "mouse": "A click or a movement", "network": "A call from another computer",
+WAKE_WORDS = {"keyboard": "Any key", "mouse": "A click or a movement", "network": "Another computer on the network may wake this one",
               "bluetooth": "Bluetooth keyboards and mice"}
 
 
@@ -287,7 +287,9 @@ class Page(BasePage):
 
         # what may wake it, besides the lid and the power button
         self.wake_card = kiteui.Card()
-        self.wake_section = self.anchor("wake", widgets.section("What may wake the computer", self.wake_card))
+        self.wake_section = self.anchor("wake", widgets.section(
+            "What may wake the computer", self.wake_card,
+            widgets.note("Opening the lid and pressing the power button always wake it.")))
         widgets.show(self.wake_section, False)
 
         # what the modes do, folded away
@@ -624,6 +626,8 @@ class Page(BasePage):
                 self.show_wake(devices)
 
         def failed(error):
+            control.set_sensitive(True)
+            control.set_quietly(not on)
             if self.on_screen:
                 self.reread()
                 kiteui.message(self.window, "The choice could not be saved", str(error), error=True)
