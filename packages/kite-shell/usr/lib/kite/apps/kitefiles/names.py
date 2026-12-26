@@ -8,7 +8,7 @@ import time
 import unicodedata
 from urllib.parse import quote, unquote, urlparse
 
-from kiteapps.common import kitetime
+from kiteapps.common import kitedate, kitetime
 
 # ------------------------------------------------------------------ sizes --
 
@@ -72,15 +72,15 @@ def format_date(ts, now=None):
     if (t.tm_year, t.tm_yday) == (y.tm_year, y.tm_yday):
         return "Yesterday, %s" % kitetime.clock(t)
     if t.tm_year == n.tm_year:
-        return "%d %s, %s" % (t.tm_mday, time.strftime("%b", t), kitetime.clock(t))
-    return "%d %s %d" % (t.tm_mday, time.strftime("%b", t), t.tm_year)
+        return "%s, %s" % (kitedate.date(t, short=True, year=False), kitetime.clock(t))
+    return kitedate.date(t, short=True)
 
 
 def format_date_long(ts):
     if not ts:
         return "Unknown"
     t = time.localtime(ts)
-    return "%d %s %d, %s" % (t.tm_mday, time.strftime("%b", t), t.tm_year, kitetime.clock(t))
+    return "%s, %s" % (kitedate.date(t, short=True), kitetime.clock(t))
 
 
 def format_mode(mode):

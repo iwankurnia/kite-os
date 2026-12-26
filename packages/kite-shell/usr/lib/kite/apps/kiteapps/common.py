@@ -12,6 +12,7 @@ _UI = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realp
 if _UI not in sys.path:
     sys.path.append(_UI)         # the toolkit beside these apps; use_toolkit() puts the chosen one first
 
+import kitedate  # noqa: E402, F401  (common.kitedate: dates as the region writes them)
 import kitetime  # noqa: E402, F401  (common.kitetime: the clock of 12 or 24 hours for every app)
 
 

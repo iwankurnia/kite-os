@@ -54,6 +54,7 @@ exit 1                      # warnings: it is made all the same
 fd=$(printf '%s\n' "$@" | sed -n 's/^APT::Status-Fd=//p')
 case " $* " in *" update "*) touch "$S/lists"; exit 0 ;; esac
 [ ! -e "$S/no-net" ] && [ -e "$S/lists" ] || { echo "E: Unable to fetch some archives" >&2; exit 100; }
+[ ! -e "$S/hang" ] || { touch "$S/fetching"; exec sleep 20; }
 eval "echo dlstatus:1:50.0:Fetching >&$fd; echo pmstatus:x:50.0:Unpacking >&$fd"
 for p; do case $p in fonts-*|firefox*) echo "$p" >> "$S/packages" ;; esac; done
 ''',
@@ -168,6 +169,36 @@ def test_stopped_in_the_middle(box):
     assert snapshot(root) == before
 
 
+def test_cancel_comes_as_a_line_and_puts_all_back(box):
+    root, run, state = box
+    before = snapshot(root)
+
+    def start(*args):
+        return subprocess.Popen(run.argv + list(args), env=run.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def reached(name):
+        end = time.monotonic() + 20
+        while not state(name).exists() and time.monotonic() < end:
+            time.sleep(0.05)
+    state("slow").touch()
+    proc = start("add", "--watch", "de_DE.UTF-8")
+    reached("working")
+    out = proc.communicate(b"stop\n", timeout=20)[0].decode()
+    assert proc.returncode == 1 and "error Stopped" in out and snapshot(root) == before
+    # while the letters are fetched: the language goes again, too
+    state("slow").unlink()
+    state("hang").touch()
+    state("lists").touch()
+    proc = start("add", "--letters", "--watch", "th_TH.UTF-8")
+    reached("fetching")
+    out = proc.communicate(b"stop\n", timeout=20)[0].decode()
+    assert proc.returncode == 1 and "error Stopped" in out and snapshot(root) == before
+    # the input's end is no "stop": Settings' window was closed, the work goes on
+    state("hang").unlink()
+    proc = start("add", "--watch", "de_DE.UTF-8")
+    assert proc.communicate(b"", timeout=30)[0].decode().splitlines()[-1] == "done"
+
+
 def test_letters_and_translations(box):
     root, run, state = box
     missing = lambda *a: json.loads(run("missing", *a)[1][0])  # noqa: E731
@@ -228,13 +259,48 @@ def test_work_tells_how_it_goes(tmp_path, monkeypatch):
     job = locales.Work("add", "th_TH.UTF-8", "en_GB.UTF-8")
     assert job.run(lambda *a: told.append(a)) == (True, "The letters could not be fetched")
     assert told == [("step", "Making it"), ("percent", "40")]
-    assert (tmp_path / "asked").read_text().split()[1:] == ["add", "--letters", "th_TH.UTF-8", "en_GB.UTF-8"]
+    assert (tmp_path / "asked").read_text().split()[1:] == ["add", "--letters", "--watch", "th_TH.UTF-8", "en_GB.UTF-8"]
     pkexec(tmp_path, monkeypatch, "exit 126\n")                 # the password question put away: no error
     assert locales.Work("add", "th_TH.UTF-8").run(lambda *_a: None) == (False, "")
     pkexec(tmp_path, monkeypatch, "echo error The disk is full; exit 1\n")
     assert locales.Work("add", "th_TH.UTF-8").run(lambda *_a: None) == (False, "The disk is full")
     pkexec(tmp_path, monkeypatch, "echo step Making it; exit 1\n")
     assert locales.Work("add", "th_TH.UTF-8").run(lambda *_a: None) == (False, "The language tool stopped")
+
+
+def test_work_is_stopped(tmp_path, monkeypatch):
+    pkexec(tmp_path, monkeypatch, "echo step Making it; read word; [ $word = stop ] && echo error Stopped; exit 1\n")
+    job = locales.Work("add", "th_TH.UTF-8")
+    job.proc = None
+    job.stop()                                  # before it has begun
+    assert job.run(lambda *_a: None) == (False, "")
+    job = locales.Work("add", "th_TH.UTF-8")
+    assert job.run(lambda *_a: job.stop()) == (False, "")
+
+
+def test_the_list_finds_what_people_type(tmp_path):
+    from kitesettings import widgets
+    assert widgets.plain("Español (México), es_MX") == "espanol mexico es mx" and widgets.plain("Türkçe İstanbul ışık") == "turkce istanbul isik"
+    folder = tmp_path / "usr/share/i18n/locales"
+    folder.mkdir(parents=True)
+    names = {"en_GB": ("English", "United Kingdom"), "en_US": ("English", "United States"), "uk_UA": ("Ukrainian", "Ukraine"),
+             "iu_CA": ("Inuktitut", "Canada"), "ha_NG": ("Hausa", "Nigeria"), "br_FR": ("Breton", "France"),
+             "zh_CN": ("Chinese", "China"), "zh_TW": ("Chinese", "Taiwan"), "id_ID": ("Indonesian", "Indonesia"),
+             "tr_TR": ("Turkish", "Türkiye"), "nl_BE": ("Dutch", "Belgium"), "nl_NL": ("Dutch", "Netherlands"),
+             "fa_IR": ("Persian", "Iran"), "cs_CZ": ("Czech", "Czechia"), "de_CH": ("German", "Switzerland")}
+    (tmp_path / "usr/share/i18n/SUPPORTED").write_text("".join("%s.UTF-8 UTF-8\n" % n for n in names))
+    for name, (language, territory) in names.items():
+        (folder / name).write_text('LC_IDENTIFICATION\nlanguage "%s"\nterritory "%s"\nEND LC_IDENTIFICATION\n' % (language, territory))
+    own, english = world.native_labels(str(tmp_path)), world.locale_labels(str(tmp_path))
+    items = []
+    for name in sorted(own, key=lambda n: english[n]):
+        label = locales.label_for((own[name], world.language_label(english[name])))
+        items.append((name[:5], widgets.plain("%s %s %s" % (label, name, locales.everyday(name)))))
+    first = {"bahasa": "id_ID", "traditional": "zh_TW", "simplified": "zh_CN", "turkce": "tr_TR", "turkey": "tr_TR", "farsi": "fa_IR",
+             "flemish": "nl_BE", "holland": "nl_BE", "america": "en_US", "england": "en_GB", "en-gb": "en_GB", "de-CH": "de_CH",
+             "uk": "en_GB", "usa": "en_US", "zh": "zh_CN", "czechia": "cs_CZ"}
+    assert {typed: widgets.found(items, typed)[0][0] for typed in first} == first
+    assert widgets.found(items, "zzz") == [] and widgets.found(items, " ") == items
 
 
 def test_missing_words():
@@ -276,6 +342,10 @@ def test_names_as_their_speakers_write_them(tmp_path):
     assert names["pt_BR.UTF-8"] == "Português (Brasil)"
     assert names["zh_CN.UTF-8"] == "简体中文 (中国)"
     assert names["de_DE.UTF-8"].startswith("de") or names["de_DE.UTF-8"]          # a file that says nothing: the code
+    # in English, as people say it and not as a file does
+    assert world.language_label(world.describe("zh_TW.UTF-8", str(tmp_path))).startswith("Traditional Chinese")
+    (folder / "tt_RU@iqtelif").write_text('LC_IDENTIFICATION\nlanguage "Tatar"\nEND LC_IDENTIFICATION\n')
+    assert world.describe("tt_RU.UTF-8@iqtelif", str(tmp_path)) == ("Tatar", "Russia, Latin letters")
     assert "C.UTF-8" not in names and "C.UTF-8" not in world.locale_labels(str(tmp_path))
 
 

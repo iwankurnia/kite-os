@@ -33,7 +33,9 @@ import signal
 import subprocess
 import sys
 
-from . import util
+from . import util  # (puts /usr/lib/kite/ui on the path)
+
+import kitedate  # noqa: E402
 
 _SETUP = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "setup")
 if _SETUP not in sys.path:
@@ -43,7 +45,6 @@ from kitesetup import world  # noqa: E402  (the languages Debian knows, also of 
 
 FORMAT_KEYS = ("LC_TIME", "LC_NUMERIC", "LC_MONETARY", "LC_MEASUREMENT", "LC_PAPER")
 DATE_ORDERS = ("dmy", "mdy", "ymd")
-DEFAULT_DATE_ORDER = "dmy"
 
 
 def conf_path():
@@ -132,6 +133,31 @@ def known():
 _LRM, _FSI, _PDI = "\u200e", "\u2068", "\u2069"
 
 
+# What people type who do not know the list's words: other names of a language
+# (by its code) or a country (by the locale's name), whole words.
+EVERYDAY = {
+    "ar": "arab", "bn": "bengali", "ca": "catalonia", "cs": "czechia bohemian", "cy": "wales", "da": "danmark", "de": "deutsch",
+    "el": "hellas ellinika", "es": "castilian castellano espanol", "eu": "euskadi", "fa": "farsi dari", "fi": "suomi",
+    "fil": "tagalog pilipino", "ga": "gaelic irish", "gd": "gaelic scottish scotland", "he": "ivrit", "hi": "bharat",
+    "hu": "magyar", "hy": "hayastan", "id": "bahasa", "ja": "nihongo nippon", "ka": "kartuli", "km": "cambodian",
+    "ko": "hangul hanguk", "ku": "kurmanji", "ckb": "sorani", "mk": "makedonski", "ms": "bahasa malaysia", "my": "burma",
+    "nb": "norwegian norge", "nl": "holland dutch", "nn": "norwegian norge", "or": "oriya", "pa": "panjabi", "ps": "pashtu",
+    "pt": "portugues", "ro": "moldovan", "ru": "russkiy", "si": "sinhalese ceylon", "sr": "srpski", "sv": "svenska",
+    "th": "siam", "tl": "filipino", "tr": "turkiye turkey", "ug": "uighur", "uk": "ukrayinska", "ur": "pakistani",
+    "vi": "tieng viet", "yi": "jewish", "yue": "cantonese guangdong", "zh": "chinese mandarin zhongwen hanyu",
+    "de_CH": "swiss", "fr_CH": "swiss", "it_CH": "swiss", "nl_BE": "flemish vlaams flanders", "zh_CN": "simplified prc",
+    "zh_SG": "simplified", "zh_TW": "traditional formosa", "zh_HK": "traditional cantonese", "en_US": "america american usa us",
+    "es_US": "america usa us", "en_GB": "england britain british uk great", "ar_AE": "uae emirates dubai", "pt_BR": "brazilian",
+    "en_AU": "aussie", "en_NZ": "kiwi", "fr_CA": "quebec", "en_ZA": "rsa",
+}
+
+
+def everyday(name):
+    """More words the list finds the locale NAME by."""
+    base = name.split(".")[0].split("@")[0]
+    return "%s %s" % (EVERYDAY.get(base.split("_")[0], ""), EVERYDAY.get(base, ""))
+
+
 def apart(text):
     """TEXT for the middle of an English line, whichever way it runs."""
     return text if text.isascii() else _LRM + _FSI + text + _PDI
@@ -187,7 +213,7 @@ def format_examples(name, when=None):
     measurement = "Metric" if info.get("measurement", "1") == "1" else "US (inches, pounds)"
     return {"date": date.strip(), "number": number_example(info), "money": money_example(info),
             "measurement": measurement, "order": date_order_of(fmt), "week": week_start_of(info),
-            "clock": "12h" if re.search("%[-_0^#]?[IlrpP]", info.get("t_fmt") or "") else "24h"}
+            "clock": "12h" if kitedate.twelve_in(info.get("t_fmt")) else "24h"}
 
 
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -203,18 +229,7 @@ def week_start_of(info):
         return "monday"
 
 
-def date_order_of(fmt):
-    """"dmy", "mdy" or "ymd" from a strftime date format (d_fmt)."""
-    fmt = re.sub(r"%[-_0^#EO]+", "%", fmt or "").replace("%b", "%m").replace("%B", "%m").replace("%F", "%Y-%m-%d")
-    positions = {key: fmt.find(code) for key, code in (("d", "%d"), ("m", "%m"), ("y", "%Y"))}
-    if positions["y"] < 0:
-        positions["y"] = fmt.find("%y")
-    if positions["d"] < 0:
-        positions["d"] = fmt.find("%e")
-    if min(positions.values()) < 0:
-        return DEFAULT_DATE_ORDER
-    order = "".join(sorted(positions, key=positions.get))
-    return order if order in DATE_ORDERS else DEFAULT_DATE_ORDER
+date_order_of = kitedate.order_of           # "dmy", "mdy" or "ymd" from a strftime date form (d_fmt)
 
 
 # ------------------------------------------------------------ your choices --
@@ -287,17 +302,37 @@ class Work:
     are what went on without, or why nothing was changed."""
 
     def __init__(self, command, language, formats=None, letters=True):
-        self.argv = ["pkexec", tool(), command] + (["--letters"] if letters else []) + [language]
+        self.argv = ["pkexec", tool(), command] + (["--letters"] if letters else []) + ["--watch", language]
         if formats and formats != language:
             self.argv.append(formats)
+        self.proc = None
+        self.stopped = False
+
+    def stop(self):
+        """Cancel: everything is put back. Before the password is given there
+        is nothing to stop but the question."""
+        self.stopped = True
+        if self.proc is None:
+            return
+        try:
+            self.proc.stdin.write(b"stop\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+        try:
+            self.proc.terminate()       # pkexec while it asks; root's program may not be signalled, and heard the line
+        except OSError:
+            pass
 
     def run(self, told):
         notes, error, done = [], "", False
         try:
-            proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            proc = self.proc = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL)
         except OSError as e:
             return False, str(e)
+        if self.stopped:                # (before it had begun)
+            self.stop()
         with proc.stdout as out:
             for raw in out:
                 kind, _sep, words = raw.decode("utf-8", "replace").strip().partition(" ")
@@ -310,6 +345,8 @@ class Work:
                 elif kind in ("step", "percent"):
                     told(kind, words)
         rc = proc.wait()
+        if self.stopped and not done:
+            return False, ""
         if done:
             return True, ". ".join(notes)
         if rc in (126, 127) and not error:      # the password question was put away
@@ -322,7 +359,7 @@ class Work:
 # ------------------------------------------------------------ clock format --
 def date_order():
     value = (util.wf_get("kite-shell", "date_order") or "").strip().lower()
-    return value if value in DATE_ORDERS else DEFAULT_DATE_ORDER
+    return value if value in DATE_ORDERS else kitedate.region_order()
 
 
 def set_date_order(order):

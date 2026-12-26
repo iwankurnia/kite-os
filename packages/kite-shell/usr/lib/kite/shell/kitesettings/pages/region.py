@@ -39,6 +39,117 @@ def interface_settings():
     return Gio.Settings.new(SCHEMA)
 
 
+def take(language=None, formats=None, region=None):
+    """Write what was chosen; not on the main loop. REGION: a region whose own
+    ways the clock and the calendar take, as in Windows (each can be changed on
+    the page). Returns the clock's "12h" or "24h" of it, for GSettings."""
+    locales.write_choice(language=language, formats=formats)
+    if not region:
+        return None
+    examples = locales.format_examples(region)
+    locales.set_date_order(examples["order"])
+    locales.set_week_start("")
+    return examples["clock"]
+
+
+def tell_accounts(language):
+    """The account service hears it too: Flathub's apps take the languages
+    they fetch from there. Nothing depends on it, so nothing is said."""
+    def found(bus, result):
+        try:
+            path = bus.call_finish(result).unpack()[0]
+        except GLib.Error:
+            return
+        bus.call(ACCOUNTS, path, ACCOUNTS + ".User", "SetLanguage", GLib.Variant("(s)", (language,)), None,
+                 Gio.DBusCallFlags.NONE, 5000, None, None)
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    except GLib.Error:
+        return
+    bus.call(ACCOUNTS, "/org/freedesktop/Accounts", ACCOUNTS, "FindUserById",
+             GLib.Variant("(x)", (os.getuid(),)), None, Gio.DBusCallFlags.NONE, 5000, None, found)
+
+
+def ended(words):
+    """WORDS as a sentence that ends."""
+    return words if not words or words[-1] in ".!?" else words + "."
+
+
+class Job:
+    """One run of kite-language, whatever becomes of the page and its window: a
+    page that comes on screen shows the one that runs (Job.running), and the
+    choice is written when it has gone well. WATCH is called with each change;
+    with nobody watching at the end, a notification says how it went."""
+
+    running = None
+
+    def __init__(self, app, title, work, choice=None, well=""):
+        self.app, self.title, self.work = app, title, work
+        self.choice, self.well = choice, well
+        self.watch = None
+        self.step, self.words = "", "An administrator's password is asked for"
+        self.stopping = False
+        self.outcome = None             # (words, kind) for the page, once it has ended
+
+    def start(self):
+        Job.running = self
+        if self.app is not None:
+            self.app.hold()             # closing the window ends neither the work nor what follows it
+        kiteui.run_async(lambda: self.work.run(lambda *a: GLib.idle_add(self.told, *a)), self.done,
+                         lambda error: self.done((False, str(error))))
+
+    def cancel(self):
+        self.stopping = True
+        self.words = "Stopping, and putting back what was"
+        self.changed()
+        kiteui.run_async(self.work.stop)
+
+    def told(self, kind, words):
+        if not self.stopping:
+            if kind == "step":
+                self.step = words
+            self.words = words if kind == "step" else "%s: %s %%" % (self.step or "Working", words)
+            self.changed()
+        return False
+
+    def changed(self):
+        if self.watch is not None:
+            self.watch()
+
+    def done(self, result):
+        went_well, words = result
+        if not went_well:
+            self.end("Nothing was changed. %s" % ended(words) if words else "Nothing was changed.", "error" if words else None)
+            return
+        if words:
+            words = "%s. The language itself is ready; try again when the internet is there." % words
+        if self.choice is None:
+            self.end(words or self.well, "warning" if words else None)
+            return
+
+        def written(clock):
+            if clock and interface_settings() is not None:
+                interface_settings().set_string("clock-format", clock)
+            if self.choice.get("language"):
+                tell_accounts(self.choice["language"])
+            self.end(words or self.well, "warning" if words else None)
+        kiteui.run_async(lambda: take(**self.choice), written, lambda error: self.end(
+            "The language is ready, but the choice could not be saved: %s" % ended(str(error)), "error"))
+
+    def end(self, words, kind):
+        Job.running = None
+        self.outcome = (words, kind)
+        if self.watch is not None:
+            self.watch()
+        elif self.app is not None and (words or self.choice):
+            note = Gio.Notification.new("Region and language")
+            note.set_body(GLib.markup_escape_text(words or "The new language is ready. Sign out to use it."))
+            note.set_icon(Gio.ThemedIcon.new("globe-symbolic"))
+            self.app.send_notification("language", note)
+        if self.app is not None:
+            self.app.release()
+
+
 class Page(BasePage):
     id = "region"
     title = "Region and language"
@@ -58,7 +169,7 @@ class Page(BasePage):
         self.ready = set()          # the ones this computer can use now
         self.choice = {}
         self.lacks = []             # letters and translations to fetch
-        self.busy = False
+        self.busy = False           # a language is made ready, or looked at whether it can be
         self.settings = interface_settings()
         self.message = Gtk.Box()
         widgets.show(self.message, False)
@@ -79,7 +190,10 @@ class Page(BasePage):
                                     control=self.lacks_button)
         card.add_row(self.lacks_row)
         self.spinner = Gtk.Spinner()
-        self.work_row = kiteui.Row("Making the language ready", "", icon=self.spinner)
+        self.spinner.set_size_request(20, 20)               # as the icons of the rows beside it
+        self.stop_button = kiteui.pill_button("Cancel", compact=True)
+        self.stop_button.connect("clicked", lambda *_: Job.running is not None and Job.running.cancel())
+        self.work_row = kiteui.Row("Making the language ready", "", icon=self.spinner, control=self.stop_button)
         card.add_row(self.work_row)
         self.out_button = kiteui.pill_button("Sign out", compact=True)
         self.out_button.connect("clicked", self.on_sign_out)
@@ -114,15 +228,24 @@ class Page(BasePage):
         self.login_button = kiteui.pill_button("Use mine", compact=True)
         self.login_button.connect("clicked", self.on_login)
         login = kiteui.Card()
-        login.add_row(self.row("login", "The login screen and new accounts use it. Changing it asks for an "
-                               "administrator's password.", widgets.buttons(self.login_value, self.login_button),
+        login.add_row(self.row("login", "New accounts start with it, and the login screen writes the date its "
+                               "way. Changing it asks for an administrator's password.", widgets.buttons(self.login_value, self.login_button),
                                icon="computer-symbolic", title="Language of this computer"))
         self.login_section = widgets.section("Whole computer", login)
         return widgets.column(self.message, self.language_section, self.clock_section, self.login_section)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
+        self.busy = False
+        if Job.running is not None:         # begun before: the page was left, or the window closed
+            self.follow(Job.running)
+        else:
+            self.show_work(None)
         self.reread()
+
+    def hidden(self):
+        if Job.running is not None:
+            Job.running.watch = None
 
     def reread(self):
         self.show_clock()
@@ -197,23 +320,18 @@ class Page(BasePage):
 
     # ----------------------------------------------------------------- choices --
     def choose(self, title, current):
-        """One of all languages. What people look for is there in three ways:
-        its own name, the English one, the code."""
+        """One of all languages. What people look for is there in many ways: its
+        own name, the English one, the code, what people call it."""
         items = []
         for name, (own, english) in self.known.items():
-            items.append((name, locales.label_for((own if self.can_draw(own) else english, english))))
-        # the ones this computer has ready come first, then by the alphabet
-        items.sort(key=lambda item: (item[0] not in self.ready, self.known[item[0]][1].lower()))
-        return widgets.choose_from_list(self.window, title, items, current,
-                                        placeholder="Search for a language or country")
-
-    def write(self, **choice):
-        try:
-            locales.write_choice(**choice)
-        except OSError as e:
-            kiteui.message(self.window, "The choice could not be saved", str(e), error=True)
-            return False
-        return True
+            language, code = english.split(" (")[0].lower(), name.split(".")[0].split("_")
+            main = len(code) > 1 and code[0].upper() == code[1]         # German of Germany before that of Austria
+            items.append(((name not in self.ready, language, not main, english.lower()),
+                          (name, locales.label_for((own if self.can_draw(own) else english, english)),
+                           "%s %s" % (own, locales.everyday(name)),
+                           "Ready on this computer" if name in self.ready else "More languages")))
+        return widgets.choose_from_list(self.window, title, [item for _place, item in sorted(items)], current,
+                                        placeholder="Search for a language or country", width=520)
 
     def on_language(self, _button):
         picked = self.choose("Language", self.choice.get("LANG"))
@@ -223,138 +341,89 @@ class Page(BasePage):
         # well); where none were ever set they go with the language.
         formats = self.choice.get("LC_TIME")
         formats = formats if formats in self.ready else None
-        self.with_ready(picked, formats or picked, lambda: self.use_language(picked, formats))
-
-    def use_language(self, picked, formats):
-        if not self.write(language=picked, formats=formats or picked):
-            return
-        self.tell_accounts(picked)
-        if formats:
-            self.refill()
-        else:
-            self.follow_region(picked)
+        self.with_ready(picked, formats or picked, "language",
+                        {"language": picked, "formats": formats or picked, "region": None if formats else picked})
 
     def on_formats(self, _button):
         picked = self.choose("Regional format", self.choice.get("LC_TIME"))
-        if not picked or picked == self.choice.get("LC_TIME"):
-            return
-        self.with_ready(picked, picked, lambda: self.use_formats(picked), is_format=True)
-
-    def use_formats(self, picked):
-        if self.write(formats=picked):
-            self.follow_region(picked)
-
-    def follow_region(self, picked):
-        """The taskbar's clock and calendar take the region's own ways, as in
-        Windows; each can be changed below."""
-        def got(examples):
-            self.on_date_order(examples["order"])
-            self.on_week_start("")
-            if self.settings is not None:
-                self.settings.set_string("clock-format", examples["clock"])
-            self.show_clock()
-            self.refill()
-        kiteui.run_async(lambda: locales.format_examples(picked), got)
+        if picked and picked != self.choice.get("LC_TIME"):
+            self.with_ready(picked, picked, "format", {"formats": picked, "region": picked})
 
     def refill(self):
         if self.on_screen:
+            self.show_clock()
             self.later(self.gather, self.fill)
 
-    def with_ready(self, name, formats, then, is_format=False):
-        """THEN() once the language NAME can be used here: at once, or when
-        the person has said yes and kite-language has made it ready."""
+    def with_ready(self, name, formats, what, choice):
+        """Write CHOICE (take()) once NAME can be used here: at once, or when the
+        person has said yes and kite-language has made it ready."""
         self.say(None)
         if name in self.ready:
-            then()
+            def written(clock):
+                if clock and self.settings is not None:
+                    self.settings.set_string("clock-format", clock)
+                if choice.get("language"):
+                    tell_accounts(choice["language"])
+                self.refill()
+
+            def failed(error):
+                kiteui.message(self.window, "The choice could not be saved", str(error), error=True)
+            kiteui.run_async(lambda: take(**choice), written, failed)
             return
 
         def ask(items):
+            self.show_work(None)
             text = "“%s” is not ready on this computer yet. KiteOS makes it ready first, which can take a minute " \
                    "and asks for an administrator's password." % self.words(name)
             if items:
                 words = locales.missing_words(items)
                 text += "\n\n%s%s come%s from the internet." % (
                     words[0].upper(), words[1:], "" if len(items) > 1 or items[0]["kind"] == "letters" else "s")
-            if kiteui.confirm(self.window, "Add this %s?" % ("format" if is_format else "language"), text,
-                              ok="Add"):
-                self.work(locales.Work("add", name, formats), then)
+            if kiteui.confirm(self.window, "Add this %s?" % what, text, ok="Add"):
+                self.begin("Making the language ready", locales.Work("add", name, formats), choice)
+        self.show_work("Looking at what it needs", "This takes a moment")
         self.later(lambda: locales.missing(name, formats), ask)
 
-    def work(self, job, then=None, well=None):
-        """Run JOB (kite-language as root) and show how it goes. The page may
-        be left meanwhile and the window closed: the choice is kept when the
-        language is ready."""
-        self.busy = True
-        app = self.window.get_application() if self.window is not None else None
-        if app is not None:
-            app.hold()
+    # ---- the work, whoever began it (Job) ----
+    def begin(self, title, work, choice=None, well=""):
         self.say(None)
-        self.allow()
-        widgets.show(self.lacks_row, False)
-        widgets.show(self.out_row, False)
-        self.work_row.title.set_text("Making the language ready")
-        self.work_row.set_subtitle("An administrator's password is asked for")
-        widgets.show(self.work_row)
-        self.spinner.start()
+        job = Job(self.window.get_application() if self.window is not None else None, title, work, choice, well)
+        self.follow(job)
+        job.start()
 
-        def told(kind, words):
-            if kind == "step":
-                self.step = words
-                self.work_row.set_subtitle(words)
-            else:
-                self.work_row.set_subtitle("%s: %s %%" % (self.step, words))
-            return False
-
-        def done(result):
-            self.busy = False
-            if app is not None:
-                app.release()
-            self.spinner.stop()
-            widgets.show(self.work_row, False)
-            went_well, words = result
-            if went_well:
-                if words:
-                    self.say("%s. The language itself is ready; try again when the internet is there." % words,
-                             "warning")
-                elif well:
-                    self.say(well)
-                if then is not None:
-                    then()
-            else:
-                self.say("Nothing was changed. %s" % words if words else "Nothing was changed.",
-                         "error" if words else None)
-            self.allow()
+    def follow(self, job):
+        """Show how JOB goes, and in the end what came of it."""
+        def changed():
+            if job.outcome is None:
+                self.show_work(job.title, job.words, can_stop=not job.stopping)
+                return
+            self.show_work(None)
+            self.say(*job.outcome)
             self.refill()
+        job.watch = changed
+        changed()
 
-        def failed(error):
-            done((False, str(error)))
-
-        self.step = "Working"
-        kiteui.run_async(lambda: job.run(lambda *a: GLib.idle_add(told, *a)), done, failed)
+    def show_work(self, title, words="", can_stop=False):
+        """The row with the turning circle; None: gone, and the buttons work again."""
+        self.busy = title is not None
+        widgets.show(self.work_row, self.busy)
+        if self.busy:
+            self.work_row.title.set_text(title)
+            self.work_row.set_subtitle(words)
+            self.stop_button.set_sensitive(can_stop)
+            self.spinner.start()
+            widgets.show(self.lacks_row, False)
+            widgets.show(self.out_row, False)
+        else:
+            self.spinner.stop()
+        self.allow()
 
     def on_lacks(self, _button):
         language = self.choice.get("LANG")
-        self.work(locales.Work("add", language, self.choice.get("LC_TIME") or language))
-
-    def tell_accounts(self, language):
-        """The account service hears it too: Flathub's apps take the languages
-        they fetch from there. Nothing depends on it, so nothing is said."""
-        def found(bus, result):
-            try:
-                path = bus.call_finish(result).unpack()[0]
-            except GLib.Error:
-                return
-            bus.call(ACCOUNTS, path, ACCOUNTS + ".User", "SetLanguage", GLib.Variant("(s)", (language,)), None,
-                     Gio.DBusCallFlags.NONE, 5000, None, None)
-        try:
-            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        except GLib.Error:
-            return
-        bus.call(ACCOUNTS, "/org/freedesktop/Accounts", ACCOUNTS, "FindUserById",
-                 GLib.Variant("(x)", (os.getuid(),)), None, Gio.DBusCallFlags.NONE, 5000, None, found)
+        self.begin("Getting what is missing", locales.Work("add", language, self.choice.get("LC_TIME") or language))
 
     def on_sign_out(self, _button):
-        if kiteui.confirm(self.window, "Sign out now?", "All your apps are closed. Save your work first.",
+        if kiteui.confirm(self.window, "Sign out now?", "All your apps will be closed. Save your work first.",
                           ok="Sign out"):
             from kiteshell import quick
             quick.sign_out()
@@ -380,5 +449,7 @@ class Page(BasePage):
     def on_login(self, _button):
         language = self.choice.get("LANG")
         if language and language in self.ready:
-            self.work(locales.Work("computer", language, self.choice.get("LC_TIME") or language, letters=False),
-                      well="The login screen and new accounts now use %s." % self.words(language))
+            self.begin("Changing the language of this computer",
+                       locales.Work("computer", language, self.choice.get("LC_TIME") or language, letters=False),
+                       well="New accounts now start with %s, and the login screen writes the date its way."
+                       % self.words(language))

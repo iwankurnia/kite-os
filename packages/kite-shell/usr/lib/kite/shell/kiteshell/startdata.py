@@ -25,6 +25,8 @@ import re
 import time
 import unicodedata
 
+from .clock import kitedate
+
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                       "kite", "start.json")
 COLUMNS = 5             # cards in a row of Pinned
@@ -509,8 +511,8 @@ def ago(mtime, now=None):
     if days < 7:
         return "%d days ago" % days
     if then[0] == today[0]:
-        return "%d %s" % (then[2], time.strftime("%b", then))
-    return time.strftime("%b %Y", then)
+        return kitedate.date(then, short=True, year=False)
+    return kitedate.month(then[0], then[1], short=True)
 
 
 def cpu_ticks(text):

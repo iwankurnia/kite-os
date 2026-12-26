@@ -143,7 +143,9 @@ def run(windowed):
         settings.set_property("gtk-font-name", "Inter 10")
 
     def twelve_hour():
-        return os.environ.get("KITE_CLOCK_FORMAT") == "12h"
+        """As the formats of this computer have it (Settings > Region: "Use mine")."""
+        chosen = os.environ.get("KITE_CLOCK_FORMAT")
+        return chosen == "12h" if chosen else clock.kitedate.region_twelve()
 
     class Greeter:
         def __init__(self):
