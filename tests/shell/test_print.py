@@ -322,8 +322,37 @@ def test_text_editor_prints(tmp_path):
     for n in range(len(pages)):                                                     # nothing over the edge
         left, top, right, bottom = ink(tmp_path / "w.pdf", n)
         assert left >= 26 and right <= pages[n][0] - 26 and top >= 26 and bottom <= pages[n][1] - 26
-    packed = "".join("".join(p[2].split()) for p in read(tmp_path / "o.pdf"))
+    pages = read(tmp_path / "o.pdf")
+    packed = "".join("".join(p[2].split()).replace("one.json%d/%d" % (n, len(pages)), "", 1) for n, p in enumerate(pages, 1))
     assert all("%07d" % n in packed for n in range(20000)) and "0019999]" in packed
+
+
+def test_notes_print_at_their_real_size(tmp_path):
+    """The pages as render draws them, from a copy taken when each one's turn comes. No screen."""
+    poppler()
+    sys.path.insert(0, NOTES)
+    from gi.repository import GLib
+    from kitenotes import model, printing
+    nb = model.create(str(tmp_path / "notes"), "Maths: week 1/2", paper={"size": "A5", "pattern": "grid", "colour": "#fff8e1"})
+    for _ in range(2):
+        nb.add_page(after=nb.page_ids[-1])
+    for n, pid in enumerate(nb.page_ids, 1):
+        nb.page(pid)["items"].append({"id": "t%d" % n, "type": "text", "x": 3000, "y": 3000, "w": 10000, "text": "Sheet %d" % n,
+                                      "size": 120, "bold": False, "colour": "#000000", "t": 1})
+
+    def go(pages, name):
+        loop, got = GLib.MainLoop(), []
+        printing.print_pages(None, nb, pages, target=str(tmp_path / name), ended=lambda e: (got.append(e), loop.quit()))
+        GLib.timeout_add_seconds(20, loop.quit)
+        if not got:
+            loop.run()
+        assert got == [None]
+        return read(tmp_path / name)
+    got = go(nb.page_ids, "all.pdf")
+    assert [p[2].strip() for p in got] == ["Sheet 1", "Sheet 2", "Sheet 3"]
+    left, top, right, bottom = ink(tmp_path / "all.pdf")          # the squares: A5 in the middle of the paper, 148 x 210 mm
+    assert abs((right - left) - 420) < 16 and abs((bottom - top) - 595) < 16 and abs((left + right) / 2 - got[0][0] / 2) < 8
+    assert [p[2].strip() for p in go([nb.page_ids[1]], "one.pdf")] == ["Sheet 2"]
 
 
 def test_a_line_without_an_end_and_a_long_name():
