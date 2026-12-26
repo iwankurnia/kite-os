@@ -315,7 +315,7 @@ class Agent(extras.PhoneExtras):
         if not host:
             return None
         try:
-            p = subprocess.run(["ping", "-n", "-q", "-c", "1", "-W", "1", host],
+            p = subprocess.run(["ping", "-n", "-q", "-c", "1", "-W", "1", host], env=sessions.english(),
                                capture_output=True, text=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -1700,7 +1700,7 @@ class Agent(extras.PhoneExtras):
         if not host:
             return
         try:
-            p = subprocess.run(["ping", "-n", "-c", "6", "-i", "0.2", "-W", "1", host],
+            p = subprocess.run(["ping", "-n", "-c", "6", "-i", "0.2", "-W", "1", host], env=sessions.english(),
                                capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             return

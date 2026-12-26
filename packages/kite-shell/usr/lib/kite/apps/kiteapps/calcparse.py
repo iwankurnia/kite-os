@@ -31,11 +31,19 @@ _OPS = {"+": "+", "-": "-", "−": "-", "*": "*", "×": "*", "x": "*", "X": "*",
         "/": "/", "÷": "/", ":": "/", "^": "^", "%": "%", "(": "(", ")": ")", "√": "sqrt"}
 
 
+def decimal_mark():
+    """The region's: "," or "." (the few others are read and written as ".")."""
+    return "," if locale.localeconv()["decimal_point"] == "," else "."
+
+
 def tokenize(text):
     """Return a list of (kind, value): ("num", Decimal), ("op", str), ("name", str)."""
     tokens = []
-    # 1,234.50, pasted; not 0,125, and nothing where the comma is the decimal mark
-    if locale.localeconv()["decimal_point"] != ",":
+    if decimal_mark() == ",":
+        # 1.234,50 and 1.234.567, pasted; a point on its own stays what it is on the keys of many a keyboard
+        text = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:\.\d{3})+(?=,)|(?:\.\d{3}){2,}(?![\d.]))",
+                      lambda m: m.group().replace(".", ""), text).replace(",", ".")
+    else:       # 1,234.50, pasted; not 0,125
         text = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])", lambda m: m.group().replace(",", ""), text)
     i, n = 0, len(text)
     while i < n:
@@ -254,8 +262,8 @@ def evaluate(text, ans=None, lenient=False):
 
 
 def format_number(value, digits=DISPLAY_DIGITS):
-    """A result as the display shows it: DIGITS significant digits, no
-    trailing zeros, a minus sign, exponent form only for very big or small."""
+    """A result as the display shows it: DIGITS significant digits, the
+    region's decimal mark, no trailing zeros, a minus sign, exponent form only for very big or small."""
     value = Decimal(value)
     if value == 0:
         return "0"
@@ -265,11 +273,11 @@ def format_number(value, digits=DISPLAY_DIGITS):
         mant = rounded.scaleb(-exp10)
         mant_text = format(mant.normalize(), "f")
         sign = "+" if exp10 > 0 else "-"
-        return "%sE%s%d" % (mant_text, sign, abs(exp10))
+        return "%sE%s%d" % (mant_text.replace(".", decimal_mark()), sign, abs(exp10))
     text = format(rounded, "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
-    return "0" if text == "-0" else text
+    return "0" if text == "-0" else text.replace(".", decimal_mark())
 
 
 def to_display(expr):
