@@ -145,7 +145,8 @@ def to_trash(window, path, what, failed="It could not be moved to the Trash"):
         Gio.File.new_for_path(path).trash(None)
         return True
     except GLib.Error as e:
-        full = e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NO_SPACE)
+        # (the note of where it came from is written with GLib's own file functions, which have errors of their own)
+        full = e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NO_SPACE) or e.matches(GLib.file_error_quark(), GLib.FileError.NOSPC)
         if not full and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
             kiteui.message(window, failed, e.message, error=True)
             return False

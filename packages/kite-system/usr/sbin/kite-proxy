@@ -18,7 +18,7 @@ import sys
 ETC = os.environ.get("KITE_ETC", "/etc")
 KEPT, APT = os.path.join(ETC, "kite", "proxy"), os.path.join(ETC, "apt", "apt.conf.d", "62kite-proxy")
 _URL = re.compile(r"^http://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]{2,45}\]):(?P<port>[0-9]{1,5})$")
-_NOT = re.compile(r"^\*?\.?[A-Za-z0-9\[](?:[A-Za-z0-9.:\]/-]{0,253})$")
+_NOT = re.compile(r"^\*?\.?[A-Za-z0-9:\[](?:[A-Za-z0-9.:\]/-]{0,253})$")
 
 
 def good_url(text):

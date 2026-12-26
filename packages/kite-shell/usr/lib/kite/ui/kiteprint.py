@@ -71,46 +71,63 @@ def stop(op, error=None):
 
 
 class _Progress:
-    """After two seconds: which page it is at, and Cancel. GTK's own window cannot be used: a page may be on
-    the drawing thread, and GTK does not tell that its Cancel was pressed."""
+    """After two seconds: a notification that it is being printed, with Cancel. A window of its own took the
+    keyboard from whoever was typing on, and a space pressed its Cancel."""
 
-    def __init__(self, op, parent, title):
-        self.op, self.parent, self.title = op, parent, title
-        self.count, self.timer, self.dialog = 0, 0, None
-        op.connect("begin-print", self.begin)
-        op.connect("draw-page", self.page)
-        op.connect("done", self.done)
+    def __init__(self, op, app, title):
+        self.op, self.app, self.title = op, app, title
+        self.timer, self.name = 0, "print-%d" % id(op)
+        self.up = False
+        if app is not None:
+            op.connect("status-changed", self.begin)        # (from the press on Print: a long text is laid out first)
+            op.connect("done", self.done)
 
-    def begin(self, *_):
-        self.timer = GLib.timeout_add(2000, self.show)
+    def begin(self, op):
+        if not self.timer and not self.up and op.get_status() not in (Gtk.PrintStatus.INITIAL, Gtk.PrintStatus.FINISHED,
+                                                                     Gtk.PrintStatus.FINISHED_ABORTED):
+            self.timer = GLib.timeout_add(2000, self.show)
 
     def show(self):
-        import kiteui
         self.timer = 0
-        parent = self.parent if self.parent is not None and self.parent.get_visible() else None
-        self.dialog = Gtk.MessageDialog(transient_for=parent, message_type=Gtk.MessageType.OTHER,
-                                        text="Printing “%s”" % self.title, secondary_text=self.words())
-        self.dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        kiteui.dialog_look(self.dialog)
-        self.dialog.connect("response", lambda *_: (self.dialog.hide(), stop(self.op)))
-        self.dialog.show()
+        if self.app.lookup_action("print-cancel") is None:
+            action = Gio.SimpleAction.new("print-cancel", GLib.VariantType.new("s"))
+            action.connect("activate", lambda _a, name: _cancel(name.get_string()))
+            self.app.add_action(action)
+        note = Gio.Notification.new("Printing “%s”" % self.title)
+        pages = self.op.get_n_pages_to_print()
+        note.set_body("%d pages are on their way." % pages if pages > 1 else "Its pages are on their way.")
+        note.set_icon(Gio.ThemedIcon.new("printer-symbolic"))
+        note.add_button_with_target("Cancel", "app.print-cancel", GLib.Variant("s", self.name))
+        self.app.send_notification(self.name, note)
+        self.up = True
         return False
-
-    def words(self):
-        return "Page %d" % max(1, self.count)
-
-    def page(self, *_):
-        self.count += 1
-        if self.dialog is not None:
-            self.dialog.format_secondary_text(self.words())
 
     def done(self, *_):
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
-        if self.dialog is not None:
-            self.dialog.destroy()
-            self.dialog = None
+        if self.up:
+            self.app.withdraw_notification(self.name)
+            self.up = False
+
+
+def _cancel(name):
+    for op in list(_running):
+        if "print-%d" % id(op) == name:
+            stop(op)
+
+
+def _tell(app, title, text):
+    """An app without a place of its own for it: a notification."""
+    if app is not None:
+        note = Gio.Notification.new("“%s”" % title)
+        note.set_body(text)
+        note.set_icon(Gio.ThemedIcon.new("printer-symbolic"))
+        app.send_notification("printed", note)
+
+
+# What belongs to one document, not to the printer: 20 copies of the last one are not wanted of the next.
+ONCE = ("n-copies", "print-pages", "page-ranges", "page-set", "reverse")
 
 
 def run(window, name, make, export=None, said=None, ended=None):
@@ -130,9 +147,11 @@ def run(window, name, make, export=None, said=None, ended=None):
     if export:
         op.set_export_filename(export)
     else:
-        _Progress(op, parent, title)
+        _Progress(op, app, title)
         op.set_embed_page_setup(True)
         settings = _kept.get("settings") or Gtk.PrintSettings()
+        for key in ONCE:
+            settings.unset(key)
         # "Print to File" is offered beside the document: never under the name of the PDF that is being printed
         settings.set("output-basename", "%s (printed)" % (os.path.splitext(title)[0].replace("/", "-") or "Pages"))
         settings.unset("output-uri")
@@ -157,8 +176,8 @@ def run(window, name, make, export=None, said=None, ended=None):
                 error = e
         if error is None and result == Gtk.PrintOperationResult.APPLY and not export:
             _kept["settings"], _kept["setup"] = op.get_print_settings(), op.get_default_page_setup()
-            if said is not None and not getattr(op, "kite_shown", False):
-                said(_sent(op))
+            if not getattr(op, "kite_shown", False):
+                said(_sent(op)) if said is not None else _tell(app, title, _sent(op))
         GLib.idle_add(after, error)
 
     def after(error):

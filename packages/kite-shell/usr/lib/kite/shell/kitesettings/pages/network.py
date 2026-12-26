@@ -163,7 +163,10 @@ class Page(BasePage):
         proxy_card.add_row(self.row("proxy", "Only where your network's owner asks for one",
                                     widgets.buttons(self.proxy_value, proxy_button),
                                     icon="preferences-system-network-symbolic"))
+        self.proxy_words = widgets.note("")
+        self.proxy_words.set_no_show_all(True)
         self.proxy_section = widgets.section("Proxy", proxy_card)
+        self.proxy_section.pack_start(self.proxy_words, False, False, 0)
         widgets.show(self.proxy_section, proxy_schema() is not None)
 
         self.hotspot_busy = False
@@ -970,19 +973,26 @@ class Page(BasePage):
         self.show_proxy()
         self.proxy_for_root(mode)
 
+    def proxy_say(self, text):
+        """Under the proxy's own row: the page's top is out of sight from there."""
+        self.proxy_words.set_text(text)
+        self.proxy_words.set_visible(bool(text))
+
     def proxy_for_root(self, mode):
         """Updates and App Centre work as root, which has none of a person's settings: kite-proxy writes it down there."""
+        script = "Apps use the setup script. Updates and App Centre cannot: they go without a proxy." if mode == "auto" else ""
+        self.proxy_say(script)
         argv = root_proxy_argv(mode)
         if argv is None:
-            if mode == "auto":
-                self.say("Apps use the setup script. Updates and App Centre cannot: they need a proxy server set by hand.")
             return
 
         def done(answer):
             code, _said = answer
-            if code in (126, 127) or code:
-                self.say("Apps follow this. For updates and App Centre an administrator's password is needed: save the proxy again."
-                         if code in (126, 127) else "Apps follow this. It could not be set for updates and App Centre.", "error")
+            if code in (126, 127):
+                self.proxy_say("Apps follow this now. Updates and App Centre do not yet: they need an administrator's password. "
+                               "Press Edit and Save again.")
+            else:
+                self.proxy_say("Apps follow this now. It could not be set for updates and App Centre." if code else script)
         kiteui.run_async(lambda: util.run(argv, timeout=300), done)
 
 

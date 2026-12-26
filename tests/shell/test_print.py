@@ -366,44 +366,53 @@ def test_a_line_without_an_end_and_a_long_name():
 
 
 def body_cancel(files):
-    """The window that says which page it is at, and its Cancel, while a page is on the drawing thread."""
+    """The notification that it is being printed, and its Cancel, while a page is on the drawing thread."""
     import time
-    from gi.repository import GLib, Gtk
+    from gi.repository import Gio, GLib, Gtk
     import kiteprint
     import kiteui
     kiteui.init("kite-print-test")
-    drawn, got, said, plain = [], [], [], Gtk.PrintOperation
+    drawn, got, notes, plain = [], [], {}, Gtk.PrintOperation
+
+    class App(Gio.SimpleActionGroup):           # what an application does with them
+        def send_notification(self, name, note):
+            notes[name] = note
+
+        def withdraw_notification(self, name):
+            notes.pop(name)
+    app = App()
 
     class Watched(plain):                       # as after the dialog, which an export does not have
         def __init__(self):
             super().__init__()
-            kiteprint._Progress(self, None, "Long report")
+            kiteprint._Progress(self, app, "Long report")
     Gtk.PrintOperation = Watched
 
     def draw(_cr, n, _chosen):
         time.sleep(0.2)
         drawn.append(n)
-
-    def dialogs():
-        return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.MessageDialog) and w.get_visible()]
+    names = []
 
     def cancel():
-        dialog = dialogs()[0]
-        said.extend([dialog.get_property("text"), dialog.get_property("secondary-text")])
-        dialog.response(Gtk.ResponseType.CANCEL)
+        names.extend(notes)
+        app.activate_action("print-cancel", GLib.Variant("s", names[0]))
         return False
     GLib.timeout_add(2700, cancel)
     kiteprint.pages(None, "x", [A4] * 200, draw, export=files["out"], ended=got.append)
     until(lambda: got, 10)
     pages = len(drawn)
     time.sleep(0.6)
-    return {"error": repr(got[0]), "pages": pages, "after": len(drawn) - pages, "said": said, "left": len(dialogs())}
+    return {"error": repr(got[0]), "pages": pages, "after": len(drawn) - pages, "said": len(names), "left": len(notes)}
 
 
 def test_a_long_print_can_be_stopped(tmp_path):
     got = in_a_window("cancel", tmp_path, out=tmp_path / "x.pdf")
-    assert got["error"] == "None" and 5 <= got["pages"] < 25 and got["after"] == 0 and got["left"] == 0, got
-    assert "Long report" in got["said"][0] and got["said"][1].startswith("Page 1"), got
+    assert got["error"] == "None" and 5 <= got["pages"] < 25 and got["after"] == 0 and (got["said"], got["left"]) == (1, 0), got
+
+
+def test_nothing_of_one_document_is_kept_for_the_next():
+    import kiteprint
+    assert set(kiteprint.ONCE) >= {"n-copies", "page-ranges", "print-pages"}
 
 
 def body_dates(files):
