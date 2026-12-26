@@ -1751,7 +1751,7 @@ def _make_start(app):
                          + [("New folder: drag it onto a pinned app", None)]), None,
                         ("Edit launcher…", lambda: self.edit_launcher(key))]
             if self.can_uninstall(app_):
-                entries.append(("Uninstall in App Centre…", self.uninstall))
+                entries.append(("Uninstall in App Centre…", lambda path=app_["info"].get_filename(): self.uninstall(path)))
             return entries
 
         def taskbar_entry(self, key):
@@ -1774,8 +1774,9 @@ def _make_start(app):
             return bool(GLib.find_program_in_path("kite-app-centre")) and not path.startswith(os.path.expanduser("~/.local/")) \
                 and not re.match(r"(org\.)?kite(os\.|-)", app_["id"])
 
-        def uninstall(self):
-            self.spawn(["kite-app-centre", "--page", "installed"], "kite-apps")
+        def uninstall(self, path):
+            """App Centre at the app of the launcher PATH, with its menu open."""
+            self.spawn(["kite-app-centre", "--app", path], "kite-apps")
             self.close()
 
         def pop_menu(self, menu, widget, event):

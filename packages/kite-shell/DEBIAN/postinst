@@ -86,7 +86,7 @@ if [ "$1" = configure ]; then
     fi
     # kite-password-guard: begin
     # Wrong passwords in a row make the next try wait, in the login stack itself
-    # (three profiles for pam-auth-update; whatever fails in them lets PAM go on).
+    # (four profiles for pam-auth-update; whatever fails in them lets PAM go on).
     if command -v pam-auth-update >/dev/null; then
         DEBIAN_FRONTEND=noninteractive pam-auth-update --package || \
             echo "kite-shell: PAM's files were changed by hand; wrong passwords are not slowed down (see pam-auth-update)" >&2

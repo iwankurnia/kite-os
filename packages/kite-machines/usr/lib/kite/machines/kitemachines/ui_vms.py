@@ -337,6 +337,8 @@ class VmsPage(Gtk.Box):
             self.show_new()
         elif action == "import":
             self.import_vmware()
+        elif action == "task" and self.tasks:
+            self.show_task(self.tasks[0])
         elif vm:
             if any(v["name"] == vm for v in self.vms):
                 self.show_detail(vm)
@@ -849,6 +851,7 @@ class VmsPage(Gtk.Box):
         self.task_card.show_all()
         self.task_card.set_no_show_all(True)
         self.task_card.set_visible(bool(self.tasks))
+        self.ctx.working(self.tasks)
 
     def show_task(self, task):
         if task in self.tasks and task not in self.view_stack:
@@ -1273,6 +1276,7 @@ class TaskView(Gtk.Box):
                 for bar in (self.bar, self.small):
                     if bar is not None:
                         bar.set_fraction(max(0.0, min(1.0, fraction)))
+                self.page.ctx.working(self.page.tasks)
                 if text:
                     self.text.set_text(text)
             return False

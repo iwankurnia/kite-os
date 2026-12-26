@@ -1428,8 +1428,23 @@ check "GRUB: hidden 1 s menu normally, 5 s menu after a failed boot (valid shell
     "( . '$GC'; [ \"\$GRUB_TIMEOUT\" = 1 ] && [ \"\$GRUB_TIMEOUT_STYLE\" = hidden ] && [ \"\$GRUB_RECORDFAIL_TIMEOUT\" = 5 ] )"
 GF=$REPO/packages/kite-system/etc/grub.d/01_kite_failed_boot
 GB=$REPO/packages/kite-system/etc/grub.d/06_kite_black
-check "GRUB's menu is black, unless somebody has a picture, a theme or colours of their own" bash -c \
-    "[ -x '$GB' ] && '$GB' | grep -qx 'set menu_color_normal=light-gray/black' && [ -z \"\$(GRUB_THEME=/x '$GB')\$(GRUB_BACKGROUND=/x '$GB')\$(GRUB_COLOR_NORMAL=red/blue '$GB')\" ]"
+mkdir -p "$T/gb/grub.d"
+gb() { env KITE_GRUB_DEFAULT="$T/gb/grub" "$@" "$GB" | tr '\n' ';'; }
+black='# kite-black 1;set color_normal=light-gray/black;set color_highlight=white/black;set menu_color_normal=light-gray/black;set menu_color_highlight=black/light-gray;'
+check "GRUB's menu is black, unless somebody has a picture or a theme of their own" bash -c \
+    "[ -x '$GB' ] && [ '$(gb)' = '$black' ] && [ -z '$(gb GRUB_THEME=/x)$(gb GRUB_BACKGROUND=/x)' ]"
+# grub-mkconfig does not hand GRUB_COLOR_* on: they are read where they are set
+printf 'GRUB_TIMEOUT=5\nGRUB_COLOR_NORMAL="yellow/blue"\n' > "$T/gb/grub"; echo 'GRUB_COLOR_HIGHLIGHT=white/light-red; echo words; false' > "$T/gb/grub.d/50-mine.cfg"
+check "colours in /etc/default/grub and grub.d are used" bash -c "case '$(gb)' in *';set menu_color_normal=yellow/blue;set menu_color_highlight=white/light-red;') ;; *) false ;; esac"
+echo 'GRUB_COLOR_NORMAL="blue; reboot"; GRUB_COLOR_HIGHLIGHT=mauve' > "$T/gb/grub.d/60.cfg"
+check "what is no pair of colours is not written into the menu" test "$(gb)" = "$black"
+for bad in 'if then (' 'exit 3' 'set -eu; $no_such' 'return 4'; do
+    echo "$bad" > "$T/gb/grub.d/60.cfg"
+    gb > "$T/gb/out" && rc=0 || rc=1
+    check "a file with “$bad” in it stops nothing" bash -c "[ $rc = 0 ] && grep -q 'kite-black 1.*menu_color_highlight=' '$T/gb/out'"
+done
+echo 'GRUB_THEME=/boot/mine/theme.txt' > "$T/gb/grub.d/60.cfg"
+check "a theme that is only in the files counts as well" test -z "$(gb)"
 check "GRUB failed-boot script is executable, POSIX sh, sorts after 00_header" bash -c "[ -x '$GF' ] && sh -n '$GF' && [ \"\$(printf '%s\n' 00_header 01_kite_failed_boot 10_linux | sort | sed -n 2p)\" = 01_kite_failed_boot ]"
 mkdir -p "$T/grub"
 fake_probe() { printf '#!/bin/sh\ncase "$1" in --target=abstraction) printf "%%s\\n" "%s" ;; --target=fs) echo %s ;; esac\nexit %s\n' "$1" "$2" "${3:-0}" > "$T/grub/probe"; chmod 755 "$T/grub/probe"; }
@@ -1609,6 +1624,12 @@ printf '#!/bin/sh\nexit 1\n' > "$G/bin/ischroot"; chmod +x "$G/bin/"*
 once() { : > "$G/calls"; PATH="$G/bin:$PATH" sh -e "$G/once" && wc -l < "$G/calls" | tr -d ' '; }
 printf '# kite-failed-boot 1\n\tlinux\t/vmlinuz root=x ro quiet splash\n' > "$G/boot/grub/grub.cfg"
 check "an installed computer gets the new boot line once: update-grub runs, and not again at the next update" bash -c "[ '$(once)' = 1 ] && [ '$(once)' = 0 ] && grep -q 'linux.* rcu_nocbs=all workqueue.power_efficient=1' '$G/boot/grub/grub.cfg'"
+# the menu's colours (06_kite_black) are set after an update that brought the black ones
+sed "s#/etc/#$G/etc/#g" "$GB" > "$G/etc/grub.d/06_kite_black"; chmod +x "$G/etc/grub.d/06_kite_black"
+printf '%s >> "%s"\n' "$G/etc/grub.d/06_kite_black" "$G/boot/grub/grub.cfg" >> "$G/bin/update-grub"
+check "a menu without the black part gets it once" bash -c "[ '$(once)' = 1 ] && [ '$(once)' = 0 ] && grep -qx 'set menu_color_normal=light-gray/black' '$G/boot/grub/grub.cfg'"
+echo GRUB_COLOR_NORMAL=yellow/blue > "$G/etc/default/grub.d/10-colours.cfg"
+check "colours that were not looked at before come with the next update, once" bash -c "[ '$(once)' = 1 ] && [ '$(once)' = 0 ] && grep -qx 'set menu_color_normal=yellow/blue' '$G/boot/grub/grub.cfg'"
 echo KITE_FEWER_WAKEUPS=no > "$G/etc/default/grub.d/00-local.cfg"
 check "the way back: the line in 00-local.cfg takes them out, and an update never brings them again" bash -c "[ '$(once)' = 1 ] && [ '$(once)' = 0 ] && ! grep -q rcu_nocbs '$G/boot/grub/grub.cfg'"
 touch "$T/mnt/etc/default/grub.d/kite-idle.cfg"; mkdir -p "$T/mnt/boot/grub"; echo ' linux /vmlinuz quiet rcu_nocbs=all' > "$T/mnt/boot/grub/grub.cfg"

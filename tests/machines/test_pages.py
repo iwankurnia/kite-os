@@ -160,3 +160,29 @@ def test_a_log_that_could_not_be_saved_leaves_the_old_one(tmp):
             assert os.listdir(tmp) == ["web.log"]
     finally:
         detail.ui_dialog.save_as, detail.ui_dialog.job = before
+
+
+def test_a_job_is_seen_on_every_page():
+    """The side bar's line of what is copied, imported or downloaded (ui_foot.Work)."""
+    if ui_containers is None:
+        return
+    from gi.repository import Gtk
+    if not Gtk.init_check([])[0]:
+        return
+    from kitemachines import context, ui_foot
+    ctx = types.SimpleNamespace(work=[], work_listeners=[], shown=[])
+    ctx.show_page = lambda page_id, **kw: ctx.shown.append((page_id, kw))
+    line = ui_foot.Work(ctx)
+    line.show_all()
+    assert not line.get_visible()
+
+    def task(title, fraction):
+        return types.SimpleNamespace(title=title, bar=Gtk.ProgressBar(fraction=fraction))
+    context.Context.working(ctx, [task("Downloading Debian", 0.4)])
+    assert line.get_visible() and line.title.get_text() == "Downloading Debian" and abs(line.bar.get_fraction() - 0.4) < 0.01
+    context.Context.working(ctx, [task("Copying a", 0.1), task("Importing b", 0.9)])
+    assert line.title.get_text() == "Copying a and 1 more"
+    line.clicked()
+    assert ctx.shown == [("vms", {"action": "task"})]
+    context.Context.working(ctx, [])
+    assert not line.get_visible()
