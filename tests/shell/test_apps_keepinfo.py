@@ -77,6 +77,38 @@ def test_what_stays_and_what_goes(tmp_path, order, touched):
     assert tiff.get("I", first + 2 + 12 * tiff.get("H", first)) == 0            # and no list of a small picture
 
 
+def small(body, order, tag, value):
+    """BODY with another VALUE for TAG in the small picture's list (at 600), or for the maker's block's length."""
+    out, at = bytearray(body), 6 + (400 if tag == 0x927c else 600)
+    for n in range(struct.unpack_from(order + "H", out, at)[0]):
+        entry = at + 2 + 12 * n
+        if struct.unpack_from(order + "H", out, entry)[0] == tag:
+            struct.pack_into(order + "I", out, entry + (4 if tag == 0x927c else 8), value)
+            return bytes(out)
+    raise KeyError(tag)
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+def test_lengths_that_are_not_true(order):
+    """What was cut off is in the small picture and may be in the maker's block: neither stays because its length is wrong."""
+    body = block(order)
+    assert SMALL in body and NOTE in body
+    for tag, value in ((0x0202, 110), (0x0202, 10 ** 9), (0x927c, 5000)):
+        out = keepinfo._right(small(body, order, tag, value), 5, 5, True)
+        assert SMALL[:20] not in out and NOTE not in out, (hex(tag), value)
+    with pytest.raises(ValueError):
+        keepinfo._right(small(body, order, 0x0201, 5000), 5, 5, True)               # it lies nowhere
+    real = body.replace(SMALL, b"\xff\xd8" + SMALL[2:])
+    with pytest.raises(ValueError):
+        keepinfo._right(small(real, order, 0x0202, 10), 5, 5, True)                 # a picture that does not end there
+    # a third list, with a picture of its own
+    more = bytearray(body + bytes(200))
+    struct.pack_into(order + "I", more, 6 + 600 + 2 + 36, 800)
+    more[6 + 800:6 + 800 + 30] = struct.pack(order + "HHHIIHHIII", 2, 0x0201, 4, 1, 850, 0x0202, 4, 1, 30, 0)
+    more[6 + 850:6 + 880] = b"S" * 30
+    assert b"SSSS" not in keepinfo._right(bytes(more), 5, 5, True)
+
+
 def test_without_any(tmp_path):
     new = jpeg(tmp_path / "new.jpg")
     before = (tmp_path / "new.jpg").read_bytes()

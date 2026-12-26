@@ -22,8 +22,6 @@ USER_DIRS = os.path.expanduser("~/.config/user-dirs.dirs")
 DIR_ICONS = {"DESKTOP": "user-desktop-symbolic", "DOCUMENTS": "folder-documents-symbolic",
              "DOWNLOAD": "folder-download-symbolic", "MUSIC": "folder-music-symbolic",
              "PICTURES": "folder-pictures-symbolic", "VIDEOS": "folder-videos-symbolic"}
-DIR_LABELS = {"DESKTOP": "Desktop", "DOCUMENTS": "Documents", "DOWNLOAD": "Downloads", "MUSIC": "Music",
-              "PICTURES": "Pictures", "VIDEOS": "Videos"}
 
 
 def user_dirs():
@@ -34,14 +32,16 @@ def user_dirs():
             found = names.parse_user_dirs(f.read(), home)
     except OSError:
         found = {}
+    try:
+        with open(USER_DIRS[:-len("dirs")] + "locale", encoding="utf-8") as f:
+            language = f.read().strip()
+    except (OSError, UnicodeError):
+        language = ""
     out = []
     for key, default in names.USER_DIR_DEFAULTS:
         path = found.get(key) or os.path.join(home, default)
         if os.path.isdir(path):
-            label = DIR_LABELS[key]
-            if os.path.basename(path) != default:
-                label = names.base(path)
-            out.append((key, label, path))
+            out.append((key, names.known_name(default, os.path.basename(path), language), path))
     return out
 
 

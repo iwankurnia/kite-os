@@ -166,6 +166,8 @@ class Grid(Gtk.IconView):
         self._edge_speed = 0
         self._wanted = None             # an item to be shown once there is a place for it
         self._spoken = self._order = self._places = None
+        self._gone = False
+        self.connect("destroy", Grid._left)
         self._drawn, self._drawn_for = {}, None         # (item, flags): its picture; and what they were drawn for
         self.connect("style-updated", lambda *_: self._drawn.clear())
         self.connect("notify::vadjustment", self._adjustment)
@@ -940,8 +942,16 @@ class Grid(Gtk.IconView):
                 _native["ref_child"] = None
                 _give_children()
             self._spoken = Spoken()
-            self._spoken.begin(self)
+            self._spoken.begin(None if self._gone else self)
         return self._spoken
+
+    def _left(self):
+        """GTK does not know of an accessible that was made here, and a screen reader keeps it longer than the window
+        lives: it would ask memory that is somebody else's (the whole program ended with that)."""
+        self._gone = True
+        if self._spoken is not None:
+            self._spoken.set_widget(None)
+            self._spoken.items.clear()
 
     def name_of(self, n):
         return self.model[n][self.name_column] or "" if self.model is not None and 0 <= n < self._count() else ""
@@ -954,7 +964,8 @@ class Spoken(Gtk.ContainerAccessible, Atk.Selection):
     def begin(self, grid):
         self.items = {}
         _SPOKEN[hash(self)] = self
-        self.set_widget(grid)
+        if grid is not None:
+            self.set_widget(grid)
         self.set_role(Atk.Role.LAYERED_PANE)
 
     def do_get_n_children(self):
@@ -1005,17 +1016,20 @@ class Spoken(Gtk.ContainerAccessible, Atk.Selection):
         chosen = sorted(grid.chosen) if grid is not None else []
         return self.child(chosen[i]) if 0 <= i < len(chosen) else None
 
+    def _ask(self, what):
+        grid = self.get_widget()
+        if grid is not None:
+            what(grid)
+        return grid is not None
+
     def do_add_selection(self, n):
-        self.get_widget().select_path(_path(n))
-        return True
+        return self._ask(lambda grid: 0 <= n < grid._count() and grid.select_path(_path(n)))
 
     def do_clear_selection(self):
-        self.get_widget().unselect_all()
-        return True
+        return self._ask(lambda grid: grid.unselect_all())
 
     def do_select_all_selection(self):
-        self.get_widget().select_all()
-        return True
+        return self._ask(lambda grid: grid.select_all())
 
 
 class SpokenItem(Atk.Object, Atk.Component):

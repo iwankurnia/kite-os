@@ -282,6 +282,41 @@ def test_a_screen_reader_hears_the_names():
     window.destroy()
 
 
+HELD = """
+import gc, sys
+sys.path.insert(0, %r)
+import test_files_grid as t
+from gi.repository import Atk, Gtk
+held = []
+for turn in range(25):
+    window, view, store = t.shown(30)
+    spoken = view.get_accessible()
+    held += [spoken] + [spoken.ref_accessible_child(n) for n in (3, 29)]
+    view.select_path(Gtk.TreePath.new_from_indices([3]))
+    window.destroy()
+    del window, view, store
+    gc.collect()
+junk = [bytes([255]) * n for n in range(100, 3000, 8) for _ in range(40)]
+for spoken, item, last in zip(held[::3], held[1::3], held[2::3]):
+    assert (item.get_name() or "") == "" and spoken.get_n_accessible_children() == 0 and spoken.ref_accessible_child(3) is None
+    assert item.ref_state_set().contains_state(Atk.StateType.DEFUNCT) and item.get_index_in_parent() == 3
+    item.get_extents(Atk.CoordType.SCREEN), last.get_description(), item.get_parent().get_name()
+    assert Atk.Selection.get_selection_count(spoken) == 0 and Atk.Selection.ref_selection(spoken, 0) is None
+    assert not Atk.Selection.add_selection(spoken, 1) and not Atk.Selection.clear_selection(spoken)
+    assert not Atk.Selection.is_child_selected(spoken, 3) and not Atk.Selection.select_all_selection(spoken)
+print("alive")
+"""
+
+
+@screen
+def test_a_screen_reader_may_ask_after_the_window_is_gone():
+    """It keeps what it was given for some seconds; all windows of Files ended with that."""
+    import subprocess
+    out = subprocess.run([sys.executable, "-W", "ignore", "-c", HELD % os.path.dirname(os.path.abspath(__file__))],
+                         capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.split()[-1:] == ["alive"], (out.returncode, out.stderr[-1500:])
+
+
 @screen
 def test_items_of_their_own_heights():
     """Preview's thumbnails: one that comes makes its item as high as it is; pages are dropped between others."""

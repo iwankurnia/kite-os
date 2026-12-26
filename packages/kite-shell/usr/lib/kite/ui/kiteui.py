@@ -29,6 +29,7 @@ classes kite-pill, kite-round and kite-pill-group are kept from an earlier
 look so that no caller breaks.
 """
 import math
+import locale
 import os
 import sys
 import threading
@@ -49,6 +50,9 @@ import kitetouch  # noqa: E402  (in this folder)
 # an English sentence then has its full stop in front). Names and texts in
 # Arabic or Hebrew still run their own way, each by itself.
 Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)
+# ... and so are GTK's own beside them (the dialog to open a file, Cut, Copy and Paste in a text box). Only here: the
+# environment stays, so programs that are started from here, the names of apps and kinds of files keep the language.
+locale.setlocale(locale.LC_MESSAGES, "C")
 
 CSS = os.environ.get("KITE_UI_CSS", "/usr/share/kite/ui/kite-ui.css")
 _loaded = False
@@ -1767,6 +1771,52 @@ def _ask_lines(dialog, value, ok, placeholder):
     result = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False) if answer == Gtk.ResponseType.OK else None
     dialog.destroy()
     return result
+
+
+# What a key is called, where GTK's name for it is not the one on the keys and in KiteOS's sentences
+KEY_NAMES = {"Return": "Enter", "KP_Enter": "Enter", "ISO_Enter": "Enter", "Escape": "Esc", "BackSpace": "Backspace",
+             "space": "Space", "Page_Up": "Page Up", "Page_Down": "Page Down", "Prior": "Page Up", "Next": "Page Down",
+             "KP_Delete": "Delete", "plus": "+", "minus": "\u2212", "equal": "=", "comma": ",", "period": "."}
+
+
+def key_text(key, mods=0):
+    """"Ctrl+Shift+N", "Alt+Enter" for a keyval and its modifiers: Ctrl first, as it is written everywhere."""
+    names = [name for mask, name in ((Gdk.ModifierType.CONTROL_MASK, "Ctrl"), (Gdk.ModifierType.MOD1_MASK, "Alt"),
+                                     (Gdk.ModifierType.SHIFT_MASK, "Shift"), (Gdk.ModifierType.SUPER_MASK, "Super")) if mods & mask]
+    name = Gdk.keyval_name(key) or ""
+    sign = Gdk.keyval_to_unicode(key)
+    name = KEY_NAMES.get(name) or (chr(sign).upper() if sign > 32 and sign != 127 else name.replace("_", " "))
+    return "+".join(names + [name])
+
+
+def menu_keys(menu):
+    """The keys in a menu made from a model (Gtk.Menu.new_from_model) and in its submenus in KiteOS's words (key_text):
+    GTK 3 says "Shift+Ctrl+1" and "Return". Each moves from the item's GtkAccelLabel to a plain label at its right
+    (class kite-menu-key)."""
+    for child in menu.get_children():
+        if not isinstance(child, Gtk.MenuItem):
+            continue
+        if child.get_submenu() is not None:
+            menu_keys(child.get_submenu())
+        box = child.get_child()
+        for label in box.get_children() if isinstance(box, Gtk.Box) else ():
+            key, mods = label.get_accel() if isinstance(label, Gtk.AccelLabel) else (0, 0)
+            if not key:
+                continue
+            label.set_accel(0, 0)
+            # GtkModelMenuItem packs its label at the box's end: the name
+            # keeps the room on the left, the key goes after it
+            for part in box.get_children():
+                box.child_set_property(part, "pack-type", Gtk.PackType.START)
+                if isinstance(part, Gtk.Image):
+                    box.reorder_child(part, 0)
+            box.child_set_property(label, "expand", True)
+            label.set_xalign(0.0)
+            shown = Gtk.Label(label=key_text(key, mods), xalign=1.0)
+            add_class(shown, "kite-menu-key")
+            box.pack_end(shown, False, False, 0)
+            shown.show()
+    return menu
 
 
 def popup_menu(widget, event, items):

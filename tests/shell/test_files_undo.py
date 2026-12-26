@@ -314,6 +314,23 @@ def test_redo_writes_over_nothing_and_throws_away_nothing_new(home):
     assert failed and os.path.exists(str(home / "c.txt"))
 
 
+def test_another_file_with_its_name_in_the_trash(home):
+    """The Trash is emptied, and somebody else's a.txt deleted: it gets the same name there."""
+    source, to = write(str(home / "a.txt"), b"mine"), str(home / "to")
+    os.makedirs(to)
+    record = undo.Record("copy", engine.Job("copy", [source], to).run().pairs)
+    record.reverse()
+    trash.empty()
+    item = trash.trash(write(str(home / "desk" / "a.txt"), b"theirs"))
+    _back, failed = record.again.reverse()
+    assert failed and os.listdir(to) == [] and read(item.path) == b"theirs"
+    record = undo.Record("trash", [trash.trash(write(str(home / "b.txt"), b"mine"))])       # and Undo itself
+    trash.empty()
+    item = trash.trash(write(str(home / "desk" / "b.txt"), b"theirs"))
+    _back, failed = record.reverse()
+    assert failed and read(item.path) == b"theirs" and not os.path.exists(str(home / "b.txt"))
+
+
 def test_a_redo_that_is_stopped(home):
     pairs = []
     for n in range(4):
