@@ -49,6 +49,7 @@ except (ValueError, ImportError):                   # libnm's bindings are not i
     shared_hotspot = netcheck = None
 
 SCAN_EVERY = 20             # seconds, only while the page is on screen
+FIREWALL = "/usr/share/applications/org.kiteos.Firewall.desktop"     # kite-firewall, an extra
 EDITOR = "nm-connection-editor"     # NetworkManager's own editor: "Advanced network settings"
 
 
@@ -109,6 +110,7 @@ class Page(BasePage):
             ("hotspot-edit", "Hotspot name and password", "ssid password band 5 ghz"),
             ("hotspot-password", "Hotspot password", "show copy key"),
             ("hotspot-devices", "Devices on the hotspot", "connected phones clients"),
+            ("firewall", "Firewall", "firewall security block allow ports incoming connections protect"),
             ("advanced", "Advanced network settings",
              "advanced network configuration connection editor nm-connection-editor bridge bond vlan "
              "static ip mtu mac address vpn")) + wifipanel.ROWS
@@ -218,6 +220,17 @@ class Page(BasePage):
         self.anchor("hotspot-edit", self.hotspot_section)
         widgets.show(self.hotspot_section, False)
 
+        # the firewall is an app of its own, an extra of App Centre's
+        there = Gio.File.new_for_path(FIREWALL).query_exists(None)
+        firewall = kiteui.pill_button("Open" if there else "Get", compact=True)
+        firewall.get_accessible().set_name("Open Firewall" if there else "Get Firewall from App Centre")
+        firewall.connect("clicked", self.on_firewall)
+        firewall_card = kiteui.Card()
+        firewall_card.add_row(self.row("firewall", "Choose what may connect to this computer" if there else
+                                       "Choose what may connect to this computer. It is an extra in App Centre.",
+                                       firewall, icon="security-high-symbolic"))
+        self.firewall_section = widgets.section("Security", firewall_card)
+
         # NetworkManager's own editor, for what this page does not cover
         advanced = kiteui.pill_button("Open", compact=True)
         advanced.connect("clicked", self.on_advanced)
@@ -237,7 +250,7 @@ class Page(BasePage):
         return widgets.column(self.message, self.flight_card, self.empty, self.wifi_section,
                               self.networks_section, self.wired_section, self.details_section,
                               self.channels.widget, self.hotspot_section, self.check_section, self.proxy_section,
-                              self.advanced_section)
+                              self.firewall_section, self.advanced_section)
 
     # ------------------------------------------------------------ life cycle --
     def shown(self):
@@ -990,6 +1003,15 @@ class Page(BasePage):
         self.queue_refresh()
 
     # --------------------------------------------------------------- advanced --
+    def on_firewall(self, _button):
+        try:
+            if os.path.exists(FIREWALL):
+                Gio.DesktopAppInfo.new_from_filename(FIREWALL).launch([], kiteui.launch_context())
+            else:
+                Gio.DesktopAppInfo.new("kite-apps.desktop").launch([], kiteui.launch_context())
+        except (TypeError, GLib.Error) as e:
+            self.say("It could not be opened: %s" % (getattr(e, "message", "") or "it is not installed"), "error")
+
     def on_advanced(self, _button):
         error = open_editor()
         if error:
