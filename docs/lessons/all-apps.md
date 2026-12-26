@@ -25,7 +25,8 @@ One line a point: done / was there / stays and why; how proved; what only real h
    scroll (it has the focus after each use, and the next turn of the wheel changed it unseen). Quick settings are not touched. Test: test_wheel_on_controls.
 8. **ICONIFIED: Camera was right already** (it hears it from the compositor, and notices when nothing is painted); **Screenshot done**, by the ticker that Clock uses: minimised, a recording's clock rests. Machines has frames for it too.
 9. **Headphones pulled out: was there** (`kiteshell/unplug.py`: jack, USB, Bluetooth; every player through MPRIS; not for a choice in Quick settings). Added: Bluetooth that takes its sound away a moment before the device itself goes. Only real headphones can show the times.
-10. **The older audits gone through** (docs/audit/1 to 6 and all "Left", AUDIT-desktop2.md, DESKTOP2.md, HANDOFF.md), each point looked up in today's code: of the 180 of December's first audits all blockers and shoulds are done. Still so and mended:
+10. **The older audits gone through** (docs/audit/1 to 6 and all "Left", AUDIT-desktop2.md, DESKTOP2.md, HANDOFF.md), about 70 points looked up in today's code, the rest taken as AUDIT-desktop2.md's table has them:
+    no blocker of December's first audits is open, nor any "should" that was looked up (not proved again: A3-17, a window that once opened larger than the screen). Still so and mended:
     - **Preview and Paint threw away a photo's date, camera, place and colour profile when they saved it** (PREVIEW.md had it under "Later"): kept (`kiteapps/keepinfo.py`); the small picture inside goes, which would still show what was cut off or blurred. Test: test_apps_keepinfo, 3,000 damaged blocks.
 
 ## Compositor points, for that helper
