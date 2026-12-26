@@ -72,8 +72,11 @@ class _Tiff:
         return self.get({3: "H"}.get(self.get("H", entry + 2), "I"), entry + 8)
 
     def empty(self, start, size):
-        if 0 <= start <= start + size <= len(self.data):
-            self.data[start:start + size] = bytes(size)
+        """What says that it is longer than the block goes to the block's end."""
+        if not 8 <= start <= len(self.data):
+            raise ValueError("something that lies outside the block")
+        stop = min(start + size, len(self.data))
+        self.data[start:stop] = bytes(stop - start)
 
     def drop(self, at, entry):
         """Entry ENTRY of the list at AT goes; those after it and the way to the next list move up."""
@@ -107,13 +110,22 @@ def _right(body, width, height, touched):
         if touched and MAKER in more:
             tiff.drop(at, more[MAKER])
     if after:
+        tiff.put("I", first + 2 + 12 * tiff.get("H", first), 0)
+    seen = set()
+    while after:                                # (one list for the small picture, and now and then more of them)
+        if after in seen or len(seen) > 8:
+            raise ValueError("lists without an end")
+        seen.add(after)
         small = tiff.entries(after)
         for start, length in THUMB:
-            if start in small and length in small:
-                if tiff.get("I", small[start] + 4) != 1:
-                    raise ValueError("a small picture in several parts")
-                tiff.empty(tiff.number(small[start]), tiff.number(small[length]))
-        tiff.put("I", first + 2 + 12 * tiff.get("H", first), 0)
+            if start in small:
+                if length not in small or tiff.get("I", small[start] + 4) != 1:
+                    raise ValueError("a small picture in several parts, or without a length")
+                at, long = tiff.number(small[start]), tiff.number(small[length])
+                if tiff.data[at:at + 2] == b"\xff\xd8" and at + long < len(tiff.data) and b"\xff\xd9" not in tiff.data[at:at + long]:
+                    raise ValueError("a small picture that goes on behind its end")
+                tiff.empty(at, long)
+        after = tiff.get("I", after + 2 + 12 * tiff.get("H", after))
     return body[:6] + bytes(tiff.data)
 
 
