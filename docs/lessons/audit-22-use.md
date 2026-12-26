@@ -13,6 +13,7 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SMALL R7.** "Use mine" for a language that is ready says "Making the language ready" while it works. "KiteOS itself is in English only", yet "The login screen ... now use Hindi": what it changes there (dates) is not said.
 - **SMALL R8.** "Sign out now? All your apps are closed." reads as if they were closed already: "will be closed".
 - **SMALL R9.** The row with the turning circle: circle and words stand 2 and 4 px further left than those of the rows above (pictures b4, c4). "The disk is full" ends without a full stop after a sentence that has one.
+- **SMALL R11.** Text at 125 %: the list of languages stays 420 px wide and cuts the English names, the ones that are looked for: "German (Germa…", "Lingála (Repibiki demokratiki ya Kongó) · …". Picture Ob.png.
 - **SMALL R10.** Between Choose and "Add this language?" a second or more passes with nothing to see (`kite-language missing`), and the button can be pressed again meanwhile.
 
 ## Hotel Wi-Fi
@@ -58,3 +59,8 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SHOULD F2. The pointer shows "+" (a copy) while files are moved:** dragging without a key into a folder of the same disk shows the plus and then says "Moved 2 items". Pictures G4, J.png.
 - **SMALL F3.** Dragging several shows the picture and name of one of them and no number.
 - **SMALL F4.** Menus name the key "Return" ("Open  Return", "Ctrl+Return"); every sentence of KiteOS says Enter.
+- **SHOULD F5. Changing to Details throws away the choice of files:** three chosen in Icons, still three in Tiles; Ctrl+Shift+6: one; back in Icons: one. (Sorting, F5, a new file and another tab keep it.)
+- **SHOULD F6. High contrast: chosen files can hardly be seen,** a pale blue behind the name (in Tiles without any line round it), where every other list of KiteOS has a dark outline. Pictures Oa.png, Ob.png.
+- **SMALL F7.** An empty text file, as New > Text makes it, has the page with the cogwheel of a program ("Empty document"), whatever its name ends in. Picture M.png.
+- Fluid: 5,000 files on this busy laptop: everything under 135 ms, sorting by size 128 and 220 ms.
+- Good: rubber band, also with Ctrl; Shift, Ctrl, Home, End, Page Down, typed names, Ctrl+Space; renaming, undo and redo; dragging into folders, to the side bar, the Trash, the desktop; right click on one, several, none; tap, long press.
