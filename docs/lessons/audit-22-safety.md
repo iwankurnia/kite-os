@@ -56,7 +56,7 @@ Mend, tried: `view.connect("destroy", lambda v: v._spoken and v._spoken.set_widg
 files), stays in the new file, whole: only the way to it is gone. Proved with `_right()`: `b"TTTT" in out`, `b"SECRET" in out`. Mend: cut the range at the end of the block (`stop = min(start + size, len)`); and where a length makes no sense, raise ValueError (no Exif at all). The third and later lists (IFD2, behind the small picture's) are not emptied either.
 20,000 damaged Exif blocks otherwise: no exception, no picture that cannot be opened, 11 ms at the worst.
 
-**C1. MEDIUM (OLD): the cast stands still for good when its sound does not come, comes later or stops.** `kiteshell/cast/media.py:211`: the muxer waits for each place that is taken. Fed with real MPEG-TS: sound in the list of contents but never sent: 0 packets; sound from the middle on: 0 packets, also after it has begun (the picture's queue is full, tsdemux
+**V1. MEDIUM (OLD): the cast stands still for good when its sound does not come, comes later or stops.** `kiteshell/cast/media.py:211`: the muxer waits for each place that is taken. Fed with real MPEG-TS: sound in the list of contents but never sent: 0 packets; sound from the middle on: 0 packets, also after it has begun (the picture's queue is full, tsdemux
 stands, the sound cannot pass); sound that stops after a third: the picture stops with it. No error, no end: `on_error` is never called. The version before this change does the same. New is one case only: sound without any picture (a PMT with the sound alone) sent the sound before, now nothing, and nobody is told.
 The change itself holds: picture alone with sound promised goes out (`no-more-pads` gives the place back), stopping never hangs. Mend: a picture's queue without a limit of time (`max-size-time=0 max-size-buffers=0`, some MB), and a watch: no packet for 2 s while the picture comes: give the sound's place back; no picture at all for 5 s: `on_error`.
 
@@ -97,4 +97,4 @@ Each mend taken out alone in a copy; the files that belong to it run (kite-tests
 
 Only hardware can show: a reader or camera with a face, a hotel, the cast to a display.
 
-The attack scripts (none in the repository) are in ~/.cache/audit22/t on the Linux laptop: link.sh S1, a11y2.py G1, misc2.py K1 and J1, cast2.py C1, hostile.sh S3 and S6, flap.py S5, lack.py, cut.sh, bfuzz.py, jfuzz.py, pam.sh, mut.sh.
+The attack scripts (none in the repository) are in ~/.cache/audit22/t on the Linux laptop: link.sh S1, a11y2.py G1, misc2.py K1 and J1, cast2.py V1, hostile.sh S3 and S6, flap.py S5, lack.py, cut.sh, bfuzz.py, jfuzz.py, pam.sh, mut.sh.
