@@ -98,3 +98,13 @@ Each mend taken out alone in a copy; the files that belong to it run (kite-tests
 Only hardware can show: a reader or camera with a face, a hotel, the cast to a display.
 
 The attack scripts (none in the repository) are in ~/.cache/audit22/t on the Linux laptop: link.sh S1, a11y2.py G1, misc2.py K1 and J1, cast2.py V1, hostile.sh S3 and S6, flap.py S5, lack.py, cut.sh, bfuzz.py, jfuzz.py, pam.sh, mut.sh.
+
+# Second look (28 December 2026), at the mends on claude/next-release
+
+Each finding of the first look attacked again on the merged code; and what the mends themselves may have broken.
+
+**S1 HOLDS (the worst one).** kite-storage now does everything in a person's home AS that person (`own`, setpriv), and root touches only folders nobody but root can change (`roots_way`, `roots_folder`). All three first-look proofs refuse now (`link.sh`): verify --repair and heal both say "the folder it is in is not one mal may change; left alone" and leave /etc/systemd/system untouched; move-dir of a name under a planted link is refused. The new `tests/test-storage-owner.sh` (66 checks) holds: a parent that becomes a link after a move; the same cut at all 14 moments; a name never the person's; a planted link on the external-disk end; `renameat2(RENAME_EXCHANGE)` racing root for `$rounds` turns on both ends — the system's files stay as they were and no root-only file (mode 600) ever reaches the account; kite-file-access and kite-login-theme the same. Nothing of the person's lost: move, restore, verify, heal still work (the owner suite restores and reads every folder back).
+
+**S9 HOLDS.** The note is the person's; `notes_heal` reads what it points at as that person (`is -e`), so a note that names `/root/x` is answered the same whether the file exists or not (owner suite "a note is no question to root").
+
+**T1 HOLDS.** `tests/test-storage.sh` now runs to the end: 146 passed, 1 failed, and that one ("says which program it is") is a container-only process-name quirk, present before the mends too. The self-killing late-cut was moved into its own `bash -c`, with a new check that the cut really happened.
