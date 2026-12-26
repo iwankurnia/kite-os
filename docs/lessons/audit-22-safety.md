@@ -77,7 +77,9 @@ Each mend taken out alone in a copy; the files that belong to it run (kite-tests
 - **C13** (App Centre at the app): the test knows `app_of_launcher` and that the words `--app` stand in two files. Not noticed: the open App Centre does not go to Installed or to the app (`go`), the menu does not open (`point_at`), “is not in this list” is never said.
 - **C1**: not noticed: the shell does not start `storagenotes` (taken out of app.py), no watch on the folder (only told at the next sign-in), App Centre's “Kept twice” is empty.
 - **C10**: not noticed: colours that are not wanted any more stay in grub.cfg (postinst, `return 1`). The other four are.
-@@STORAGE@@
+- **C14**: nothing is noticed in the run that counts: `tests/test-machines.sh` starts no display, and the one test of the side bar's line returns without a word where there is none (with Xvfb it notices). Also with a display not noticed: closing asks nothing, the line is not in the window, the page tells nobody of its jobs, stopped jobs are not waited for; and C16's number in overview.py.
+  Mend: xvfb-run as in test-shell.sh, and a skipped test should say so.
+- **C1 and C2 in kite-storage** (note given out, for whom, healed, thrown away, the line for App Centre, the folder's name): each is noticed, but only once T1 is mended. As it is now the checks of “written to late” (C2) never run.
 
 ## What was tried and held
 - **PAM**, real pam-auth-update and real logins: unix alone, unix + sss + ldap, sss + ldap without unix (asked once, the counter works), fprintd without a reader, a stand-in for a good and a bad face before the password, both with unix off; guard missing, not executable, crashing, a folder: a right password always gets in (guard that always says 0:
@@ -94,3 +96,5 @@ Each mend taken out alone in a copy; the files that belong to it run (kite-tests
 - **kite-power wake**: only keys of devices that are there; the kernel's names cleaned.
 
 Only hardware can show: a reader or camera with a face, a hotel, the cast to a display.
+
+The attack scripts (none in the repository) are in ~/.cache/audit22/t on the Linux laptop: link.sh S1, a11y2.py G1, misc2.py K1 and J1, cast2.py C1, hostile.sh S3 and S6, flap.py S5, lack.py, cut.sh, bfuzz.py, jfuzz.py, pam.sh, mut.sh.
