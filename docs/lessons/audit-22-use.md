@@ -73,3 +73,26 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - Not seen: the wheel over sliders and boxes (a desk has no wheel; only its test), Screenshot with a large screen, a finger that drags a file.
 
 Looked at besides, nothing to mend: Region, Network and Battery at 360 x 400, also dark with text at 125 %; Quick settings' Wi-Fi with "Sign in", dark at 125 %; the notification with a VPN on; nothing opens over a locked screen; "No internet" after five seconds and gone at once; changes of network seven in a row; an app of KiteOS has no "Uninstall" in Start.
+
+# Second look (27 December 2026, from 05:30, at 13f17cef; the compositor is the installed one)
+Pictures 2*.png in the same folder.
+
+- **Region: R1 to R11 hold.** Every word of R1 finds its language, `uk` the United Kingdom first; the list says "Ready on this computer" and "More languages"; Cancel before the password and in the middle of the letters both end with "Nothing was changed."; closed and opened again the work is there with Cancel; with nobody looking a notification says it is ready.
+  - **SMALL N1 (new).** `hindi` has "Fiji Hindi" before "Hindi (India)" (the alphabet, both being whole words), and Enter takes the first. A name that begins with the word should come before one that has it inside.
+- **L1, L4 hold.** Looked at on the login page under en_US ("5:35 am · Sunday, December 27"), ja, de and none ("Sunday 27 December": the day first); worked out for 19 regions and for no region at all: never a month first without one.
+  - **SMALL N2 (new).** en_CA says "2026 December 7" (its figures' order used for words); CLDR has "December 7, 2026" there. fa_IR likewise.
+- **W1 to W3, B1, B2, Q1 to Q3 hold** (the card gone from the list after signing in, after seven quick changes and after leaving the network; the switch back in its place and to be pressed again; a wrong code asked again, 1234 then answered, Enter pairs, the code large; the lock page's sign).
+- **A1 to A4, K1, K3 hold;** `kite-files --select` also with hidden, missing, far-down files, two folders (two tabs) and a slash at the end.
+  - **SMALL K2 holds in part:** "Show all" opens a box two lines high, whatever is in it: of 40 names two are seen, and the box must be scrolled inside the page (`backup.all_names`: the ScrolledWindow asks for no height, its label's 600 px do not reach `max_content_height`). Also only the arrow and its words open it, though the whole line looks like it. Picture 2mx.png.
+- **Start's Recent holds:** Calculator, Text Editor, Paint, Music, Brave, Notes, opened by a command, the taskbar or a file, each came to the front at once, also past four; pinned apps and hidden ones (Font Viewer) are not in it, as before.
+- **M1, M2 hold:** two jobs lead to the list with both; one job's page is left with Back, Escape, Alt+Left or "Virtual machines"; "2 jobs:" stands in front. Closing the window with two that do not answer: closed after ten seconds.
+- **Settings at a row holds:** network firewall, battery wake, region week-start, about encryption, from Start's search too, open or closed before; "Open" beside Firewall opens it. Disk encryption says On and Off (put in by hand; a desk has no disk, so there the row is hidden and the page simply opens).
+- **F1 to F7 hold:** Ctrl+drag of three, of one chosen, of one not chosen; Ctrl+click still takes one out; the hand for a move, the plus for a copy, the number; the same in Details, rows with their picture; the choice through Icons, Details, Tiles and back; dark outlines in high contrast in all four views; an empty text file looks like one.
+- **L2, L3 hold** (German: 1.000*2 = 2000, 1.125 = 1125, 1.5+1 = 2,5, 0.500*2 = 1, "Not a number: 3,14.15"; the side bar English).
+- **The password window, seen for the first time** (the shell's own card, with a made-up answer from polkit): "Settings wants to change the languages of this computer", wrong password, right one, two questions one after the other, a program with a long command and its details, a press beside it, Escape, keyboard alone; under German, dark, text at 125 %. Nothing to mend.
+- **P1 to P3 hold:** Select all and Copy of 24 megapixels 140 and 123 ms (was 387) on the same busy laptop; Paint asks "Do you want to save changes" once the running save is over; the print window comes back behind its Preview with all in it, and its column has a name.
+- **The wheel:** scroll events put into Settings' Display and Battery pages (a desk has no wheel): every drop-down kept its value and the page moved, with the keyboard in it too.
+- **Screenshot** of 3840 x 2160: Copy and Save, and "Take another" right after Save: 5 ms at most, the file and the clipboard right.
+- **Not looked at:** the new compositor (its packages are an artifact on GitHub and were not on this laptop; fetching files needs the owner's own yes), so "after closing a dialog the keyboard is with its own app" is not confirmed here. As before: real Wi-Fi, polkit's own answer, real printers, a finger that drags.
+
+**Open after the second look, all SMALL: K2 (the box of names two lines high), N1 (Fiji Hindi first), N2 (en_CA). Nothing here holds the release.**

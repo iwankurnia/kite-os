@@ -98,3 +98,42 @@ Each mend taken out alone in a copy; the files that belong to it run (kite-tests
 Only hardware can show: a reader or camera with a face, a hotel, the cast to a display.
 
 The attack scripts (none in the repository) are in ~/.cache/audit22/t on the Linux laptop: link.sh S1, a11y2.py G1, misc2.py K1 and J1, cast2.py V1, hostile.sh S3 and S6, flap.py S5, lack.py, cut.sh, bfuzz.py, jfuzz.py, pam.sh, mut.sh.
+
+# Second look (28 December 2026), at the mends on claude/next-release
+
+Each finding of the first look attacked again on the merged code; and what the mends themselves may have broken.
+
+**S1 HOLDS (the worst one).** kite-storage now does everything in a person's home AS that person (`own`, setpriv), and root touches only folders nobody but root can change (`roots_way`, `roots_folder`). All three first-look proofs refuse now (`link.sh`): verify --repair and heal both say "the folder it is in is not one mal may change; left alone" and leave /etc/systemd/system untouched; move-dir of a name under a planted link is refused. The new `tests/test-storage-owner.sh` (66 checks) holds: a parent that becomes a link after a move; the same cut at all 14 moments; a name never the person's; a planted link on the external-disk end; `renameat2(RENAME_EXCHANGE)` racing root for `$rounds` turns on both ends — the system's files stay as they were and no root-only file (mode 600) ever reaches the account; kite-file-access and kite-login-theme the same. Nothing of the person's lost: move, restore, verify, heal still work (the owner suite restores and reads every folder back).
+
+**S9 HOLDS.** The note is the person's; `notes_heal` reads what it points at as that person (`is -e`), so a note that names `/root/x` is answered the same whether the file exists or not (owner suite "a note is no question to root").
+
+**T1 HOLDS.** `tests/test-storage.sh` now runs to the end: 146 passed, 1 failed, and that one ("says which program it is") is a container-only process-name quirk, present before the mends too. The self-killing late-cut was moved into its own `bash -c`, with a new check that the cut really happened.
+
+**U2 HOLDS.** `release_before` now uses `key[0] < major`: against GitHub's real calendar-tagged list, kite-shell 2.1.91 → current v2026.12.22, back to v2026.12.21; 2.1.90 → v2026.12.21/.20; 2.1.72 → v2026.12.3/.2. A USB-installed machine with no undo.json can go back again.
+
+**S10 HOLDS.** `lacking()` reads Provides of installed kite-* packages too: the coming release's real debs over a 2026.12.22 set give no gap, and the first-look false alarm (`Depends: kite-desktop`, virtual, from an installed kite-shell) now returns none.
+
+**Update round-trips hold.** Real v2026.12.21 → the coming build → `--previous`, by the kite-update that is out there: upgrades 7 packages, dpkg --audit clean, dpkg --verify of every kite-* clean, a second --check says up to date, and --previous returns to exactly the installed set ("as before"). The same from v2026.12.22. The big kite-storage change (S1) carries a version bump (1.3.21 → 1.3.22) and differs from the released file, so it reaches installed machines.
+
+**Shell findings all hold (re-run of the first-look scripts on the merged code).**
+- **G1**: `a11y2.py` — close a window while a screen reader holds item 3, then read it: now returns "" / DEFUNCT, no segfault; 120-window fuzz with garbage collection and held items runs clean, memory steady at ~108 MB (first look: a segfault every time). Files connects `destroy` to drop the widget. 59 shell tests (cast, keepinfo, undo, markup, netsignin, save-aside) pass.
+- **V1**: picture now flows when the sound is only promised (845 packets, the place given back after 2 s), comes in the middle (895) or stops after a third (877); no picture at all now calls `on_error` ("the screen capture sent no picture"). First look: 0 packets, no word.
+- **K1**: a small picture or maker block whose length runs past the Exif block is no longer left whole in the saved photo (K2, K3 now false); 20,000 damaged blocks: no exception, slowest 0 ms.
+- **J1**: Redo after the Trash was emptied says "It is no longer there" and takes nothing; the wrong file stays.
+- **S2**: the postinst writes an empty 21-kite-connectivity.conf only when Debian's 20- is an empty mask (check off); a real 20-, an own 21-, or nothing: left as they are.
+- **S3**: a hotel page can no longer save a .deb to Downloads (download_restrictions 3; a Save-File prompt instead); no mailto/vscode/kite handler runs; no file:// page.
+- **S5**: a network that drops the computer 20 times opens the page once, not 20 times.
+- **S6**: the sign-in profile is --incognito; a page that tried to fill the disk hit the quota at once (first look: 422 MB).
+- **S7**: an empty or comment-only /etc/default/locale no longer overwrites a good /etc/locale.conf; login keeps its language (15 odd cases).
+- **S8**: kite-password-ask now runs pam_userdb on a guard error so a right password at the first prompt gets in; needs a damaged KiteOS to matter.
+- **B1**: `turned_real` ends at 201 (16,000 link-folders: 0.0 s, was 37 s); `links_out` uses cached matchers (30,000 links: 11 s, was 25); 300,000 files scanned in ~1.3 s.
+- **S4, L1, U1, A1**: mended in the merge (markup escaped, full-disk words, --check that does not promise the impossible, the dropped save) and covered by the new tests.
+
+**What the mends may have broken — checked, nothing lost.**
+- Ordinary move / restore / verify / heal / uninstall still work: the owner suite (66 checks) moves a folder, brings it back, reads every file back, with odd names (spaces, line breaks, wildcards), and under a racing `renameat2`. test-storage.sh runs to the end (146 passed; the one fail is the container-only process-name quirk, there before the mends). Backup fuzz 400 homes and Files continue/undo/redo 1,400 cases (ext4 and a FAT stand-in): nothing of the person's lost.
+- Encrypted home and NFS root-squash reasoned, not run on real such mounts: at run time an encrypted home is an ordinary directory the person owns, so `own`/setpriv and `roots_folder` behave normally; the external disk and its chown are local. Where a home is not owned as expected, `whose` fails safe ("left alone"), refusing rather than acting as root. Only real such mounts can prove it.
+- **The compositor crash record (patch 33) holds on review** (not compiled here): the log is opened `O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW`, mode 0600, so a link in the crash folder is not followed and nothing is clobbered; events carry `get_app_id()`, with an in-code note "never the title … the record is for sending on", and IPC by name — nothing private; every line is bounded by `snprintf(…, sizeof …)`, the folder is validated (stat, S_ISDIR, length), and a full disk only truncates (raw `write()` in the signal handler). kite-session keeps the newest five, appends the session tail once (guarded), and the files are the person's own.
+- **kite-session holds**: the locale check is unchanged; its new part only manages the user's own crash logs.
+
+## Verdict
+Everything the first look found is mended and holds under the same attacks, the worst (S1) most thoroughly. The round-trip updates from the real v2026.12.21 and v2026.12.22 are clean, and the S1 fix carries a version bump so it reaches machines. **Nothing found must hold the release.** Smaller things that only a fuller setup can settle, none a blocker: the 30,000-links-out backup still takes ~11 s (halved, one-off per run, pathological); encrypted-home and NFS-root-squash reasoned only; the crash record read, not compiled; the one container-only test-name failure in test-storage.sh.
