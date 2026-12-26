@@ -64,3 +64,10 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SMALL F7.** An empty text file, as New > Text makes it, has the page with the cogwheel of a program ("Empty document"), whatever its name ends in. Picture M.png.
 - Fluid: 5,000 files on this busy laptop: everything under 135 ms, sorting by size 128 and 220 ms.
 - Good: rubber band, also with Ctrl; Shift, Ctrl, Home, End, Page Down, typed names, Ctrl+Space; renaming, undo and redo; dragging into folders, to the side bar, the Trash, the desktop; right click on one, several, none; tap, long press.
+
+## Preview, Paint, printing, Video
+- **SMALL P1.** Paint: Select all and Copy of a picture of 24 megapixels holds the window up for 390 ms (saving it 55 ms, a stroke 5 ms).
+- **SMALL P2.** Paint, closed while it saves and something was drawn meanwhile: it says "the window closes when it is done", then stays open, with small words at the foot. The usual question (Save / Don't save) at that point would be plainer. Nothing is lost.
+- **SMALL P3.** The print window: its first table heading, the narrow one with the picture of the printer, has no name for a screen reader (GTK's own). After Preview the print window is gone: Ctrl+P and all choices again.
+- Good: Ctrl+S twice in Preview, closing right after it, both photos whole; subtitles stand above the bar while paused, also at 360 x 400 and after a jump; the preview's title.
+- Not seen: the wheel over sliders and boxes (a desk has no wheel; only its test), Screenshot with a large screen, a finger that drags a file.
