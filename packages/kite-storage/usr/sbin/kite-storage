@@ -146,6 +146,7 @@ require_ext() {
         mount "$EXT_MOUNT" 2>/dev/null || true
         ext_ready || die "the external disk is not connected (expected at $EXT_MOUNT)"
     fi
+    [ "$(id -u)" -ne 0 ] || make_trash
 }
 
 # nosuid, nodev: whoever has the disk in another computer can put a program on it
@@ -178,6 +179,20 @@ disk_is_external() {
     read -r tran rm hotplug < <(lsblk -dno TRAN,RM,HOTPLUG "/dev/$disk" 2>/dev/null | awk '{ if (NF == 2) print "-", $1, $2; else print $1, $2, $3 }')
     [ "$tran" = usb ] || [ "$rm" = 1 ] || [ "$hotplug" = 1 ] && return 0
     [ "$(cat "/sys/block/$disk/device/type" 2>/dev/null)" = SD ]
+}
+
+# The Trash on the external disk, for everyone who uses this computer: only
+# root may make a folder at the top of the disk, and without one Files can only
+# delete for good there. What has that name already is left as it is (mkdir
+# follows no link).
+make_trash() {
+    local user uid gid _
+    ext_ready || return 0
+    while IFS=: read -r user _ uid gid _; do
+        (( uid >= 1000 && uid < 60000 )) || continue
+        mkdir -m 700 "$EXT_MOUNT/.Trash-$uid" 2>/dev/null || continue
+        chown "$uid:$gid" "$EXT_MOUNT/.Trash-$uid" || rmdir "$EXT_MOUNT/.Trash-$uid"
+    done < <(getent passwd)
 }
 
 # Folders that must never be moved: the system's own, and anything with a
@@ -217,11 +232,50 @@ copy_verified() {
     fi
 }
 
+# The programs that have a file open for writing in DIR ("brave, code"): what
+# they write after it was moved would go with the old copy.
+writers() {
+    local dir=${1//\\/\\\\} pid pids
+    dir=${dir//\*/\\*}; dir=${dir//\?/\\?}; dir=${dir//\[/\\[}
+    pids=$(find /proc/[0-9]*/fd -maxdepth 1 -lname "$dir/*" -perm -200 2>/dev/null | cut -d/ -f3 | sort -u || true)
+    [ -z "$pids" ] || for pid in $pids; do cat "/proc/$pid/comm" 2>/dev/null || true; done | sort -u | paste -sd, | sed 's/,/, /g'
+}
+no_writers() {
+    local names
+    names=$(writers "$1")
+    [ -z "$names" ] || die "$1 is in use ($names): close it and try again — nothing was changed"
+}
+
+# The verified copy NEW gets what changed in OLD since: new, changed and
+# deleted files. OLD has another name by now, so nothing new is opened in it.
+catch_up() { [ -z "$(writers "$1")" ] && rsync -aHAX --delete "$1/" "$2/"; }
+
+# A name for the folder while it is on its way (a kept one is not touched).
+moving_name() {
+    local name=$1.kite-moving n=1
+    while [ -e "$name" ] || [ -L "$name" ]; do n=$((n + 1)); name=$1.kite-moving-$n; done
+    echo "$name"
+}
+
+# Delete OLD, whose copy is in place; not when something was still written to
+# it after SINCE (a program that stands in the folder itself, say).
+drop_moved() {
+    local old=$1 since=$2 late
+    late=$(find "$old" -xdev ! -type d -newerct "@$since" -print -quit)
+    if [ -n "$late" ] || [ -n "$(writers "$old")" ]; then
+        warn "$old is kept: something was written to it while it was moved, and may be only there"
+        return 0
+    fi
+    rm -rf --one-file-system "$old"
+}
+
 # Move directory ORIG to EXT and leave a symlink behind.
 relocate_dir() {
-    local orig=$1 ext=$2
+    local orig=$1 ext=$2 moving since
     [ -L "$orig" ] && { log "already on the external disk: $orig"; return 0; }
     [ -d "$orig" ] || die "not a directory: $orig"
+    ! [ "$orig" -ef "$ext" ] || die "$orig is on the external disk already"
+    no_writers "$orig"
     if [ -e "$ext" ]; then
         local stale
         stale="$ext.stale-$(date +%Y%m%d%H%M%S)"
@@ -235,23 +289,32 @@ relocate_dir() {
 
     log "copying $orig (${need} MiB) to the external disk…"
     copy_verified "$orig" "$ext"
-    mv "$orig" "$orig.kite-moving"
-    if ! ln -s "$ext" "$orig"; then
-        mv "$orig.kite-moving" "$orig"
+    moving=$(moving_name "$orig")
+    mv -T "$orig" "$moving"
+    since=$(date +%s.%N)
+    if ! catch_up "$moving" "$ext"; then
+        mv -T "$moving" "$orig" || die "$orig could not be moved; everything in it is in $moving"
+        rm -rf "$ext"
+        die "$orig is in use or could not be compared again: close the apps that use it and try again — nothing was changed"
+    fi
+    if ! ln -sT "$ext" "$orig"; then
+        mv -T "$moving" "$orig" || die "could not create the link for $orig; everything in it is in $moving"
+        rm -rf "$ext"
         die "could not create the link for $orig — rolled back"
     fi
-    rm -rf --one-file-system "$orig.kite-moving"
+    drop_moved "$moving" "$since"
     log "moved: $orig -> $ext"
 }
 
 # Bring a relocated directory back to the internal disk.
 unrelocate_dir() {
-    local orig=$1 ext=$2
+    local orig=$1 ext=$2 moving since
     if [ ! -L "$orig" ]; then
         log "already on the internal disk: $orig"
         return 0
     fi
     [ -d "$ext" ] || die "the external copy $ext is missing (is the disk connected?)"
+    no_writers "$ext"
     local need have
     need=$(dir_mib "$ext")
     have=$(free_mib "$(dirname "$orig")")
@@ -259,9 +322,17 @@ unrelocate_dir() {
     log "copying $orig (${need} MiB) back to the internal disk…"
     rm -rf "$orig.kite-restoring"
     copy_verified "$ext" "$orig.kite-restoring"
+    moving=$(moving_name "$ext")
+    mv -T "$ext" "$moving"
+    since=$(date +%s.%N)
+    if ! catch_up "$moving" "$orig.kite-restoring"; then
+        mv -T "$moving" "$ext"
+        rm -rf "$orig.kite-restoring"
+        die "$orig is in use or could not be compared again: close the apps that use it and try again — nothing was changed"
+    fi
     rm -f "$orig"
-    mv "$orig.kite-restoring" "$orig"
-    rm -rf "$ext"
+    mv -T "$orig.kite-restoring" "$orig"
+    drop_moved "$moving" "$since"
     log "restored: $orig"
 }
 
@@ -549,6 +620,7 @@ EXT_MOUNT=$EXT_MOUNT
 EXT_FSTYPE=$fstype
 EOF
     EXT_UUID=$uuid
+    make_trash
     log "external disk ready at $EXT_MOUNT ($(df -h --output=avail "$EXT_MOUNT" | tail -n1 | tr -d ' ') free)"
 }
 
@@ -773,6 +845,9 @@ cmd_move_dir() {
     [ -d "$dir" ] && [ ! -L "$dir" ] || die "$dir is not a folder (or is already moved)"
     [[ "$dir" =~ $SHARED_DIRS_RE ]] && die "$dir is a system folder and cannot be moved"
     dir_is_protected "$dir" && die "$dir is a system folder (or has a disk mounted in it) and cannot be moved"
+    local inner
+    inner=$(state_lines | awk -F'\t' -v d="$dir/" 'index($4, d) == 1 { print $4; exit }')
+    [ -z "$inner" ] || die "$inner is on the external disk already: bring it back first, then move $dir"
     local home ext
     home=$(user_home "${user:-root}")
     # App Centre always names the user: then only folders in that user's home.
@@ -857,7 +932,10 @@ cmd_verify() {
             rc=1
         fi
     done <<< "$(state_lines)"
-    if (( repair )) && [ "$(id -u)" -eq 0 ]; then harden_mount; fi
+    if (( repair )) && [ "$(id -u)" -eq 0 ]; then
+        harden_mount
+        make_trash          # (a disk set up before 2026-12-26, an account made since)
+    fi
     return $rc
 }
 
