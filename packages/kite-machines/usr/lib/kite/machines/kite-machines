@@ -136,6 +136,7 @@ def make_app():
             foot.set_margin_bottom(8)
             side.pack_end(foot, False, False, 0)
             self.settings_list.set_margin_bottom(0)
+            side.pack_end(ui_foot.Work(self.ctx), False, False, 0)
             side.pack_end(self.settings_list, False, False, 0)
 
             self.stack = Gtk.Stack()
@@ -269,7 +270,32 @@ def make_app():
                 self.asleep = on
                 self._call(self.pages.get(self.current), "hidden" if on else "shown")
 
+        def leave_work(self):
+            """The window is to close while a machine is copied, imported or downloaded: asked first (the job
+            would end with the window, unseen); then each job ends and takes its unfinished files with it."""
+            tasks = list(self.ctx.work)
+            if not kiteui.confirm(self, "Stop %s?" % (tasks[0].title[:1].lower() + tasks[0].title[1:] if len(tasks) == 1
+                                                      else "%d jobs" % len(tasks)),
+                                  "Such work goes on only while Machines is open. What is done so far would be thrown away.",
+                                  ok="Stop and close", cancel="Keep going", destructive=True):
+                return
+            def ended(left=()):
+                if not left and ended in self.ctx.work_listeners:
+                    self.ctx.work_listeners.remove(ended)
+                    self.ctx.work = []
+                    GLib.idle_add(self.close)
+                return False
+            self.ctx.work_listeners.append(ended)
+            GLib.timeout_add_seconds(10, ended)     # (one that hangs does not hold the window)
+            self.toast("Stopping…")
+            for task in tasks:
+                task.cancel()
+
         def on_delete(self, *_):
+            if self.ctx.work:
+                if len(self.ctx.work_listeners) < 2:        # (not while they end already)
+                    self.leave_work()
+                return True
             if self.current:
                 self._call(self.pages.get(self.current), "hidden")
             for page in self.pages.values():

@@ -342,9 +342,9 @@ def find_release(major, get=None):
     return newest_of_line(all_releases(get), major)
 
 
-def plan(release, installed=installed_version, is_newer=newer, held=()):
+def plan(release, installed=installed_version, is_newer=newer):
     """[(package, installed version, new version, asset)] for installed kite-*
-    packages that the release has in a newer version, without those HELD back."""
+    packages that the release has in a newer version."""
     out, new = [], []
     for asset in release.get("assets", []):
         m = DEB.match(asset.get("name", ""))
@@ -355,7 +355,7 @@ def plan(release, installed=installed_version, is_newer=newer, held=()):
         if (have is None and pkg in TAKES_PLACE_OF and installed(TAKES_PLACE_OF[pkg]) is not None
                 and (pkg not in HELD_FOR or installed(HELD_FOR[pkg]) is not None)):
             out.append((pkg, "%s %s" % (TAKES_PLACE_OF[pkg], installed(TAKES_PLACE_OF[pkg])), version, asset))
-        elif have is not None and pkg not in held and is_newer(version, file_version(have)):
+        elif have is not None and is_newer(version, file_version(have)):
             out.append((pkg, have, version, asset))
         elif have is None and pkg in NEEDED_BY:
             new.append((pkg, version, asset))
@@ -1077,7 +1077,7 @@ def rescue(get=None, release=None):
         warn(unreachable(e))
         return False
     wanted = {pkg: asset for pkg, _have, _v, asset in
-              plan(release, installed=lambda p: packages[p][1] if p in packages else installed_version(p), held=held)} if usable else {}
+              plan(release, installed=lambda p: packages[p][1] if p in packages else installed_version(p)) if pkg not in held} if usable else {}
     for asset in release.get("assets", []) if usable else ():
         m = DEB.match(asset.get("name", ""))
         if m and m.group(1) in broken and (m.group(1) not in held or m.group(2) == file_version(packages[m.group(1)][1])):
@@ -2208,7 +2208,8 @@ def do(args):
         warn("Could not look for fixes for this computer: %s" % e)
         quirks = []
     held = held_back()
-    todo = sorted(plan(release, held=held) + quirks, key=lambda x: x[0])
+    todo = sorted(plan(release) + quirks, key=lambda x: x[0])
+    todo = [x for x in todo if x[0] not in held]
     for pkg in sorted(held) if not as_json else ():
         print(KEPT_BACK % (pkg, pkg))
     if as_json:

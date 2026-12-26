@@ -117,7 +117,7 @@ check "its app icon is in kite-shell's KiteOS theme (shown before it is installe
 # half second only while a build runs and the page is shown. A new one must be one-shot or justified here.
 check "no polling: one-shot timers only, besides the VM thumbnails and a running build" bash -c "
     n=\$(grep -ho 'timeout_add[_a-z]*(' '$LIB/kite-machines' '$LIB'/kitemachines/*.py | wc -l)
-    [ \"\$n\" -le 16 ] || { echo \"\$n timers\"; grep -n 'timeout_add' '$LIB/kite-machines' '$LIB'/kitemachines/*.py; exit 1; }"
+    [ \"\$n\" -le 17 ] || { echo \"\$n timers\"; grep -n 'timeout_add' '$LIB/kite-machines' '$LIB'/kitemachines/*.py; exit 1; }"
 
 echo
 echo "machines tests: $pass passed, $fail failed"
