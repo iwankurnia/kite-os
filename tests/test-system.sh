@@ -1396,13 +1396,27 @@ ku.install = lambda files, **k: got.append((sorted(os.path.basename(f) for f in 
 rc, out, err = out_err(ku.main, ["--previous"])
 assert rc == 0 and got == [(["kite-shell_2.0.14_all.deb", "kite-system_1.4.0_all.deb"], {"downgrade": True})], (got, out, err)
 assert "Going back from KiteOS v2.0.15 to v2.0.14" in out, out'
+check "--previous without a record, releases numbered by year: the one before the noted one, also when a later one has the same desktop" ku_py "$ku_rec"'
+ku.recover = lambda: True
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.1.90"), "kite-system": ("ii", "1.5.25")}
+rels = [rel("v2026.12.22", ["kite-shell_2.1.90_all.deb", "kite-system_1.5.26_all.deb"]), rel("v2026.12.21", ["kite-shell_2.1.90_all.deb", "kite-system_1.5.25_all.deb"]),
+        rel("v2026.12.9", ["kite-shell_2.1.80_all.deb", "kite-system_1.5.20_all.deb"]), rel("v2.7.0", ["kite-shell_2.1.70_all.deb"]), rel("v1.6.10", ["kite-desktop_1.4.13_all.deb"])]
+ku.fetch = getter(rels); ku.record_release("v2026.12.21")
+got = []
+ku.install = lambda files, **k: got.append(sorted(os.path.basename(f) for f in files)) or 0
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 0 and got == [["kite-shell_2.1.80_all.deb", "kite-system_1.5.20_all.deb"]] and "from KiteOS v2026.12.21 to v2026.12.9" in out, (got, out, err)
+ku.installed_kite = lambda: {"kite-shell": ("ii", "2.1.80"), "kite-system": ("ii", "1.5.20")}
+rc, out, err = out_err(ku.main, ["--previous"])
+assert rc == 0 and got[1] == ["kite-shell_2.1.70_all.deb"], (got, out, err)
+ku.record_release(None)'
 check "--previous: no earlier release, or the installed one unknown -> says so, exit 1, nothing installed" ku_py "$ku_rec"'
 ku.recover = lambda: True
 ku.install = lambda *a, **k: 1 / 0
 ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.0")}
 ku.fetch = getter([rel("v2.0.0", ["kite-shell_2.0.0_all.deb"]), rel("v1.6.10", ["kite-desktop_1.4.13_all.deb"])])
 rc, out, err = out_err(ku.main, ["--previous"])
-assert rc == 1 and "no KiteOS 2.x release before v2.0.0" in err.replace("There is", "").lower().replace("kiteos", "KiteOS"), err
+assert rc == 1 and "There is no KiteOS release before v2.0.0" in err, err
 ku.installed_kite = lambda: {"kite-shell": ("ii", "2.0.7+local")}
 rc, out, err = out_err(ku.main, ["--previous"])
 assert rc == 1 and "Cannot tell which KiteOS release is installed" in err, err'

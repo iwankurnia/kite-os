@@ -1510,7 +1510,9 @@ def undo_record():
 def release_before(releases, packages, major):
     """The release before the one installed: (installed tag, previous
     release), found by the desktop package's version (kite-shell on 2.x,
-    kite-desktop on 1.x). Only full releases of the installed major."""
+    kite-desktop on 1.x). Only full releases of the installed major or a later
+    one: since December 2026 they are numbered by year (v2026.12.1). Several
+    may carry that desktop package: the one that was noted counts, if it does."""
     marker = "kite-shell" if "kite-shell" in packages else "kite-desktop"
     have = packages.get(marker, (None, None))[1]
     if not have:
@@ -1518,7 +1520,7 @@ def release_before(releases, packages, major):
     eligible = []
     for rel in releases:
         key = tag_key(rel.get("tag_name"))
-        if rel.get("draft") or rel.get("prerelease") or not key or key[0] != major:
+        if rel.get("draft") or rel.get("prerelease") or not key or key[0] < major:
             continue
         eligible.append((key, rel))
     def carries(rel):
@@ -1530,12 +1532,13 @@ def release_before(releases, packages, major):
 
     now = [key for key, rel in eligible if carries(rel)]
     if not now:
-        raise Failure("Cannot tell which KiteOS release is installed: no %d.x release on GitHub has "
-                      "%s %s." % (major, marker, have))
-    current = max(now)
+        raise Failure("Cannot tell which KiteOS release is installed: no release on GitHub has "
+                      "%s %s." % (marker, have))
+    noted = tag_key(installed_release())
+    current = noted if noted in now else max(now)
     older = [(key, rel) for key, rel in eligible if key < current]
     if not older:
-        raise Failure("There is no KiteOS %d.x release before %s." % (major, "v" + ".".join(map(str, current))))
+        raise Failure("There is no KiteOS release before %s that this computer could go back to." % ("v" + ".".join(map(str, current))))
     return "v" + ".".join(map(str, current)), max(older, key=lambda x: x[0])[1]
 
 

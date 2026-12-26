@@ -268,6 +268,19 @@ def beside_debian():
     check("  and a second time it does", code == 0 and without(kites()) == ONE and sound(), (code, said, kites()))
 
 
+def no_record():
+    print("== going back when nothing was kept (installed from the USB stick, or a second time)")
+    fresh()
+    must(sys.executable, KU)
+    shutil.rmtree(CACHE)
+    code, said = run("--previous")
+    check("to the release before the installed one, from GitHub", code == 0 and {k: v for k, v in kites().items() if k in KITE} ==
+          {k: v for k, v in ONE.items() if k in KITE} and sound() and release() == "v2026.12.19", (code, said, kites(), release()))
+    shutil.rmtree(CACHE)
+    code, said = run("--previous")
+    check("  before the first one there is none, and it says so", code == 1 and "no KiteOS release before v2026.12.19" in said, (code, said))
+
+
 def short_release():
     print("== a release that lacks one of its own files")
     fresh()
@@ -593,6 +606,7 @@ esac
     check("  then with it", code == 0 and kites() == TWO and sound(), (code, said))
 
     beside_debian()
+    no_record()
     short_release()
     kept_back()
 
