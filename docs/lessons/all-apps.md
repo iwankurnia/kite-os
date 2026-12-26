@@ -40,3 +40,15 @@ Num Lock at the start; the double-click speed; a list of every file type; antial
 
 ## What it costs
 Nothing new runs by itself. A copy writes its list once a second while it runs. Files' view keeps up to 24 MB of names it has drawn, Preview one picture in the size of the window.
+
+## After the audits of 2026.12.22 (audit-22-use, audit-22-safety)
+- **F1** the held file goes along with Ctrl+drag, in Icons and in Details. **F2** the pointer shows what will be done (`kitefiles/dragging.py`, asked by the views, the side bar, the tabs and the desktop); from another program the list of files is asked for once a drag, so its first moment may still show a copy. **F3** a number on the picture.
+  Found: a row dragged in Details was a black bar; a drop beside the rows did nothing there.
+- **F4** `kiteui.key_text` and `kiteui.menu_keys`: Enter, Ctrl first. Only Files had GTK name its keys; new menus from a model go through it.
+- **F5** the choice and its order survive every view; sorting puts the rows there are in another order (5,000 files: 220 -> 28 ms, all chosen 280 -> 100 with a load of 14). **F6** dark outline in high contrast (icons, tiles, tables). **F7** an empty file is what its name says.
+- **P1** one copy of the pixels, not two: 230 -> 90 ms for 24 megapixels. What is left is that copy: it has to be made before the next stroke. **P2** Paint asks. **P3** the dialog comes back behind its Preview with all that was chosen; the column has a name.
+- **L2** the folders of a new account are English (`xdg-config/autostart/xdg-user-dirs.desktop`), GTK's own words in KiteOS's programs too. An account that has Dokumente already keeps that name on the disk: the side bar, the path and the tab say Documents, GTK's dialog to open a file and the list of the home folder say Dokumente
+  (renaming somebody's folders would break what points to them).
+- **L3** 1.000 is a thousand where the comma is the decimal mark, so 1.125 typed with a point is 1125 there, as the line below shows at once; the number pad's point is the decimal mark.
+- **G1** the view tells its accessible that it goes. **K1** a length that is not true is cut at the block's end or the Exif is left out. **J1** Undo and Redo look whether the thing in the Trash is still the one they mean.
+- Looked at: names over the real AT-SPI bus, also of a window that is closed meanwhile; Screenshot with 33 megapixels (40 MB): 42 ms at most.
