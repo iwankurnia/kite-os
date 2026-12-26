@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -76,6 +77,16 @@ assert words == "On from 9:00 pm to 7:00 am", words
 from kitemachines import containers
 assert containers.when_words(at, now) == "2:05 pm" and containers.when_words(at - 86400, now) == "yesterday 2:05 pm"
 """)
+
+
+def test_the_dates_in_an_open_folder_follow(tmp_path):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from test_print import in_a_window
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "folder" / "a.txt").write_text("a")
+    when = time.mktime(time.localtime()[:3] + (0, 1, 0, 0, 0, -1))              # today, a minute past midnight
+    os.utime(tmp_path / "folder" / "a.txt", (when, when))
+    assert in_a_window("dates", tmp_path, folder=tmp_path / "folder") == ["Today, 00:01", "Today, 12:01 am"]
 
 
 def test_backup_finds_the_clock_by_itself():

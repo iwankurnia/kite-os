@@ -365,6 +365,32 @@ def test_a_line_without_an_end_and_a_long_name():
     assert textio.paper_title("50%.txt") == "50%%.txt" and len(textio.paper_title("n" * 300)) == 70
 
 
+def body_dates(files):
+    """For test_clock_format.py: the list in Files when the clock is changed."""
+    from gi.repository import Gio, Gtk
+    from kiteapps import common
+    common.use_toolkit()
+    import kiteui
+    kiteui.init("kite-files", extra_css=common.APPS_CSS)
+    from kitefiles import view
+    settings = Gio.Settings.new("org.gnome.desktop.interface")
+    settings.set_string("clock-format", "24h")
+    shown = view.FolderView("details")
+    window = Gtk.Window()
+    window.add(shown)
+    window.show_all()
+    shown.load(files["folder"])
+    until(lambda: len(shown.rows) == 1 and shown.store.get_iter_first() is not None)
+
+    def date():
+        return shown.store.get_value(shown.store.get_iter_first(), 7)
+    before = date()
+    settings.set_string("clock-format", "12h")
+    until(lambda: date() != before)
+    window.destroy()
+    return [before, date() if shown.store.get_iter_first() else ""]
+
+
 if __name__ == "__main__":
     try:
         result = globals()["body_" + sys.argv[1]](json.loads(sys.argv[3]))

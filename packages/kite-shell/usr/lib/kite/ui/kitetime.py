@@ -68,7 +68,9 @@ def forget(function):
 def _parts(when):
     if hasattr(when, "timetuple"):
         when = when.timetuple()
-    return when if isinstance(when, time.struct_time) else time.localtime(when)
+    if isinstance(when, tuple):
+        return time.struct_time(when)
+    return time.localtime(when)
 
 
 def clock(when, seconds=False):

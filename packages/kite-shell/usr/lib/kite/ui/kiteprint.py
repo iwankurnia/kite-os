@@ -133,7 +133,9 @@ def run(window, name, make, export=None, said=None, ended=None):
         _Progress(op, parent, title)
         op.set_embed_page_setup(True)
         settings = _kept.get("settings") or Gtk.PrintSettings()
-        settings.set("output-basename", os.path.splitext(title)[0].replace("/", "-") or "output")
+        # "Print to File" is offered beside the document: never under the name of the PDF that is being printed
+        settings.set("output-basename", "%s (printed)" % (os.path.splitext(title)[0].replace("/", "-") or "Pages"))
+        settings.unset("output-uri")
         op.set_print_settings(settings)
         if _kept.get("setup"):
             op.set_default_page_setup(_kept["setup"])
