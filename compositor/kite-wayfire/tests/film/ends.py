@@ -160,6 +160,75 @@ def fill_the_other_screen(s):
     stands(s, "the other screen has gone again")
 
 
+def the_other_screen_instead(s):
+    """Super+P from "only this screen" to "only that one": Task view goes along, and an only screen that goes closes it."""
+    def configure(**modes):
+        s.ipc.ask("wayfire/set-config-options", **{f"output:{n}/mode": m for n, m in modes.items()})
+        s.wait(lambda: False, 0.5)
+
+    def state():
+        return s.ipc.ask("kite-overview/state")
+
+    there = s.ipc.ask("wayfire/create-headless-output", width=W, height=H)["output"]["name"]
+    here = "HEADLESS-1"
+    try:
+        s.window("one", BLUE)
+        configure(**{there: "off"})
+        s.ipc.ask("kite-overview/open")
+        s.settle()
+        s.ok("Task view is open", state()["open"], str(state()))
+        configure(**{here: "off", there: f"{W}x{H}"})
+        s.ok("open on the other screen", state()["open"] and [o["name"] for o in s.ipc.ask("window-rules/list-outputs")][0] == there, str(state()))
+        s.wait(lambda: False, 1.2)               # Wayfire's stand-in has gone too
+        s.ok("and stays", state()["open"])
+        configure(**{here: "%dx%d@60000" % (F.PW, F.PH), there: "off"})
+        s.ok("and back", state()["open"])
+        s.ipc.ask("kite-overview/close")
+        s.settle()
+        s.ok("it closes as ever", not state()["open"])
+    finally:
+        configure(**{here: "%dx%d@60000" % (F.PW, F.PH), there: f"{W}x{H}"})
+        s.ipc.ask("wayfire/destroy-headless-output", output=there)
+        s.wait(lambda: False, 1.2)
+    s.reset()
+    stands(s, "windows open as ever")
+
+
+def a_pen_comes_near(s):
+    """A window is moved, or resized, with the mouse, and a pen comes near and is put down: the window stays where it was."""
+    ask = s.ipc.ask
+    for button in ("BTN_LEFT", "BTN_RIGHT"):
+        w = s.window("held", BLUE, (100, 100, 400, 300))
+        ask("stipc/move_cursor", x=450, y=350)
+        ask("stipc/feed_key", key="KEY_LEFTMETA", state=True)
+        ask("stipc/feed_button", combo=button, mode="press")
+        for i in range(6):
+            ask("stipc/move_cursor", x=450 + 10 * i, y=350)
+            s.film("-").step(keep=False)
+        ask("stipc/feed_key", key="KEY_LEFTMETA", state=False)
+        s.settle()
+        pen = dict(pressure=0.5)
+        ask("stipc/tablet/tool_proximity", x=900, y=600, proximity_in=True)
+        s.settle()
+        there = s.view("held")["geometry"]
+        s.ok(f"{button}: it has been let go of", there["x"] + there["width"] in (550, 549, 551) and there["y"] == 100, str(there))
+        ask("stipc/tablet/tool_tip", x=900, y=600, state=True)
+        for i in range(8):
+            ask("stipc/tablet/tool_axis", x=900 - 20 * i, y=600 - 10 * i, **pen)
+            s.film("-").step(keep=False)
+        ask("stipc/tablet/tool_tip", x=760, y=530, state=False)
+        ask("stipc/tablet/tool_proximity", x=760, y=530, proximity_in=False)
+        ask("stipc/feed_button", combo=button, mode="release")
+        s.settle()
+        s.ok(f"{button}: and hangs on nothing", s.view("held")["geometry"] == there, str(s.view("held")["geometry"]))
+        ask("stipc/move_cursor", x=300, y=300)
+        s.settle()
+        s.ok(f"{button}: not on the mouse either", s.view("held")["geometry"] == there, str(s.view("held")["geometry"]))
+        s.windows.pop("held").gone()
+    s.park()
+    stands(s, "windows open as ever")
+
+
 def raw(s):
     k = socket.socket(socket.AF_UNIX)
     k.settimeout(10)
@@ -250,4 +319,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, half_a_window, before_the_beginning, no_room, fill_the_other_screen, odd_requests, types_at_once]
+ENDS = [closed_menu, half_a_window, before_the_beginning, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, odd_requests, types_at_once]
