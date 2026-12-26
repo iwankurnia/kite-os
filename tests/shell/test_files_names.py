@@ -229,3 +229,12 @@ def test_a_new_file_goes_where_sorting_would_put_it():
                 order.insert(names.place_for(e, order, key, descending), e)
             want = names.sort_entries(entries, key, descending)
             assert [(e.name, e.is_dir, e.size) for e in order] == [(e.name, e.is_dir, e.size) for e in want], key
+
+
+def test_a_folder_over_ssh_has_the_program_it_needs():
+    """"Add a network folder" offers sftp://, and gvfs starts "ssh" for it."""
+    assert names.network_uri("sftp://nas/photos") == "sftp://nas/photos"
+    control = os.path.join(os.path.dirname(__file__), "..", "..", "packages", "kite-shell", "DEBIAN", "control")
+    with open(control, encoding="utf-8") as f:
+        depends = f.read().split("\nDepends:", 1)[1].split("\nRecommends:", 1)[0]
+    assert "openssh-client" in [d.strip() for d in depends.split(",")]
