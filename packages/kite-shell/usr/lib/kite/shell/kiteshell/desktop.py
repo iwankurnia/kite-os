@@ -537,6 +537,9 @@ class Desktop:
                                 "metadata::custom-icon-name", Gio.FileQueryInfoFlags.NONE, None)
             item.content_type = info.get_content_type() or ""
             item.gicon = (item.is_dir and _custom_icon(info)) or info.get_icon()
+            if item.content_type == names.EMPTY:            # nothing in it yet: its name says what it is
+                item.content_type = names.kind_of_empty(item.name)
+                item.gicon = Gio.content_type_get_icon(item.content_type)
         except GLib.Error:
             item.content_type = "inode/directory" if item.is_dir else "application/octet-stream"
             item.gicon = Gio.ThemedIcon.new("folder" if item.is_dir else "text-x-generic")

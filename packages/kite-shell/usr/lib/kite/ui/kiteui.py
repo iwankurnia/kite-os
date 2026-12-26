@@ -151,6 +151,11 @@ CONTRAST_CSS = os.environ.get("KITE_UI_CONTRAST_CSS", "/usr/share/kite/ui/kite-u
 _contrast = {"provider": None}
 
 
+def high_contrast():
+    """For what is drawn by hand (style sheets have kite-ui-contrast.css)."""
+    return _contrast["provider"] is not None
+
+
 def _follow_contrast(screen):
     """Settings > Accessibility > High contrast switches GTK's HighContrast
     theme on; while it is in use our own greys (muted text, hair lines)

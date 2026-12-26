@@ -113,9 +113,13 @@ class Entry:
         self.ctime = info.get_attribute_uint64("time::created") if info.has_attribute("time::created") else 0
         ct = (info.get_content_type() if info.has_attribute("standard::content-type") else None) \
             or info.get_attribute_string("standard::fast-content-type") or ""
+        icon = info.get_icon()
+        if ct == names.EMPTY:
+            ct = names.kind_of_empty(info.get_name())
+            icon = Gio.content_type_get_icon(ct)
         self.content_type = ct
         self.type_name = "Folder" if self.is_dir else (Gio.content_type_get_description(ct) if ct else "File")
-        self.gicon = (self.is_dir and kiteui.custom_folder_icon(info)) or info.get_icon() or \
+        self.gicon = (self.is_dir and kiteui.custom_folder_icon(info)) or icon or \
             Gio.ThemedIcon.new("text-x-generic")
         self.hidden = info.get_is_hidden() or info.get_is_backup() or names.is_hidden(self.name)
         self.is_link = info.get_is_symlink()
@@ -199,6 +203,17 @@ def icons():
     return ICONS
 
 
+def _runs(numbers):
+    """[(first, last)] of the sorted NUMBERS that follow on each other."""
+    out = []
+    for n in numbers:
+        if out and out[-1][1] == n - 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
+
+
 def grid_layout(widget, text, width):
     """The name under an icon as it is drawn: wrapped at WIDTH, at most
     hug.MAX_LINES lines, "…" at the end of the last one when it does not fit
@@ -251,19 +266,24 @@ class HugPixbuf(Gtk.CellRendererPixbuf):
     def __init__(self):
         super().__init__()
         self.wrap = 96
-        self.sizes = {}
+        self.layouts = {}         # (name, width): its lines, and how large they are
         self.ticks = False        # selection mode: every item shows its tick box
         self.flash = None         # the view's kitetouch.GrabFlash (a finger's hold: the grabbed flash)
 
+    def layout(self, widget, text, width=None):
+        """(the name's layout, its width and height)."""
+        key = (text, width or self.wrap)
+        found = self.layouts.get(key)
+        if found is None:
+            if len(self.layouts) > 1000:
+                self.layouts.clear()
+            layout = grid_layout(widget, text, key[1])
+            _ink, logical = layout.get_pixel_extents()
+            found = self.layouts[key] = (layout, logical.width, logical.height)
+        return found
+
     def text_size(self, widget, text):
-        key = (text, self.wrap)
-        size = self.sizes.get(key)
-        if size is None:
-            if len(self.sizes) > 4000:
-                self.sizes.clear()
-            _ink, logical = grid_layout(widget, text, self.wrap).get_pixel_extents()
-            size = self.sizes[key] = (logical.width, logical.height)
-        return size
+        return self.layout(widget, text)[1:]
 
     def do_render(self, cr, widget, background, cell, flags):
         self.highlight = None
@@ -322,19 +342,25 @@ def paint_box(cr, box):
     stronger fill and a firmer, wider rim."""
     _cell_x, (x, y, w, h), selected, hover, focused, accent, fg = box[:7]
     grab = box[7] if len(box) > 7 else 0.0
+    strong = kiteui.high_contrast()
     cr.save()
     hug.rounded(cr, x + 0.5, y + 0.5, w - 1, h - 1)
     if selected or grab:
         alpha = (0.24 if hover else 0.16) if selected else 0.0
         alpha += (0.52 - alpha) * grab
+        if strong:
+            alpha = max(alpha, 0.25)
         cr.set_source_rgba(accent.red, accent.green, accent.blue, alpha)
         cr.fill_preserve()
     elif hover:
-        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.06)
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.20 if strong else 0.06)
         cr.fill_preserve()
     if selected or focused or grab:
-        cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.7 + 0.3 * grab)
-        cr.set_line_width(1 + grab)
+        if strong:                      # as every chosen thing then: outlined, not only tinted
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, 1)
+        else:
+            cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.7 + 0.3 * grab)
+        cr.set_line_width(2 if strong and (selected or grab) else 1 + grab)
         cr.stroke()
     cr.new_path()
     cr.restore()
@@ -384,7 +410,7 @@ class HugText(Gtk.CellRendererText):
         width = self.get_property("wrap-width")
         if width <= 0:
             width = cell.width
-        layout = grid_layout(widget, self.get_property("text") or "", width)
+        layout = self.first_cell.layout(widget, self.get_property("text") or "", width)[0]
         ctx = widget.get_style_context()
         ctx.save()
         ctx.set_state(self.get_state(widget, flags))
@@ -469,6 +495,7 @@ class FolderView(Gtk.Box):
         self._cancellable = None
 
         self.store = self._new_store()
+        self.paths = []            # the path of each of its rows, in their order: asking GTK for 5,000 takes 0.1 s
         self.filter = self.store
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=100)
@@ -559,6 +586,7 @@ class FolderView(Gtk.Box):
         List): the views then never measure 5,000 names one by one to lay
         themselves out (A3-3), and a name is never taller than two lines.
         Worked out again when the text size changes."""
+        self._grid_pix.layouts.clear()          # (another font, or another size of it)
         metrics = self.grid.get_pango_context().get_metrics(None, None)
         line = (metrics.get_ascent() + metrics.get_descent()) / Pango.SCALE + 1
         width = self._grid_sizes()[2]
@@ -863,7 +891,7 @@ class FolderView(Gtk.Box):
         self.order = []
         self.rows = {}
         self.filter_text = ""
-        self.store = self._new_store()
+        self.store, self.paths = self._new_store(), []
         self.filter = self._model_for(self.store)
         self._set_models()
 
@@ -967,7 +995,7 @@ class FolderView(Gtk.Box):
         old, old_rows, fresh = self.store, self.rows, {e.path for e in entries}
         if not quiet:
             store = self._new_store()
-            self.store = store
+            self.store, self.paths = store, []
             self.rows = {}
             for e in order[:FIRST]:
                 self._append(e)
@@ -995,7 +1023,7 @@ class FolderView(Gtk.Box):
             return
         self._show_page()
         full = self._new_store()
-        full_rows = {}
+        full_rows, full_paths = {}, [e.path for e in order]
         todo = order
 
         def fill():
@@ -1016,7 +1044,7 @@ class FolderView(Gtk.Box):
             # Swap the full store in, keeping what the person did meanwhile.
             keep = [] if self._select_after else self.selected_paths()   # finish() selects _select_after
             at = self._scrolled()
-            self.store, self.rows = full, full_rows
+            self.store, self.rows, self.paths = full, full_rows, full_paths
             self.filter = self._model_for(full)
             self._set_models()
             if keep:
@@ -1066,12 +1094,36 @@ class FolderView(Gtk.Box):
         values = self._row_values(e)
         it = self.store.append(values) if position is None else self.store.insert(position, values)
         self.rows[e.path] = it
+        self.paths.insert(len(self.paths) if position is None else position, e.path)
+
+    def _drop_row(self, path, it):
+        at = self.store.get_path(it).get_indices()[0]
+        self.store.remove(it)
+        del self.paths[at]
 
     def _iter_for(self, path):
         it = self.rows.get(path)
         if it is None or not self.store.iter_is_valid(it):
             return None
         return it
+
+    def _reorder(self):
+        """Another order of the same files: GTK puts the rows it has in it. False when they have to be made anew."""
+        order = names.sort_entries([e for e in self.entries.values() if self._shown(e)], self.sort_key, self.sort_desc)
+        if order and not self._fill_source and self.filter is self.store and len(order) == len(self.paths):
+            at = {path: n for n, path in enumerate(self.paths)}
+            moved = [at.get(e.path) for e in order]
+            if None not in moved:
+                self.order, self.paths = order, [e.path for e in order]
+                if isinstance(self.widget, Gtk.IconView):
+                    self.widget.will_reorder(moved)
+                self.store.reorder(moved)
+                self._show_page()
+                chosen = self.selected_paths()
+                self._scroll_to(0) if not chosen else self._show_row(self.paths.index(chosen[0]))
+                self.emit("loaded")
+                return True
+        return False
 
     def resort(self):
         keep = self.selected_paths()
@@ -1080,7 +1132,8 @@ class FolderView(Gtk.Box):
 
     def set_sort(self, key, descending):
         self.sort_key, self.sort_desc = key, descending
-        self.resort()
+        if not self._reorder():
+            self.resort()
 
     def set_show_hidden(self, show):
         self.show_hidden = show
@@ -1208,7 +1261,7 @@ class FolderView(Gtk.Box):
             self._queue_thumbs([e])
             return
         if it is not None:
-            self.store.remove(it)
+            self._drop_row(e.path, it)
             self.rows.pop(e.path, None)
             self.order = [o for o in self.order if o.path != e.path]
         if not self._shown(e):
@@ -1233,7 +1286,7 @@ class FolderView(Gtk.Box):
             self.entries.pop(path, None)
             it = self._iter_for(path)
             if it is not None:
-                self.store.remove(it)
+                self._drop_row(path, it)
             self.rows.pop(path, None)
         paths = set(paths)
         self.order = [o for o in self.order if o.path not in paths]
@@ -1346,21 +1399,21 @@ class FolderView(Gtk.Box):
         return False
 
     # ---------------------------------------------------------- selection --
+    def _listed(self):
+        """The paths in the order they are shown in."""
+        if self.filter is self.store:
+            return self.paths
+        return [names.path_of_row(row[COL_PATH]) for row in self.filter]
+
     def _model_paths(self, tree_paths):
-        model = self.filter
-        out = []
-        for p in tree_paths:
-            try:
-                out.append(names.path_of_row(model[p][COL_PATH]))
-            except (ValueError, IndexError):
-                continue
-        return out
+        listed = self._listed()
+        return [listed[n] for n in (p.get_indices()[0] for p in tree_paths) if n < len(listed)]
 
     def selected_paths(self):
         w = self.widget
         if isinstance(w, Gtk.IconView):
-            items = sorted(w.get_selected_items(), key=lambda p: p.get_indices())
-            return self._model_paths(items)
+            listed = self._listed()
+            return [listed[n] for n in sorted(w.chosen) if n < len(listed)]
         _model, rows = self.tree.get_selection().get_selected_rows()
         return self._model_paths(rows)
 
@@ -1375,38 +1428,37 @@ class FolderView(Gtk.Box):
         """Select PATHS in the view on screen. One "selection-changed" at the
         end, not one per row: with 5,000 rows chosen, a signal per row made
         the window re-read the whole selection 5,000 times (minutes)."""
-        wanted = {names.row_path(p) for p in paths}
-        w = self.widget
-        tree_sel = self.tree.get_selection()
+        wanted = set(paths)
+        w, tree_sel = self.widget, self.tree.get_selection()
+        numbers = [n for n, path in enumerate(self._listed()) if path in wanted]
         self._quiet = True
         try:
             for view in (self.grid, self.compact, self.tiles):
-                view.unselect_all()
-            tree_sel.unselect_all()
-            first = None
-            rows = list(self.filter)
-            every = bool(rows) and len(wanted) >= len(rows) and all(r[COL_PATH] in wanted for r in rows)
-            if every:
-                self.select_all()
-                first = rows[0].path
+                if view is not w and view.chosen:
+                    view.unselect_all()
+            if isinstance(w, Gtk.IconView):
+                w.choose(numbers)
+                if numbers and scroll:
+                    w.set_cursor(Gtk.TreePath.new_from_indices([numbers[0]]), None, False)
             else:
-                for row in rows:
-                    if row[COL_PATH] in wanted:
-                        if isinstance(w, Gtk.IconView):
-                            w.select_path(row.path)
-                        else:
-                            tree_sel.select_path(row.path)
-                        first = first or row.path
+                if numbers and scroll:          # first: GTK's cursor chooses its row and no other
+                    self._show_row(numbers[0])
+                tree_sel.unselect_all()
+                for first, last in _runs(numbers):
+                    tree_sel.select_range(Gtk.TreePath.new_from_indices([first]), Gtk.TreePath.new_from_indices([last]))
         finally:
             self._quiet = False
         self.emit("selection-changed")
-        if first is not None and scroll:
-            if isinstance(w, Gtk.IconView):
-                w.set_cursor(first, None, False)
-                w.scroll_to_path(first, False, 0, 0)
-            else:
-                self.tree.set_cursor(first, None, False)
-                self.tree.scroll_to_cell(first, None, False, 0, 0)
+
+    def _show_row(self, n):
+        path = Gtk.TreePath.new_from_indices([n])
+        if isinstance(self.widget, Gtk.IconView):
+            self.widget.scroll_to_path(path, False, 0, 0)
+        elif self.tree.get_selection().count_selected_rows() < 2:
+            self.tree.set_cursor(path, None, False)
+            self.tree.scroll_to_cell(path, None, False, 0, 0)
+        else:
+            self.tree.scroll_to_cell(path, None, False, 0, 0)
 
     def select_all(self):
         w = self.widget
@@ -1420,8 +1472,7 @@ class FolderView(Gtk.Box):
 
     def invert_selection(self):
         chosen = set(self.selected_paths())
-        every = (names.path_of_row(row[COL_PATH]) for row in self.filter)
-        self.select_paths([p for p in every if p not in chosen], scroll=False)
+        self.select_paths([p for p in self._listed() if p not in chosen], scroll=False)
 
     def count(self):
         return len(self.filter)
