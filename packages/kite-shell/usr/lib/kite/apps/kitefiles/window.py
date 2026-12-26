@@ -1642,6 +1642,7 @@ class FilesWindow(kiteui.Window):
             kiteui.message(self, "Could not make the folder", engine._message(e), error=True)
             return
         self._show_new(path)
+        self.remember(undo.Record("new", [(None, path)]), "Made “%s”" % names.base(path), banner=False)
 
     def new_text_file(self):
         if not self.is_folder():
@@ -1658,6 +1659,7 @@ class FilesWindow(kiteui.Window):
             kiteui.message(self, "Could not make the file", engine._message(e), error=True)
             return
         self._show_new(path)
+        self.remember(undo.Record("new", [(None, path)]), "Made “%s”" % names.base(path), banner=False)
 
     def _show_new(self, path):
         self.view.update_entry(Entry(path))
@@ -1766,8 +1768,9 @@ class FilesWindow(kiteui.Window):
                 self._update_header()
             if getattr(res, "no_trash", None):
                 n = len(res.no_trash)
-                if kiteui.confirm(self, "This drive has no Trash",
-                                  "%s cannot be moved to the Trash. Delete %s for ever? This cannot be undone." % (
+                if kiteui.confirm(self, "Delete for ever?",
+                                  "%s %s cannot be moved there. Delete %s for ever? This cannot be undone." % (
+                                      res.why_no_trash,
                                       "“%s”" % names.base(res.no_trash[0]) if n == 1
                                       else "%d items" % n, "it" if n == 1 else "them"),
                                   ok="Delete for ever", destructive=True):
@@ -2001,7 +2004,7 @@ class FilesWindow(kiteui.Window):
         kiteui.message(self, "Archives need bsdtar", "Install the package libarchive-tools.", error=True)
         return False
 
-    def extract_here(self, path=None, folder=None):
+    def extract_here(self, path=None, folder=None, password=None):
         e = None if path else self._archive_entry()
         path = path or (e.path if e else None)
         if not path or not self._need_bsdtar():
@@ -2009,10 +2012,19 @@ class FilesWindow(kiteui.Window):
         folder = folder or os.path.dirname(path)
 
         def done(made, err):
+            if isinstance(err, archive.Locked):
+                told = kiteui.ask_text(self, "“%s” is locked" % names.base(path),
+                                       "That password is not right. Try again." if err.wrong else "Type the password it was made with.",
+                                       ok="Extract", password=True)
+                if told:
+                    self.extract_here(path, folder, told)
+                return
             if made and os.path.dirname(made) == self.location:
                 self._show_new(made)
+            if made:
+                self.remember(undo.Record("new", [(None, made)]), "Extracted “%s”" % names.base(path), banner=False)
         self.jobs.run("Extracting “%s”" % names.base(path), "package-x-generic-symbolic",
-                      "extract", lambda cancel: archive.extract(path, folder, None, cancel), done)
+                      "extract", lambda cancel: archive.extract(path, folder, None, cancel, password), done)
 
     def extract_to(self, path=None):
         e = None if path else self._archive_entry()

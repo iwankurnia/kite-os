@@ -2946,10 +2946,7 @@ def make_app():
             if not kiteui.confirm(self, "Move “%s” to the Trash?" % names.base(path),
                                   "You can get it back from the Trash.", ok="Move to Trash", destructive=True):
                 return
-            try:
-                Gio.File.new_for_path(path).trash(None)
-            except GLib.Error as e:
-                kiteui.message(self, "Could not move it to the Trash", e.message, error=True)
+            if not common.to_trash(self, path, names.base(path)):
                 return
             self.img_hist.reset(((), pv.ADJUST_NONE))
             files = [f for f in self.files if f != path]

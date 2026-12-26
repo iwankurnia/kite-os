@@ -10,6 +10,7 @@ item straight in the folder and wraps several in a folder named after the
 archive, as people expect.
 """
 import os
+import select
 import shutil
 import subprocess
 
@@ -186,6 +187,61 @@ def extract_command(path, into):
     return [BSDTAR, "-xf", path, "-C", into, "--no-same-owner"]
 
 
+class Locked(OSError):
+    """The archive wants a password. WRONG: the one given was not it."""
+    quiet = True                    # the jobs' own message is not wanted: the person is asked
+
+    def __init__(self, wrong=False):
+        super().__init__("That password is not right." if wrong else "This archive is locked with a password.")
+        self.wrong = wrong
+
+
+ASKS = b"Enter passphrase:"
+
+
+def unlock(cmd, password=None, cancel=None, room=None):
+    """Run bsdtar's CMD, which asks for a PASSWORD where it needs one: on its standard input, never in its arguments, where every
+    program could read it. It asks again after a wrong one, ten thousand times with a processor to itself: a second question
+    ends it (Locked). Returns (code, stderr)."""
+    spare = _spare(_free(room)) if room is not None else 0
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+    said, answered = b"", False
+
+    def end():
+        proc.kill()
+        proc.wait()
+    try:
+        out = proc.stderr.fileno()
+        while True:
+            if select.select([out], [], [], 0.2)[0]:
+                part = os.read(out, 1 << 16)
+                if not part:
+                    return proc.wait(), said.replace(ASKS, b"").decode("utf-8", "replace").strip()
+                said = (said + part)[-(1 << 20):]
+                asked = said.count(ASKS)
+                if asked > (1 if answered else 0):
+                    if password is None or answered:
+                        end()
+                        raise Locked(wrong=answered)
+                    try:
+                        proc.stdin.write(os.fsencode(password) + b"\n")
+                        proc.stdin.flush()
+                    except BrokenPipeError:
+                        pass
+                    answered = True
+            elif cancel is not None and cancel.is_set():
+                end()
+                raise engine.Cancelled()
+            elif spare and _free(room) < spare:
+                end()
+                raise OSError("What is in it does not fit on this drive. Nothing was unpacked.")
+    finally:
+        if proc.poll() is None:
+            end()
+        proc.stdin.close()
+        proc.stderr.close()
+
+
 def run_cancellable(cmd, cancel=None, poll=0.2, words=None, room=None):
     """Run CMD (WORDS: bytes for its standard input); kill it if CANCEL is
     set, or when it leaves the drive of the folder ROOM next to nothing: an
@@ -228,17 +284,25 @@ def _spare(free):
     return min(SPARE, free // 20)
 
 
-def extract(path, folder, wrap=None, cancel=None):
+def plain(words):
+    """bsdtar's words where somebody can do something about them."""
+    if "ncrypt" in words:           # "Encrypted file is unsupported", "The archive header is encrypted, but currently not supported"
+        return "This kind of archive is locked with a password in a way that KiteOS cannot open. Zip archives with a password can be."
+    return words
+
+
+def extract(path, folder, wrap=None, cancel=None, password=None):
     """Extract PATH into FOLDER; returns the new top-level path.
     WRAP True: always into a new folder named after the archive; False: the
     contents straight in FOLDER (clashes get free names); None: wrap only
-    when there is more than one top-level item."""
+    when there is more than one top-level item. Locked when it needs a
+    PASSWORD, or another one."""
     stage = engine.temp_name(folder, archive_stem(os.path.basename(path)))
     os.mkdir(stage, 0o700)
     try:
-        code, err = run_cancellable(extract_command(path, stage), cancel, room=folder)
+        code, err = unlock(extract_command(path, stage), password, cancel, room=folder)
         if code != 0:
-            raise OSError(err or "This archive could not be extracted.")
+            raise OSError(plain(err) or "This archive could not be extracted.")
         inside = sorted(os.listdir(stage))
         if wrap is None:
             wrap = len(inside) != 1

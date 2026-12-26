@@ -11,6 +11,7 @@ Kinds and their pairs:
     rename  [(old, new)]           renamed back
     move    [(source, moved_to)]   moved back (rename on one drive, copy and remove across)
     copy    [(source, copy)]       the copies go to the Trash (nothing is deleted for good)
+    new     [(None, path)]         a new folder or file, what an archive held: gone while it is empty, else to the Trash
 
 The pairs of a move or a copy are engine.Result.pairs: only what the job made.
 A folder merged into one that was there is not among them, the things that
@@ -22,7 +23,7 @@ import os
 from . import engine, names, trash
 
 STEPS = 30
-KINDS = ("trash", "rename", "move", "copy")
+KINDS = ("trash", "rename", "move", "copy", "new")
 
 
 class Record:
@@ -42,7 +43,7 @@ class Record:
 
     def label(self):
         return {"trash": "Undo delete", "rename": "Undo rename", "move": "Undo move",
-                "copy": "Undo copy"}[self.kind]
+                "copy": "Undo copy", "new": "Undo new item"}[self.kind]
 
     def reverse(self, cancel=None):
         """Put things back. Returns (the paths things are at again, failures)."""
@@ -126,6 +127,21 @@ class Record:
         _source, copy = pair
         if os.path.lexists(copy):
             trash.trash(copy)
+        return None
+
+
+    @staticmethod
+    def _new(pair):
+        path = pair[1]
+        if not os.path.lexists(path):
+            return None
+        if os.path.isdir(path) and not os.path.islink(path):
+            try:
+                os.rmdir(path)
+                return None
+            except OSError:                     # something is in it by now
+                pass
+        trash.trash(path)
         return None
 
 

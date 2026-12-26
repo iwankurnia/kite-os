@@ -126,3 +126,31 @@ def save_json(path, data, sync=False):
         except OSError:
             pass
         raise
+
+
+def to_trash(window, path, what, failed="It could not be moved to the Trash"):
+    """Move PATH to the Trash, or, where there is none or the drive is too full for it, delete it for ever once
+    the person says so. WHAT: its name in the question. True when it has gone."""
+    import shutil
+
+    from gi.repository import Gio, GLib
+
+    import kiteui
+    try:
+        Gio.File.new_for_path(path).trash(None)
+        return True
+    except GLib.Error as e:
+        full = e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NO_SPACE)
+        if not full and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
+            kiteui.message(window, failed, e.message, error=True)
+            return False
+    if not kiteui.confirm(window, "Delete “%s” for ever?" % what,
+                          ("The drive is full, so nothing can go to its Trash." if full else "This drive has no Trash.") + " This cannot be undone.",
+                          ok="Delete for ever", destructive=True):
+        return False
+    try:
+        shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.unlink(path)
+        return True
+    except OSError as e:
+        kiteui.message(window, "It could not be deleted", e.strerror or str(e), error=True)
+        return False

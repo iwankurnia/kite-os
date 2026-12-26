@@ -1069,10 +1069,7 @@ def make_app():
             """To the Trash (it can be brought back from there)."""
             if not self.video_path:
                 return
-            try:
-                Gio.File.new_for_path(self.video_path).trash(None)
-            except GLib.Error as e:
-                kiteui.message(self, "Could not delete the video", e.message, error=True)
+            if not common.to_trash(self, self.video_path, os.path.basename(self.video_path), "Could not delete the video"):
                 return
             self.video_path = None
             self.show_capture()

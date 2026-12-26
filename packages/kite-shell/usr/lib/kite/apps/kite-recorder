@@ -838,10 +838,7 @@ def make_app():
                 return
             if self.player:
                 self.player.stop()
-            try:
-                Gio.File.new_for_path(rec["path"]).trash(None)
-            except GLib.Error as e:
-                kiteui.message(self, "The recording could not be moved to the Trash", e.message, error=True)
+            if not common.to_trash(self, rec["path"], names.base(rec["path"]), "The recording could not be moved to the Trash"):
                 return
             self.selected = None
             self.show_record_page()

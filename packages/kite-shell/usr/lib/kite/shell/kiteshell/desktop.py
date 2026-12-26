@@ -1571,8 +1571,8 @@ class Desktop:
                 try:
                     trash.trash(path)
                 except OSError as e:
-                    if e.errno == 30:
-                        no_trash.append(path)
+                    if trash.why_not(e):
+                        no_trash.append((path, trash.why_not(e)))
                     else:
                         failed.append((path, engine._message(e)))
             GLib.idle_add(done, failed, no_trash)
@@ -1581,7 +1581,7 @@ class Desktop:
             if failed:
                 self.tell("Could not move “%s” to the Trash" % os.path.basename(failed[0][0]), failed[0][1])
             if no_trash:
-                self.delete_for_good(no_trash, reason="This drive has no Trash. ")
+                self.delete_for_good([p for p, _why in no_trash], reason=no_trash[0][1] + " ")
             self.schedule_rescan()
             return False
         threading.Thread(target=work, name="desktop-trash", daemon=True).start()

@@ -186,7 +186,9 @@ class JobManager:
         card.destroy()
         if not self.dock.get_children():
             self.dock.hide()
-        if error is not None:
+        if getattr(error, "quiet", False):          # who asked for the work asks the person
+            pass
+        elif error is not None:
             kiteui.message(self.window, "Could not %s" % rec["verb"], str(error), error=True)
         elif result is not None and getattr(result, "trouble", ""):
             kiteui.message(self.window, "Could not %s" % rec["verb"], result.trouble, error=True)
@@ -261,8 +263,9 @@ class JobManager:
                     res.created.append(item.path)
                     res.items.append(item)
                 except OSError as e:
-                    if e.errno == 30 or "no trash" in str(e).lower():
+                    if trash.why_not(e):
                         no_trash.append(p)
+                        res.why_no_trash = trash.why_not(e)
                     else:
                         res.failed.append((p, engine._message(e)))
                 progress.done_items += 1
