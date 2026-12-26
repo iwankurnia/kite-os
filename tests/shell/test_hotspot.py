@@ -223,6 +223,10 @@ def test_stations_from_the_dump_and_the_events():
     assert H.parse_event("1733550000.1: kiteap0 (phy #0): del station AA:BB:CC:DD:EE:03", "kiteap0") == \
         ("del", "aa:bb:cc:dd:ee:03")
     assert H.parse_event("wlp0s20f3 (phy #0): new station aa:bb:cc:dd:ee:04", "kiteap0") is None
+    # as the kernel really sends it, without the card's number (2026-12-26: nobody who joined later was counted)
+    assert H.parse_event("kiteap0: new station a2:8d:7c:90:6b:1c", "kiteap0") == ("new", "a2:8d:7c:90:6b:1c")
+    assert H.parse_event("kiteap0: del station a2:8d:7c:90:6b:1c", "kiteap0") == ("del", "a2:8d:7c:90:6b:1c")
+    assert H.parse_event("kiteap0: new station a2:8d:7c:90:6b:1c", "wlan0") is None
     assert H.parse_event("wlp0s20f3 (phy #0): scan started", "wlp0s20f3") is None
 
 

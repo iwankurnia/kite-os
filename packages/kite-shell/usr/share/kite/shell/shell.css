@@ -505,7 +505,7 @@ popover.kite-popover button.menu-row:active { background-color: @shell_fill_acti
     background-color: @shell_accent;
     color: @shell_on_accent;
 }
-.kite-quick .chooser button.action.suggested:hover { background-color: shade(@shell_accent, 1.08); }
+.kite-quick .chooser button.action.suggested:hover { background-color: shade(@shell_accent, 0.93); }
 .kite-quick .chooser button.action:disabled { opacity: 0.5; }
 /* a switched-off accent button is plain grey (as kite-ui.css's), not a faded accent */
 .kite-quick .chooser button.action.suggested:disabled {
@@ -645,7 +645,7 @@ eventbox.kite-month-events { background: none; border: none; box-shadow: none; }
     font-weight: 600;
 }
 .kite-month button.month-day.today label { color: @shell_on_accent; }
-.kite-month button.month-day.today:hover { background-color: shade(@shell_accent, 1.08); }
+.kite-month button.month-day.today:hover { background-color: shade(@shell_accent, 0.93); }
 /* the neighbouring month's picture for the slide (kiteshell/clock.py): its looks at once */
 .kite-month.month-picture button.month-day { transition: none; }
 

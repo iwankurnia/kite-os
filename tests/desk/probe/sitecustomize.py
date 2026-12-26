@@ -21,6 +21,13 @@ def install():
             widget.forall(found.append)
         return found
 
+    def count(widget, enough):
+        """How many widgets are inside, counted no further than ENOUGH."""
+        n = 0
+        for child in kids(widget):
+            n += 1 + count(child, enough) if n < enough else 0
+        return n
+
     def acts(w):
         if isinstance(w, Gtk.ListBoxRow):
             return w.get_activatable()
@@ -33,13 +40,15 @@ def install():
     def windows():
         return [w for w in Gtk.Window.list_toplevels() if w.get_mapped() and w.get_window() is not None]
 
-    def describe(widget, window, clip, out, parent):
+    def describe(widget, window, clip, out, parent, seen=1.0, behind=False):
         if not widget.get_mapped() or not widget.get_child_visible():
             return
         spot = widget.translate_coordinates(window, 0, 0)
         if spot is None:
             return
         ctx = widget.get_style_context()
+        faint = widget.get_opacity() * ctx.get_property("opacity", ctx.get_state())
+        seen *= faint
         w, h = widget.get_allocated_width(), widget.get_allocated_height()
         x, y = spot
         shown = [max(clip[0], x), max(clip[1], y), min(clip[2], x + w), min(clip[3], y + h)]
@@ -76,7 +85,7 @@ def install():
             e.update(text=widget.get_text() or (widget.get_placeholder_text() or "" if isinstance(widget, Gtk.Entry) else ""),
                      words=list(layout.get_pixel_size()), px=round(size, 1), bold=int(font.get_weight()) >= 600,
                      colour=rgba(ctx.get_color(ctx.get_state())), cut=bool(layout.is_ellipsized()),
-                     lines=layout.get_line_count())
+                     lines=layout.get_line_count(), seen=round(seen, 3), behind=behind)
             if isinstance(widget, Gtk.Label):
                 e["wrap"] = widget.get_line_wrap()
                 e["ellipsis"] = widget.get_ellipsize() != Pango.EllipsizeMode.NONE
@@ -84,8 +93,9 @@ def install():
         out.append(e)
         if isinstance(widget, (Gtk.ScrolledWindow, Gtk.Viewport)):
             clip = shown
+        behind = behind or faint < 0.99 and count(widget, 12) >= 12     # a whole part made faint: it lies behind a card that is open
         for child in kids(widget):
-            describe(child, window, clip, out, i)
+            describe(child, window, clip, out, i, seen, behind)
 
     def tree(want=None):
         found = []
@@ -211,8 +221,31 @@ def install():
         return None
     space["find"] = find
 
+    def memory():
+        """What the program holds once everything free has gone back: KB of its own, KB malloc has given
+        out, Python's objects (all, and how many of each kind), files, windows shown or not."""
+        import collections
+        import ctypes
+        import gc
+
+        class Heap(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_size_t) for n in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")]
+        gc.collect()
+        gc.collect()
+        libc = ctypes.CDLL(None)
+        libc.mallinfo2.restype = Heap
+        libc.malloc_trim(0)
+        heap = libc.mallinfo2()
+        with open("/proc/self/smaps_rollup", encoding="ascii") as f:
+            private = sum(int(line.split()[1]) for line in f if line.startswith(("Private_Dirty", "Private_Clean")))
+        kinds = collections.Counter("%s.%s" % (type(o).__module__, type(o).__name__) for o in gc.get_objects())
+        return {"private_kb": private, "given_kb": (heap.uordblks + heap.hblkhd) // 1024, "objects": sys.getallocatedblocks(),
+                "files": len(os.listdir("/proc/self/fd")), "windows": len(Gtk.Window.list_toplevels()), "kinds": dict(kinds)}
+
     def answer(q):
         do = q["do"]
+        if do == "memory":
+            return memory()
         if do == "tree":
             return tree()
         if do == "long":
@@ -238,6 +271,23 @@ def install():
                 if spot[1] < 0 or spot[1] + w.get_allocated_height() > page.get_allocated_height():
                     adj.set_value(adj.get_value() + spot[1] - page.get_allocated_height() / 3)
             return {"found": True}
+        if do == "scroll":              # the largest page that goes on, further by most of what is in sight
+            best = None
+            for window in windows():
+                stack = [window]
+                while stack:
+                    w = stack.pop()
+                    if isinstance(w, Gtk.ScrolledWindow) and w.get_child_visible():
+                        adj, size = w.get_vadjustment(), w.get_allocated_width() * w.get_allocated_height()
+                        page = w.get_allocated_width() > 0.4 * window.get_allocated_width()     # not a list at the side
+                        if page and adj.get_value() + adj.get_page_size() < adj.get_upper() - 2 and adj.get_page_size() > 80 and (best is None or size > best[0]):
+                            best = (size, adj)
+                    stack.extend(k for k in kids(w) if k.get_mapped())
+            if best is None:
+                return {"moved": False}
+            adj = best[1]
+            adj.set_value(min(adj.get_value() + adj.get_page_size() * 0.85, adj.get_upper() - adj.get_page_size()))
+            return {"moved": True}
         if do == "eval":
             code = q["code"]
             try:

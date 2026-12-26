@@ -146,8 +146,8 @@ button.kl-pill.accent {
     padding: 0 26px;
     font-weight: 600;
 }
-button.kl-pill.accent:hover { background-color: shade(@theme_selected_bg_color, 1.08); }
-button.kl-pill.accent:active { background-color: shade(@theme_selected_bg_color, 0.92); }
+button.kl-pill.accent:hover { background-color: shade(@theme_selected_bg_color, 0.93); }
+button.kl-pill.accent:active { background-color: shade(@theme_selected_bg_color, 0.86); }
 button.kl-pill.accent:disabled { opacity: 0.5; }
 .kl-screen .kl-card button.kl-pill.accent label { color: @theme_selected_fg_color; }
 

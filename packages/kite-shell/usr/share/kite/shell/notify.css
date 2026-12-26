@@ -227,8 +227,8 @@ window.kite-back {
     background-color: @theme_selected_bg_color;
     color: @theme_selected_fg_color;
 }
-.kite-reply button.send:hover { background-color: shade(@theme_selected_bg_color, 1.08); }
-.kite-reply button.send:active { background-color: shade(@theme_selected_bg_color, 0.92); }
+.kite-reply button.send:hover { background-color: shade(@theme_selected_bg_color, 0.93); }
+.kite-reply button.send:active { background-color: shade(@theme_selected_bg_color, 0.86); }
 .kite-reply button.send:disabled {
     background-color: alpha(@theme_fg_color, 0.06);
     color: alpha(@theme_fg_color, 0.40);

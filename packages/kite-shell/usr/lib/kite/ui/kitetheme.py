@@ -301,6 +301,39 @@ OWN_CLASS = "kite-own"
 _marked = False
 
 
+def name_file_dialogs(Gtk):
+    """GTK's dialog to open or save a file has a search button with a symbol and nothing for a screen
+    reader to say. It is made as the dialog comes on the screen."""
+    def on_map(dialog):
+        inside = [dialog]
+        while inside:
+            widget = inside.pop()
+            if isinstance(widget, Gtk.ToggleButton) and widget.get_accessible() and not (widget.get_accessible().get_name() or widget.get_label()):
+                image = widget.get_image() or widget.get_child()
+                if isinstance(image, Gtk.Image) and image.get_icon_name()[0] == "edit-find-symbolic":
+                    widget.get_accessible().set_name("Search")
+            if isinstance(widget, Gtk.Container):
+                widget.forall(inside.append)
+
+    def follow(dialog):
+        if not getattr(dialog, "kite_named", False):
+            dialog.kite_named = True
+            dialog.connect_after("map", on_map)
+    native = Gtk.FileChooserNative
+    made, made_dialog = native.__init__, Gtk.FileChooserDialog.__init__
+
+    def init(self, *args, **kwargs):
+        made(self, *args, **kwargs)
+        for window in Gtk.Window.list_toplevels():          # the dialog it keeps to itself
+            if isinstance(window, Gtk.FileChooserDialog):
+                follow(window)
+
+    def init_dialog(self, *args, **kwargs):
+        made_dialog(self, *args, **kwargs)
+        follow(self)
+    native.__init__, Gtk.FileChooserDialog.__init__ = init, init_dialog
+
+
 def mark_own():
     """Give every window this process makes (menus' own too) the style class
     "kite-own": the theme's controls for other people's apps
@@ -330,6 +363,7 @@ def mark_own():
         kind = getattr(Gtk, name, None)
         if kind is not None:
             wrap(kind)
+    name_file_dialogs(Gtk)
     for window in Gtk.Window.list_toplevels():
         window.get_style_context().add_class(OWN_CLASS)
 

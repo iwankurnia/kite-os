@@ -127,7 +127,7 @@ class NotesWindow(kiteui.Window):
         tools_box = kiteui.Squeezer(self.tools, self.tools_icons, self.tools_none)
         self.tools_squeezer = tools_box
         self.search = kiteui.search_entry("Search notes")
-        self.search.set_width_chars(6)          # 28 where there is room
+        self.search.set_width_chars(5)          # 28 where there is room
         self.search.set_max_width_chars(28)
         self.search.connect("search-changed", lambda *_: self._search_changed())
         self.search.connect("stop-search", lambda entry: entry.set_text(""))        # Escape
