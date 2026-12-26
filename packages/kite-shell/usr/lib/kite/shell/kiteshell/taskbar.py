@@ -61,7 +61,8 @@ DEFAULT_PINS = (
     ("kite-settings",),
 )
 SUFFIX = ".desktop"
-SIGN_IN_S = 20                 # windows this soon after the bar came are the sign-in's own: Start's Recent does not count them
+SIGN_IN_S = 20                 # windows this soon after the shell came are the sign-in's own: Start's Recent does not count them
+BORN = time.monotonic()
 PEEK_DELAY_MS = 400            # resting on a button this long shows its windows' previews
 MOVE_TARGET = "application/x-kite-taskbar-button"   # a button dragged along the bar
 DRAG_RAISE_MS = 700            # a drag held over a button this long brings its app's window up
@@ -545,7 +546,6 @@ class Taskbar:
         from . import desktops, shellconf
         self.away = {}                          # window on another desktop -> that desktop
         self.uncounted = set()                  # new windows whose app Start's Recent has not been told of
-        self.born = time.monotonic()
         self.everywhere = all_desktops(shellconf.values())
         shellconf.watch(self.on_choices)
         self.desktops = desktops.get()
@@ -676,7 +676,8 @@ class Taskbar:
     def read_apps(self):
         entries = []
         self.infos = {}
-        for info in self.Gio.AppInfo.get_all():
+        # (a stable order: of two launchers for one window the one people see comes first, not a hidden helper)
+        for info in sorted(self.Gio.AppInfo.get_all(), key=lambda i: not i.should_show()):
             desktop_id = info.get_id()
             if not desktop_id or desktop_id in self.infos:
                 continue
@@ -768,7 +769,7 @@ class Taskbar:
 
     def on_opened(self, _screen, window):
         self.track(window)
-        if time.monotonic() - self.born > SIGN_IN_S:
+        if time.monotonic() - BORN > SIGN_IN_S:
             self.uncounted.add(window)
             self.count_use(window)
         self.sync()

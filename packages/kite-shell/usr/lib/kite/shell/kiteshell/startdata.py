@@ -371,9 +371,9 @@ def shown_pins(cfg, have):
 
 
 def recent(cfg, have):
-    """The apps opened last that have no card above already."""
-    pins = set(shown_pins(cfg, have))
-    return [i for i in cfg.get("recent", []) if i in have and i not in pins][:RECENT_SHOWN]
+    """The apps opened last, also those with a card above. (Until 2026.12.22 a pinned app was left out:
+    somebody who opens what they pinned saw a list that never changed; owner, 27 December 2026.)"""
+    return [i for i in cfg.get("recent", []) if i in have][:RECENT_SHOWN]
 
 
 def pin(cfg, key, live=None):

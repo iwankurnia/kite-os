@@ -1198,6 +1198,9 @@ def _make_start(app):
         def note_use(self, app_id):
             """APP_ID was opened somewhere else: from the taskbar, the desktop, a file, another app
             (kiteshell.taskbar tells). Recent is of every app, not only of those Start opened."""
+            if self.apps_dirty and not self.is_open:
+                self.apps_dirty = False             # it was installed a moment ago
+                self.load()
             if self.unread or app_id not in {a["id"] for a in self.shown} or self.cfg.get("recent", [None])[:1] == [app_id]:
                 return
             self.cfg = record_use(self.cfg, app_id)
