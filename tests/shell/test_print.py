@@ -469,6 +469,51 @@ def body_dates(files):
     return [before, date() if shown.store.get_iter_first() else ""]
 
 
+def body_again(files):
+    """The dialog's Preview button, pressed as a person does."""
+    from gi.repository import Gio, Gtk
+    import kiteprint
+    seen, ended = [], []
+    kiteprint.Gio = type("Gio", (), {k: getattr(Gio, k) for k in ("File", "Notification", "ThemedIcon", "SimpleAction")})
+    kiteprint.Gio.DesktopAppInfo = type("App", (), {"new": staticmethod(lambda _n: type("Viewer", (), {
+        "launch": lambda _s, uris, _c: seen.append(uris[0].get_basename())})())})
+    window = Gtk.Window()
+    window.show_all()
+
+    def dialog():
+        return next((w for w in Gtk.Window.list_toplevels() if w.get_visible() and "PrintUnixDialog" in type(w).__name__), None)
+
+    def inside(widget, kind):
+        found = [widget] if isinstance(widget, kind) else []
+        for child in widget.get_children() if isinstance(widget, Gtk.Container) else []:
+            found += inside(child, kind)
+        return found
+    kiteprint.pages(window, "Report", [(300, 400)] * 3, lambda cr, n, _c: cr.paint(), ended=ended.append)
+    until(dialog)
+    first = dialog()
+    names = [t.get_column(0).get_button().get_accessible().get_name() for t in inside(first, Gtk.TreeView) if t.get_n_columns() > 1]
+    until(lambda: first.get_widget_for_response(Gtk.ResponseType.APPLY).get_sensitive())
+    copies = next(b for b in inside(first, Gtk.SpinButton) if b.get_sensitive())
+    copies.set_value(3)
+    next(b for b in inside(first, Gtk.RadioButton) if b.get_label() == "As large as the paper").set_active(True)
+    first.response(Gtk.ResponseType.APPLY)
+    until(lambda: seen and dialog() is not None and dialog() is not first)
+    second = dialog()
+    until(lambda: second.get_widget_for_response(Gtk.ResponseType.APPLY).get_sensitive())
+    out = {"names": names, "seen": seen, "copies": [b.get_value() for b in inside(second, Gtk.SpinButton)][:1], "ended early": len(ended),
+           "size": [b.get_label() for b in inside(second, Gtk.RadioButton) if b.get_active() and "paper" in b.get_label()]}
+    second.response(Gtk.ResponseType.CANCEL)
+    until(lambda: ended)
+    out["ended"] = ended
+    return out
+
+
+def test_the_dialog_comes_back_after_its_preview(tmp_path):
+    got = in_a_window("again", tmp_path)
+    assert got == {"names": ["Printer\u2019s picture"], "seen": ["Report (print preview).pdf"], "copies": [3], "ended early": 0,
+                   "size": ["As large as the paper"], "ended": [None]}
+
+
 def answer(body, out, files):
     """In the window's program: BODY(files), written to OUT for in_a_window()."""
     try:
