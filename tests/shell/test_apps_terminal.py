@@ -72,3 +72,13 @@ def test_prefs_are_cleaned(tmp_path, monkeypatch):
 def test_palettes_complete():
     for p in termargs.PALETTES:
         assert len(termargs.PALETTE_COLOURS[p]["colours"]) == 16
+
+
+def test_an_address_nothing_opens_is_said():
+    title, text = termargs.no_app_words("mailto:me@example.org", "Operation not supported")
+    assert title == "No app for mail" and "“me@example.org”" in text and "App Centre" in text
+    title, text = termargs.no_app_words("https://example.org/" + "x" * 300, "No application is registered.")
+    assert text.endswith("No application is registered.") and len(text) < 200
+    assert "“sip:”" in termargs.no_app_words("sip:me@example.org", "x")[1]
+    source = open(os.path.join(os.path.dirname(__file__), "..", "..", "packages", "kite-shell", "usr", "lib", "kite", "apps", "kite-terminal")).read()
+    assert "no_app_words(url" in source

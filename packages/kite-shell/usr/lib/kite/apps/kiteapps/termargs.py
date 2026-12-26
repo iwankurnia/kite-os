@@ -130,3 +130,14 @@ def tab_title(window_title):
     if folder in ("~", "/"):
         return folder
     return os.path.basename(folder.rstrip("/")) or folder
+
+
+def no_app_words(url, why):
+    """(title, text) for an address that was clicked and that nothing opens. WHY: what GLib said."""
+    scheme = url.split(":", 1)[0].lower() if ":" in url else ""
+    shown = url if len(url) <= 80 else url[:79] + "…"
+    if scheme == "mailto":
+        return "No app for mail", "“%s” was not opened: install a mail app from App Centre, or a web app for your mail." % shown[7:]
+    if scheme in ("http", "https", "file", ""):
+        return "Could not open the address", "“%s” was not opened: %s" % (shown, why.rstrip(".") + ".")
+    return "No app for this address", "No app on this computer opens addresses that begin with “%s:”." % scheme[:40]
