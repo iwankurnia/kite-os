@@ -55,11 +55,15 @@ def words(error):
     return getattr(error, "message", None) or str(error) or "The printer gave no reason."
 
 
-def _sent(op):
+def _sent(op):                    # (Print to File: which file, as its place is easily missed in the dialog)
     """What is said when all pages are away."""
     settings = op.get_print_settings()
     if settings is not None and settings.get_printer() == GLib.dgettext("gtk30", "Print to File"):
-        return "Printed to a file"
+        try:
+            path = GLib.filename_from_uri(settings.get("output-uri") or "")[0]
+        except GLib.Error:
+            return "Printed to a file"
+        return "“%s” is in %s" % (os.path.basename(path), os.path.basename(os.path.dirname(path)) or "/")
     return "Sent to the printer"
 
 

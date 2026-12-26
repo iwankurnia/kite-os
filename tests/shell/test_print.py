@@ -410,6 +410,22 @@ def test_a_long_print_can_be_stopped(tmp_path):
     assert got["error"] == "None" and 5 <= got["pages"] < 25 and got["after"] == 0 and (got["said"], got["left"]) == (1, 0), got
 
 
+def test_the_closing_words_name_the_file():
+    from gi.repository import GLib, Gtk
+    import kiteprint
+
+    def words(printer, uri):
+        settings = Gtk.PrintSettings()
+        settings.set_printer(printer)
+        if uri:
+            settings.set("output-uri", uri)
+        return kiteprint._sent(type("Op", (), {"get_print_settings": lambda _self: settings})())
+    to_file = GLib.dgettext("gtk30", "Print to File")
+    assert words(to_file, "file:///home/u/Documents/my%20log%20(printed).pdf") == "“my log (printed).pdf” is in Documents"
+    assert words(to_file, None) == "Printed to a file"
+    assert words("Office", "file:///home/u/x.pdf") == "Sent to the printer"
+
+
 def test_nothing_of_one_document_is_kept_for_the_next():
     import kiteprint
     assert set(kiteprint.ONCE) >= {"n-copies", "page-ranges", "print-pages"}
