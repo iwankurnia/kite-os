@@ -1557,7 +1557,11 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ra/busctl.args"\nexit 0\n' "$T" > 
 out=$(env -i KITE_SYSTEMD_RUN="$T" PATH="$T/ra/bin:/usr/bin:/bin" DBUS_SESSION_BUS_ADDRESS=x \
       sh -c 'echo 200 > /proc/self/oom_score_adj; exec sh "$1" --desktop --id kite-shell-guard -- sh -c "echo pid=\$\$ oom=\$(cat /proc/self/oom_score_adj)"' _ "$RA" 2>&1)
 pid=${out#pid=}; pid=${pid%% *}
+if sh -c 'echo 200 > /proc/self/oom_score_adj; echo 0 > /proc/self/oom_score_adj' 2>/dev/null; then
 check "kite-run-app --desktop: a desktop part started from an app gets the desktop's score back (200 -> 0)" bash -c "printf '%s' \"\$1\" | grep -q 'oom=0'" _ "$out"
+else
+    echo "  --   not tried: nobody may lower the out-of-memory killer's score here (a container without real root)"
+fi
 check "kite-run-app --desktop: kite-<id>-<pid>.scope in session.slice, not an app scope" bash -c \
     "a=\$(tr '\n' ' ' < '$T/ra/busctl.args'); case \"\$a\" in *'kite-kite\\x2dshell\\x2dguard-$pid.scope fail 5 PIDs au 1 $pid Slice s session.slice'*) ;; *) echo \"\$a\"; exit 1 ;; esac"
 check "kite-run-app --desktop takes a command, not --pid" bash -c "sh '$RA' --desktop --pid 1 >/dev/null 2>&1; [ \$? = 2 ]"

@@ -95,6 +95,7 @@ def init(name=None, extra_css=None):
         Gtk.StyleContext.add_provider_for_screen(screen, provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     if not _loaded:
+        _wheel_for_all()
         _follow_contrast(screen)
         _follow_theme(screen)
     _loaded = True
@@ -1331,30 +1332,74 @@ def wheel_scrolls_page(widget):
     """The wheel (or two fingers) over a slider, number box or drop-down in
     WIDGET scrolls the page it is in. GTK 3 changes the value instead: a
     setting changed unseen while somebody scrolled past it. Where nothing
-    scrolls, the wheel goes on changing the value."""
+    scrolls, the wheel goes on changing the value, and in a number box that
+    somebody clicked or typed in. init() does this for every control the
+    program makes (_wheel_for_all)."""
     def wheel(control, event):
         if event.type != Gdk.EventType.SCROLL:
             return False
-        scroller = control.get_ancestor(Gtk.ScrolledWindow)
-        if scroller is None:
+        if isinstance(control, Gtk.SpinButton) and control.has_focus() and getattr(control, "kite_used", False):
             return False
-        adjustment = scroller.get_vadjustment()
-        if adjustment.get_upper() <= adjustment.get_page_size():
-            return False
-        scroller.event(event)
-        return True
+        part = control.get_parent()
+        while part is not None:                 # (a box that shows all it has may lie in a page that scrolls)
+            if isinstance(part, Gtk.ScrolledWindow) and part.get_policy()[1] != Gtk.PolicyType.NEVER:
+                adjustment = part.get_vadjustment()
+                if adjustment.get_upper() > adjustment.get_page_size():
+                    part.event(event)
+                    return True
+            part = part.get_parent()
+        return False
 
     def inside(part):                               # a drop-down's button takes the wheel
-        part.connect("event", wheel)
+        take(part)
         if isinstance(part, Gtk.Container):
             part.forall(inside)
 
+    def take(part):
+        if not getattr(part, "kite_wheel", False):
+            part.kite_wheel = True
+            part.connect("scroll-event", wheel)
+
     if isinstance(widget, (Gtk.Scale, Gtk.SpinButton)):
-        widget.connect("event", wheel)
+        take(widget)
+        if isinstance(widget, Gtk.SpinButton):      # (the keyboard's place on a page that just opened is no use of it)
+            for signal, used in (("button-press-event", True), ("key-press-event", True), ("focus-out-event", False)):
+                widget.connect(signal, _used, used)
     elif isinstance(widget, Gtk.ComboBox):
         inside(widget)
     elif isinstance(widget, Gtk.Container):
         widget.foreach(wheel_scrolls_page)
+
+
+def _used(control, _event, used):
+    control.kite_used = used
+    return False
+
+
+def _wheel_for_all():
+    """wheel_scrolls_page for every slider, number box and drop-down from now on, as each is made (GObject's
+    emission hooks would run for every widget under the pointer at each step of the wheel)."""
+    if getattr(Gtk.Scale, "kite_wheel_all", False):
+        return
+    Gtk.Scale.kite_wheel_all = True
+
+    def wrap(kind, name):
+        made = getattr(kind, name)
+        if name == "__init__":
+            def init(self, *args, **kwargs):
+                made(self, *args, **kwargs)
+                wheel_scrolls_page(self)
+            kind.__init__ = init
+        else:
+            def new(*args, **kwargs):
+                control = made(*args, **kwargs)
+                wheel_scrolls_page(control)
+                return control
+            setattr(kind, name, staticmethod(new))
+    for kind in (Gtk.Scale, Gtk.SpinButton, Gtk.ComboBox, Gtk.ComboBoxText):
+        for name in ("__init__", "new", "new_with_range", "new_with_entry", "new_with_model", "new_with_model_and_entry"):
+            if name in kind.__dict__ or (name == "__init__" and kind is not Gtk.ComboBoxText):
+                wrap(kind, name)
 
 
 class Row(Gtk.ListBoxRow):

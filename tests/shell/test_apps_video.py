@@ -240,3 +240,13 @@ def test_the_line_that_is_on_after_a_jump(tmp_path):
     assert subline.line_at(film, 0, 13) is None and subline.line_at(film, 0, 1) is None
     assert subline.line_at(film, 1, 8) is None                                     # no such track
     assert subline.line_at(str(tmp_path / "gone.mkv"), 0, 8) is None
+
+
+def test_words_are_put_over_the_controls_outside_the_layout():
+    """A margin set while GTK shares out the room is never laid out: the subtitle stayed under the controls of a
+    paused film (27 December 2026). And a jump while it is paused shows the line that is on there."""
+    code = read(SHELL, "usr", "lib", "kite", "apps", "kite-video")
+    sized = code[code.index("def _sized("):code.index("def _place_texts(")]
+    assert "GLib.idle_add(lambda: (self._place_texts(), False)[1], priority=GLib.PRIORITY_HIGH_IDLE)" in sized
+    assert sized.count("_place_texts()") == 1
+    assert '"new-preroll", self._text_sample, True' in code

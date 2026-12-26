@@ -188,6 +188,11 @@ def with_extension(path, fmt):
     return stem + format_info(fmt)[2]
 
 
+def touched(steps):
+    """Was something cut off or painted over (not only turned, resized or its colours changed)?"""
+    return any(step[0] not in ("rotate", "flip", "resize") for step in steps)
+
+
 def saver_options(fmt, quality):
     """(keys, values) for GdkPixbuf.Pixbuf.savev."""
     q = str(max(10, min(100, int(quality))))
@@ -931,8 +936,9 @@ class History:
     def dirty(self):
         return self.state != self._saved
 
-    def mark_saved(self):
-        self._saved = self.state
+    def mark_saved(self, state=None):
+        """The state now, or STATE: the one that was written, when something was changed meanwhile."""
+        self._saved = self.state if state is None else state
 
     def reset(self, state):
         self.__init__(state)

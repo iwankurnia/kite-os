@@ -387,6 +387,7 @@ def make_app():
             text.set_property("emit-signals", True)
             text.set_property("sync", True)
             text.connect("new-sample", self._text_sample)
+            text.connect("new-preroll", self._text_sample, True)
             self.playbin.set_property("text-sink", text)
             self.apply_volume()
             bus = self.playbin.get_bus()
@@ -634,9 +635,10 @@ def make_app():
                 self.seek_to(self.position(), accurate=True, quiet=True)
 
         # ------------------------------------------------------- subtitles --
-        def _text_sample(self, sink):
-            """Streaming thread: hand the text over to the main loop."""
-            sample = sink.emit("pull-sample")
+        def _text_sample(self, sink, waiting=False):
+            """Streaming thread: hand the text over to the main loop. WAITING: the first one after a jump while the
+            film is paused, which comes as a sample only when it goes on; it may also be one that is not on yet."""
+            sample = sink.emit("pull-preroll" if waiting else "pull-sample")
             if sample is None:
                 return Gst.FlowReturn.OK
             caps = sample.get_caps()
@@ -655,8 +657,17 @@ def make_app():
             dur = buf.duration if 0 < buf.duration < 600 * SECOND else 4 * SECOND
             # A line outside the segment (after a seek) has no stream time:
             # it is shown from now.
-            GLib.idle_add(self._show_text, text, start + dur if 0 <= start < 2 ** 62 else -dur)
+            if waiting:
+                if 0 <= start < 2 ** 62:
+                    GLib.idle_add(self._waiting_text, text, start, start + dur)
+            else:
+                GLib.idle_add(self._show_text, text, start + dur if 0 <= start < 2 ** 62 else -dur)
             return Gst.FlowReturn.OK
+
+        def _waiting_text(self, text, start, end):
+            if not self.want_play and start <= self.position(ns=True) + SECOND // 20 < end:
+                self._show_text(text, end)
+            return False
 
         def _line_here_later(self):
             """After a jump: the line that is on there, when the video does not send it (kiteapps/subline.py).
@@ -733,7 +744,9 @@ def make_app():
                 GLib.idle_add(lambda: (self.revealer.set_size_request(self.controls_w, -1),
                                        self.set_controls_narrow(videodata.controls_narrow(self.controls_w)),
                                        False)[2])
-            self._place_texts()
+            # not in here: GTK forgets a new size that is asked for while it shares out the old one, for good, and the
+            # words stayed under the controls
+            GLib.idle_add(lambda: (self._place_texts(), False)[1], priority=GLib.PRIORITY_HIGH_IDLE)
 
         def _place_texts(self):
             lift = 24

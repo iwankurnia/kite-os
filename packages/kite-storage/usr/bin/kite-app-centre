@@ -3572,15 +3572,13 @@ class AppCentre:
         self.st_folders.show_all()
 
     def show_both(self, *folders):
-        """Both in Files; without it (KiteOS's), in whatever opens folders."""
-        folders = [f for f in folders if os.path.isdir(f)]
+        """Both in Files, a window each."""
         try:
-            if shutil.which("kite-files"):
-                subprocess.Popen(["kite-files"] + folders, stdin=subprocess.DEVNULL, start_new_session=True)
-            else:
-                for f in folders:
-                    Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(f, None), None)
-        except (GLib.Error, OSError) as e:
+            for f in folders:
+                if os.path.isdir(f):
+                    context = kiteui.launch_context(self.win) if kiteui else self.win.get_display().get_app_launch_context()
+                    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(f).get_uri(), context)
+        except GLib.Error as e:
             self.message("Files could not be opened.", str(e))
 
     def show_kiteos_updates(self, r):
