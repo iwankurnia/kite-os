@@ -52,7 +52,7 @@ def test_ans():
     ("sqrt(-4)", "square root of a negative"), ("(-8)^0.5", "Not a real number"),
     ("2+", "not finished"), ("*3", "Unexpected '[*]'"), ("(1+2", "Missing"), ("1+2)", "Unmatched"),
     ("2 3", "Unexpected"), ("", "Type a sum"), ("   ", "Type a sum"), ("()", "Unexpected"),
-    ("1..2", "Unexpected"), ("abc", "Unknown word"), ("2&3", "Unexpected '&'"), (".", "Unexpected"),
+    ("1..2", "Not a number"), ("abc", "Unknown word"), ("2&3", "Unexpected '&'"), (".", "Unexpected"),
     ("9^9^9", "too large"), ("1,5", "Unexpected"),
 ])
 def test_errors(text, message):
@@ -107,5 +107,8 @@ def test_where_the_comma_is_the_decimal_mark(monkeypatch):
     assert evaluate("1.234,50") == Decimal("1234.5") and evaluate("1.234.567") == Decimal("1234567")
     assert format_number(Decimal("1.5")) == "1,5" and format_number(Decimal("1.5e30")) == "1,5E+30"
     assert evaluate(format_number(Decimal(1) / 3)) == Decimal("0.3333333333333333")     # an answer goes on as it is
-    with pytest.raises(CalcError):
-        evaluate("1,5,")
+    assert evaluate("1.000*2") == Decimal("2000") and calcparse.read_as("1.000*2") == "1.000 is 1000"
+    assert evaluate("0.125") == Decimal("0.125") and not calcparse.read_as("1.5+1.234,5")
+    for text in ("1,5,", "3,14.15", "1.23.4"):
+        with pytest.raises(CalcError, match="Not a number: " + text.replace(".", "[.]")):       # as it was typed
+            evaluate(text)

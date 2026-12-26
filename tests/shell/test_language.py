@@ -422,3 +422,12 @@ def test_kiteos_windows_run_from_the_left_under_arabic():
     for name in ("desktop/kite-auth-overlay", "shell/kite-greeter", "shell/kite-lock", "shell/kite-safety", "shell/kite-share-picker"):
         with open(os.path.join(LIB, name), encoding="utf-8") as f:
             assert "set_default_direction(Gtk.TextDirection.LTR)" in f.read(), name
+
+
+def test_what_pam_and_polkit_say_is_heard_in_english():
+    """polkit answers in the locale the agent registered with, PAM's modules in that of the process they run in."""
+    with open(os.path.join(LIB, "shell/kiteshell/polkitagent.py"), encoding="utf-8") as f:
+        assert 'self.subject, "C", AGENT_PATH' in f.read()
+    with open(os.path.join(LIB, "shell/kite-lock"), encoding="utf-8") as f:
+        text = f.read()
+    assert text.index("import Gdk, Gio, GLib, Gtk") < text.index('setlocale(locale.LC_MESSAGES, "C")') < text.index("class Locker")

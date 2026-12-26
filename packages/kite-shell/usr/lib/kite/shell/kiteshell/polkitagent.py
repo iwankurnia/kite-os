@@ -683,9 +683,10 @@ class Agent:
             gi.require_version("Polkit", "1.0")
             from gi.repository import Polkit
             self.subject = self.session_subject()
-            locale = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "C"
+            # polkit's messages in English, whatever the language: message_phrase() reads
+            # them, and they stand in an English sentence.
             Polkit.Authority.get_sync(None).register_authentication_agent_sync(
-                self.subject, locale, AGENT_PATH, None)
+                self.subject, "C", AGENT_PATH, None)
             self.registered = True
             log("registered for session %s" % self.subject.get_session_id())
         except Exception as e:

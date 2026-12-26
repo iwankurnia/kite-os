@@ -252,7 +252,9 @@ def make_app():
                 try:
                     value = calcparse.evaluate(text, ans=self.ans, lenient=True)
                     self.last_value = calcparse.format_number(value)
-                    self.preview.set_text("= " + self.last_value if self._is_sum(text) else self.last_value)
+                    said = "= " + self.last_value if self._is_sum(text) else self.last_value
+                    twofold = calcparse.read_as(text)           # 1.000 where the comma is the decimal mark
+                    self.preview.set_text("%s   (%s)" % (said, twofold) if twofold else said)
                 except calcparse.CalcError:
                     self.preview.set_text("")
             self.copy_button.set_sensitive(self.last_value is not None)

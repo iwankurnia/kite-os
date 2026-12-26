@@ -133,6 +133,18 @@ def test_a_network_that_drops_the_computer_opens_one_page(hotel, tmp_path, monke
     assert len(hotel.windows) == 2
 
 
+def test_sleep_with_the_page_open(hotel):
+    hotel.status.say("/1", "portal")
+    hotel.by_hand = False                       # (that joining has had its page)
+    hotel.status.say(None, None)                # asleep: NetworkManager lets the network go
+    assert hotel.part.going and not hotel.part.timer
+    hotel.status.say("/2", None)                # awake: a new connection to the same hotel
+    hotel.status.say("/2", "portal")
+    assert not hotel.part.going and hotel.windows[0].ident and len(hotel.windows) == 1 and hotel.part.timer
+    hotel.status.say("/2", "full")
+    assert hotel.cards[-1][0] == "You are online" and not hotel.part.timer
+
+
 class Bus:
     """The shell's own server as Card sees it: each Notify is one more in the list."""
 

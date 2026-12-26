@@ -36,15 +36,39 @@ def decimal_mark():
     return "," if locale.localeconv()["decimal_point"] == "," else "."
 
 
+NUMBER = re.compile(r"[\d.,]*\d[\d.,]*")
+GROUPS = re.compile(r"[1-9]\d{0,2}(?:%s\d{3})+")
+
+
+def _number(typed):
+    """TYPED, a number as the region writes it, with a point for the decimals
+    and without thousands: "1.234,50" and "1.234" (German), "1,234.50"."""
+    mark = decimal_mark()
+    other = "." if mark == "," else ","
+    whole, _mark, rest = typed.partition(mark)
+    if other in whole and re.fullmatch(GROUPS.pattern % re.escape(other), whole):
+        whole = whole.replace(other, "")
+    out = whole + ("." + rest if _mark else "")
+    # (1.5 where the mark is a comma: the point of many a keyboard's number block)
+    if out.count(".") > 1 or mark == "," and "," in out:
+        raise CalcError("Not a number: %s" % typed)
+    return out
+
+
+def read_as(text):
+    """What to say about a number in TEXT that could be meant in two ways:
+    "1.000 is 1000" where a point stands between thousands; else ""."""
+    if decimal_mark() == ",":
+        for m in NUMBER.finditer(text):
+            if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", m.group()):
+                return "%s is %s" % (m.group(), _number(m.group()))
+    return ""
+
+
 def tokenize(text):
     """Return a list of (kind, value): ("num", Decimal), ("op", str), ("name", str)."""
     tokens = []
-    if decimal_mark() == ",":
-        # 1.234,50 and 1.234.567, pasted; a point on its own stays what it is on the keys of many a keyboard
-        text = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:(?:\.\d{3})+(?=,)|(?:\.\d{3}){2,}(?![\d.]))",
-                      lambda m: m.group().replace(".", ""), text).replace(",", ".")
-    else:       # 1,234.50, pasted; not 0,125
-        text = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])", lambda m: m.group().replace(",", ""), text)
+    text = NUMBER.sub(lambda m: _number(m.group()), text)
     i, n = 0, len(text)
     while i < n:
         c = text[i]

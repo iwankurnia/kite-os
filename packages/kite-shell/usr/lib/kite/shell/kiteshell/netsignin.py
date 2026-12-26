@@ -96,6 +96,8 @@ class SignIn:
             self.wants = None
         if self.window is not None:
             self.follow_page(here, network.get("ssid") or "")
+            if self.wants and self.window is not None and not self.timer:
+                self.keep_asking()              # back after sleep, or after a drop: somebody still signs in
 
     def follow_page(self, here, name):
         """The page's window goes with its network, not when the network only
@@ -128,6 +130,9 @@ class SignIn:
             return
         if self.window is None:                 # (a second start only brings the first one's window forward)
             self.window = process
+        self.keep_asking()
+
+    def keep_asking(self):
         self.stop_asking()
         self.left = ASK_TIMES
         self.timer = GLib.timeout_add_seconds(ASK_S, self.ask)
