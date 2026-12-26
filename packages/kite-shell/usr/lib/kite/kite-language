@@ -212,6 +212,17 @@ def ready():
     return {plain(line) for line in out.splitlines()} if rc == 0 else set()
 
 
+def full():
+    """No room for a language where they are kept (one takes 3 MB, the archive is written anew when it grows)."""
+    for folder in ("usr/lib/locale", "usr", ""):
+        try:
+            st = os.statvfs(path(folder))
+        except OSError:
+            continue
+        return st.f_bavail * st.f_frsize < 12 << 20
+    return False
+
+
 def archived():
     """The names in the archive of made languages (one language may have two)."""
     rc, out = run(["localedef", "--list-archive"], timeout=60)
@@ -253,6 +264,8 @@ def make(values):
             name = line.split()[0]
             rc, out = run(["localedef", "-i", world.source_name(value), "-c", "-f", "UTF-8", "-A", "/usr/share/locale/locale.alias", name])
             if plain(value) not in ready():             # (warnings alone also end it with 1)
+                if full():              # (localedef has other words for it: "No such file or directory")
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
                 words = out.strip().splitlines()
                 raise RuntimeError("The language could not be made: %s" % (words[-1] if words else "error %d" % rc))
         # From now on Debian makes them again itself, with each new C library.

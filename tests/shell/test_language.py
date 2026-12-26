@@ -154,6 +154,17 @@ def test_a_failure_leaves_everything_as_it_was(box):
     assert not [n for n in os.listdir(root / "etc") if n.endswith(".kite-new")]
 
 
+def test_a_full_disk_is_called_so(box):
+    root, run, state = box
+    state("broken-de_DE").touch()
+    before = snapshot(root)
+    argv = list(run.argv)
+    argv[2] = argv[2].replace("os.geteuid = lambda: 1000;", "os.geteuid = lambda: 1000; "
+                              "os.statvfs = lambda _p: type('S', (), {'f_bavail': 10, 'f_frsize': 4096});")
+    r = subprocess.run(argv + ["add", "de_DE.UTF-8"], env=run.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert r.returncode == 1 and r.stdout.decode().splitlines()[-1] == "error The disk is full" and snapshot(root) == before
+
+
 def test_stopped_in_the_middle(box):
     root, run, state = box
     before = snapshot(root)
