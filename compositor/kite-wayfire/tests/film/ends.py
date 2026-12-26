@@ -26,9 +26,18 @@ def stands(s, what):
     return w
 
 
+KEPT = []
+
+
+def program(s):
+    """Another program. Never thrown away: pywayland's own tidying up can crash."""
+    KEPT.append(P.Client(s.out))
+    return KEPT[-1]
+
+
 def closed_menu(s):
     """A menu that is closed because another program's window came, and its program that uses its surface once more."""
-    other = P.Client(s.out)
+    other = program(s)
     for _ in range(4):
         w = P.Window(other, "with a menu", GREY)
         menu = P.Popup(w, (20, 20, 200, 150))
@@ -86,6 +95,9 @@ def before_the_beginning(s):
             if kind == "maximised":
                 role.set_maximized()
         deco = s.c.decorations.get_toplevel_decoration(role) if kind != "menu" else None
+        modes = []
+        if deco:
+            deco.dispatcher["configure"] = lambda _d, mode: modes.append(int(mode))
         for _ in range(3):
             s.c.sync()
         s.ok(f"a {kind}: nothing before its first commit", not told, str(told))
@@ -101,6 +113,8 @@ def before_the_beginning(s):
             s.c.sync()
             s.c.sync()
             s.ok(f"a {kind}: told after it", bool(told))
+            if deco:                            # (it did not say who draws its title bar: kite-decor does, from the start)
+                s.ok(f"a {kind}: and with it who draws the title bar", modes == [2], str(modes))
         if deco:
             deco.destroy()
         role.destroy()
@@ -235,7 +249,7 @@ def locked_while_the_screen_goes(s):
         s.ipc.ask("wayfire/set-config-options", **{"output:HEADLESS-1/mode": "%dx%d@60000" % (F.PW, F.PH) if on else "off"})
 
     s.window("secret", RED, (0, 0, W, H - 48))
-    c = P.Client(s.out)
+    c = program(s)
     c.lock()
     c.lock_page.draw(P.plain(*c.lock_size, BLUE))
     s.wait(lambda: False, 0.3)

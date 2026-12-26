@@ -68,4 +68,5 @@ grep -vE '^DD' "$OUT/wayfire.log" >"$OUT/wayfire.short" && mv "$OUT/wayfire.shor
 grep -E '^EE|not found in program|Failed' "$OUT/wayfire.log" | sed 's/^\(..\) [0-9-]* [0-9:.]*/\1/; s/0x[0-9a-f]*//' | sort | uniq -c | sort -rn | head -n 12 || true
 cat "$OUT"/asan.* 2>/dev/null | head -n 120 && status=1
 pkill -x wayfire || true
+[ -n "${ASAN:-}" ] || bash "$HERE/crash.sh" "$OUT" || status=1
 exit "$status"
