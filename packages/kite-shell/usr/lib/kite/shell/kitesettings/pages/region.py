@@ -281,9 +281,13 @@ class Page(BasePage):
         self.later(lambda: locales.missing(name, formats), ask)
 
     def work(self, job, then=None, well=None):
-        """Run JOB (kite-language as root) and show how it goes; the page may
-        be left meanwhile."""
+        """Run JOB (kite-language as root) and show how it goes. The page may
+        be left meanwhile and the window closed: the choice is kept when the
+        language is ready."""
         self.busy = True
+        app = self.window.get_application() if self.window is not None else None
+        if app is not None:
+            app.hold()
         self.say(None)
         self.allow()
         widgets.show(self.lacks_row, False)
@@ -303,6 +307,8 @@ class Page(BasePage):
 
         def done(result):
             self.busy = False
+            if app is not None:
+                app.release()
             self.spinner.stop()
             widgets.show(self.work_row, False)
             went_well, words = result
