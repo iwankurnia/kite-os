@@ -90,3 +90,9 @@ Pictures 2*.png in the same folder.
 - **F1 to F7 hold:** Ctrl+drag of three, of one chosen, of one not chosen; Ctrl+click still takes one out; the hand for a move, the plus for a copy, the number; the same in Details, rows with their picture; the choice through Icons, Details, Tiles and back; dark outlines in high contrast in all four views; an empty text file looks like one.
 - **L2, L3 hold** (German: 1.000*2 = 2000, 1.125 = 1125, 1.5+1 = 2,5, 0.500*2 = 1, "Not a number: 3,14.15"; the side bar English).
 - **The password window, seen for the first time** (the shell's own card, with a made-up answer from polkit): "Settings wants to change the languages of this computer", wrong password, right one, two questions one after the other, a program with a long command and its details, a press beside it, Escape, keyboard alone; under German, dark, text at 125 %. Nothing to mend.
+- **P1 to P3 hold:** Select all and Copy of 24 megapixels 140 and 123 ms (was 387) on the same busy laptop; Paint asks "Do you want to save changes" once the running save is over; the print window comes back behind its Preview with all in it, and its column has a name.
+- **The wheel:** scroll events put into Settings' Display and Battery pages (a desk has no wheel): every drop-down kept its value and the page moved, with the keyboard in it too.
+- **Screenshot** of 3840 x 2160: Copy and Save, and "Take another" right after Save: 5 ms at most, the file and the clipboard right.
+- **Not looked at:** the new compositor (its packages are an artifact on GitHub and were not on this laptop; fetching files needs the owner's own yes), so "after closing a dialog the keyboard is with its own app" is not confirmed here. As before: real Wi-Fi, polkit's own answer, real printers, a finger that drags.
+
+**Open after the second look, all SMALL: K2 (the box of names two lines high), N1 (Fiji Hindi first), N2 (en_CA). Nothing here holds the release.**
