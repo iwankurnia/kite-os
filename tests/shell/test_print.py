@@ -280,6 +280,62 @@ def test_a_pdf_with_a_password_that_is_open_prints(tmp_path):
     assert got["pdf"][0] is None and read(tmp_path / "out.pdf")[0][2].strip() == "page 1"
 
 
+def body_text(files):
+    from gi.repository import GLib
+    app, out = program("kite-text").make_app(), {}
+
+    def go():
+        try:
+            win = app.get_windows()[0]
+            for name in ("words", "code", "one"):
+                doc = win.open_path(files[name])
+                until(lambda: not doc.loading and doc.buffer.get_char_count() > 0)
+                win.select_doc(doc)
+                out[name] = print_and_wait(win.print_text, files[name + "_out"])
+        except BaseException as e:              # noqa: BLE001 - the test says it
+            out["error"] = [repr(e)]
+        app.quit()
+        return False
+    GLib.timeout_add(300, go)
+    app.run(["kite-text"])
+    return out
+
+
+def test_text_editor_prints(tmp_path):
+    poppler()
+    lines = ["line %d of the letter" % n for n in range(1, 201)]
+    lines[9] = "start " + "word " * 400 + "finish"
+    lines[19] = "a\tb"
+    (tmp_path / "100% sure.txt").write_text("\n".join(lines) + "\n\n\n")
+    (tmp_path / "a.py").write_text("def one():\n    return 'two'  # three\n" * 20)
+    (tmp_path / "one.json").write_text("[" + ",".join("%07d" % n for n in range(20000)) + "]")
+    got = in_a_window("text", tmp_path, words=tmp_path / "100% sure.txt", words_out=tmp_path / "w.pdf", code=tmp_path / "a.py",
+                      code_out=tmp_path / "c.pdf", one=tmp_path / "one.json", one_out=tmp_path / "o.pdf")
+    assert [v[0] for v in got.values()] == [None, None, None]
+    pages = read(tmp_path / "w.pdf")
+    assert 3 <= len(pages) <= 6
+    for n, (_w, _h, text) in enumerate(pages, 1):
+        assert "100% sure.txt" in text and "%d/%d" % (n, len(pages)) in text.replace(" ", "")
+    everything = " ".join(p[2] for p in pages)
+    assert all("line %d of the letter" % n in everything for n in range(1, 201) if n not in (10, 20))
+    assert everything.count("word") == 400 and "finish" in everything               # the long line went on below
+    for n in range(len(pages)):                                                     # nothing over the edge
+        left, top, right, bottom = ink(tmp_path / "w.pdf", n)
+        assert left >= 26 and right <= pages[n][0] - 26 and top >= 26 and bottom <= pages[n][1] - 26
+    packed = "".join("".join(p[2].split()) for p in read(tmp_path / "o.pdf"))
+    assert all("%07d" % n in packed for n in range(20000)) and "0019999]" in packed
+
+
+def test_a_line_without_an_end_and_a_long_name():
+    from kiteapps import textio
+    assert textio.for_paper("a\nb\n\n") == "a\nb"
+    long = "x" * 20000 + "\nshort"
+    assert textio.for_paper(long).replace("\n", "") == long.replace("\n", "")
+    assert max(map(len, textio.for_paper(long).split("\n"))) == textio.PRINT_LINE
+    assert textio.for_paper("ab " * 9000).startswith("ab ") and textio.for_paper("ab " * 9000).split("\n")[1].startswith("ab")
+    assert textio.paper_title("50%.txt") == "50%%.txt" and len(textio.paper_title("n" * 300)) == 70
+
+
 if __name__ == "__main__":
     try:
         result = globals()["body_" + sys.argv[1]](json.loads(sys.argv[3]))

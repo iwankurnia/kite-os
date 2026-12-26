@@ -121,3 +121,30 @@ def same_file(a, b):
         return os.path.samefile(a, b)
     except OSError:
         return os.path.abspath(a) == os.path.abspath(b)
+
+
+PRINT_LINE = 2000               # characters: a longer line (packed JSON) is laid out in pieces of that size
+
+
+def for_paper(text):
+    """TEXT as it is printed: no empty lines after the last words, and no line so long that it holds the
+    computer up (it is wrapped on paper anyway; broken at a space where there is one). GtkSourceView prints only
+    the first page of a line of some hundred pages."""
+    text = text.rstrip("\n")
+    if len(text) <= PRINT_LINE:
+        return text
+    lines = []
+    for line in text.split("\n"):
+        while len(line) > PRINT_LINE:
+            cut = line.rfind(" ", PRINT_LINE - 200, PRINT_LINE) + 1 or PRINT_LINE
+            lines.append(line[:cut])
+            line = line[cut:]
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def paper_title(name, most=70):
+    """The name over each page, short enough for the page number beside it, with GtkSourceView's % signs doubled."""
+    if len(name) > most:
+        name = name[:most // 2] + "…" + name[-(most // 2 - 1):]
+    return name.replace("%", "%%")

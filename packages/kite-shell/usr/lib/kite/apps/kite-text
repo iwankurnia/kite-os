@@ -41,6 +41,7 @@ def make_app():
     from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource
 
     common.use_toolkit()
+    import kiteprint
     import kiteui
     import kitetabs
 
@@ -492,7 +493,7 @@ def make_app():
             self.add(body)
 
             actions = {"new": lambda: self.new_doc(), "open": self.open_dialog, "save": self.save,
-                       "save-as": self.save_as, "close-tab": lambda: self.close_doc(self.current()),
+                       "save-as": self.save_as, "print": self.print_text, "close-tab": lambda: self.close_doc(self.current()),
                        "find": lambda: self.show_find(False), "replace": lambda: self.show_find(True),
                        "find-next": lambda: self.find_step(True), "find-prev": lambda: self.find_step(False),
                        "goto": self.show_goto, "undo": lambda: self.current().buffer.can_undo() and self.current().buffer.undo(),
@@ -792,7 +793,7 @@ def make_app():
             box.pack_start(zrow, False, False, 0)
             box.pack_start(Gtk.Separator(), False, False, 2)
             for text, action in (("Replace…", "win.replace"), ("Go to line…", "win.goto"),
-                                 ("Save as…", "win.save-as"), ("Undo", "win.undo"), ("Redo", "win.redo")):
+                                 ("Save as…", "win.save-as"), ("Print…", "win.print"), ("Undo", "win.undo"), ("Redo", "win.redo")):
                 b = kiteui.pill_button(text, flat=True, compact=True)
                 b.get_child().set_halign(Gtk.Align.START)
                 b.set_action_name(action)
@@ -985,6 +986,59 @@ def make_app():
                 dialog.destroy()
             return ok
 
+        # ---- printing ----
+        PRINT_FONT = "JetBrains Mono, monospace 10"     # the editor's own at 100 %, whatever the zoom is
+
+        def print_text(self, export=None, ended=None):
+            """The text as it is now, saved or not, in light colours, wrapped, with its name and the page numbers in
+            small type over it. EXPORT, ENDED: a PDF without a dialog, for the tests."""
+            doc = self.current()
+            if doc.loading:
+                kiteui.message(self, "“%s” is still being opened" % doc.name(), "Print it when all of it is here.")
+                return
+            a, b = doc.buffer.get_bounds()
+            text = GtkSource.Buffer()                   # a copy: typing goes on, and the colours are for paper
+            words = doc.buffer.get_text(a, b, True)
+            paper = textio.for_paper(words)
+            text.set_text(paper)
+            whole = words.startswith(paper)             # no line was cut: the colours of packed code take a minute
+            text.set_language(doc.buffer.get_language() if whole and doc.buffer.get_highlight_syntax() else None)
+            light = scheme_manager.get_scheme("kate") or scheme_manager.get_scheme("classic")
+            if light:
+                text.set_style_scheme(light)
+            options = [("numbers", "Line numbers", False), ("colours", "Syntax colours", True)]
+            chosen = {key: on for key, _words, on in options}
+
+            def make():
+                op = Gtk.PrintOperation()
+                pages = GtkSource.PrintCompositor.new(text)
+                pages.set_body_font_name(self.PRINT_FONT)
+                pages.set_line_numbers_font_name("JetBrains Mono, monospace 8")
+                pages.set_header_font_name("sans-serif 8")
+                pages.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+                pages.set_tab_width(prefs["tab_width"])
+                pages.set_print_header(True)
+                pages.set_header_format(False, textio.paper_title(doc.name()), None, "%N / %Q")
+                for side in ("top", "bottom", "left", "right"):
+                    getattr(pages, "set_%s_margin" % side)(10, Gtk.Unit.MM)
+
+                def begin(_op, _context):
+                    pages.set_print_line_numbers(1 if chosen["numbers"] else 0)
+                    pages.set_highlight_syntax(chosen["colours"])
+
+                def paginate(_op, context):
+                    if not pages.paginate(context):
+                        return False
+                    op.set_n_pages(pages.get_n_pages())
+                    return True
+                op.connect("begin-print", begin)
+                op.connect("paginate", paginate)
+                op.connect("draw-page", lambda _op, context, n: pages.draw_page(context, n))
+                op.set_custom_tab_label("Text")
+                op.connect("create-custom-widget", lambda _op: kiteprint.choices(chosen, options))
+                return op
+            kiteprint.run(self, doc.name(), make, export=export, ended=ended)
+
         def ask_save(self, doc):
             """'save', 'discard' or 'cancel'."""
             dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
@@ -1096,6 +1150,7 @@ def make_app():
             Gtk.Application.do_startup(self)
             for action, keys in (("win.new", ["<Primary>n", "<Primary>t"]), ("win.open", ["<Primary>o"]),
                                  ("win.save", ["<Primary>s"]), ("win.save-as", ["<Primary><Shift>s"]),
+                                 ("win.print", ["<Primary>p"]),
                                  ("win.close-tab", ["<Primary>w"]), ("win.find", ["<Primary>f"]),
                                  ("win.replace", ["<Primary>h"]), ("win.find-next", ["F3", "<Primary>Return"]),
                                  ("win.find-prev", ["<Shift>F3"]),

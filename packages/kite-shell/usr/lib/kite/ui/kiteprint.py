@@ -307,26 +307,29 @@ def pages(window, name, sizes, draw, current=0, how="shrink", options=(), ready=
         op.connect("draw-page", page)
         op.connect("done", lambda *_: worker.jobs.put(None))
         op.set_custom_tab_label(tab)
-        op.connect("create-custom-widget", lambda _op: _choices(chosen, options))
+        op.connect("create-custom-widget", lambda _op: choices(
+            chosen, [("turn", "Turn pages to suit the paper", True)] + list(options), sizes=True))
         return op
 
     run(window, name, make, export=export, said=said, ended=ended)
 
 
-def _choices(chosen, options):
-    """The dialog's own tab: how large, turned or not, and what else the app offers."""
+def choices(chosen, options, sizes=False):
+    """The dialog's own tab (create-custom-widget): OPTIONS [(key, words, _)] as tick boxes and, with SIZES, how
+    large a page is printed; CHOSEN has what is ticked at any moment."""
     import kiteui
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     box.set_border_width(12)
-    box.pack_start(kiteui.section_label("Size"), False, False, 0)
-    first = None
-    for key, text in SIZES:
-        button = Gtk.RadioButton.new_with_label_from_widget(first, text)
-        first = first or button
-        button.set_active(chosen["size"] == key)
-        button.connect("toggled", lambda b, key=key: b.get_active() and chosen.update(size=key))
-        box.pack_start(button, False, False, 0)
-    for key, text in [("turn", "Turn pages to suit the paper")] + [(key, text) for key, text, _on in options]:
+    if sizes:
+        box.pack_start(kiteui.section_label("Size"), False, False, 0)
+        first = None
+        for key, text in SIZES:
+            button = Gtk.RadioButton.new_with_label_from_widget(first, text)
+            first = first or button
+            button.set_active(chosen["size"] == key)
+            button.connect("toggled", lambda b, key=key: b.get_active() and chosen.update(size=key))
+            box.pack_start(button, False, False, 0)
+    for key, text, _on in options:
         button = Gtk.CheckButton(label=text)
         button.set_active(chosen[key])
         button.connect("toggled", lambda b, key=key: chosen.update({key: b.get_active()}))
