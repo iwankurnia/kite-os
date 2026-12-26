@@ -407,6 +407,50 @@ sys.stdin.readline()
 """
 
 
+X_BLINKS = """
+import sys
+from Xlib import X, display
+d = display.Display()
+w = d.screen().root.create_window(0, 0, 300, 200, 0, X.CopyFromParent, background_pixel=0x3250c8)
+w.set_wm_name("once")
+w.map()
+d.sync()
+print("there", flush=True)
+for line in sys.stdin:
+    w.unmap()
+    d.sync()
+    w.map()
+    d.sync()
+    print("back", flush=True)
+"""
+
+
+def x_hides_and_is_back(s):
+    """An X11 window hides and is shown again while it is being resized: nothing is written to the surface it had
+    (the sanitiser sees that, lists.c; otherwise the session ends later, or not)."""
+    display = s.ipc.ask("stipc/get_xwayland_display")["display"]
+    x = subprocess.Popen([sys.executable, "-c", X_BLINKS], env=dict(os.environ, DISPLAY=display), text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    x.stdout.readline()
+    s.wait(lambda: s.view("once") is not None and s.view("once")["mapped"])
+    server = int(subprocess.run(["pgrep", "-n", "Xwayland"], capture_output=True, text=True).stdout)
+    for n in range(8):
+        os.kill(server, signal.SIGSTOP)         # it hears of the new size and of the rest at once
+        threading.Timer(0.15, os.kill, (server, signal.SIGCONT)).start()
+        x.stdin.write("\n")
+        x.stdin.flush()
+        s.ipc.ask("window-rules/configure-view", id=s.view("once")["id"], geometry=dict(x=40, y=40, width=500 + 10 * n, height=400))
+        x.stdout.readline()
+        s.wait(lambda: False, 0.3 + 0.1 * (n % 4))      # (before, and after, the half second that Wayfire waits)
+    s.wait(lambda: False, 0.6)
+    v = s.view("once")
+    s.ok("the window is there", v is not None and v["mapped"], str(v))
+    x.kill()
+    x.wait()
+    s.wait(lambda: s.view("once") is None)
+    stands(s, "windows open as ever")
+
+
 def types_at_once(s):
     """An X11 window hides while it is being resized; just then a program with a text field starts."""
     display = s.ipc.ask("stipc/get_xwayland_display")["display"]
@@ -439,4 +483,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once]
+ENDS = [closed_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back]
