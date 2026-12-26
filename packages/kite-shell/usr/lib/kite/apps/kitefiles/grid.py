@@ -153,7 +153,7 @@ class Grid(Gtk.IconView):
         self.chosen = set()             # the numbers of the selected items
         self.cursor = self.anchor = None
         self.pointed = None             # the item under the pointer
-        self.press = None               # (button, x, y, item, event, selected before, modifiers) of a press on an item
+        self.press = None               # (button, x, y, item, event, what the lift does) of a press on an item
         self.last_click = None
         self.band = None                # [x0, y0, x1, y1, selected before]: the rubber band
         self.targets = self.actions = None      # what is dragged from here
@@ -615,23 +615,27 @@ class Grid(Gtk.IconView):
             self._choose(before)
             return True
         self._show(n)
-        only = False
+        lift = None                             # what is chosen when the button is let go and nothing was dragged
         if shift:
             start = self.anchor if self.anchor is not None else n
             between = set(range(min(start, n), max(start, n) + 1))
             self._choose(self.chosen | between if control else between)
             self.anchor = start
         elif control:
-            self._choose(self.chosen ^ {n})
+            if n in self.chosen:                # held with Ctrl it may be copied with the others: it goes at the lift
+                lift = "without"
+            else:
+                self._choose(self.chosen | {n})
             self.anchor = n
         else:
-            only = n in self.chosen             # one of several: they may be dragged; the lift chooses it alone
-            if not only:
+            if n in self.chosen:                # one of several: they may be dragged; the lift chooses it alone
+                lift = "alone"
+            else:
                 self._choose({n})
             self.anchor = n
         self._cursor_to(n)
         self.last_click = n
-        self.press = (event.button, event.x, event.y, n, event.copy(), only)
+        self.press = (event.button, event.x, event.y, n, event.copy(), lift)
         return True
 
     def do_button_release_event(self, event):
@@ -643,7 +647,7 @@ class Grid(Gtk.IconView):
             return True
         if press is not None and event.button == press[0]:
             if press[5] and press[3] is not None and self.lay.at(event.x, event.y, 0) == press[3]:
-                self._choose({press[3]})
+                self._choose({press[3]} if press[5] == "alone" else self.chosen - {press[3]})
             return True
         return False
 
