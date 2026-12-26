@@ -931,8 +931,9 @@ class History:
     def dirty(self):
         return self.state != self._saved
 
-    def mark_saved(self):
-        self._saved = self.state
+    def mark_saved(self, state=None):
+        """The state now, or STATE: the one that was written, when something was changed meanwhile."""
+        self._saved = self.state if state is None else state
 
     def reset(self, state):
         self.__init__(state)

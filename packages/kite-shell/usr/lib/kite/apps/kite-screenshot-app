@@ -297,6 +297,7 @@ def make_app():
             self.delay = 0
             self.temp = None          # the picture just taken (not yet saved)
             self.saved_path, self.copied = None, False
+            self.saving = None        # while it is being saved: what comes after it
             self.windows = None       # which there are to pick (None: nobody can say)
             self.looking = False      # ... or not yet
             self.own_height = 0       # the height this window gave itself (fit_page)
@@ -575,6 +576,13 @@ def make_app():
             """A picture that was neither saved nor copied: asked about once."""
             if not self.temp or self.saved_path or self.copied:
                 return True
+
+            def go(_path):
+                if not self.closed:
+                    self.destroy()
+            if self.saving is not None:                 # it closes once the file is there
+                self.save(then=go)
+                return False
             self.present()
             dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
                                        text="Save the screenshot?", secondary_text="It has not been saved or copied yet.")
@@ -585,7 +593,9 @@ def make_app():
             kiteui.dialog_look(dialog)
             answer = dialog.run()
             dialog.destroy()
-            return answer == Gtk.ResponseType.REJECT or (answer == Gtk.ResponseType.OK and self.save() is not None)
+            if answer == Gtk.ResponseType.OK:
+                self.save(then=go)
+            return answer == Gtk.ResponseType.REJECT
 
         def on_destroy(self, *_args):
             # The app or its host is ending: wf-recorder hears SIGINT and
@@ -631,22 +641,22 @@ def make_app():
                 if p.returncode != 0:
                     os.unlink(path)
                     raise RuntimeError(p.stderr.strip() or "grim failed")
-                return path
+                # sharp enough for a big window, small enough to keep in memory
+                shown = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 1600, 1600, True)
+                return path, shown, GdkPixbuf.Pixbuf.get_file_info(path)
 
             kiteui.run_async(work, self._taken, self._failed)
             return False
 
-        def _taken(self, path):
+        def _taken(self, taken):
             self.present()
             self.take_button.set_sensitive(True)
-            if path is None:
+            if taken is None:
                 return
+            path, pb, full = taken
             capture_feedback()
             self.drop_temp()
             self.temp, self.saved_path, self.copied = path, None, False
-            # sharp enough for a big window, small enough to keep in memory
-            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 1600, 1600, True)
-            full = GdkPixbuf.Pixbuf.get_file_info(path)
             self.preview.set_from_pixbuf(pb, (full[1], full[2]))
             self.caption.set_text("%d × %d  ·  not saved yet" % (full[1], full[2]))
             self.set_centre(None)
@@ -660,25 +670,62 @@ def make_app():
             kiteui.message(self, "The screenshot failed", str(error), error=True)
 
         # ---- what to do with it ----
-        def save(self, target=None):
+        def save(self, target=None, then=None):
+            """Write it to TARGET or, with a name of its own, to Pictures, off the main loop (a card or a slow disk
+            takes its time), then THEN(path). THEN is not called when it could not be written."""
             if not self.temp:
-                return None
+                return
+            if self.saving is not None:                 # one at a time; what comes meanwhile waits
+                self.saving.append((self.temp, target, then))
+                return
             if self.saved_path and not target:
-                return self.saved_path
+                if then is not None:
+                    then(self.saved_path)
+                return
+            temp = self.temp
             try:
-                if target is None:
-                    folder = shots.pictures_dir()
-                    os.makedirs(folder, exist_ok=True)
-                    target = common.write_new(lambda: shots.unique_name(folder), lambda tmp: shutil.copyfile(self.temp, tmp))
-                else:
-                    common.write_over(target, lambda tmp: shutil.copyfile(self.temp, tmp))
+                source = open(temp, "rb")               # (another picture may take its place meanwhile)
             except OSError as e:
                 kiteui.message(self, "Could not save the screenshot", e.strerror or str(e), error=True)
-                return None
-            self.saved_path = target
-            self.caption.set_text("Saved as %s" % os.path.basename(target))
-            self.save_button.set_sensitive(False)
-            return target
+                return
+            self.saving = []
+            app = self.get_application()
+            app.hold()
+
+            def write(tmp):
+                source.seek(0)
+                with open(tmp, "wb") as f:
+                    shutil.copyfileobj(source, f, 1 << 20)
+
+            def work():
+                with source:
+                    if target is not None:
+                        common.write_over(target, write)
+                        return target
+                    folder = shots.pictures_dir()
+                    os.makedirs(folder, exist_ok=True)
+                    return common.write_new(lambda: shots.unique_name(folder), write)
+
+            def end(path, error=None):
+                waiting, self.saving = self.saving, None
+                try:
+                    if self.closed:
+                        return
+                    if error is not None:
+                        kiteui.message(self, "Could not save the screenshot", getattr(error, "strerror", None) or str(error), error=True)
+                        return
+                    if self.temp == temp:
+                        self.saved_path = path
+                        self.caption.set_text("Saved as %s" % os.path.basename(path))
+                        self.save_button.set_sensitive(False)
+                    if then is not None:
+                        then(path)
+                    for of, where, after in waiting:
+                        if of == self.temp and not self.closed:
+                            self.save(where, after)
+                finally:
+                    app.release()
+            kiteui.run_async(work, end, lambda e: end(None, e))
 
         def save_as(self):
             if not self.temp:
@@ -723,24 +770,22 @@ def make_app():
             kiteui.run_async(work, copied, failed)
 
         def open_in_images(self):
-            path = self.save()                            # Preview needs a file that stays
-            if not path:
-                return
-            exe = shutil.which("kite-preview") or "kite-preview"
-            try:
-                common.own_scope(subprocess.Popen([exe, path], start_new_session=True).pid, "kite-preview")
-            except OSError as e:
-                kiteui.message(self, "Could not open Preview", e.strerror or str(e), error=True)
+            def go(path):
+                exe = shutil.which("kite-preview") or "kite-preview"
+                try:
+                    common.own_scope(subprocess.Popen([exe, path], start_new_session=True).pid, "kite-preview")
+                except OSError as e:
+                    kiteui.message(self, "Could not open Preview", e.strerror or str(e), error=True)
+            self.save(then=go)                            # Preview needs a file that stays
 
         def edit_in_paint(self):
-            path = self.save()                            # Paint, too, opens a file that stays
-            if not path:
-                return
-            exe = shutil.which("kite-paint") or "kite-paint"
-            try:
-                subprocess.Popen([exe, path], start_new_session=True)
-            except OSError as e:
-                kiteui.message(self, "Could not open Paint", e.strerror or str(e), error=True)
+            def go(path):
+                exe = shutil.which("kite-paint") or "kite-paint"
+                try:
+                    subprocess.Popen([exe, path], start_new_session=True)
+                except OSError as e:
+                    kiteui.message(self, "Could not open Paint", e.strerror or str(e), error=True)
+            self.save(then=go)                            # Paint, too, opens a file that stays
 
         # ---- recording a video ----
         def record(self):

@@ -9,7 +9,12 @@ import shutil
 import subprocess
 import sys
 
-import pytest
+try:
+    import pytest
+except ImportError:                            # in a desk
+    from unittest import mock
+    pytest = mock.MagicMock()
+    pytest.importorskip = importlib.import_module
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 LIB = os.path.join(REPO, "packages/kite-shell/usr/lib/kite")
@@ -133,8 +138,8 @@ def test_many_slow_pages_leave_the_window_alone(tmp_path):
 
 
 # ------------------------------------------------------------ the apps --
-def in_a_window(body, tmp_path, **files):
-    """Run the function BODY of this file in a compositor of its own; what it returns."""
+def in_a_window(body, tmp_path, here=__file__, **files):
+    """Run the function BODY of this file (or of HERE) in a compositor of its own; what it returns."""
     if not (shutil.which("cage") and shutil.which("dbus-run-session")):
         pytest.skip("no compositor to run a window in")
     run = tmp_path / "run"
@@ -147,7 +152,7 @@ def in_a_window(body, tmp_path, **files):
                KITE_PREVIEW_CSS=os.path.join(SHARE, "apps/preview.css"), KITE_UI_SHARE=os.path.join(SHARE, "ui"),
                KITE_UI_CSS=os.path.join(SHARE, "ui/kite-ui.css"), KITE_TEXT_STYLES=os.path.join(SHARE, "apps/styles"),
                PYTHONPATH=os.pathsep.join([os.path.join(LIB, "ui"), os.path.join(LIB, "apps"), NOTES, env.get("PYTHONPATH", "")]))
-    r = subprocess.run(["timeout", "50", "dbus-run-session", "--", "cage", "--", sys.executable, os.path.abspath(__file__), body,
+    r = subprocess.run(["timeout", "50", "dbus-run-session", "--", "cage", "--", sys.executable, os.path.abspath(here), body,
                         str(out), json.dumps({k: str(v) for k, v in files.items()})], env=env, capture_output=True, text=True)
     if not out.exists():
         if "Unable to create the wlroots backend" in r.stderr:
@@ -464,13 +469,18 @@ def body_dates(files):
     return [before, date() if shown.store.get_iter_first() else ""]
 
 
-if __name__ == "__main__":
+def answer(body, out, files):
+    """In the window's program: BODY(files), written to OUT for in_a_window()."""
     try:
-        result = globals()["body_" + sys.argv[1]](json.loads(sys.argv[3]))
+        result = body(json.loads(files))
     except BaseException as e:                  # noqa: BLE001 - the test says it
         import traceback
         result = "".join(traceback.format_exception(e))
-    with open(sys.argv[2] + ".part", "w", encoding="utf-8") as f:
+    with open(out + ".part", "w", encoding="utf-8") as f:
         json.dump(result, f)
-    os.replace(sys.argv[2] + ".part", sys.argv[2])
+    os.replace(out + ".part", out)
     os._exit(0)
+
+
+if __name__ == "__main__":
+    answer(globals()["body_" + sys.argv[1]], sys.argv[2], sys.argv[3])

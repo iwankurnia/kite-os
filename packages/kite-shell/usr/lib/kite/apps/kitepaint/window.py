@@ -115,6 +115,7 @@ class PaintWindow(kiteui.Window):
         self.fmt = None
         self.slot = 1
         self.saving = False
+        self.copying = None         # a large picture on its way to the clipboard
         self.close_after_save = False
         self.closing = False
         self.message_source = 0
@@ -645,11 +646,24 @@ class PaintWindow(kiteui.Window):
     def _clipboard(self):
         return Gtk.Clipboard.get_for_display(self.get_display(), Gdk.SELECTION_CLIPBOARD)
 
+    def _to_clipboard(self, pixels):
+        """A large picture is made ready on a thread; paste() here does not wait for it."""
+        if not common.is_large(pixels.get_width(), pixels.get_height()):
+            self.copying = None
+            common.copy_now(pixbuf_from_surface(pixels))
+            return
+        pixels = self.copying = raster.copy_surface(pixels)
+
+        def over(_error=None):
+            if self.copying is pixels:
+                self.copying = None
+        common.copy_picture(lambda: pixbuf_from_surface(pixels), over, over)
+
     def copy(self):
         pixels = self.canvas.selected_pixels()
         if pixels is None:
             return False
-        self._clipboard().set_image(pixbuf_from_surface(pixels))
+        self._to_clipboard(pixels)
         self.say("Copied %d × %d px" % (pixels.get_width(), pixels.get_height()))
         return True
 
@@ -657,7 +671,7 @@ class PaintWindow(kiteui.Window):
         pixels = self.canvas.cut()
         if pixels is None:
             return False
-        self._clipboard().set_image(pixbuf_from_surface(pixels))
+        self._to_clipboard(pixels)
         self.sync_ui()
         return True
 
@@ -683,6 +697,9 @@ class PaintWindow(kiteui.Window):
                 self._load_then(paths[0], self.paste_surface)
             else:
                 self.say("The clipboard has no picture")
+        if self.copying is not None:            # copied here a moment ago, on its way to the clipboard
+            self.paste_surface(raster.copy_surface(self.copying))
+            return
         clip.request_image(got_image)
 
     def paste_surface(self, surface):
@@ -859,17 +876,26 @@ class PaintWindow(kiteui.Window):
             return
         surface = c.surface
         flatten = core.needs_flatten(fmt) and raster.has_transparency(surface)
-        if not core.save_has_room(c.width, c.height, flatten, core.mem_info("MemAvailable")):
+        available = core.mem_info("MemAvailable")
+        if not core.save_has_room(c.width, c.height, flatten, available):
             kiteui.message(self, "Not enough memory to save now",
                            "Saving this picture needs about %d MB more. Close other apps and try again."
                            % (core.save_extra_bytes(c.width, c.height, flatten) // 1000000), error=True)
             return
+        # the picture as it is now; it goes on to the encoder as a pixbuf, which is made on the thread as well (0.2 s
+        # for 12 MP) unless there is no room for both
         if flatten:
-            flat = raster.flatten(surface)
-            pb = pixbuf_from_surface(flat)
-            del flat                        # only the pixbuf goes on to the encoder
+            now = [raster.flatten(surface)]
+        elif core.save_has_room(c.width, c.height, True, available):
+            now = [raster.copy_surface(surface)]
         else:
-            pb = pixbuf_from_surface(surface)
+            now = [pixbuf_from_surface(surface)]
+
+        def work():
+            pb = now.pop()
+            if isinstance(pb, cairo.Surface):
+                pb = pixbuf_from_surface(pb)
+            write_picture(pb, path, fmt, quality)
         token = c.history.token()
         quality = self.s["jpeg_quality"]
         self.saving = True
@@ -902,7 +928,7 @@ class PaintWindow(kiteui.Window):
             self.say("")
             kiteui.message(self, "Paint could not save “%s”" % names.base(path), _message(e), error=True)
             return False
-        kiteui.run_async(lambda: write_picture(pb, path, fmt, quality), done, failed)
+        kiteui.run_async(work, done, failed)
 
     def set_wallpaper(self):
         def go():
