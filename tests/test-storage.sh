@@ -85,6 +85,10 @@ wait; rm -rf "$T/way"; made; printf 'x' > "$CUT/tab"; mv "$CUT" "$CUT"$'\t'x
 check "a tab in the name: refused, and nothing happened" bash -c "[ $said = refused ] && [ -d '$CUT'\$'\\t'x ]"
 rm -rf "$CUT"*
 
+echo "== every cut, and what a person does before it is put right"
+for n in 0 1 2 3; do "$REPO/tests/test-storage-cuts.sh" $n 4 > "$T/cuts-$n" 2>&1 & done; wait
+for n in 0 1 2 3; do check "part $n: $(tail -1 "$T/cuts-$n")" grep -q ' 0 faults$' "$T/cuts-$n"; grep FAIL "$T/cuts-$n" || true; done
+
 echo "== move-dir / restore-dir (system folder)"
 APP=$T/opt/fakeapp
 mkdir -p "$APP/bin" "$APP/share"

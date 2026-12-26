@@ -106,9 +106,7 @@ SHARED_NAMES_RE='^/usr/(share|lib|lib/x86_64-linux-gnu)/(doc|man|info|locale|ico
 replace_file() {
     local tmp
     tmp=$(mktemp "$1.XXXXXX")
-    cat > "$tmp"
-    chmod --reference="$1" "$tmp"
-    sync "$tmp"
+    { cat > "$tmp" && chmod --reference="$1" "$tmp" && sync "$tmp"; } || { rm -f "$tmp"; return 1; }       # (a full disk)
     mv "$tmp" "$1"
 }
 
@@ -122,7 +120,7 @@ state_add() {
 }
 state_del() {
     [ -f "$STATE" ] || return 0
-    awk -F'\t' -v o="$1" '$4 != o' "$STATE" | replace_file "$STATE"
+    O=$1 awk -F'\t' '$4 != ENVIRON["O"]' "$STATE" | replace_file "$STATE"      # (-v would read a backslash in a name)
 }
 state_lines() { [ -f "$STATE" ] && cat "$STATE" || true; }
 
@@ -138,8 +136,13 @@ moving_add() {
 }
 moving_del() {
     [ -f "$MOVING" ] || return 0
-    awk -F'\t' -v o="$1" '$5 != o' "$MOVING" | replace_file "$MOVING"
+    O=$1 awk -F'\t' '$5 != ENVIRON["O"]' "$MOVING" | replace_file "$MOVING"
     [ -s "$MOVING" ] || rm -f "$MOVING"
+}
+# The new one has its place, and the old one is about to go: from here on that may be a part.
+moving_drop() {
+    O=$1 awk -F'\t' -v OFS='\t' '$5 == ENVIRON["O"] { $1 = $1 "-drop" } 1' "$MOVING" | replace_file "$MOVING"
+    sync -f "$MOVING"
 }
 # One move at a time: apt's hook must not take one that goes on for one that was broken off.
 move_lock() { mkdir -p "$STATE_DIR"; exec 9>"$STATE_DIR/moving.lock"; flock "$@" 9; }
@@ -302,52 +305,139 @@ drop_moved() {
     rm -rf --one-file-system "$old"
 }
 
+# Is every file of A in B too? By size and time to the nanosecond: a copy has both of its original.
+contained() {
+    local out
+    [ -d "$2" ] && [ ! -L "$2" ] || return 1
+    out=$(rsync -rltDn --modify-window=-1 --out-format='%i' "$1/" "$2/" 2>&1) || return 1
+    [ -z "$(printf '%s' "$out" | grep -v '^\.' || true)" ]       # ("." = there, only the time of a folder differs)
+}
+# COPY goes where all of it is in KEPT; else it stays, under a name of its own beside NAME.
+drop_copy() {
+    local copy=$1 kept=$2 aside
+    if contained "$copy" "$kept" && [ -z "$(writers "$copy")" ]; then
+        rm -rf --one-file-system "$copy"
+    else
+        aside="$3.kept-$(date +%Y%m%d%H%M%S)"
+        mv -T "$copy" "$aside" || return 0
+        warn "a move of $orig was broken off, and $aside has something that is not in $kept: look at it before you delete it"
+    fi
+}
+
 # What was broken off is undone where the folder has no name yet, and finished where it
-# has its place. Nothing is deleted that is not whole somewhere else.
+# has its place. Whoever sits at the computer may have changed the link, the folder or the
+# disk since, so nothing is deleted on trust (drop_copy). What cannot be told now, as with
+# the disk away, stays in the list for the next time.
 heal() {
     [ -f "$MOVING" ] || return 0
     move_lock -n || { move_unlock; return 0; }          # somebody is at it: nothing was broken off
-    local op kind pkg user orig ext moving since aside
+    local op kind pkg user orig ext moving since
     while IFS=$'\t' read -r op kind pkg user orig ext moving since; do
         [ -n "${since:-}" ] || continue
         [ "$user" != - ] || user=
-        if [ "$op" = out ]; then
-            if [ -L "$orig" ]; then                     # in its place already: only the old copy was left
-                state_add "$kind" "$pkg" "$user" "$orig" "$ext"
-                [ ! -d "$moving" ] || drop_moved "$moving" "$since"
-            elif [ -d "$moving" ]; then
-                if [ -e "$orig" ]; then                 # a program made a new one meanwhile
-                    [ -z "$(writers "$orig")" ] || { warn "$orig: a move was broken off, and what was in it is in $moving; close the programs that use the folder"; continue; }
-                    aside="$orig.new-$(date +%Y%m%d%H%M%S)"
-                    if ! rmdir "$orig" 2>/dev/null; then
-                        mv -T "$orig" "$aside"
-                        warn "$orig was made anew after a move had been broken off: that one is $aside now"
-                    fi
-                fi
-                mv -T "$moving" "$orig"
-                state_del "$orig"
-                ! ext_ready || rm -rf "$ext"            # (the unfinished copy)
-                log "a move that was broken off is undone: $orig is in its place"
-            elif [ -d "$orig" ] && ext_ready; then
-                rm -rf "$ext"                           # (it had not begun: the copy alone was made)
-            fi
-        else
-            if [ -L "$orig" ]; then
-                ext_ready || continue                   # the disk is away: later
-                [ -e "$ext" ] || [ ! -d "$moving" ] || mv -T "$moving" "$ext"
-                rm -rf "$orig.kite-restoring" "$orig.kite-restored"
-                log "bringing back $orig was broken off: it is on the external disk as before"
-            else
-                if [ ! -e "$orig" ] && [ -d "$orig.kite-restored" ]; then mv -T "$orig.kite-restored" "$orig"; fi
-                [ -d "$orig" ] || { warn "$orig is missing; look for $orig.kite-restored and $moving"; continue; }
-                state_del "$orig"
-                if ext_ready && [ -d "$moving" ]; then drop_moved "$moving" "$since"; fi
-                log "restored: $orig"
-            fi
-        fi
-        moving_del "$orig"
+        case "$op" in
+            out|out-drop) ! heal_out || moving_del "$orig" ;;
+            back|back-drop) ! heal_back || moving_del "$orig" ;;
+        esac
     done < <(cat "$MOVING")
     move_unlock
+}
+# (heal's variables) Is the link still the one that was made?
+link_stands() { [ -L "$orig" ] && [ "$(readlink "$orig")" = "$ext" ]; }
+nothing_there() { [ ! -e "$orig" ] && [ ! -L "$orig" ]; }
+# What was made at the folder's place meanwhile steps aside.
+make_way() {
+    local aside
+    ! nothing_there || return 0
+    [ -L "$orig" ] || [ -z "$(writers "$orig")" ] || { warn "$orig: a move was broken off, and what was in it is in $1; close the programs that use the folder"; return 1; }
+    [ -L "$orig" ] || ! rmdir "$orig" 2>/dev/null || return 0
+    aside="$orig.new-$(date +%Y%m%d%H%M%S)"
+    mv -T "$orig" "$aside" || return 1
+    warn "$orig was made anew after a move had been broken off: that one is $aside now"
+}
+heal_out() {
+    if [ "$op" = out ] && ! link_stands; then           # not in its place: the folder here is whole
+        if [ -d "$moving" ]; then
+            make_way "$moving" || return 1
+            cut_here heal1
+            mv -T "$moving" "$orig" || return 1
+            cut_here heal2
+            state_del "$orig"
+            if ext_ready && [ -d "$ext" ]; then drop_copy "$ext" "$orig" "$ext"; fi
+            log "a move that was broken off is undone: $orig is in its place"
+            return 0
+        elif [ -d "$orig" ] && [ ! -L "$orig" ]; then   # it had not begun: the copy alone was made
+            if ext_ready && [ -d "$ext" ]; then drop_copy "$ext" "$orig" "$ext"; fi
+            return 0
+        fi
+    fi
+    ext_ready || return 1                               # the disk has all of it, and what is left here may be a part
+    [ -d "$ext" ] || { warn "$orig: a move was broken off, and $ext is not on this disk: connect the one it was moved to"; return 1; }
+    if link_stands; then
+        state_add "$kind" "$pkg" "$user" "$orig" "$ext"
+    elif nothing_there; then
+        ln -sT "$ext" "$orig" || return 1
+        state_add "$kind" "$pkg" "$user" "$orig" "$ext"
+    else
+        state_del "$orig"
+        warn "$orig was made anew after a move had been broken off: what was in it before is in $ext"
+    fi
+    [ ! -d "$moving" ] || drop_copy "$moving" "$ext" "$orig"
+}
+heal_back() {
+    local part
+    if [ "$op" = back ] && { link_stands || { nothing_there && [ ! -d "$orig.kite-restored" ]; }; }; then
+        ext_ready || return 1                           # the disk is away: later
+        if [ -d "$moving" ]; then
+            if [ -e "$ext" ] && ! rmdir "$ext" 2>/dev/null; then
+                warn "$orig: bringing it back was broken off, and both $ext and $moving are there"
+                return 1
+            fi
+            mv -T "$moving" "$ext" || return 1
+            cut_here heal3
+        fi
+        if [ -d "$ext" ]; then
+            link_stands || ln -sT "$ext" "$orig" || return 1
+            for part in "$orig.kite-restoring" "$orig.kite-restored"; do
+                [ ! -d "$part" ] || drop_copy "$part" "$ext" "$orig"
+            done
+            log "bringing back $orig was broken off: it is on the external disk as before"
+            return 0
+        fi
+        for part in "$orig.kite-restored" "$orig.kite-restoring"; do    # the disk has lost it: the copy here is all there is
+            [ -d "$part" ] || continue
+            rm -f "$orig"
+            mv -T "$part" "$orig" || return 1
+            state_del "$orig"
+            warn "$ext is gone from the external disk: $orig is the copy that was made of it"
+            return 0
+        done
+        warn "$orig: bringing it back was broken off, and $ext is not on this disk: connect the one it was moved to"
+        return 1
+    fi
+    if [ "$op" = back ] && [ -d "$orig.kite-restored" ]; then
+        make_way "$orig.kite-restored" || return 1
+        cut_here heal4
+        mv -T "$orig.kite-restored" "$orig" || return 1
+        cut_here heal5
+    fi
+    if [ -d "$orig" ] && [ ! -L "$orig" ]; then
+        state_del "$orig"
+        ext_ready || { [ "$op" = back-drop ] || moving_drop "$orig"; return 1; }        # (the old copy waits on the disk)
+        [ ! -d "$moving" ] || drop_copy "$moving" "$orig" "$ext"
+        [ ! -d "$orig.kite-restoring" ] || drop_copy "$orig.kite-restoring" "$orig" "$orig"
+        log "restored: $orig"
+        return 0
+    fi
+    ext_ready || return 1                               # something else has its place, or nothing
+    [ ! -d "$moving" ] || [ -e "$ext" ] || mv -T "$moving" "$ext" || return 1
+    [ ! -d "$orig.kite-restoring" ] || [ ! -d "$ext" ] || drop_copy "$orig.kite-restoring" "$ext" "$orig"
+    state_del "$orig"
+    warn "$orig: bringing it back was broken off, and something else is in its place: what was in it is in $ext"
+}
+no_pending() {
+    [ ! -f "$MOVING" ] || [ -z "$(O=$1 awk -F'\t' '$5 == ENVIRON["O"]' "$MOVING")" ] ||
+        die "a move of $1 was broken off and could not be put right yet: connect the external disk and try again"
 }
 
 # Move directory ORIG to EXT and leave a symlink behind; KIND PKG USER: its record.
@@ -359,6 +449,7 @@ relocate_dir() {
     ! [ "$orig" -ef "$ext" ] || die "$orig is on the external disk already"
     no_writers "$orig"
     move_lock -w 5 || die "another folder is being moved: try again when that is done"
+    no_pending "$orig"
     if [ -e "$ext" ]; then
         local stale
         stale="$ext.stale-$(date +%Y%m%d%H%M%S)"
@@ -396,6 +487,8 @@ relocate_dir() {
         die "could not create the link for $orig — rolled back"
     fi
     cut_here out4
+    moving_drop "$orig"
+    cut_here out-drop
     drop_moved "$moving" "$since"
     cut_here out5
     moving_del "$orig"
@@ -416,12 +509,14 @@ unrelocate_dir() {
     [ -d "$ext" ] || die "the external copy $ext is missing (is the disk connected?)"
     no_writers "$ext"
     move_lock -w 5 || die "another folder is being moved: try again when that is done"
+    no_pending "$orig"
     local need have
     need=$(dir_mib "$ext")
     have=$(free_mib "$(dirname "$orig")")
     (( have > need + 256 )) || die "not enough internal space to bring back $orig (${need} MiB needed, ${have} MiB free)"
     log "copying $orig (${need} MiB) back to the internal disk…"
-    rm -rf "$orig.kite-restoring" "$orig.kite-restored"
+    rm -rf "$orig.kite-restoring"                       # (a copy that was not finished)
+    [ ! -d "$orig.kite-restored" ] || drop_copy "$orig.kite-restored" "$ext" "$orig"
     copy_verified "$ext" "$orig.kite-restoring"
     hold_on
     moving=$(moving_name "$ext")
@@ -443,7 +538,11 @@ unrelocate_dir() {
     mv -T "$orig.kite-restored" "$orig"
     cut_here back5
     state_del "$orig"
+    sync -f "$orig"
+    moving_drop "$orig"
+    cut_here back-drop
     drop_moved "$moving" "$since"
+    cut_here back6
     moving_del "$orig"
     let_go
     move_unlock
