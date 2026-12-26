@@ -159,20 +159,22 @@ k start "$VM" --iso "$ISO" --disk "$KITEVM_DIR/emmc.qcow2" || die "QEMU did not 
 # of v2026.12.1 found the live desktop). The frame the OCR matched is judged
 # and kept: a second read can come after the countdown ran out (a black
 # screen, run 50684985733), so read again only when that frame lacks an entry.
+# (tesseract reads the menu's letters on black as "Kite0S" or "KiteOs" now and then)
+menu_whole() { grep -qiE 'Try Kite[O0]S' <<< "$MENU" && grep -qiE 'Install Kite[O0]S' <<< "$MENU"; }
 MENU_OK=0; MENU=""; STOP0="$KITEVM_DIR/$VM.menu-held"
 rm -f "$STOP0"
 ( while [ ! -e "$STOP0" ]; do k keys "$VM" up >/dev/null 2>&1; sleep 1; done ) &
 PRESSER0=$!
-for _ in $(seq 60); do MENU=$(k ocr "$VM" 2>/dev/null); grep -qiE 'Install KiteOS|Try KiteOS' <<< "$MENU" && { MENU_OK=1; break; }; sleep 1; done
+for _ in $(seq 60); do MENU=$(k ocr "$VM" 2>/dev/null); grep -qiE '(Install|Try) Kite[O0]S' <<< "$MENU" && { MENU_OK=1; break; }; sleep 1; done
 touch "$STOP0"; wait "$PRESSER0" 2>/dev/null; rm -f "$STOP0"
 if [ "$MENU_OK" = 1 ]; then
     cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || shot 01-boot-menu
-    if ! { grep -q 'Try KiteOS' <<< "$MENU" && grep -q 'Install KiteOS' <<< "$MENU"; }; then
+    if ! { menu_whole; }; then
         k keys "$VM" up; sleep 1
         MENU="$MENU $(k ocr "$VM")"
         cp "$KITEVM_DIR/$VM.ocr.png" "$OUT/01-boot-menu.png" 2>/dev/null || true
     fi
-    if grep -q 'Try KiteOS' <<< "$MENU" && grep -q 'Install KiteOS' <<< "$MENU"; then
+    if menu_whole; then
         row PASS "boot menu: Try KiteOS and Install KiteOS" "01-boot-menu.png"
     else row FAIL "boot menu: Try KiteOS and Install KiteOS" "read: $(short "$MENU") (01-boot-menu.png)"; fi
     k keys "$VM" home
