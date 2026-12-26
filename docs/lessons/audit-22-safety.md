@@ -15,6 +15,9 @@ A folder above may be a link by then.
 - Mend: what belongs to a person is done as that person (`setpriv --reuid … --regid … --init-groups` for every mv, ln, rm, rmdir, mktemp in their home, in heal and verify too): the kernel then says no. At the least: refuse, in each of those functions, when `realpath` of the
   folder above differs from its name, or when it is not the person's; the record then keeps the real path. A test with these three cases.
 
+**U2. MEDIUM (OLD, since the releases are numbered by year): “go back” without a kept update never works.** `kite-update:1521`, `release_before()` takes only releases whose first number is the line's (`key[0] != major`): the line is 2 (kite-shell 2.*), the tags are v2026.*. With GitHub's real list: “Cannot tell which KiteOS release is installed: no 2.x release on GitHub has
+kite-shell 2.1.90”, for 2.1.72, 2.1.88 and 2.1.90 alike. It meets who installed from the USB stick and has not updated since, and whoever goes back a second time. (With undo.json of the last update it works.) Mend: `key[0] < major`, as `newest_of_line`; a test with calendar tags.
+
 **S2. MEDIUM: an own “no” to the internet check is not heard.** Debian's documented way to switch it off is an empty `/etc/NetworkManager/conf.d/20-connectivity-debian.conf`. KiteOS's file has another name (21-kite-connectivity.conf), so the update switches
 the hourly request on again for whoever did that (`NetworkManager --print-config`: uri, interval=3600). `enabled=false` or `uri=` in any file of theirs are heard. Mend: kite-shell's postinst, when that file exists and is empty and there is no 21-… in /etc, makes an empty
 /etc/NetworkManager/conf.d/21-kite-connectivity.conf; or name the file 20-connectivity-debian.conf's way (same name, so the same mask covers both).
