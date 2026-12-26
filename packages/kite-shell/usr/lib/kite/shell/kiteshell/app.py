@@ -9,6 +9,7 @@ While idle this file costs nothing: no timer, only the application's name on
 the session bus.
 """
 import importlib
+import locale
 import os
 import signal
 import sys
@@ -20,6 +21,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)     # English words: see kiteui.py
+locale.setlocale(locale.LC_MESSAGES, "C")
 
 # Icon buttons get a name for a screen reader (kitespoken), before any part
 # of the shell makes one: /usr/lib/kite/ui, or the tree's own beside shell/.

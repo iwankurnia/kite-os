@@ -157,7 +157,7 @@ class FilesWindow(kiteui.Window):
         self.model = tabs.Tabs()
         self._close_after_jobs = False
         self._special_icons = {}
-        self._places = {}
+        self._places, self._known = {}, None
         self._computer_client = None        # the UDisks client Computer listens to while the window lives
         self._computer_source = 0
 
@@ -532,7 +532,12 @@ class FilesWindow(kiteui.Window):
         self.strip.sync(self.model, lambda t: self._tab_title(t.location), lambda t: self._tab_icon(t.location))
 
     def _tab_title(self, location):
-        return tabs.title_for(location, HOME, self._places)
+        return tabs.title_for(location, HOME, {**self._known_names(), **self._places})
+
+    def _known_names(self):
+        if self._known is None:
+            self._known = {path: label for _key, label, path in user_dirs()}
+        return self._known
 
     def _tab_icon(self, location):
         if not self._special_icons:
@@ -820,7 +825,7 @@ class FilesWindow(kiteui.Window):
         if self.location in places.SPECIAL:
             parts = [(self._tab_title(self.location), self.location)]
         else:
-            parts = names.crumbs(self.location, places=self._places)
+            parts = names.crumbs(self.location, places=self._places, known=self._known_names())
             if parts and parts[0][1] != HOME:
                 # Outside Home the path starts at Computer, as Explorer's at This PC.
                 if parts[0][0] == "/":

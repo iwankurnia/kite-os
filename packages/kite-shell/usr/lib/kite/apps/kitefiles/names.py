@@ -1,6 +1,7 @@
 """Names, sizes, sorting and the small text formats a file manager reads and
 writes. No GTK here: tested by tests/shell/test_files_names.py."""
 import functools
+import gettext
 import locale
 import os
 import re
@@ -374,10 +375,10 @@ def is_inside(path, folder):
     return p == f or p.startswith(f.rstrip("/") + "/")
 
 
-def crumbs(path, home=None, places=None):
+def crumbs(path, home=None, places=None, known=None):
     """The path bar's chips for PATH: a list of (label, path). Below the
     home folder the first chip is 'Home'; elsewhere it is the root '/'.
-    PLACES maps other roots (a mounted drive) to a label."""
+    PLACES maps other roots (a mounted drive) to a label, KNOWN the known folders to theirs."""
     home = (home or os.path.expanduser("~")).rstrip("/") or "/"
     path = os.path.normpath(path) if path else "/"
     roots = [(home, "Home")]
@@ -396,7 +397,7 @@ def crumbs(path, home=None, places=None):
         base = "/"
     for part in rest.split("/") if rest else []:
         base = os.path.join(base, part)
-        out.append((shown(part), base))
+        out.append(((known or {}).get(base) or shown(part), base))
     return out
 
 
@@ -545,6 +546,18 @@ def parse_user_dirs(text, home):
             continue
         out[m.group(1)] = value
     return out
+
+
+def known_name(default, name, language):
+    """What the known folder DEFAULT ("Documents") is called that has the name NAME on the disk: in English, as all of
+    KiteOS, also when it was made in LANGUAGE ("de_DE": Dokumente). A folder of the person's own choice keeps its name."""
+    if name == default:
+        return default
+    try:
+        made = gettext.translation("xdg-user-dirs", languages=[language], fallback=True).gettext(default) if language else default
+    except (OSError, UnicodeError):
+        made = default
+    return default if name == made else shown(name)
 
 
 USER_DIR_DEFAULTS = (("DESKTOP", "Desktop"), ("DOCUMENTS", "Documents"), ("DOWNLOAD", "Downloads"),
