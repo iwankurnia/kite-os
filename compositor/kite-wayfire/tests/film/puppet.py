@@ -53,7 +53,7 @@ class Client:
         self.shm = self.bind(self.wl.WlShm, 1)
         self.seat = self.bind(self.wl.WlSeat, 5)
         self.viewports = self.bind(self.vp.WpViewporter, 1)
-        self.wm = self.bind(self.xdg.XdgWmBase, 1)
+        self.wm = self.bind(self.xdg.XdgWmBase, 3)
         self.wm.dispatcher["ping"] = lambda wm, serial: wm.pong(serial)
         # (what a program in a sandbox is not shown is None)
         self.shell = self.bind(self.layer.ZwlrLayerShellV1, 3)

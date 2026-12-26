@@ -357,6 +357,55 @@ Last-Update: 2026-12-27
      popup = nullptr;
  }
  
+@@ -430,6 +454,29 @@ void create_xdg_popup(wlr_xdg_popup *popup)
+ 
+ static wlr_xdg_shell *xdg_handle = nullptr;
+ static wf::wl_listener_wrapper on_xdg_created;
++static wf::wl_listener_wrapper on_xdg_surface_created;
++
++/**
++ * A program that acknowledges a configure before its surface's first commit (one that wlroots sent by itself, for a
++ * menu that was moved before that) counts as configured, may show itself with its first commit, and hide again: an
++ * assertion in wlroots 0.18, and the session is gone. Not counted, it gets the error that the protocol has for it.
++ */
++class xdg_first_commit_guard_t
++{
++    wf::wl_listener_wrapper on_ack, on_destroy;
++
++  public:
++    xdg_first_commit_guard_t(wlr_xdg_surface *surface)
++    {
++        on_ack.set_callback([surface] (void*)
++        {
++            surface->configured = surface->configured && surface->initialized;
++        });
++        on_ack.connect(&surface->events.ack_configure);
++        on_destroy.set_callback([this] (void*) { delete this; });
++        on_destroy.connect(&surface->events.destroy);
++    }
++};
+ 
+ void wf::init_xdg_shell()
+ {
+@@ -449,12 +496,18 @@ void wf::init_xdg_shell()
+             }
+         });
+         on_xdg_created.connect(&xdg_handle->events.new_toplevel);
++        on_xdg_surface_created.set_callback([] (void *data)
++        {
++            new xdg_first_commit_guard_t(static_cast<wlr_xdg_surface*>(data)); // (goes with the surface)
++        });
++        on_xdg_surface_created.connect(&xdg_handle->events.new_surface);
+     }
+ }
+ 
+ void wf::fini_xdg_shell()
+ {
+     on_xdg_created.disconnect();
++    on_xdg_surface_created.disconnect();
+ }
+ 
+ bool wayfire_xdg_popup::is_focusable() const
 --- a/src/view/xdg-shell.hpp
 +++ b/src/view/xdg-shell.hpp
 @@ -31,7 +31,7 @@ class wayfire_xdg_popup : public wf::view_interface_t

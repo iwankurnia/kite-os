@@ -125,6 +125,35 @@ def before_the_beginning(s):
     stands(s, "windows open as ever")
 
 
+def moved_before_the_beginning(s):
+    """A menu that is moved before its first commit gets a configure from wlroots itself: its program is cut off if it draws on that."""
+    c = program(s)
+    w = P.Window(c, "under a menu", GREY)
+    surface = c.compositor.create_surface()
+    xs = c.wm.get_xdg_surface(surface)
+    told = []
+    xs.dispatcher["configure"] = lambda _xs, serial: told.append(serial)
+    place = c.wm.create_positioner()
+    place.set_size(100, 100)
+    place.set_anchor_rect(1, 1, 10, 10)
+    menu = xs.get_popup(w.xs, place)
+    menu.reposition(place, 1)
+    for _ in range(3):
+        c.sync()
+    s.ok("a configure too early", bool(told))
+    xs.ack_configure(told[-1])
+    surface.attach(c.buffer(P.plain(60, 60, BLUE)), 0, 0)
+    surface.commit()
+    surface.attach(None, 0, 0)
+    surface.commit()
+    try:
+        c.sync()
+        s.ok("the program is cut off", False)
+    except (EOFError, RuntimeError):
+        s.ok("the program is cut off", True)
+    stands(s, "and the others go on")
+
+
 def no_room(s):
     """Panels with margins larger than the screen, and one that changes its layer first of all."""
     for zone in (0, 100):
@@ -382,4 +411,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, half_a_window, before_the_beginning, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once]
+ENDS = [closed_menu, half_a_window, before_the_beginning, moved_before_the_beginning, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once]

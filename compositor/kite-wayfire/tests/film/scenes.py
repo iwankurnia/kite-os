@@ -756,6 +756,12 @@ def dialog_closes(s):
     away("main")
     keyboard("and then the one used before", "other")
 
+    three()
+    s.ipc.ask("kite-switcher/next")
+    s.ipc.ask("kite-switcher/commit")
+    s.settle()
+    keyboard("Alt+Tab goes to the window used before, not to the question's own", "other")
+
     main = three()
     s.window("sure?", GREY, parent=s.windows["question"], size=(200, 120))
     turn(s.windows["other"])
