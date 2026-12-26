@@ -36,6 +36,7 @@ def sandbox(tmp_path, monkeypatch):
         monkeypatch.setenv(name, str(tmp_path / sub))
     monkeypatch.setenv("KITE_BACKUP_EXCLUDES", EXCLUDES)
     monkeypatch.setenv("KITE_POWER_STATE", str(tmp_path / "power"))
+    monkeypatch.setenv("KITE_STATE_DIR", str(tmp_path / "storage"))      # what App Centre moved: nothing
     monkeypatch.delenv("KITE_BACKUP_RSYNC_EXTRA", raising=False)
     return tmp_path
 
@@ -763,3 +764,224 @@ def test_a_network_folder_chosen_earlier_is_remembered_at_the_next_run(tmp_path)
     mounts = [mount(tmp_path, source="/dev/sda1"), mount(nas, "nfs4", source="nas:/x")]
     assert E.Run(source=str(home), out=io.StringIO(), mounts=mounts)(auto=False) == E.OK
     assert E.read_config()["mount"] == str(nas)
+
+
+# ---------------------------------- what App Centre moved to the external disk --
+def external(tmp_path, home, *folders, user="u"):
+    """FOLDERS of HOME moved to an external disk as kite-storage does it."""
+    disk = tmp_path / "ext"
+    state = tmp_path / "storage"
+    state.mkdir(exist_ok=True)
+    with open(state / "moved.tsv", "a", encoding="utf-8") as f:
+        for rel in folders:
+            there = disk / "kite" / "home" / user / rel
+            there.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(home / rel, there)
+            os.symlink(there, home / rel)
+            f.write("data\tfolder\t%s\t%s\t%s\n" % (user, home / rel, there))
+    return disk
+
+
+def two_drives(tmp_path, fstype="ext4", dest="usb"):
+    """The mounts: the home's disk, the external one, the backup's."""
+    return [mount("/", source="/dev/sda1", uuid="ROOT"), mount(tmp_path / "ext", source="/dev/sdb1", uuid="EXT"),
+            mount(tmp_path / dest, fstype=fstype, source="/dev/sdc1", uuid="USB")]
+
+
+def backup(home, day, mounts):
+    now = datetime.datetime(2026, 12, day, 10, 0)
+    assert E.Run(source=str(home), out=io.StringIO(), now=now, mounts=mounts)() == E.OK, E.read_state()
+    root, names = snapshots_of(E.find_destination(E.read_config(), mounts)["path"])
+    return os.path.join(root, names[-1])
+
+
+def text(*parts):
+    with open(os.path.join(*parts)) as f:
+        return f.read()
+
+
+@needs_rsync
+def test_a_moved_folder_is_in_the_backup_at_its_place(tmp_path):
+    home, dest = fake_home(tmp_path), tmp_path / "usb"
+    dest.mkdir()
+    (home / "Holiday [2026] *").mkdir()
+    (home / "Holiday [2026] *" / "film.txt").write_text("film")
+    disk = external(tmp_path, home, "Pictures", ".config/BraveSoftware", "Holiday [2026] *")
+    mounts = two_drives(tmp_path)
+    E.write_config(uuid="USB", label="STICK")
+    snap = backup(home, 18, mounts)
+    assert not os.path.islink(os.path.join(snap, "Pictures")) and text(snap, "Pictures/a.png") == "png"
+    assert text(snap, "Holiday [2026] *", "film.txt") == "film"
+    brave = os.path.join(snap, ".config/BraveSoftware/Brave-Browser/Default")
+    assert sorted(os.listdir(brave)) == ["Bookmarks", "Service Worker"]     # its caches stay out there too
+    assert text(snap, "Documents/letter.txt") == "dear owner\n" and os.path.islink(os.path.join(snap, "letter-link"))
+    assert os.path.isfile(os.path.join(snap, ".config/Code/User/settings.json"))
+    state = E.read_state()
+    assert state["elsewhere"] == {} and state["problems"] == 0
+    assert state["last_size"] >= 4096 + 3 + 4
+    assert E.summary({"configured": True, "present": True, "config": {}, "state": state})[1] == \
+        "Your files are backed up."
+
+    # the day after: unchanged files are shared, what was deleted is gone, what is new is there
+    (disk / "kite/home/u/Pictures/b.png").write_text("new")
+    os.unlink(disk / "kite/home/u/Holiday [2026] */film.txt")
+    second = backup(home, 19, mounts)
+    assert second != snap
+    assert os.stat(os.path.join(snap, "Pictures/a.png")).st_ino == os.stat(os.path.join(second, "Pictures/a.png")).st_ino
+    assert text(second, "Pictures/b.png") == "new" and os.listdir(os.path.join(second, "Holiday [2026] *")) == []
+    assert E.read_state()["last_change"] < 100
+
+    # brought back to the home: as any folder
+    os.unlink(home / "Pictures")
+    os.rename(disk / "kite/home/u/Pictures", home / "Pictures")
+    third = backup(home, 20, mounts)
+    assert os.stat(os.path.join(snap, "Pictures/a.png")).st_ino == os.stat(os.path.join(third, "Pictures/a.png")).st_ino
+
+
+@needs_rsync
+def test_a_moved_folder_when_its_disk_is_not_connected(tmp_path):
+    home, dest = fake_home(tmp_path), tmp_path / "usb"
+    dest.mkdir()
+    disk = external(tmp_path, home, "Pictures")
+    E.write_config(uuid="USB", label="STICK")
+    mounts = two_drives(tmp_path)
+    os.rename(disk, tmp_path / "away")
+    snap = backup(home, 17, mounts)
+    assert not os.path.lexists(os.path.join(snap, "Pictures"))              # no link that leads nowhere
+    state = E.read_state()
+    assert state["elsewhere"] == {"off": ["Pictures"]}
+    line = E.summary({"configured": True, "present": True, "config": {}, "state": state})[1]
+    assert line == ("“Pictures” is on the external disk, which was not connected, and is not in this backup. "
+                    "Everything else is backed up.")
+    os.rename(tmp_path / "away", disk)
+    first = backup(home, 18, mounts)
+    os.rename(disk, tmp_path / "away")
+    second = backup(home, 19, mounts)                                        # as it was, for no room
+    assert os.stat(os.path.join(first, "Pictures/a.png")).st_ino == os.stat(os.path.join(second, "Pictures/a.png")).st_ino
+    assert E.read_state()["elsewhere"] == {"before": ["Pictures"]}
+    assert "has it as it was before" in E.elsewhere_words(E.read_state())[0]
+
+
+@needs_rsync
+def test_a_drive_with_one_copy_keeps_a_moved_folder_while_its_disk_is_away(tmp_path):
+    home, dest = fake_home(tmp_path), tmp_path / "usb"
+    dest.mkdir()
+    disk = external(tmp_path, home, "Pictures")
+    E.write_config(uuid="USB", label="STICK")
+    mounts = two_drives(tmp_path, fstype="exfat")
+    snap = backup(home, 18, mounts)
+    assert text(snap, "Pictures/a.png") == "png"
+    assert E.read_state()["skipped_links"] == 1                             # letter-link, and not Pictures
+    os.rename(disk, tmp_path / "away")
+    snap = backup(home, 19, mounts)
+    assert text(snap, "Pictures/a.png") == "png"
+    assert E.read_state()["elsewhere"] == {"before": ["Pictures"]}
+
+
+@needs_rsync
+def test_a_backup_on_the_disk_the_moved_folders_are_on(tmp_path):
+    """It is made, it says what that is worth, and never holds itself or a
+    file that is the very file in use (a hard link through an older backup's
+    link)."""
+    home = fake_home(tmp_path)
+    disk = external(tmp_path, home, "Pictures", ".config/BraveSoftware")
+    pictures = disk / "kite/home/u/Pictures"
+    (pictures / "Backups").mkdir()
+    mounts = two_drives(tmp_path, dest="none")
+    E.write_config(**E.choice_for_path(str(home / "Pictures" / "Backups"), mounts, str(home)))
+    assert E.read_config()["uuid"] == "EXT"
+    # a backup from before: the folder went in as the link
+    old = os.path.join(E.backup_root(str(pictures / "Backups")), "2026-12-10 1000")
+    os.makedirs(old)
+    os.symlink(pictures, os.path.join(old, "Pictures"))
+    os.mkdir(os.path.join(old, ".config"))
+    os.symlink(disk / "kite/home/u/.config/BraveSoftware", os.path.join(old, ".config/BraveSoftware"))
+    for day in (18, 19):
+        snap = backup(home, day, mounts)
+        assert text(snap, "Pictures/a.png") == "png" and not os.path.islink(os.path.join(snap, "Pictures"))
+        assert os.stat(os.path.join(snap, "Pictures/a.png")).st_ino != os.stat(pictures / "a.png").st_ino
+        assert os.listdir(os.path.join(snap, "Pictures/Backups")) == []
+        brave = os.path.join(snap, ".config/BraveSoftware")
+        assert os.listdir(brave) == ["Brave-Browser"] and not os.path.islink(brave)
+        assert os.path.isfile(os.path.join(snap, ".config/Code/User/settings.json"))
+        assert E.read_state()["last_size"] > 4096 and E.read_state()["problems"] == 0
+    assert os.path.islink(os.path.join(old, "Pictures"))                    # the older one is as it was
+    state = E.read_state()
+    assert state["elsewhere"] == {"same": ["Pictures", ".config/BraveSoftware"]}
+    assert E.summary({"configured": True, "present": True, "config": {}, "state": state})[1] == (
+        "“Pictures” and “.config/BraveSoftware” are kept on the same drive as this backup: if that drive fails, "
+        "both are lost. "
+        "Everything else is backed up.")
+
+
+@needs_rsync
+def test_an_interrupted_older_backup_with_the_link_in_it_is_carried_on(tmp_path):
+    home, dest = fake_home(tmp_path), tmp_path / "usb"
+    dest.mkdir()
+    disk = external(tmp_path, home, "Pictures", ".config/BraveSoftware")
+    work = os.path.join(E.backup_root(str(dest)), E.IN_PROGRESS)
+    os.makedirs(os.path.join(work, ".config"))
+    os.symlink(disk / "kite/home/u/Pictures", os.path.join(work, "Pictures"))
+    os.symlink(disk / "kite/home/u/.config/BraveSoftware", os.path.join(work, ".config/BraveSoftware"))
+    E.write_config(uuid="USB", label="STICK")
+    snap = backup(home, 18, two_drives(tmp_path))
+    assert text(snap, "Pictures/a.png") == "png" and not os.path.islink(os.path.join(snap, "Pictures"))
+    assert not os.path.islink(os.path.join(snap, ".config/BraveSoftware"))
+    assert sorted(os.listdir(disk / "kite/home/u/Pictures")) == ["a.png"]
+
+
+@needs_rsync
+def test_what_is_elsewhere_is_named_and_not_called_backed_up(tmp_path):
+    home, dest = fake_home(tmp_path), tmp_path / "usb"
+    dest.mkdir()
+    os.symlink("/mnt/data/Music", home / "Music")
+    os.symlink("/srv/work", home / "Work")
+    os.symlink("/usr/share/themes", home / ".themes")                       # the system's: nobody's files
+    os.symlink("/mnt/data/old", home / "Old")
+    os.symlink(str(home / "Documents"), home / "Papers")                    # stays in the home
+    own = tmp_path / "config" / "kite" / "backup-exclude"
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_text("/Old\n/Cloud2/\n")                                       # left out on purpose
+    for name in ("Cloud", "Cloud2", ".cache/doc"):
+        (home / name).mkdir(exist_ok=True)
+    mounts = two_drives(tmp_path) + [
+        mount(home / "Cloud", fstype="fuse.rclone", source="onedrive:"),
+        mount(home / "Cloud2", fstype="fuse.rclone", source="other:"),
+        mount(home / ".cache/doc", fstype="fuse.portal", source="portal"),
+        mount(home / "Documents", source="/dev/sda1[/elsewhere]", uuid="ROOT")]     # the same disk: is copied
+    E.write_config(uuid="USB", label="STICK")
+    backup(home, 18, mounts)
+    state = E.read_state()
+    assert state["elsewhere"] == {"out": ["Music", "Cloud"], "link": ["Work"]}
+    head, line = E.summary({"configured": True, "present": True, "config": {}, "state": state})
+    assert line == ("“Music” and “Cloud” are on other drives and are not in this backup. “Work” leads to a place "
+                    "outside your home folder and is not in this backup. Everything else is backed up.")
+    assert "Your files are backed up" not in line
+
+
+def test_elsewhere_words():
+    assert E.elsewhere_words({}) == [] and E.elsewhere_words({"elsewhere": "?"}) == []
+    assert E.elsewhere_words({"elsewhere": {"out": ["Pictures"]}}) == \
+        ["“Pictures” is on another drive and is not in this backup."]
+    assert E.elsewhere_words({"elsewhere": {"out": ["A", "B", "C", "D"]}}) == \
+        ["“A”, “B” and 2 more are on other drives and are not in this backup."]
+
+
+def test_shell_part_names_what_is_elsewhere(tmp_path, monkeypatch):
+    E.write_config(uuid="AAAA", label="STICK")
+    E.write_state(elsewhere={"out": ["Pictures"]})
+    said = run_shell_part(tmp_path, monkeypatch, "echo start unix /media/x\nexit 0\n", auto=False)
+    assert said[0][:2] == ("Backup finished", "“Pictures” is on another drive and is not in this backup. "
+                                              "Everything else is on STICK.")
+
+
+def test_a_drive_whose_top_belongs_to_the_system(tmp_path, monkeypatch):
+    E.write_config(folder=str(tmp_path), label="KITE-EXT")
+
+    def refused(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+    real = os.makedirs
+    monkeypatch.setattr(E.os, "makedirs", lambda path, *a, **k: refused() if E.TOP in path else real(path, *a, **k))
+    assert E.Run(source=str(tmp_path), out=io.StringIO(), mounts=[])() == E.FAILED
+    assert E.read_state()["last_error"] == ("KiteOS may not write in “KITE-EXT”. Choose a folder of your own on that "
+                                            "drive instead.")

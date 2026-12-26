@@ -340,7 +340,7 @@ class ConflictDialog(Gtk.Dialog):
         area = dialogs.column(self, 520, 14)
 
         folder = names.base(c.folder) or names.shown(c.folder)
-        what = "folder" if c.dst_is_dir else "file"
+        what = "folder" if c.dst_is_dir else "link" if c.dead_link else "file"
         area.pack_start(kiteui.label("A %s with this name is already in %s" % (what, folder),
                                      "kite-title", "small", wrap=True), False, False, 0)
         # just the name; from the second clash on, how many so far (A4-26, A1-28)
@@ -363,6 +363,9 @@ class ConflictDialog(Gtk.Dialog):
         elif c.kind == "file" and c.src_size == c.dst_size and abs(c.src_mtime - c.dst_mtime) < 2:
             area.pack_start(kiteui.label("Same size and date: most likely the same file.",
                                          "kite-muted", wrap=True), False, False, 0)
+        elif c.dead_link:
+            area.pack_start(kiteui.label("What is there is a link that leads nowhere now. Replace puts the "
+                                         "folder in its place.", "kite-muted", wrap=True), False, False, 0)
         elif c.kind == "mixed":
             area.pack_start(kiteui.label("One is a folder and one is a file, so it cannot be replaced.",
                                          "kite-muted", wrap=True), False, False, 0)

@@ -3,9 +3,12 @@ adding one: import a file (WireGuard's .conf, which NetworkManager reads
 itself, and the files of any VPN plug-in that is installed, OpenVPN's .ovpn
 among them) or type a WireGuard VPN in by hand.
 
-Adding goes through `nmcli connection import` (NetworkManager's own
-importers, so a file is read exactly as nm-connection-editor would) and is
-then set not to connect by itself, as Windows' VPNs. A VPN that asks for a
+Adding goes through NetworkManager's own importers, so a file is read
+exactly as nm-connection-editor would, and it does not connect by itself, as
+Windows' VPNs. A WireGuard file is read here (libnm) and handed over with
+that already set: `nmcli connection import` adds it first, and NetworkManager
+connects it at once. The other kinds, which it never connects by itself, go
+through nmcli. A VPN that asks for a
 password or a one-time code each time is asked by the shell's secret agent
 (kiteshell/secrets.py) when it is switched on.
 
@@ -13,13 +16,14 @@ libnm's client exists only while the page is on screen, as on the Network
 page; nothing is polled.
 """
 import os
+import re
 import shutil
 import tempfile
 
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, GObject, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
@@ -37,11 +41,46 @@ except (ValueError, ImportError):
 MAX_FILE = 1024 * 1024          # a VPN file is a few KB; anything this big is not one
 
 
+def import_wireguard(path, name=None):
+    """(ok, uuid or why): the WireGuard file PATH as a connection called NAME
+    (else after the file) that waits to be switched on. NetworkManager takes
+    the network interface's name from the file's, 15 characters at most: a
+    file with another name is read under one that will do."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    folder = None
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9_=+.-]{1,15}", stem) or not path.endswith(".conf"):
+            folder = tempfile.mkdtemp(prefix="kite-wg-")
+            fd = os.open(os.path.join(folder, netconf.interface_name(stem) + ".conf"),
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with open(path, "rb") as source, os.fdopen(fd, "wb") as f:
+                shutil.copyfileobj(source, f)
+            path = os.path.join(folder, netconf.interface_name(stem) + ".conf")
+        conn = NM.conn_wireguard_import(path)
+        settings = conn.get_setting_connection()
+        settings.set_property(NM.SETTING_CONNECTION_ID, name or stem)
+        settings.set_property(NM.SETTING_CONNECTION_AUTOCONNECT, False)
+        Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+            "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager/Settings",
+            "org.freedesktop.NetworkManager.Settings", "AddConnection",
+            GLib.Variant.new_tuple(conn.to_dbus(NM.ConnectionSerializationFlags.ALL)), None,
+            Gio.DBusCallFlags.NONE, 60000, None)
+        return True, conn.get_uuid()
+    except GLib.Error as e:
+        return False, e.message
+    except OSError as e:
+        return False, e.strerror or str(e)
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def import_file(kind, path):
-    """(ok, uuid or why) from `nmcli connection import`; the new connection
-    is set not to connect by itself."""
+    """(ok, uuid or why): the VPN file PATH added, set not to connect by itself."""
+    if kind == "wireguard":
+        return import_wireguard(path)
     rc, out = util.run(["nmcli", "connection", "import", "type", kind, "file", path], timeout=60,
-                       env=dict(os.environ, LC_ALL="C"))
+                       env=dict(os.environ, LC_ALL="C"), errors=True)
     uuid = netconf.parse_import_uuid(out)
     if rc != 0 or uuid is None:
         return False, (out.strip().splitlines() or ["nmcli could not read the file"])[-1]
@@ -57,12 +96,9 @@ def add_wireguard(form):
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(netconf.wireguard_conf(form))
-        ok, found = import_file("wireguard", path)
+        return import_wireguard(path, form["name"].strip())
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    if ok:
-        util.run(["nmcli", "connection", "modify", found, "connection.id", form["name"].strip()], timeout=30)
-    return ok, found
 
 
 class Page(BasePage):
@@ -327,4 +363,6 @@ def net_error(text):
     for prefix in ("GDBus.Error:", "Error:"):
         if text.startswith(prefix):
             text = text.split(":", 2)[-1].strip() if prefix == "GDBus.Error:" else text[len(prefix):].strip()
+    text = re.sub(r"^failed to import '.*?': ", "", text)               # nmcli's; the page has said that
+    text = re.sub(r" at (?:/|\S*\.conf:).*?(\d+)\.?$", r" (line \1 of the file)", text)
     return text or "unknown error"

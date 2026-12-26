@@ -306,6 +306,80 @@ check "goes back to the external disk, and what was there is kept beside it" bas
     "[ -L '$H/Videos' ] && [ -e '$H/Videos/new' ] && grep -qx old '$T/ext/kite/home/kitetest/Videos.stale-'*/only-there"
 : > "$KITE_STATE_DIR/moved.tsv"
 
+echo "== a folder that changes while it is moved"
+# CHANGE runs on the folder that is copied, right after the copy was compared
+moving_with() {
+    local change=$1; shift
+    ( set +u; . "$KS"
+      eval "whole_$(declare -f copy_verified)"
+      # shellcheck disable=SC2317  # cmd_move_dir calls it
+      copy_verified() { whole_copy_verified "$@"; (cd "$1" && eval "$change"); }
+      "$@" )
+}
+V=$H/Films E=$T/ext/kite/home/kitetest/Films
+films() { rm -rf "$V" "$E"; mkdir -p "$V/a"; echo one > "$V/a/1"; echo two > "$V/a/2"; echo three > "$V/3"; chown -R kitetest: "$V"; }
+change='echo later > a/1; rm a/2; mkdir -p b; echo new > b/4; ln -s 3 link'
+latest() { [ "$(cat "$1/a/1")" = later ] && [ ! -e "$1/a/2" ] && [ "$(cat "$1/b/4")" = new ] && [ "$(readlink "$1/link")" = 3 ] && [ "$(cat "$1/3")" = three ]; }
+nothing_left() { ! ls -d "$V".kite-* "$E".kite-* >/dev/null 2>&1; }
+films
+moving_with "$change" cmd_move_dir "$V" --user kitetest >/dev/null || true
+check "what changed after the comparison is on the disk" test -L "$V" -a "$(latest "$V" && echo yes)" = yes
+check "... and nothing is left behind" nothing_left
+moving_with 'echo back > 3' cmd_restore_dir "$V" >/dev/null || true
+check "the same on the way back" test ! -L "$V" -a "$(cat "$V/3")" = back
+check "... and nothing is left behind" nothing_left
+
+films
+exec 7>> "$V/a/1"
+rc=0; out=$("$KS" move-dir "$V" --user kitetest 2>&1) || rc=$?
+check "a folder with a file open for writing is not moved" test "$rc" != 0 -a ! -L "$V" -a ! -e "$E"
+check "... and says which program it is" bash -c "grep -q 'is in use (.*test-storage' <<< \"\$1\"" _ "$out"
+exec 7>&-
+# opened during the copy: rolled back
+rc=0; (moving_with "exec 7>> 3; sleep 20 & echo \$! > '$T/writer'" cmd_move_dir "$V" --user kitetest >/dev/null 2>&1) || rc=$?
+check "one opened meanwhile: everything is as it was" test "$rc" != 0 -a ! -L "$V" -a -e "$V/a/1" -a ! -e "$E"
+check "... and nothing is left behind" nothing_left
+kill "$(cat "$T/writer")" 2>/dev/null || true
+exec 7< "$V/a/1"
+"$KS" move-dir "$V" --user kitetest >/dev/null
+check "a file that is only read is no reason" test -L "$V"
+exec 7<&-
+if "$KS" move-dir "$V/a" --user kitetest >/dev/null 2>&1; then bad "a folder in a moved folder was moved again"
+else check "a folder in a moved folder stays where it is" test -e "$V/a/1"; fi
+mkdir -p "$H/Outer/inner"; "$KS" move-dir "$H/Outer/inner" --user kitetest >/dev/null
+if "$KS" move-dir "$H/Outer" --user kitetest >/dev/null 2>&1; then bad "a folder with a moved one in it should be refused"
+else check "a folder with a moved one in it is refused" test -d "$H/Outer/inner" -a ! -L "$H/Outer"; fi
+"$KS" restore-dir "$H/Outer/inner" >/dev/null; "$KS" restore-dir "$V" >/dev/null
+# something written to the old folder at the last moment (by a program that stands in it)
+mkdir -p "$T/late/x"; since=$(date +%s.%N); sleep 0.05; echo x > "$T/late/x/y"
+( . "$KS"; drop_moved "$T/late" "$since" ) 2>/dev/null
+check "a folder something was written to at the last moment is kept" test -e "$T/late/x/y"
+sleep 0.05
+( . "$KS"; drop_moved "$T/late" "$(date +%s.%N)" )
+check "... and else it goes" test ! -e "$T/late"
+
+echo "== the Trash on the external disk"
+uid=$(id -u kitetest)
+"$KS" verify --repair --quiet || true
+check "is made for each person, for them alone" test "$(stat -c '%U %a' "$T/ext/.Trash-$uid" 2>/dev/null)" = "kitetest 700"
+check "... and for nobody else" test "$(find "$T/ext" -maxdepth 1 -name '.Trash-*' -uid -1000 | wc -l)" = 0
+rmdir "$T/ext/.Trash-$uid"; mkdir "$T/target"; ln -s "$T/target" "$T/ext/.Trash-$uid"
+"$KS" verify --repair --quiet || true
+check "a link of that name is not followed" test "$(stat -c %U "$T/target")" = root -a -L "$T/ext/.Trash-$uid"
+rm "$T/ext/.Trash-$uid"
+mv "$T/ext/kite/.kite-storage" "$T/ext/kite/.off"; "$KS" verify --repair --quiet || true
+check "nothing is made where the disk is not connected" test ! -e "$T/ext/.Trash-$uid"
+mv "$T/ext/kite/.off" "$T/ext/kite/.kite-storage"
+"$KS" move-dir "$V" --user kitetest >/dev/null
+check "the next thing done with the disk makes it too" test -d "$T/ext/.Trash-$uid"
+check "Files can use it" setpriv --reuid=kitetest --regid=kitetest --init-groups env HOME="$H" \
+    python3 -c "import sys; sys.path.insert(0, '$REPO/packages/kite-shell/usr/lib/kite/apps')
+from kitefiles import trash
+t = trash.TrashDir('$T/ext/.Trash-$uid', topdir='$T/ext')
+item = t.put('$V/3')
+sys.exit(not (t.usable() and item in t.items() or [i.name for i in t.items()] == ['3']))"
+"$KS" restore-dir "$V" >/dev/null
+
 echo "== launcher overrides"
 # awk reads everything (head would SIGPIPE dpkg-query under pipefail), and
 # dpkg-query exits 1 when any launcher has no owner, as on CI runners.

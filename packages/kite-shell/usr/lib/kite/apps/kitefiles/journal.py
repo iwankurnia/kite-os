@@ -258,8 +258,8 @@ def answer(entry, ask, cancel=None):
 
     def ask_conflict(clash):
         # A folder that was there before this copy is asked about, as the copy itself did: the answer may
-        # have been to keep both. Any other is the copy's own.
-        if clash.kind == "folder" and not (clash.folder == entry.dest and clash.name in entry.there):
+        # have been to keep both. Any other is the copy's own (which makes no link where a folder goes).
+        if clash.kind == "folder" and not clash.linked and not (clash.folder == entry.dest and clash.name in entry.there):
             return engine.MERGE, False
         if clash.kind == "file":
             same_time = abs(clash.src_mtime - clash.dst_mtime) < 2.1                    # (FAT: to two seconds)
