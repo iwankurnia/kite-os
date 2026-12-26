@@ -1,0 +1,16 @@
+# Audit of use of 2026.12.22 (27 December 2026, branch claude/audit-22-use)
+
+A fresh auditor, on sandbox desks, at 28dac174. Nothing mended here. Weight: MUST / SHOULD / SMALL.
+Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
+
+## Settings > Region and language
+- **SHOULD R1. The search does not find what people type** (`widgets.choose_from_list`, `locales.known`). Nothing at all for: `bahasa` (Indonesian's own name is "Bahasa Indonesia"; the list says "Indonesia (Indonesia)"), `traditional`, `simplified` (Chinese), `espanol`, `francais`, `turkce`, `cestina` (without their accents, which this keyboard does not have), `farsi`, `flemish`, `cantonese`, `turkey`, `holland`, `america`, `england`, `en-gb`, `de-CH`. `uk` shows Inuktitut first and not the United Kingdom; `usa` shows Hausa; `zh` shows Breton first ("Brezhoneg"): the start of a word should win. Accents should not count, "-" be as good as "_", and a few everyday words be known. Picture s.png.
+- **SHOULD R2. A language being made ready is lost sight of when Settings is closed and opened again.** Steps: choose one, Add, close the window, open Settings > Region: the page shows the old language and nothing of the work; another can be chosen (which then ends in "Another language is being made ready"). When the work ends the new language is written but the open page goes on showing the old one, and "Use mine" then gives the whole computer the OLD language and says so. Picture f.png (page says Hindi, locale.conf says Lingala).
+- **SHOULD R3. No way to stop it.** "Making the language ready" has no Cancel, also not while megabytes are fetched over a slow line (`kite-language` can be stopped, and puts everything back). The buttons are grey until it ends.
+- **SMALL R4.** In the English names: "Tatar (, iqtelif)"; "Serbian (Serbia, latin)", "Uzbek (Uzbekistan, cyrillic)", "Catalan (Spain, valencia)": no capital, a word of the file, not of a person ("Latin letters"); "Chinese (China)", "Chinese (Hong Kong SAR China)" do not say Simplified or Traditional; "Burmese (Myanmar (Burma))"; "Unami (United States)" beside "Lenape".
+- **SMALL R5.** The list begins with the languages that are ready, then the alphabet begins again (Arabic, English, German, Indonesian, Japanese, Afar ...) and nothing says why: a line or a word such as "Ready on this computer" is missing. Picture a2.png.
+- **SMALL R6.** After words typed in the search are deleted again the present language is neither marked nor picked any more (last list in s.png).
+- **SMALL R7.** "Use mine" for a language that is ready says "Making the language ready" while it works. "KiteOS itself is in English only", yet "The login screen ... now use Hindi": what it changes there (dates) is not said.
+- **SMALL R8.** "Sign out now? All your apps are closed." reads as if they were closed already: "will be closed".
+- **SMALL R9.** The row with the turning circle: circle and words stand 2 and 4 px further left than those of the rows above (pictures b4, c4). "The disk is full" ends without a full stop after a sentence that has one.
+- **SMALL R10.** Between Choose and "Add this language?" a second or more passes with nothing to see (`kite-language missing`), and the button can be pressed again meanwhile.
