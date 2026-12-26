@@ -130,4 +130,6 @@ def test_settings_pages_tooltips(display, name):
         Gtk.main_iteration_do(False)
     page.on_screen = False
     page.hidden()
-    assert len(tooltips(body)) <= most, tooltips(body)
+    font = Gtk.Settings.get_default().get_property("gtk-font-name").rsplit(" ", 1)[0]
+    named = [t for t in tooltips(body) if t != font]        # (a font's name where its button is too narrow for it)
+    assert len(named) <= most, named

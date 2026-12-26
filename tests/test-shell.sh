@@ -23,7 +23,10 @@ run=(env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XD
 if command -v xvfb-run >/dev/null; then
     run+=(GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1366x768x24")
 fi
-"${run[@]}" python3 -m pytest -p no:cacheprovider -q -rs tests/shell "$@"
+# whole files side by side, where pytest can
+side=()
+if python3 -c 'import xdist' 2>/dev/null; then side=(-n 4 --dist loadfile); fi
+"${run[@]}" python3 -m pytest -p no:cacheprovider -q -rs "${side[@]}" tests/shell "$@"
 # As root (GitHub, tests/local) what only an ordinary account can show is passed over: those files again as one.
 if [ "$(id -u)" = 0 ] && [ $# = 0 ]; then
     home=$(mktemp -d)
@@ -31,6 +34,6 @@ if [ "$(id -u)" = 0 ] && [ $# = 0 ]; then
     mapfile -t files < <(grep -lE 'get(e)?uid\(\)' tests/shell/test_*.py)
     echo "== kite-shell, as an ordinary account (${#files[@]} files)"
     setpriv --reuid 65534 --regid 65534 --clear-groups env HOME="$home" TMPDIR="$home" \
-        "${run[@]}" python3 -m pytest -p no:cacheprovider -q -rs "${files[@]}"
+        "${run[@]}" python3 -m pytest -p no:cacheprovider -q -rs "${side[@]}" "${files[@]}"
     rm -rf "$home"
 fi
