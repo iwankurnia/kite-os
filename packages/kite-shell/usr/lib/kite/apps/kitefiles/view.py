@@ -23,6 +23,7 @@ import kitetouch  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import hug, names, places, search, thumbs  # noqa: E402
+from .grid import Grid  # noqa: E402
 
 (COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
  COL_BRIGHT) = range(10)    # COL_BRIGHT: False for an item that is cut (drawn faded until pasted)
@@ -525,7 +526,7 @@ class FolderView(Gtk.Box):
 
     # ---------------------------------------------------------- widgets --
     def _build_grid(self):
-        grid = Gtk.IconView(model=self.filter)
+        grid = Grid(self.filter, COL_NAME)
         kiteui.add_class(grid, "kite-files-grid", "kite-files-icons")
         grid.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
         grid.set_item_padding(6)
@@ -631,7 +632,7 @@ class FolderView(Gtk.Box):
 
     def _build_compact(self):
         """Explorer's List: small icons with the name beside them."""
-        view = Gtk.IconView(model=self.filter)
+        view = Grid(self.filter, COL_NAME)
         kiteui.add_class(view, "kite-files-grid", "kite-files-compact")
         view.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
         view.set_item_orientation(Gtk.Orientation.HORIZONTAL)
@@ -665,7 +666,7 @@ class FolderView(Gtk.Box):
     def _build_tiles(self):
         """Explorer's Tiles: a middle-sized picture with the name, the type
         and the size beside it, the tiles side by side in rows."""
-        view = Gtk.IconView(model=None)
+        view = Grid(None, COL_NAME)
         kiteui.add_class(view, "kite-files-grid", "kite-files-compact", "kite-files-tiles")
         view.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
         view.set_item_orientation(Gtk.Orientation.HORIZONTAL)
@@ -1870,6 +1871,7 @@ class FolderView(Gtk.Box):
         actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE
         if highlight and isinstance(widget, (Gtk.IconView, Gtk.TreeView)):
             widget.enable_model_drag_dest(self.TARGETS, actions)
+            widget.accepts = lambda path: bool(self.filter[path][COL_IS_DIR])       # (a TreeView: not asked)
         else:
             widget.drag_dest_set(Gtk.DestDefaults.ALL, self.TARGETS, actions)
         widget.connect("drag-data-received", self._drag_received)

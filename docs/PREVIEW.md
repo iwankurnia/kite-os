@@ -138,7 +138,11 @@ only the device can tell.
   failed write never leaves half a file.
 - Saving a picture in a format that cannot be written (for example SVG or GIF) opens Export
   instead.
-- Re-saving a JPEG does not keep its EXIF block. The Inspector still shows it before saving.
+- A JPEG that is saved again keeps its Exif (date, camera, place), its colour profile and its resolution
+  (`kiteapps/keepinfo.py`); the small picture inside goes, and the camera maker's own block when something was cut off
+  or painted over. Other kinds keep profile and resolution only.
+- Saving, exporting and copying run on a thread (`write_file`, `common.copy_picture`): work goes on, a second save is
+  not doubled, closing waits for the file. A PDF takes no changes while it is saved, as it is opened again after it.
 - Moving a picture to the Trash (Delete) can be undone from the Trash.
 
 ### How PDFs are written
@@ -173,7 +177,6 @@ already on the ISO for cups-filters).
 - Passwords on export, and PDF compression or "reduce file size".
 - Shape recognition for drawings, a loupe and a measuring tool.
 - Batch work on many pictures at once (resize or convert a folder).
-- Keeping EXIF when a JPEG is re-saved.
 
 ## Battery
 
