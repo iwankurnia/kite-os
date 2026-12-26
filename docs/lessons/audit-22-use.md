@@ -71,3 +71,5 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SMALL P3.** The print window: its first table heading, the narrow one with the picture of the printer, has no name for a screen reader (GTK's own). After Preview the print window is gone: Ctrl+P and all choices again.
 - Good: Ctrl+S twice in Preview, closing right after it, both photos whole; subtitles stand above the bar while paused, also at 360 x 400 and after a jump; the preview's title.
 - Not seen: the wheel over sliders and boxes (a desk has no wheel; only its test), Screenshot with a large screen, a finger that drags a file.
+
+Looked at besides, nothing to mend: Region, Network and Battery at 360 x 400, also dark with text at 125 %; Quick settings' Wi-Fi with "Sign in", dark at 125 %; the notification with a VPN on; nothing opens over a locked screen; "No internet" after five seconds and gone at once; changes of network seven in a row; an app of KiteOS has no "Uninstall" in Start.
