@@ -114,3 +114,17 @@ Each finding of the first look attacked again on the merged code; and what the m
 **S10 HOLDS.** `lacking()` reads Provides of installed kite-* packages too: the coming release's real debs over a 2026.12.22 set give no gap, and the first-look false alarm (`Depends: kite-desktop`, virtual, from an installed kite-shell) now returns none.
 
 **Update round-trips hold.** Real v2026.12.21 → the coming build → `--previous`, by the kite-update that is out there: upgrades 7 packages, dpkg --audit clean, dpkg --verify of every kite-* clean, a second --check says up to date, and --previous returns to exactly the installed set ("as before"). The same from v2026.12.22. The big kite-storage change (S1) carries a version bump (1.3.21 → 1.3.22) and differs from the released file, so it reaches installed machines.
+
+**Shell findings all hold (re-run of the first-look scripts on the merged code).**
+- **G1**: `a11y2.py` — close a window while a screen reader holds item 3, then read it: now returns "" / DEFUNCT, no segfault; 120-window fuzz with garbage collection and held items runs clean, memory steady at ~108 MB (first look: a segfault every time). Files connects `destroy` to drop the widget. 59 shell tests (cast, keepinfo, undo, markup, netsignin, save-aside) pass.
+- **V1**: picture now flows when the sound is only promised (845 packets, the place given back after 2 s), comes in the middle (895) or stops after a third (877); no picture at all now calls `on_error` ("the screen capture sent no picture"). First look: 0 packets, no word.
+- **K1**: a small picture or maker block whose length runs past the Exif block is no longer left whole in the saved photo (K2, K3 now false); 20,000 damaged blocks: no exception, slowest 0 ms.
+- **J1**: Redo after the Trash was emptied says "It is no longer there" and takes nothing; the wrong file stays.
+- **S2**: the postinst writes an empty 21-kite-connectivity.conf only when Debian's 20- is an empty mask (check off); a real 20-, an own 21-, or nothing: left as they are.
+- **S3**: a hotel page can no longer save a .deb to Downloads (download_restrictions 3; a Save-File prompt instead); no mailto/vscode/kite handler runs; no file:// page.
+- **S5**: a network that drops the computer 20 times opens the page once, not 20 times.
+- **S6**: the sign-in profile is --incognito; a page that tried to fill the disk hit the quota at once (first look: 422 MB).
+- **S7**: an empty or comment-only /etc/default/locale no longer overwrites a good /etc/locale.conf; login keeps its language (15 odd cases).
+- **S8**: kite-password-ask now runs pam_userdb on a guard error so a right password at the first prompt gets in; needs a damaged KiteOS to matter.
+- **B1**: `turned_real` ends at 201 (16,000 link-folders: 0.0 s, was 37 s); `links_out` uses cached matchers (30,000 links: 11 s, was 25); 300,000 files scanned in ~1.3 s.
+- **S4, L1, U1, A1**: mended in the merge (markup escaped, full-disk words, --check that does not promise the impossible, the dropped save) and covered by the new tests.
