@@ -84,6 +84,18 @@ check "a disk whose top was mal's: KiteOS's folders are root's now, mal's own ar
     "[ \"\$(stat -c '%u %a' '$T/ext')\" = '0 1777' ] && [ \"\$(stat -c %u '$T/ext/kite')\$(stat -c %u '$T/ext/kite/system')\" = 00 ] && [ \"\$(stat -c %U '$T/ext/films')\" = kitemal ]"
 check "  and mal cannot put another in their place" bash -c "! setpriv --reuid kitemal --regid kitemal --clear-groups mv '$T/ext/kite' '$T/ext/x' 2>/dev/null"
 
+fresh; rm -rf "$T/ext/kite"; chown kitemal: "$T/ext"; mal ln -s "$T/etc" "$T/ext/kite"
+set_up() { bash -c '. "$1"; mark_ext' _ "$KS" >> "$T/said" 2>&1; }
+set_up && said=changed || said=refused
+check "a disk that mal prepared, with a link for KiteOS's folder, is not set up" bash -c "[ $said = refused ]"
+check "  and nothing is made where it leads" same
+for name in system home apt-archives .kite-storage; do
+    mal rm "$T/ext/kite" 2>/dev/null; rm -rf "$T/ext/kite"; chown kitemal: "$T/ext"; mal mkdir "$T/ext/kite"
+    if [ $name = .kite-storage ]; then mal ln -s "$T/etc/new.conf" "$T/ext/kite/$name"; else mal ln -s "$T/etc" "$T/ext/kite/$name"; fi
+    set_up; check "  nor through its $name" same
+done
+check "  (the last one is set up, with a mark of its own)" bash -c "[ -f '$T/ext/kite/.kite-storage' ] && [ ! -L '$T/ext/kite/.kite-storage' ] && [ -d '$T/ext/kite/home' ]"
+
 echo "== while root is at it"
 cat > "$T/race.py" <<'PY'
 """Swap two names for ever (renameat2, RENAME_EXCHANGE): now the folder, now the link."""

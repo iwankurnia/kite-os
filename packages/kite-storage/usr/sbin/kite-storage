@@ -294,14 +294,24 @@ require_ext() {
 # The top of the disk and KiteOS's folders on it are root's: a disk "used as it is" may
 # belong to somebody at its top, who could put folders of their own in the place of these.
 # Their files stay theirs, and everybody can go on making some at the top, as in /tmp.
-secure_ext() {
+secure_ext() { ! ext_ready || secure_top; }
+secure_top() {
     local d
-    ext_ready || return 0
     [ -L "$(ext_root)" ] || roots_folder "$EXT_MOUNT" || { chown root:root "$EXT_MOUNT" && chmod 1777 "$EXT_MOUNT"; } || return 1
     for d in "$(ext_root)" "$(ext_root)/system" "$(ext_root)/home" "$(ext_root)/apt-archives"; do
         [ ! -L "$d" ] || { warn "$d is a link"; return 1; }
-        [ ! -e "$d" ] || roots_folder "$d" || { chown -h root:root "$d" && chmod 755 "$d"; } || return 1
+        [ ! -e "$d" ] || { [ -d "$d" ] && { roots_folder "$d" || { chown -h root:root "$d" && chmod 755 "$d"; }; }; } || return 1
     done
+    [ ! -L "$(ext_root)/apt-archives/partial" ] || { warn "$(ext_root)/apt-archives/partial is a link"; return 1; }
+}
+# A disk that is set up: KiteOS's folders on it and its mark. It may have been prepared by
+# somebody, with links in the place of these: looked at first, and the mark is made anew.
+mark_ext() {
+    secure_top || return 1
+    mkdir -p "$(ext_root)/system" "$(ext_root)/home" "$(ext_root)/apt-archives/partial"
+    chmod 755 "$(ext_root)" "$(ext_root)/system" "$(ext_root)/home"
+    rm -rf "$(ext_root)/.kite-storage"
+    printf 'machine=%s\ncreated=%s\n' "$(cat /etc/machine-id 2>/dev/null)" "$(date -Is)" > "$(ext_root)/.kite-storage"
 }
 
 # nosuid, nodev: whoever has the disk in another computer can put a program on it
@@ -1004,9 +1014,14 @@ cmd_setup() {
     printf 'ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_UUID}=="%s", ENV{SYSTEMD_WANTS}+="%s"\n' "$uuid" "$unit" > "$UDEV_RULE"
     udevadm control --reload 2>/dev/null || true
 
-    mkdir -p "$(ext_root)/system" "$(ext_root)/home" "$(ext_root)/apt-archives/partial"
-    chmod 755 "$(ext_root)" "$(ext_root)/system" "$(ext_root)/home"
-    printf 'machine=%s\ncreated=%s\n' "$(cat /etc/machine-id 2>/dev/null)" "$(date -Is)" > "$(ext_root)/.kite-storage"
+    if ! mark_ext; then                         # as if nothing had been
+        umount "$EXT_MOUNT" || true
+        awk -v m="$EXT_MOUNT" '$2 != m' "$FSTAB" | replace_file "$FSTAB"
+        rm -f "$UDEV_RULE"
+        systemctl daemon-reload 2>/dev/null || true
+        udevadm control --reload 2>/dev/null || true
+        die "$dev has a folder “kite” that is not KiteOS's: rename it, or format the disk"
+    fi
 
     mkdir -p "$(dirname "$CONF")"
     cat > "$CONF" <<EOF
@@ -1016,7 +1031,6 @@ EXT_MOUNT=$EXT_MOUNT
 EXT_FSTYPE=$fstype
 EOF
     EXT_UUID=$uuid
-    secure_ext || die "$dev has a folder “kite” that is not KiteOS's: rename it, or format the disk"
     make_trash
     log "external disk ready at $EXT_MOUNT ($(df -h --output=avail "$EXT_MOUNT" | tail -n1 | tr -d ' ') free)"
 }
