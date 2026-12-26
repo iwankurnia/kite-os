@@ -1,4 +1,4 @@
-"""The view of Icons, List and Tiles: a Gtk.IconView that lays out and draws only what is on the screen.
+"""The view of Files' Icons, List and Tiles and of Preview's thumbnails: a Gtk.IconView that lays out and draws only what is on the screen.
 
 GTK's own lays out every item at each change: one more file, a picture that came, a step of the window's edge took
 0.4 s in a folder of 5,000. Here every item of a view has the same size (view.py fixes the cells' sizes), so where an
@@ -10,7 +10,9 @@ the selection, mouse and rubber band, the keyboard, tooltips, drag and drop with
 screen reader is told.
 
     Layout(...)     where things lie; no GTK in it (tests/shell/test_files_grid.py)
+    Column(...)     the same for one column of items of their own heights (Preview's thumbnails: Grid.set_tall)
 """
+import bisect
 import ctypes
 import weakref
 
@@ -34,7 +36,7 @@ class Layout:
 
     def __init__(self, count=0, width=100, height=100, room=100, margin=0, columns_gap=0, lines_gap=0, mirrored=False):
         self.count, self.width, self.height, self.margin = count, max(1, width), max(1, height), margin
-        self.step_x, self.step_y = self.width + columns_gap, self.height + lines_gap
+        self.step_x, self.step_y, self.gap = self.width + columns_gap, self.height + lines_gap, lines_gap
         self.columns = max(1, (room - 2 * margin + columns_gap) // max(1, self.step_x))
         self.lines = -(-count // self.columns)
         self.room, self.mirrored = room, mirrored
@@ -45,6 +47,13 @@ class Layout:
         line, column = divmod(n, self.columns)
         x = self.margin + column * self.step_x
         return (self.room - x - self.width if self.mirrored else x), self.margin + line * self.step_y
+
+    def tall(self, _n):
+        return self.height
+
+    def page(self, height):
+        """The lines that fit into HEIGHT."""
+        return max(1, int(height // self.step_y))
 
     def at(self, x, y, pad=0):
         """The item at (X, Y), None beside one and in the PAD round what is in it."""
@@ -69,7 +78,7 @@ class Layout:
         found = set()
         for n in self.lines_in(y, y + h):
             left, top = self.place(n)
-            if left + pad < x + w and left + self.width - pad > x and top + pad < y + h and top + self.height - pad > y:
+            if left + pad < x + w and left + self.width - pad > x and top + pad < y + h and top + self.tall(n) - pad > y:
                 found.add(n)
         return found
 
@@ -91,6 +100,37 @@ class Layout:
         return to if to <= last else (last if n // self.columns < last // self.columns else n)
 
 
+class Column(Layout):
+    """Items under each other, as wide as the ROOM and each of its own height."""
+
+    def __init__(self, heights, room=100, margin=0, gap=0):
+        super().__init__(len(heights), room - 2 * margin, 1, room, margin, 0, gap)
+        self.columns, self.lines, self.heights = 1, self.count, heights
+        self.tops = [margin]
+        for height in heights:
+            self.tops.append(self.tops[-1] + height + gap)
+        self.total = self.tops[-1] + margin - (gap if heights else 0)
+
+    def place(self, n):
+        return self.margin, self.tops[n]
+
+    def tall(self, n):
+        return self.heights[n]
+
+    def page(self, height):
+        return max(1, int(height * self.count // max(1, self.total)))
+
+    def at(self, x, y, pad=0):
+        n = bisect.bisect_right(self.tops, y) - 1
+        inside = 0 <= n < self.count and pad <= x - self.margin < self.width - pad and \
+            pad <= y - self.tops[n] < self.heights[n] - pad
+        return n if inside else None
+
+    def lines_in(self, top, bottom):
+        first = max(0, bisect.bisect_right(self.tops, top) - 1)
+        return range(min(self.count, first), min(self.count, max(0, bisect.bisect_right(self.tops, bottom))))
+
+
 KEYS = {Gdk.KEY_Left: "left", Gdk.KEY_KP_Left: "left", Gdk.KEY_Right: "right", Gdk.KEY_KP_Right: "right",
         Gdk.KEY_Up: "up", Gdk.KEY_KP_Up: "up", Gdk.KEY_Down: "down", Gdk.KEY_KP_Down: "down",
         Gdk.KEY_Page_Up: "page-up", Gdk.KEY_KP_Page_Up: "page-up", Gdk.KEY_Page_Down: "page-down", Gdk.KEY_KP_Page_Down: "page-down",
@@ -104,6 +144,8 @@ class Grid(Gtk.IconView):
         """NAME_COLUMN: the model's column with an item's whole name, for a screen reader."""
         super().__init__()
         self.name_column = name_column
+        self.tall = self.heights = None         # set_tall()
+        self.between = False            # things are dropped between the items, not into them
         self.accepts = None             # accepts(path): may things be dropped into that item? (None: into none)
         self.lay = Layout()
         self.cells = []                 # [renderer, expand, {property: column}, function, its data]
@@ -116,6 +158,7 @@ class Grid(Gtk.IconView):
         self.band = None                # [x0, y0, x1, y1, selected before]: the rubber band
         self.targets = self.actions = None      # what is dragged from here
         self.drop = None                # the item something would be dropped into
+        self._dragged_at = None         # where in the view something is dragged about
         self._edge = 0                  # the timer that scrolls at the edges
         self._edge_speed = 0
         self._wanted = None             # an item to be shown once there is a place for it
@@ -141,6 +184,7 @@ class Grid(Gtk.IconView):
             self._signals = [model.connect(name, do) for name, do in (
                 ("row-inserted", self._inserted), ("row-deleted", self._deleted), ("row-changed", self._changed),
                 ("rows-reordered", self._reordered))]
+        self._heights()
         if self._spoken is not None:
             self._spoken.model_changed()
         self._again()
@@ -149,6 +193,15 @@ class Grid(Gtk.IconView):
 
     def get_model(self):
         return self.model
+
+    def set_tall(self, height):
+        """One column, each item with a height of its own: HEIGHT(row) is that of the cell that has none."""
+        self.tall = height
+        self._heights()
+
+    def _heights(self):
+        if self.tall is not None:
+            self.heights = [self.tall(row) for row in self.model] if self.model is not None else []
 
     def _count(self):
         return len(self.model) if self.model is not None else 0
@@ -174,6 +227,8 @@ class Grid(Gtk.IconView):
     def _inserted(self, _model, path, _it):
         n = path.get_indices()[0]
         self._shift(n, 1)
+        if self.heights is not None:
+            self.heights.insert(n, self.tall(self.model[n]))
         self._again()
         if self._spoken is not None:
             self._spoken.tell("children-changed::add", n, None)
@@ -182,6 +237,8 @@ class Grid(Gtk.IconView):
         n = path.get_indices()[0]
         was = n in self.chosen
         self._forget(n)
+        if self.heights is not None:
+            del self.heights[n]
         self.chosen.discard(n)
         for name in ("cursor", "anchor", "last_click", "_wanted"):
             if getattr(self, name) == n:
@@ -198,8 +255,12 @@ class Grid(Gtk.IconView):
             self.emit("selection-changed")
 
     def _changed(self, _model, path, _it):
-        self._forget(path.get_indices()[0])
-        self._draw_item(path.get_indices()[0])
+        n = path.get_indices()[0]
+        self._forget(n)
+        if self.heights is not None and self.tall(self.model[n]) != self.heights[n]:
+            self.heights[n] = self.tall(self.model[n])
+            self._again()
+        self._draw_item(n)
 
     def _forget(self, n):
         self._drawn.pop((n, 0), None)
@@ -208,6 +269,7 @@ class Grid(Gtk.IconView):
     def _reordered(self, _model, _path, _it, _order):
         self.chosen.clear()
         self._drawn.clear()
+        self._heights()
         self.cursor = self.anchor = self.pointed = self.last_click = None
         self.queue_draw()
         self.emit("selection-changed")
@@ -229,13 +291,13 @@ class Grid(Gtk.IconView):
         return self.get_item_orientation() == Gtk.Orientation.HORIZONTAL
 
     def _item_height(self):
-        heights = [max(1, c[0].get_fixed_size()[1]) for c in self.cells if c[0].get_visible()]
+        heights = [max(0, c[0].get_fixed_size()[1]) for c in self.cells if c[0].get_visible()]
         inside = max(heights or [1]) if self._across() else sum(heights) + self.get_spacing() * max(0, len(heights) - 1)
         return inside + 2 * self.get_item_padding()
 
-    def _parts(self, x, y):
-        """[(cell, its background, its own place)] of the item at (X, Y)."""
-        pad, w, h = self.get_item_padding(), self.lay.width, self.lay.height
+    def _parts(self, x, y, h):
+        """[(cell, its background, its own place)] of the item at (X, Y), H high."""
+        pad, w = self.get_item_padding(), self.lay.width
         gap = 0 if self._across() else self.get_spacing()       # (as GTK's own)
         shown = [c for c in self.cells if c[0].get_visible()]
         out = []
@@ -253,7 +315,9 @@ class Grid(Gtk.IconView):
             return out
         top = y
         for n, c in enumerate(shown):
-            height = max(1, c[0].get_fixed_size()[1])
+            height = c[0].get_fixed_size()[1]
+            if height <= 0:
+                height = h - self._item_height()            # one of its own height: what the others leave
             start = top + (pad if n == 0 else 0)
             end = y + h if c is shown[-1] else start + height + gap // 2
             area = _rect(x + pad, start if n == 0 else start + gap - gap // 2, w - 2 * pad, height)
@@ -281,6 +345,10 @@ class Grid(Gtk.IconView):
 
     def _measure(self, width):
         pad = self.get_item_padding()
+        if self.heights is not None:
+            more = self._item_height()
+            self.lay = Column([height + more for height in self.heights], width, self.get_margin(), self.get_row_spacing())
+            return
         self.lay = Layout(self._count(), self.get_item_width() + 2 * pad, self._item_height(), width, self.get_margin(),
                           self.get_column_spacing(), self.get_row_spacing(), self.get_direction() == Gtk.TextDirection.RTL)
 
@@ -338,6 +406,13 @@ class Grid(Gtk.IconView):
                 x, _y = self.lay.place(n)
                 if x < clip.x + clip.width and x + self.lay.width > clip.x and n < self._count():
                     self._put(cr, ctx, n, self._flags(n))
+        if self.between and self.drop is not None and self._count():
+            n = min(self.drop, self._count() - 1)
+            y = self.lay.place(n)[1] + (self.lay.tall(n) + self.lay.gap if self.drop > n else 0) - self.lay.gap / 2
+            found, accent = ctx.lookup_color("theme_selected_bg_color")
+            Gdk.cairo_set_source_rgba(cr, accent if found else ctx.get_color(Gtk.StateFlags.NORMAL))
+            cr.rectangle(self.lay.margin, round(y) - 1, self.lay.width, 2)
+            cr.fill()
         if self.band is not None:
             x, y, w, h = self._band_rect()
             ctx.save()
@@ -353,7 +428,7 @@ class Grid(Gtk.IconView):
         flags = Gtk.CellRendererState(0)
         if n in self.chosen:
             flags |= SELECTED
-        if n == self.pointed or n == self.drop:
+        if n == self.pointed or n == self.drop and not self.between:
             flags |= PRELIT
         if n == self.cursor and self.has_focus():
             flags |= FOCUSED
@@ -363,7 +438,7 @@ class Grid(Gtk.IconView):
         """What was drawn for another size, look or window is no use."""
         now = (self.lay.width, self.lay.height, self.get_scale_factor(), int(self.get_state_flags()) & ~NOT_THE_VIEW_S,
                [(c[0].get_visible(), getattr(c[0], "ticks", False)) for c in self.cells])
-        most = KEEP_BYTES // (4 * now[0] * now[1] * now[2] ** 2)
+        most = KEEP_BYTES // (4 * now[0] * max(now[1], 100) * now[2] ** 2)
         if now != self._drawn_for or len(self._drawn) > most:
             self._drawn_for = now
             self._drawn.clear()
@@ -376,7 +451,7 @@ class Grid(Gtk.IconView):
         picture = self._drawn.get((n, int(flags)))
         if picture is None:
             picture = self._drawn[n, int(flags)] = self.get_window().create_similar_surface(
-                cairo.CONTENT_COLOR_ALPHA, self.lay.width, self.lay.height)
+                cairo.CONTENT_COLOR_ALPHA, self.lay.width, self.lay.tall(n))
             self._paint(cairo.Context(picture), ctx, n, flags, at=(0, 0))
         cr.set_source_surface(picture, *self.lay.place(n))
         cr.paint()
@@ -384,7 +459,7 @@ class Grid(Gtk.IconView):
     def _paint(self, cr, ctx, n, flags, at=None, bare=False):
         """Item N, at its place or AT. BARE: for a drag, without its highlight."""
         x, y = at if at is not None else self.lay.place(n)
-        w, h = self.lay.width, self.lay.height
+        w, h = self.lay.width, self.lay.tall(n)
         ctx.save()
         ctx.add_class("view")
         ctx.set_state(Gtk.StateFlags(int(self.get_state_flags()) & ~NOT_THE_VIEW_S | (int(Gtk.StateFlags.SELECTED) if flags & SELECTED else 0)
@@ -393,7 +468,7 @@ class Grid(Gtk.IconView):
             Gtk.render_background(ctx, cr, x, y, w, h)
             Gtk.render_frame(ctx, cr, x, y, w, h)
         row = self.model[n]
-        for (cell, _expand, attributes, func, data), background, area in self._parts(x, y):
+        for (cell, _expand, attributes, func, data), background, area in self._parts(x, y, h):
             for name, column in attributes.items():
                 cell.set_property(name, row[column])
             if func is not None:
@@ -413,7 +488,7 @@ class Grid(Gtk.IconView):
         if inner is None or n is None or n >= self.lay.count:
             return
         x, y = self.lay.place(n)
-        inner.invalidate_rect(_rect(x, y, self.lay.width, self.lay.height), True)
+        inner.invalidate_rect(_rect(x, y, self.lay.width, self.lay.tall(n)), True)
 
     def _point(self, n):
         if n != self.pointed:
@@ -432,7 +507,7 @@ class Grid(Gtk.IconView):
         if n is None or not 0 <= n < self.lay.count:
             return False, _rect(0, 0, 0, 0)
         x, y = self.lay.place(n)
-        return True, _rect(x, y - self._top(), self.lay.width, self.lay.height)
+        return True, _rect(x, y - self._top(), self.lay.width, self.lay.tall(n))
 
     def get_visible_range(self):
         top = self._top()
@@ -450,10 +525,10 @@ class Grid(Gtk.IconView):
             self._wanted = n                    # it has no place yet
             return
         _x, y = self.lay.place(n)
-        down, gap = self.get_vadjustment(), self.lay.step_y - self.lay.height
+        down, gap = self.get_vadjustment(), self.lay.gap
         first, last = n < self.lay.columns, n // self.lay.columns == self.lay.lines - 1
         top = 0 if first else y - gap
-        bottom = self.lay.total if last else y + self.lay.height + gap
+        bottom = self.lay.total if last else y + self.lay.tall(n) + gap
         if top < down.get_value() or bottom - top > height:
             down.set_value(top)
         elif bottom > down.get_value() + height:
@@ -642,6 +717,8 @@ class Grid(Gtk.IconView):
         down.set_value(min(max(0, before + step), down.get_upper() - down.get_page_size()))
         if self.band is not None:
             self._band_to(self.band[2], self.band[3] + down.get_value() - before)
+        elif self._dragged_at is not None:
+            self._aim()
         return True
 
     def _still(self):
@@ -664,7 +741,7 @@ class Grid(Gtk.IconView):
             return False
         if key is not None and self._count():
             down = self.get_vadjustment()
-            page = max(1, int(down.get_page_size() // self.lay.step_y))
+            page = self.lay.page(down.get_page_size())
             if self.cursor is None:
                 to = self._count() - 1 if key == "end" else 0
             else:
@@ -709,6 +786,12 @@ class Grid(Gtk.IconView):
     def enable_model_drag_source(self, _mask, targets, actions):
         self.targets, self.actions = Gtk.TargetList.new(targets), actions
 
+    def unset_model_drag_source(self):
+        self.targets = None
+
+    def unset_model_drag_dest(self):
+        self.drag_dest_unset()
+
     def drag_source_get_target_list(self):
         return self.targets
 
@@ -721,7 +804,7 @@ class Grid(Gtk.IconView):
         window = self.get_window()
         if n is None or window is None or not 0 <= n < self._count():
             return None
-        surface = window.create_similar_surface(cairo.CONTENT_COLOR_ALPHA, self.lay.width, self.lay.height)
+        surface = window.create_similar_surface(cairo.CONTENT_COLOR_ALPHA, self.lay.width, self.lay.tall(n))
         self._paint(cairo.Context(surface), self.get_style_context(), n, Gtk.CellRendererState(0), at=(0, 0), bare=True)
         return surface
 
@@ -747,20 +830,30 @@ class Grid(Gtk.IconView):
         if self.drag_dest_find_target(context, None) == Gdk.Atom.intern("NONE", False):
             return False
         self._near_edge(y, EDGE if self.lay.total > self.get_allocated_height() else -10 ** 6)
-        n = self.lay.at(x, y + self._top(), self.get_item_padding())
-        if n is not None and not (self.accepts is not None and self.accepts(_path(n))):
-            n = None
-        if n != self.drop:
-            before, self.drop = self.drop, n
-            self._draw_item(before)
-            self._draw_item(n)
+        self._dragged_at = (x, y)
+        self._aim()
         Gdk.drag_status(context, context.get_suggested_action(), time)
         return True
 
+    def _aim(self):
+        """What is under the thing that is dragged here."""
+        x, y = self._dragged_at
+        n = self._drop_line(y + self._top()) if self.between else self.lay.at(x, y + self._top(), self.get_item_padding())
+        if not self.between and n is not None and not (self.accepts is not None and self.accepts(_path(n))):
+            n = None
+        if n != self.drop:
+            before, self.drop = self.drop, n
+            if self.between:
+                self.queue_draw()
+            else:
+                self._draw_item(before)
+                self._draw_item(n)
+
     def do_drag_leave(self, _context, _time):
         self._still()
+        self._dragged_at = None
         before, self.drop = self.drop, None
-        self._draw_item(before)
+        self.queue_draw() if self.between else self._draw_item(before)
 
     def do_drag_drop(self, context, _x, _y, time):
         target = self.drag_dest_find_target(context, None)
@@ -770,7 +863,20 @@ class Grid(Gtk.IconView):
         self.drag_get_data(context, target, time)
         return True
 
+    def _drop_line(self, y):
+        """The item before which something would come that is dropped at the height Y; their number: after all."""
+        seen = self.lay.lines_in(y, y)
+        if not len(seen):
+            return self._count() if y > self.lay.margin else 0
+        return seen[0] + (y > self.lay.place(seen[0])[1] + self.lay.tall(seen[0]) / 2)
+
     def get_dest_item_at_pos(self, x, y):
+        if self.between:
+            n = self._drop_line(y + self._top())
+            if not self._count():
+                return None
+            return (_path(n), Gtk.IconViewDropPosition.DROP_ABOVE) if n < self._count() else \
+                (_path(n - 1), Gtk.IconViewDropPosition.DROP_BELOW)
         n = self.lay.at(x, y + self._top(), self.get_item_padding())
         return (_path(n), Gtk.IconViewDropPosition.DROP_INTO) if n is not None else None
 
@@ -823,7 +929,7 @@ class Spoken(Gtk.ContainerAccessible, Atk.Selection):
         try:
             self.emit(signal, *args)
         except (TypeError, ValueError) as e:
-            print("kite-files: %s: %s" % (signal, e))
+            print("grid: %s: %s" % (signal, e))
 
     def now(self, n):
         """The keyboard is at item N."""

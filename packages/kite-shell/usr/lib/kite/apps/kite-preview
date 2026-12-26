@@ -67,7 +67,7 @@ def make_app():
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
     try:
         gi.require_version("Poppler", "0.18")
         from gi.repository import Poppler
@@ -79,6 +79,7 @@ def make_app():
     import kiteprint
     import kitetouch
     import kiteui
+    from kitefiles.grid import Grid
 
     kiteui.init(PRGNAME, extra_css=common.APPS_CSS)
     kiteui.init(None, extra_css=PREVIEW_CSS)
@@ -1606,12 +1607,26 @@ def make_app():
             kiteui.add_class(self, "kite-preview-sidebar")
             self.set_size_request(THUMB_W + 40, -1)
             self.store = Gtk.ListStore(GdkPixbuf.Pixbuf, str)
-            self.view = Gtk.IconView(model=self.store)
+            self.view = Grid(self.store, 1)
             kiteui.add_class(self.view, "kite-preview-thumbs")
-            self.view.set_pixbuf_column(0)
-            self.view.set_text_column(1)
-            self.view.set_columns(1)
-            self.view.set_item_width(THUMB_W + 8)
+            picture, words = Gtk.CellRendererPixbuf(), Gtk.CellRendererText(xalign=0.5, alignment=Pango.Alignment.CENTER)
+            words.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+            self.view.pack_start(picture, False)
+            self.view.add_attribute(picture, "pixbuf", 0)
+            self.view.pack_start(words, False)
+            self.view.add_attribute(words, "text", 1)
+            self.view.set_tall(lambda row: row[0].get_height())
+            self.view.between = True
+
+            def line(*_):               # the words' height, again when the size of the text changes
+                metrics = self.view.get_pango_context().get_metrics(None, None)
+                height = (metrics.get_ascent() + metrics.get_descent()) // Pango.SCALE + 4
+                if words.get_fixed_size()[1] != height:
+                    words.set_fixed_size(-1, height)
+                    self.view.queue_resize()
+            self.view.connect("style-updated", line)
+            line()
+            self.view.set_item_width(THUMB_W + 88)         # room for a name of 20 letters
             self.view.set_item_padding(4)
             self.view.set_margin(8)
             self.view.set_row_spacing(6)

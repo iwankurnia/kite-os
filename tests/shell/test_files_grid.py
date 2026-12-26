@@ -71,6 +71,19 @@ def test_the_keys():
     assert lay(10, mirrored=True).moved(3, "right") == 2
 
 
+def test_a_column_of_heights():
+    heights = [50, 10, 200, 30]
+    a = grid.Column(heights, 220, 8, 6)
+    assert a.width == 204 and [a.place(n)[1] for n in range(4)] == [8, 64, 80, 286] and a.total == 8 + 290 + 18 + 8
+    for n, height in enumerate(heights):
+        x, y = a.place(n)
+        assert a.at(x, y) == n == a.at(x + 203, y + height - 1) and a.at(x, y + height) is None and a.tall(n) == height
+    assert a.at(8, 3) is None and a.at(8, 10 ** 6) is None and a.at(3, 10) is None
+    assert list(a.lines_in(0, 70)) == [0, 1] and list(a.lines_in(81, 82)) == [2] and list(a.lines_in(300, 10 ** 6)) == [3]
+    assert a.inside(0, 60, 300, 25) == {1, 2} and a.moved(1, "down") == 2 and a.moved(3, "down") == 3 and a.moved(0, "end") == 3
+    assert grid.Column([], 220, 8, 6).total == 16 and grid.Column([], 220, 8, 6).at(9, 9) is None
+
+
 # ------------------------------------------------------------------ the view --
 def settle(seconds=0.0):
     import time
@@ -238,6 +251,36 @@ def test_a_screen_reader_hears_the_names():
     states = third.ref_state_set()
     assert states.contains_state(Atk.StateType.SELECTED) and states.contains_state(Atk.StateType.SHOWING)
     assert Atk.Selection.get_selection_count(spoken) == 1
+    window.destroy()
+
+
+@screen
+def test_items_of_their_own_heights():
+    """Preview's thumbnails: one that comes makes its item as high as it is; pages are dropped between others."""
+    window, view, store = shown(0)
+    picture, words = view.cells[0][0], Gtk.CellRendererText()
+    picture.set_fixed_size(-1, -1)
+    words.set_fixed_size(-1, 20)
+    view.pack_start(words, False)
+    sizes = {}
+    view.set_tall(lambda row: sizes.get(row[0], 80))
+    view.between = True
+    for n in range(1000):
+        store.append(["p%d" % n, False])
+    settle(0.2)
+    lay = view.lay
+    assert lay.count == 1000 and lay.tall(5) == 80 + 20 + 12 and lay.place(1)[1] - lay.place(0)[1] == 112 + 4
+    sizes["p2"] = 40
+    store[2][0] = "p2"
+    settle(0.2)
+    assert view.lay.tall(2) == 72 and view.lay.total == 24 + 1000 * 116 - 4 - 40
+    top = view.lay.place(1)[1]
+    assert view._drop_line(top + 5) == 1 and view._drop_line(top + 100) == 2 and view._drop_line(10 ** 7) == 1000
+    where = view.get_dest_item_at_pos(50, top + 100)
+    assert where[0].get_indices() == [2] and where[1] == Gtk.IconViewDropPosition.DROP_ABOVE
+    store.remove(store.get_iter(2))
+    settle(0.1)
+    assert view.lay.tall(2) == 112 and view.lay.count == 999
     window.destroy()
 
 
