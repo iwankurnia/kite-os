@@ -45,6 +45,7 @@ MODULES += ("indexer",)     # Start's file search: the indexer with the session,
 MODULES += ("portal",)      # the exact accent for Flathub apps, through the settings portal (2026-12-21)
 MODULES += ("crashnotice",)  # after a kernel crash: one notification at sign-in, Report a problem (2026-12-21)
 MODULES += ("castui",)     # Cast to a wireless display: the `cast` action (Super+K); nothing runs until it is used
+MODULES += ("netsignin",)  # a hotel's Wi-Fi: "wants you to sign in", and its page (2026-12-27); waits for NetworkManager
 MODULES += ("project",)    # Super+P: how a second screen is used (2026-12-23); nothing runs until it is pressed
 FIRST = ("wallpaper", "panel")
 SEEN = ("wallpaper", "panel", "desktop", "notify")   # what the desktop looks like; the sign-in picture waits for them
