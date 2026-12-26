@@ -8,7 +8,10 @@ closed; while the pointer is on a card no card's time runs. A click on a card
 invokes its "default" action and closes it, the small button closes it, and
 its other actions are buttons. `replaces_id` changes a card in place.
 
-For the rest of the shell:
+For the rest of the shell (what the shell itself sends, through D-Bus or
+Gio.Notification, is plain words: no markup in it, nothing to escape. Any other
+program's body is markup, as the specification has it: names from outside are
+escaped there):
 
     from kiteshell import notify
     notify.history()        newest first, at most 200: dicts with
@@ -1609,8 +1612,11 @@ def _make_server(app):
             actions = params.get_child_value(5).get_strv()
             hints = params.get_child_value(6)
             urgency = hint_number(hints, "urgency")
+            body = body.get_string().strip()
+            if sender and self.connection is not None and sender == self.connection.get_unique_name():
+                body = escape(body, quote=False)        # the shell's own: plain words, names from outside among them
             note = Note(app=app_name.get_string(), summary=summary.get_string().strip(),
-                        body=body.get_string().strip(), icon=app_icon.get_string(), actions=actions,
+                        body=body, icon=app_icon.get_string(), actions=actions,
                         urgency=NORMAL if urgency is None else max(LOW, min(CRITICAL, urgency)),
                         expire=params.get_child_value(7).get_int32(),
                         image=hint_image(hints),

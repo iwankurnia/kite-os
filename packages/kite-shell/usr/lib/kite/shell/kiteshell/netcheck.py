@@ -68,6 +68,14 @@ def joining(ssid):
         pass
 
 
+def joined():
+    """That joining has had its page."""
+    try:
+        os.unlink(_note())
+    except OSError:
+        pass
+
+
 def joined_by_hand(ssid, now=None):
     try:
         age = (time.time() if now is None else now) - os.stat(_note()).st_mtime

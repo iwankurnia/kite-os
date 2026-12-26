@@ -74,6 +74,7 @@ def takes(argv):
 
 def main(argv):
     """For the safety screen, which runs apart from the shell."""
+    import html
     import subprocess
     if not takes(["systemctl"] + argv[1:]):
         return 2
@@ -88,7 +89,8 @@ def main(argv):
             GLib.VariantType.new("(a(ssssuu))"), Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
     except Exception as e:                      # noqa: BLE001 - then without the reason
         print("kiteshell.sessionend: %s" % e)
-    subprocess.run(["notify-send", "-a", "KiteOS", "-c", "x-kite.answer", "-i", "system-shutdown-symbolic", WORDS[action][1], why(rows, action)])
+    subprocess.run(["notify-send", "-a", "KiteOS", "-c", "x-kite.answer", "-i", "system-shutdown-symbolic", WORDS[action][1],
+                    html.escape(why(rows, action), quote=False)])
     return 1
 
 

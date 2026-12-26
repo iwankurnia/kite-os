@@ -154,7 +154,7 @@ def make_app():
             self.consumed = False
             bus.call(NOTIFY, NOTIFY_PATH, NOTIFY, "Notify",
                      GLib.Variant("(susssasa{sv}i)", ("Screenshot", self.id, "applets-screenshooter", summary,
-                                                      body, actions, hints, expire)),
+                                                      GLib.markup_escape_text(body), actions, hints, expire)),
                      GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 2000, None, self._sent, final)
 
         def _sent(self, bus, result, final):
