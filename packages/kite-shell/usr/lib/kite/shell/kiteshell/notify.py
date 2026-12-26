@@ -478,6 +478,11 @@ class Store:
         self.absorbed = []                    # ids the last add() folded into a summary
         self.summary = None                   # the summary card the last add() changed
 
+    def begin_ids(self, now=None):
+        """Numbers go on from the seconds since 2025. With an empty list they began at 1 again at each sign-in, and a program that
+        still held number 3 of the last session took a click on somebody else's number 3 for its own."""
+        self.last_id = max(self.last_id, int((time.time() if now is None else now) - 1735689600) & 0x7FFFFFFF)
+
     def new_id(self):
         self.last_id = self.last_id % 0xFFFFFFFF + 1         # never 0
         return self.last_id
@@ -1343,6 +1348,7 @@ def _make_server(app):
             super().__init__()
             self.app = application
             self.store = Store()
+            self.store.begin_ids()
             self.store.dnd = load_dnd()
             self.save_due = 0
             self.restore_list()

@@ -30,6 +30,7 @@ look so that no caller breaks.
 """
 import math
 import os
+import sys
 import threading
 
 import gi
@@ -211,6 +212,32 @@ class Window(Gtk.ApplicationWindow):
         self._bars_timer = 0
         self.connect("notify::is-active", self._bars_rest_soon)
         self.connect("destroy", lambda *_: self._bars_rest_soon())
+
+    def present(self):
+        """To the front, also when nobody clicked for it: GTK asks the compositor for nothing without a click's token, and
+        a window that was open already stayed behind (`kite-settings sound` from a service, "Updates are ready")."""
+        there = self.get_mapped()
+        Gtk.ApplicationWindow.present(self)
+        if there and not self.is_active():
+            GLib.timeout_add(150, self._come_forward)
+
+    def _come_forward(self):
+        if self.is_active() or not self.get_mapped() or self.in_destruction():
+            return False
+        title = self.get_title() or ""
+
+        def work():
+            if not os.environ.get("WAYFIRE_SOCKET") and os.environ.get("KITE_SESSION") != "wayland":
+                return
+            shell = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shell")
+            if shell not in sys.path:
+                sys.path.append(shell)
+            from kiteshell import wf
+            mine = [v for v in wf.views() if v.get("pid") == os.getpid() and v.get("title") == title]
+            if mine and not mine[0].get("activated"):           # (of two with one title: the one used last)
+                wf.call("window-rules/focus-view", {"id": mine[0]["id"]})
+        run_async(work, lambda _r: None, lambda _e: None)
+        return False
 
     # GTK's scroll bars fade by themselves, frame by frame, and look twice a second whether they have gone.
     # A window that is minimised or covered before that gets no frames, and went on looking for good.

@@ -973,6 +973,11 @@ def main(args):
         fd = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
         if args[0] == "--watch":
             hold_watch_lock()           # kept open until this process ends
+            try:
+                from kiteshell import logsize
+                threading.Thread(target=logsize.tidy, daemon=True).start()      # (nobody works now)
+            except Exception:           # noqa: BLE001 - the lock comes first
+                pass
             return watch(fd)
         ping_fd = int(args[2]) if len(args) > 2 and args[2].isdigit() else None
         return screen(fd, ping_fd)

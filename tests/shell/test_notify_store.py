@@ -431,3 +431,14 @@ def test_kept_pictures_tidied(tmp_path):
     old.write_bytes(b"x")
     notify.tidy_pictures([{"id": 1, "picture": str(keep)}], str(folder))
     assert keep.exists() and not old.exists()
+
+
+def test_numbers_are_not_given_again_after_a_sign_in():
+    first, second = Store(), Store()
+    first.begin_ids(now=1735689600 + 1000)
+    given = [first.new_id() for _ in range(3)]
+    second.begin_ids(now=1735689600 + 1060)         # signed in again a minute later, the list had been cleared
+    second.restore([])
+    assert second.new_id() > max(given) and given[0] == 1001
+    second.restore([{"id": 5000}])                  # the clock was wrong meanwhile: the list's are higher
+    assert second.new_id() == 5001

@@ -6,7 +6,7 @@ import time
 from . import common
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".jpe", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg",
-              ".svgz", ".ico", ".avif", ".heic", ".jxl", ".pnm", ".ppm", ".pgm", ".pbm", ".xpm", ".tga"}
+              ".svgz", ".ico", ".avif", ".heic", ".heif", ".jxl", ".pnm", ".ppm", ".pgm", ".pbm", ".xpm", ".tga"}
 ZOOM_MIN, ZOOM_MAX = 0.02, 32.0
 
 

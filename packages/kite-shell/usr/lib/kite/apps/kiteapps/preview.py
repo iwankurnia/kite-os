@@ -22,7 +22,7 @@ IMAGE_EXTS = set(imglist.IMAGE_EXTS)
 
 # What Preview is the default for (kite-preview.desktop, mimeapps.list).
 IMAGE_MIME_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/tiff",
-                    "image/svg+xml", "image/x-icon", "image/avif", "image/x-portable-pixmap")
+                    "image/svg+xml", "image/x-icon", "image/avif", "image/heif", "image/heic", "image/x-portable-pixmap")
 PDF_MIME_TYPES = ("application/pdf",)
 MIME_TYPES = IMAGE_MIME_TYPES + PDF_MIME_TYPES
 
