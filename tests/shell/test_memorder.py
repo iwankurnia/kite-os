@@ -29,6 +29,7 @@ def computer(tmp_path, monkeypatch):
     monkeypatch.setattr(mo, "PROC", str(tmp_path / "proc"))
     monkeypatch.setattr(mo, "CGROUPS", str(tmp_path / "cg"))
     monkeypatch.setattr(mo, "given", {})
+    monkeypatch.setattr(mo, "KEPT", str(tmp_path / "kept.json"))
 
     def app(name, *pids, score=200, slice_="app.slice"):
         scope = "/user.slice/user-1000.slice/user@1000.service/%s/app-kite-%s-%d.scope" % (slice_, name, pids[0])
@@ -93,6 +94,23 @@ def test_a_window_that_went_gets_its_score_back(computer):
     assert score(30) == 500
     mo.apply([front], OUT)
     assert score(30) == 200 and 30 not in mo.given
+
+
+def test_the_next_kite_powerd_knows_what_was_given(computer, tmp_path, monkeypatch):
+    app, score = computer
+    app("brave", 10)
+    app("files", 30)
+    views = [view(1, 90, pid=10, **{"tiled-edges": 15, "geometry": {"x": 0, "y": 0, "width": 1000, "height": 600}}), view(3, 10, pid=30)]
+    mo.apply(views, OUT)
+    assert score(30) == 500
+    monkeypatch.setattr(mo, "given", {})                        # it ended and began again
+    mo.recall()
+    views[1].update({"last-focus-timestamp": 99})
+    mo.apply(views, OUT)
+    assert score(30) == 200
+    for junk in ("", "[]", '{"x": 1}', '{"5": [1, "a", 2]}', "nul\0"):
+        (tmp_path / "kept.json").write_text(junk)
+        mo.recall()
 
 
 def test_pressure_asks_the_kernel_and_waits(tmp_path, monkeypatch, capsys):

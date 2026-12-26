@@ -242,6 +242,8 @@ if [ -f /usr/share/plymouth/themes/spinner/spinner.plymouth ]; then
     check "KiteOS logo in place" cmp -s "$T/kite/watermark.png" "$REPO/packages/kite-system/usr/share/kite/plymouth/watermark.png"
     check "animation frames copied (not linked)" bash -c "[ -f '$T/kite/throbber-0001.png' ] && [ ! -L '$T/kite/throbber-0001.png' ]"
     check "no duplicate keys" test "$(grep -c '^WatermarkVerticalAlignment=' "$T/kite/kite.plymouth")" = 1
+    check "black, KiteOS's own ring, and the passphrase's box under the name" bash -c \
+        "grep -qx 'BackgroundStartColor=0x000000' '$T/kite/kite.plymouth' && grep -qx 'BackgroundEndColor=0x000000' '$T/kite/kite.plymouth' && [ \$(ls '$T/kite' | grep -c '^throbber-') = 60 ] && [ \$(grep -c '^DialogVerticalAlignment=' '$T/kite/kite.plymouth') = 1 ] && grep -qx 'DialogVerticalAlignment=.64' '$T/kite/kite.plymouth'"
 else
     echo "  skip (plymouth-themes not installed here)"
 fi
@@ -1627,7 +1629,7 @@ check "with a modem it goes on running" test "$(modem)" = "disable ModemManager.
 
 UF=$REPO/packages/kite-system/usr/lib/systemd/system
 check "an update that was cut off is finished before the sign-in: the picture stays, and only the sign-in waits" bash -c \
-    "grep -q '^Before=greetd.service' '$UF/kite-update-finish.service' && ! grep -q '^Before=.*\(multi-user\|plymouth\)' '$UF/kite-update-finish.service' && grep -q '^ExecStart=/usr/bin/kite-update --finish' '$UF/kite-update-finish.service' && grep -q '^ExecStopPost=-/usr/lib/kite/kite-finish-picture' '$UF/kite-update-finish.service' && grep -qx 'ConditionPathExists=!/run/kite/finishing-update' '$UF/plymouth-quit.service.d/60-kite-update.conf' && grep -qx 'ConditionPathExists=!/run/kite/finishing-update' '$UF/plymouth-quit-wait.service.d/60-kite-update.conf'"
+    "grep -q '^Before=greetd.service' '$UF/kite-update-finish.service' && ! grep -q '^Before=.*\(multi-user\|plymouth\)' '$UF/kite-update-finish.service' && grep -q '^ExecStartPre=-/bin/sh /usr/lib/kite/kite-finish-picture begin' '$UF/kite-update-finish.service' && grep -q '^ExecStart=/usr/bin/kite-update --finish' '$UF/kite-update-finish.service' && grep -q '^ExecStopPost=-/bin/sh /run/kite/finish-picture end' '$UF/kite-update-finish.service' && grep -qx 'ConditionPathExists=!/run/kite/finishing-update' '$UF/plymouth-quit.service.d/60-kite-update.conf' && grep -qx 'ConditionPathExists=!/run/kite/finishing-update' '$UF/plymouth-quit-wait.service.d/60-kite-update.conf'"
 
 echo "== kite-small-start (a start-up image with this computer's drivers only: a choice, off)"
 SS=$REPO/packages/kite-system/usr/sbin/kite-small-start

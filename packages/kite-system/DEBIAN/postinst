@@ -2,8 +2,12 @@
 set -e
 
 build_plymouth_theme() {
-    /usr/lib/kite/kite-plymouth-theme || return 0
     theme=/usr/share/plymouth/themes/kite/kite.plymouth
+    before=$(cat "$theme" "${theme%/*}/watermark.png" 2>/dev/null | cksum)
+    /usr/lib/kite/kite-plymouth-theme || return 0
+    if [ -n "${2:-}" ] && [ "$before" != "$(cat "$theme" "${theme%/*}/watermark.png" 2>/dev/null | cksum)" ]; then
+        picture_into_initramfs
+    fi
     if command -v plymouth-set-default-theme >/dev/null 2>&1; then
         # Debian
         plymouth-set-default-theme kite || true
@@ -13,6 +17,17 @@ build_plymouth_theme() {
             default.plymouth "$theme" 150 >/dev/null || true
         update-alternatives --set default.plymouth "$theme" >/dev/null || true
     fi
+}
+
+# An update with another start-up picture: the picture is shown from the
+# start-up image, which has a copy. Made anew once, at the end of the
+# installation (initramfs-tools' own trigger), and only with room for a second
+# one beside it: with a full /boot the old picture stays until the next kernel.
+picture_into_initramfs() {
+    largest=$(du -k /boot/initrd.img-* 2>/dev/null | sort -n | tail -n 1 | cut -f 1)
+    free=$(df -kP /boot 2>/dev/null | awk 'NR == 2 { print $4 }')
+    [ -n "$largest" ] && [ -n "$free" ] && [ "$free" -gt $((largest * 2 + 20480)) ] || return 0
+    dpkg-trigger --no-await update-initramfs 2>/dev/null || true
 }
 
 # Does the boot line in grub.cfg have what /etc/default/grub.d/kite-idle.cfg
@@ -82,6 +97,8 @@ count_updates() {
 MODEM_MARK=/var/lib/kite/modem-by-hardware
 modem_by_hardware() {
     [ -e "$MODEM_MARK" ] && return 0
+    # a modem's connection is set up already: a serial one would lose it
+    if grep -qsE '^type=(gsm|cdma)' /etc/NetworkManager/system-connections/*; then return 0; fi
     systemctl disable ModemManager.service >/dev/null 2>&1 || return 0
     mkdir -p "${MODEM_MARK%/*}" && : > "$MODEM_MARK" || true
     for d in /dev/cdc-wdm* /dev/wwan*; do
@@ -113,7 +130,7 @@ keep_disk_encryption() {
 
 case "$1" in
     configure)
-        build_plymouth_theme
+        build_plymouth_theme "$@"
         mask_ctrl_alt_del
         modem_by_hardware
         keep_disk_encryption

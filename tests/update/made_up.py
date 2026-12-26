@@ -402,6 +402,76 @@ esac
         check("cut after %.2f s: finished without the internet" % at, code == 0 and sound() and not os.path.exists(PENDING) and
               now in (ONE, {k: v for k, v in TWO.items() if k != "madeup-new"}), (code, said, before, now))
 
+    print("== a package of KiteOS's that cannot be set up")
+
+    def stuck():
+        fresh()
+        packages(HUB + "/releases/v2026.12.20", 2)
+        deb(HUB + "/releases/v2026.12.20", "kite-storage", "1.3.2", "kite-shell (>= 2.1.2)", postinst="exit 1\n")
+        publish("v2026.12.20")
+        code, said = run()
+        check("the update says so", code != 0 and "did not finish" in said and not sound(), (code, said))
+    stuck()
+    code, said = run("--previous")
+    now = {k: v for k, v in kites().items() if k != "madeup-new"}
+    check("--previous goes back all the same", code == 0 and now == ONE and sound() and not os.path.exists(PENDING), (code, said, now))
+    stuck()
+    code, said = run("--repair")
+    check("--repair cannot, while there is no better one, and says what can", code == 1 and "--previous" in said, (code, said))
+    online(False)
+    code, said = run("--previous")
+    now = {k: v for k, v in kites().items() if k != "madeup-new"}
+    check("  which it does, without the internet too", code == 0 and now == ONE and sound(), (code, said, now))
+    for words, args in (("the next update", ()), ("--repair", ("--repair",))):
+        stuck()
+        packages(HUB + "/releases/v2026.12.21", 3)
+        publish("v2026.12.21")
+        code, said = run(*args)
+        check("a mended release is out: %s brings it" % words, code == 0 and kites() == THREE and sound() and release() == "v2026.12.21"
+              and not os.path.exists(PENDING), (code, said, kites()))
+
+    print("== half unpacked, and nothing on the disk to go on with (an update by 2026.12.19)")
+
+    def torn(*names):
+        fresh()
+        must(sys.executable, KU)
+        shutil.rmtree(CACHE)
+        with open("/var/lib/dpkg/status", encoding="utf-8") as f:
+            paragraphs = f.read().split("\n\n")
+        for i, p in enumerate(paragraphs):
+            if p.split("\n", 1)[0].removeprefix("Package: ") in names:
+                paragraphs[i] = p.replace("Status: install ok installed", "Status: install reinstreq half-installed")
+        with open("/var/lib/dpkg/status", "w", encoding="utf-8") as f:
+            f.write("\n\n".join(paragraphs))
+    for names in (("kite-storage",), ("kite-shell", "kite-wayfire-plugins")):
+        torn(*names)
+        check("%s torn" % " and ".join(names), not sound())
+        code, said = run("--repair")
+        check("  --repair fetches it", code == 0 and kites() == TWO and sound() and not os.path.exists(PENDING), (code, said, kites()))
+    torn("kite-shell")
+    online(False)
+    code, said = run("--repair")
+    check("  not without the internet, and nothing gets worse", code == 1 and "Could not reach" in said, (code, said))
+    online()
+    code, said = run("--repair")
+    check("  then with it", code == 0 and kites() == TWO and sound(), (code, said))
+
+    print("== what a start does about it (kite-finish-picture)")
+    shutil.rmtree(PENDING, ignore_errors=True)
+    units, tool = TOP + "/packages/kite-system/usr/lib/systemd/system", TOP + "/packages/kite-system/usr/lib/kite/kite-finish-picture"
+    env = dict(os.environ, KITE_UNITS=units, KITE_RUN=W + "/run")
+    copy = W + "/run/kite/finish-picture"
+    for n, result in enumerate(("success", "timeout", "success", "exit-code"), 1):
+        sh("sh", tool, "begin", env=env)
+        held = os.path.exists(W + "/run/systemd/system/kite-update-finish.service") and os.path.exists(W + "/run/kite/finishing-update")
+        sh("sh", copy, "end", env=env)                                  # (ExecStartPost or not: twice is no more than once)
+        sh("sh", copy, "end", env=dict(env, SERVICE_RESULT=result))
+        check("start %d, %s: held by copies, let go of%s" % (n, result, ", and given up after the second failure" if n == 4 else ""),
+              held and not os.path.exists(W + "/run/kite/finishing-update") and not os.path.exists(W + "/run/systemd/system/kite-update-finish.service")
+              and os.path.exists(PENDING + "/gave-up") == (n == 4), os.listdir(W + "/run"))
+    code, said = run("--repair")
+    check("--repair begins the count anew", code == 0 and not os.path.exists(PENDING), said)
+
     print("== leftovers")
     fresh()
     must(sys.executable, KU)

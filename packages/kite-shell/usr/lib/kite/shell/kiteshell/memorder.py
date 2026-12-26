@@ -13,6 +13,7 @@ Costs nothing until then: the kernel itself says when programs have waited for m
 seconds (/proc/pressure/memory, a poll without a timer); then one question to the compositor and a few files in
 /proc, once in ten seconds at most. Processes that belong to no app's scope are never touched.
 """
+import json
 import os
 import re
 import sys
@@ -27,6 +28,26 @@ ALL_EDGES = 15                          # tiled-edges of a maximised window
 _SCOPE = re.compile(r"^0::(/.*/app\.slice/app-[^/]+\.scope)(?:/|$)", re.M)
 
 given = {}                              # pid -> (its start, the score it had, the one it was given)
+KEPT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "kite-memorder.json")
+
+
+def remember():
+    """For the next kite-powerd, should this one end: else a score that was given would pass for the app's own."""
+    try:
+        with open(KEPT + ".new", "w", encoding="ascii") as f:
+            json.dump(given, f)
+        os.replace(KEPT + ".new", KEPT)
+    except OSError:
+        pass
+
+
+def recall():
+    try:
+        with open(KEPT, encoding="ascii") as f:
+            for pid, (began, own, want) in json.load(f).items():
+                given[int(pid)] = (str(began), int(own), int(want))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
 
 
 def in_sight(views, outputs):
@@ -132,6 +153,7 @@ def apply(views, outputs, busy=()):
         if started(pid) == given[pid][0]:
             set_score(pid, 0)
         given.pop(pid, None)
+    remember()
     return out
 
 

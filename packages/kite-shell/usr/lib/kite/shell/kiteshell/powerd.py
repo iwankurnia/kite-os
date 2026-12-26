@@ -395,6 +395,7 @@ class Daemon:
                                                    GLib.IOCondition.IN | GLib.IOCondition.HUP
                                                    | GLib.IOCondition.ERR, self.on_wayland)
         if self.client is not None:
+            memorder.recall()
             self.pressure = memorder.Pressure(self.short_of_memory)
         log("running: %s%s" % (self.describe(plan), ", live session" if self.live else ""))
         self.feed(self.machine.start(self.clock()))

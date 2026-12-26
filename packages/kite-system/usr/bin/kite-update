@@ -606,7 +606,7 @@ def cache_dir(name):
 
 def cache_sums(folder):
     try:
-        with open(os.path.join(folder, SUMS)) as f:
+        with open(os.path.join(folder, SUMS), errors="replace") as f:
             return checksums(f.read())
     except OSError:
         return {}
@@ -991,10 +991,10 @@ def the_rest():
     but one half of KiteOS is new and the other is not. The rest is installed
     from what had been fetched, without the internet, or nothing is changed
     (apt looks first): the next update does it then. One that had not begun is
-    not begun here."""
+    not begun here. False when a rest is left."""
     paths = pending()
     if not paths or not os.path.exists(os.path.join(cache_dir("pending"), STARTED)):
-        return
+        return True
     if any(there(p) is False for p in paths):
         say("Installing the rest of what was cut off…")
         # What Debian has to add is in apt's archives from the first try; if not, apt
@@ -1007,21 +1007,73 @@ def the_rest():
                        + cmd + KEEP_CONFIG + paths).returncode != 0
                 or not recover()):
             warn("That was not possible now. The next update of KiteOS does it.")
-            return
+            return False
     if pending():                            # (recover() may have settled it)
         settle(paths)
+    return True
 
 
 def complete():
     """--finish: what a power cut left, and nothing else (kite-update-finish.service,
     before the sign-in: a shell of which half is new may not come up, and with
-    it Settings, where a person would find "Repair updates")."""
+    it Settings, where a person would find "Repair updates"). What does not
+    work is kept; after two starts that failed the service leaves it alone
+    (kite-finish-picture counts them)."""
     if not recover():
         warn(REPAIR_HINT)
         return 1
-    the_rest()
+    if not the_rest():
+        return 1
     forget_pending()
     return 0
+
+
+def half_there():
+    """KiteOS's own packages that dpkg does not call installed and whole ("iF", "iU", "iHR"; "hi" is one that is kept back)."""
+    return {pkg for pkg, (status, _v) in installed_kite().items() if status[1:] != "i"}
+
+
+def rescue(get=None, release=None):
+    """recover() could not do it, and KiteOS's own packages are what is half
+    there: one that cannot be set up (its next version may), or one that has to
+    be unpacked again and is not on this disk. They come from RELEASE (else the
+    newest) with everything else in it that is newer, and dpkg itself puts them
+    in: apt refuses to while they are broken. True when all is in order then."""
+    broken, packages = half_there(), installed_kite()
+    if not broken:
+        return False
+    downloads = Downloads(get)
+    try:
+        if release is None:
+            releases = all_releases(get)
+            major = line(lambda p: packages[p][1] if p in packages else None)
+            release = major and (newest_of_line(signed_only(releases), major) or newest_of_line(releases, major))
+        if not release or not signed_only([release]):
+            return False
+        downloads.release_sums(release)      # (before what is pending is let go of)
+    except Exception as e:                   # network, rate limit
+        warn(unreachable(e))
+        return False
+    wanted = {pkg: asset for pkg, _have, _v, asset in
+              plan(release, installed=lambda p: packages[p][1] if p in packages else installed_version(p))}
+    for asset in release.get("assets", []):
+        m = DEB.match(asset.get("name", ""))
+        if m and m.group(1) in broken:
+            wanted[m.group(1)] = asset
+    if not broken <= set(wanted):
+        return False
+    tag = release.get("tag_name", "?")
+    say("Fetching them again from KiteOS %s: %s." % (tag, ", ".join(sorted(wanted))))
+    files = fetch_pending(downloads, release, [wanted[pkg] for pkg in sorted(wanted)], release=tag)
+    if files is None:
+        return False
+    go_on()
+    if not recover():
+        return False
+    if pending() and all(there(p) is not False for p in files):
+        settle(files)
+    forget_pending()
+    return True
 
 
 def recover():
@@ -1308,8 +1360,9 @@ def repair(get=None):
     installed kite-* packages that are damaged, at the version installed
     (from the current cache, else from the release that has it)."""
     say("Repairing the KiteOS packages.")
-    if not recover():
-        warn("The package system is not in order yet; not going on.")
+    if not recover() and not rescue(get):
+        warn("The package system is not in order yet; not going on. “kite-update --previous” goes back "
+             "to the packages from before the last update.")
         return 1
     the_rest()
     forget_pending()
@@ -1422,12 +1475,16 @@ def previous(get=None, is_newer=newer):
     """--previous: put back what the last update replaced (the previous
     cache, downloading what is missing from it); without a record of the
     last update, the release before the installed one (GitHub)."""
-    if not recover():
+    # KiteOS's own packages half there, one that cannot be set up for instance, are what
+    # going back is for: dpkg lays the earlier ones over them.
+    broken = not recover()
+    if broken and not half_there():
         warn("The package system is not in order yet; not going back.")
         return 1
-    forget_pending()
+    if not broken:
+        forget_pending()
     packages = installed_kite()
-    major = line(lambda p: packages[p][1] if p in packages and packages[p][0][1:2] == "i" else None)
+    major = line(lambda p: packages[p][1] if p in packages and (broken or packages[p][0][1:2] == "i") else None)
     if major is None:
         warn(NO_LINE)
         return 1
@@ -1500,16 +1557,24 @@ def previous(get=None, is_newer=newer):
         if paths is None:
             return 1
         say("Installing the earlier packages…")
-        rc = install(paths, downgrade=True) if paths else 0
-        ok = recover()
-        rc = after_all(rc, paths) if ok else rc
+        if broken:
+            go_on()                          # (apt has the rest: a Debian package that takes its place back)
+        if broken and not recover():
+            rc, ok = 1, False
+        elif broken and not pending():       # (settled: that was all)
+            rc, ok = 0, True
+        else:
+            rc = install(paths, downgrade=True) if paths else 0
+            ok = recover()
+            rc = after_all(rc, paths) if ok else rc
         if rc != 0 or not ok:
             if ok:
                 forget_pending()
             warn("Going back did not work%s. %s"
                  % (status_words(rc), "Nothing was changed." if rc == REFUSED else REPAIR_HINT))
             return 1
-        remember_current(paths)
+        if pending():
+            remember_current(paths)
         forget_pending()
     # Debian packages that could not be kept come from Debian now, one by one
     # and last, so that being offline does not stop the rest.
@@ -2019,8 +2084,10 @@ def do(args):
     # An earlier installation left half done is finished first, with the files it
     # had fetched: never install on top of it, nor throw those away before.
     if not recover():
-        print("Not updating on top of an unfinished installation.", file=sys.stderr)
-        return 1
+        if again or not rescue(release=release):
+            print("Not updating on top of an unfinished installation. %s" % REPAIR_HINT, file=sys.stderr)
+            return 1
+        os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), "--again"])
     files = fetch_pending(downloads, release, [asset for _, _, _, asset in todo], release=tag)
     if files is None:
         return 1

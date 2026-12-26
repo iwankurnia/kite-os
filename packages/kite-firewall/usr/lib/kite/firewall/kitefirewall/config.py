@@ -101,7 +101,8 @@ def clean(raw):
         conf["networks"] = {k: v for k, v in networks.items()
                             if valid_uuid(k) and v in PROFILES}
     seen = set()
-    for item in raw.get("allowed") or []:
+    allowed = raw.get("allowed")
+    for item in allowed if isinstance(allowed, list) else []:
         if not isinstance(item, dict):
             continue
         ports = parse_ports(item.get("ports", ""))

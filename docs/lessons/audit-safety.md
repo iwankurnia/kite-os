@@ -12,3 +12,11 @@
 ## Second round (at 722d1bc0)
 The mends of 1, 2, 4, 5, 6 held; patch 19 and the rest of the compositor held. Mended after it: Text Editor compares the file itself at each save (it forgot its warning when closed without an answer, and noticed nothing behind a link or within 0.6 s of
 its own saving); photos with fill bytes; a hand-made note; patch 24, a dark screen that a screen tool switched off for good.
+
+## Third round (updates, start, firewall, memory), mended 26 December, 11:00
+1. Going back that a power cut broke off opened the sign-in in the middle, and could leave the start-up picture for good: the finishing service works from copies in /run (`kite-finish-picture begin`), which the old kite-system does not take away.
+2. A set-up that hangs cost ten minutes at every start: after two failures the service leaves it to "Repair updates" (`pending/gave-up`; a power cut is no failure).
+3. A KiteOS package that cannot be set up, or is half unpacked with nothing on the disk to go on with: `--previous` lays the earlier ones over it with dpkg, `--repair` and the next update fetch the newest release's (`rescue()`). Six cases in tests/update/made_up.py.
+   What stays: cut while 2026.12.19 itself unpacks the new kite-system or kite-shell, a computer has that one's kite-update. The release notes say: plug in.
+4. A pending list that is no text; 5. ModemManager stays where a modem's connection is set up; 6. kite-powerd knows after a restart what scores it gave; 7. `"allowed": true` in firewall.json; 9. what is pending is kept when its rest cannot be installed. All done.
+8. (a signed release's key and older unsigned releases): only once there is a key; in docs/SIGNED-RELEASES.md's hands.
