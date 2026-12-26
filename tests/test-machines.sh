@@ -16,7 +16,11 @@ bad()  { echo "  FAIL $*"; fail=$((fail + 1)); }
 check() { local msg=$1; shift; if "$@"; then ok "$msg"; else bad "$msg"; fi; }
 
 echo "== engine client, containers, compose, docker context, VM XML, snapshots, import, Battery saver"
-if out=$(python3 "$REPO/tests/machines/run.py" 2>&1); then
+# A screen that nobody sees, where there is one to be had (as tests/test-shell.sh): what needs one was
+# passed over without a word.
+run=(env -u WAYLAND_DISPLAY -u DISPLAY)
+if command -v xvfb-run >/dev/null; then run+=(GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1366x768x24"); fi
+if out=$("${run[@]}" python3 "$REPO/tests/machines/run.py" 2>&1); then
     ok "$(echo "$out" | tail -1)"
 else
     echo "$out" | grep -v '^ok ' | tail -80
