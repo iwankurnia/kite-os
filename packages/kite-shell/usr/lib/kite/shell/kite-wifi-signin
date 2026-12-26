@@ -20,6 +20,7 @@ KITE_WIFI_SIGNIN_URL and KITE_WIFI_SIGNIN_FLAGS: tests only.
 import fcntl
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -102,7 +103,7 @@ def main():
     argv = command(profile, url)
     if argv is None:
         return subprocess.run(["gio", "open", url]).returncode
-    argv += os.environ.get("KITE_WIFI_SIGNIN_FLAGS", "").split()
+    argv += shlex.split(os.environ.get("KITE_WIFI_SIGNIN_FLAGS", ""))
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
 

@@ -21,6 +21,8 @@ STATES = {1: LIMITED, 2: PORTAL, 3: LIMITED, 4: FULL}
 WORDS = {PORTAL: "Sign-in needed", LIMITED: "No internet"}
 BY_HAND_S = 120             # a password, a slow address: a network joined longer ago was not just now
 SIGN_IN = "/usr/lib/kite/shell/kite-wifi-signin"
+RUN_APP = "/usr/lib/kite/shell/kite-run-app"
+WINDOW = "brave-network-test.debian.org__nm-Default.desktop"
 
 
 def internet(client, proxy=None):
@@ -78,8 +80,11 @@ def joined_by_hand(ssid, now=None):
 def sign_in(done=None):
     """Open the network's sign-in page; DONE() when its window is closed."""
     from gi.repository import Gio, GLib
+    argv = [os.environ.get("KITE_WIFI_SIGNIN", SIGN_IN)]
+    if os.access(RUN_APP, os.X_OK):             # a browser: in a scope of its own, not the desktop's
+        argv = [RUN_APP, "--id", WINDOW, "--"] + argv
     try:
-        process = Gio.Subprocess.new([os.environ.get("KITE_WIFI_SIGNIN", SIGN_IN)], Gio.SubprocessFlags.NONE)
+        process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
     except GLib.Error as e:
         print("kiteshell.netcheck: %s" % e.message, flush=True)
         return None
