@@ -12,7 +12,7 @@ import film as F
 import puppet as P
 from film import H, W
 
-BLUE, GREY = (50, 80, 200), (70, 70, 74)
+BLUE, GREY, RED = (50, 80, 200), (70, 70, 74), (200, 40, 40)
 
 
 def stands(s, what):
@@ -187,8 +187,7 @@ def the_other_screen_instead(s):
         s.settle()
         s.ok("it closes as ever", not state()["open"])
     finally:
-        configure(**{here: "%dx%d@60000" % (F.PW, F.PH), there: f"{W}x{H}"})
-        s.ipc.ask("wayfire/destroy-headless-output", output=there)
+        configure(**{here: "%dx%d@60000" % (F.PW, F.PH), there: "off"})
         s.wait(lambda: False, 1.2)
     s.reset()
     stands(s, "windows open as ever")
@@ -226,6 +225,39 @@ def a_pen_comes_near(s):
         s.ok(f"{button}: not on the mouse either", s.view("held")["geometry"] == there, str(s.view("held")["geometry"]))
         s.windows.pop("held").gone()
     s.park()
+    stands(s, "windows open as ever")
+
+
+def locked_while_the_screen_goes(s):
+    """The only screen is switched off and on while locked: the same lock screen goes on, and the desktop is never seen."""
+    def screen(on):
+        s.ipc.ask("wayfire/set-config-options", **{"output:HEADLESS-1/mode": "%dx%d@60000" % (F.PW, F.PH) if on else "off"})
+
+    s.window("secret", RED, (0, 0, W, H - 48))
+    c = P.Client(s.out)
+    c.lock()
+    c.lock_page.draw(P.plain(*c.lock_size, BLUE))
+    s.wait(lambda: False, 0.3)
+    s.ok("locked", F.share(s.picture(), BLUE, 6) > 0.99)
+    for _ in range(3):
+        old = c.lock_page, c.lock_role
+        c.outputs.clear()
+        screen(False)
+        s.wait(lambda: False, 0.2)
+        screen(True)
+        s.wait(lambda: c.sync() or len(c.outputs) > 1)
+        s.ok("the desktop is not seen while there is no page", F.share(s.picture(), RED, 40) == 0)
+        c.names["wl_output"] = (c.outputs[-1], 1)
+        c.page_again()                          # (the old page is taken away later, or never: gtk-session-lock)
+        c.lock_page.draw(P.plain(*c.lock_size, BLUE))
+        s.wait(lambda: F.share(s.picture(), BLUE, 6) > 0.99)
+        s.ok("the page is back, by the same program", F.share(s.picture(), BLUE, 6) > 0.99)
+        old[1].destroy()
+        old[0].gone()
+    c.unlock()
+    s.wait(lambda: False, 1.2)
+    s.ok("unlocked", F.share(s.picture(), RED, 40) > 0.5)
+    s.reset()
     stands(s, "windows open as ever")
 
 
@@ -319,4 +351,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, half_a_window, before_the_beginning, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, odd_requests, types_at_once]
+ENDS = [closed_menu, half_a_window, before_the_beginning, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once]

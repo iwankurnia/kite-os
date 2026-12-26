@@ -112,6 +112,11 @@ class Client:
         self.locking = self.bind(self.sl.ExtSessionLockManagerV1, 1).lock()
         self.locked = False
         self.locking.dispatcher["locked"] = lambda _l: setattr(self, "locked", True)
+        self.page_again()
+
+    def page_again(self):
+        """A page for the screen there is now."""
+        self.surfaces.pop("lock", None)
         self.lock_page = Surface(self, "lock")
         self.lock_role = self.locking.get_lock_surface(self.lock_page.surface, self.bind(self.wl.WlOutput, 1))
 
@@ -187,7 +192,8 @@ class Surface:
             self.last.destroy()
         self.view.destroy()
         self.surface.destroy()
-        del self.client.surfaces[self.name]
+        if self.client.surfaces.get(self.name) is self:
+            del self.client.surfaces[self.name]
         if sync:
             self.client.sync()
 
