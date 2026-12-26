@@ -1973,6 +1973,11 @@ def lacking(paths, installed=None):
             new[fields["Package"]] = fields
             for name in (fields.get("Provides") or "").split(","):
                 provided.add(name.split("(")[0].strip())
+    rows = run(["dpkg-query", "-W", "-f", "${Package}\t${Provides}\n", "kite-*"], capture=True).stdout or ""
+    for name, _tab, names in (row.partition("\t") for row in rows.splitlines()):
+        if name in have and name not in new:         # one that stays as it is
+            provided.update(n.split("(")[0].strip() for n in names.split(","))
+    provided.discard("")
     have.update((name, fields.get("Version", "")) for name, fields in new.items())
 
     def fits(rule):

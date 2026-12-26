@@ -93,15 +93,18 @@ if [ "$1" = configure ]; then
     # kite-language: begin
     # The computer's language is in /etc/locale.conf, and /etc/default/locale
     # is Debian's link to it. KiteOS's setup had put a file of its own there,
-    # which hid what Settings wrote later. The newer of the two counts.
+    # which hid what Settings wrote later. The newer of the two that name a language counts.
     old=/etc/default/locale new=/etc/locale.conf
+    named() { grep -qE "^[[:space:]]*(export[[:space:]]+)?LANG=[\"']?[A-Za-z]" "$1" 2>/dev/null; }
     if [ -f "$old" ] && [ ! -L "$old" ]; then
-        if [ ! -s "$new" ] || [ -n "$(find "$old" -newer "$new")" ]; then
+        # (in older Debian it was the other way round: locale.conf the link)
+        if named "$old" && { [ -L "$new" ] || ! named "$new" || [ -n "$(find "$old" -newer "$new")" ]; }; then
             cp "$old" "$new.kite-new" && mv -T "$new.kite-new" "$new" || true
         fi
-        if [ -s "$new" ]; then
+        if [ ! -L "$new" ] && named "$new"; then
             ln -sfn ../locale.conf "$old.kite-new" && mv -T "$old.kite-new" "$old" || true
         fi
+        rm -f "$new.kite-new" "$old.kite-new" || true
     fi
     # kite-language: end
     # kite-password-guard: begin

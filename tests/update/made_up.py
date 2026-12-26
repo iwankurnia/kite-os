@@ -279,6 +279,12 @@ def short_release():
     publish("v2026.12.20")
     code, said = run()
     check("one that needs a new package of the release's gets it", code == 0 and kites() == dict(TWO, **{"kite-unheard-of": "1.0"}) and sound(), (code, said, kites()))
+    fresh()
+    shutil.rmtree(HUB + "/releases/v2026.12.20")
+    deb(HUB + "/releases/v2026.12.20", "kite-storage", "1.3.2", "kite-desktop")
+    publish("v2026.12.20")
+    code, said = run()
+    check("one that needs what an installed one stands for goes in", code == 0 and kites()["kite-storage"] == "1.3.2" and sound(), (code, said, kites()))
     for name in ("kite-shell", "kite-storage"):
         torn(name)
         packages(HUB + "/releases/v2026.12.21", 3)
