@@ -28,3 +28,9 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SHOULD Q1. "That is not a number. Type the digits the device shows." is a dead end:** the wrong code has been answered with "Rejected" already (`quick.Bluetooth.answer` takes the question away before it looks at the text), so the digits typed next go nowhere: the question closes without a word and nothing is paired. A wrong code should leave the question open.
 - **SMALL Q2.** The question has the same pale grey for its title, its words and the code: the code to compare, the one thing to look at, does not stand out (picture r.png). Nothing in it has the keyboard when a code is only compared, so Enter does nothing.
 - **SMALL Q3.** Long names of devices end in "…" without a tooltip.
+
+## App Centre
+- **SMALL A1.** "Uninstall in App Centre…" opens the app's menu with "Move to the external disk" picked, above "Uninstall": somebody who asked for Uninstall and presses Enter moves the app. Uninstall should have the keyboard (picture v.png).
+- **SMALL A2.** `--page` and `--app`: the page is right, but the keyboard's frame is drawn round "Home" in the side bar.
+- **SMALL A3.** "Kept twice": the row is a path ("/home/kite/Videos.kept-20261227031500"), cut at its end, where the only part is that tells the two apart; a long name shows neither. "Show both" (and the notification's button) opens two windows almost on top of each other on 1366 x 768, so one sees one folder: side by side would show both. Picture u.png.
+- **SMALL A4.** "Calculator is not in this list. It did not come from Debian or Flathub ...": "Debian" is no word for a person at home, and Brave, Claude and VS Code are in the list without having come from it. Its button is "OK" where the other questions say "Close".
