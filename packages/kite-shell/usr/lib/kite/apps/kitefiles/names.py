@@ -8,6 +8,8 @@ import time
 import unicodedata
 from urllib.parse import quote, unquote, urlparse
 
+from kiteapps.common import kitetime
+
 # ------------------------------------------------------------------ sizes --
 
 
@@ -58,19 +60,19 @@ def format_eta(seconds):
 
 def format_date(ts, now=None):
     """Modified dates in the list: 'Today, 14:40', 'Yesterday, 09:12',
-    '20 Nov, 14:40' this year, '20 Nov 2025' before."""
+    '20 Nov, 14:40' this year, '20 Nov 2025' before (2:40 pm on a clock of 12 hours)."""
     if not ts:
         return ""
     now = time.time() if now is None else now
     t = time.localtime(ts)
     n = time.localtime(now)
     if (t.tm_year, t.tm_yday) == (n.tm_year, n.tm_yday):
-        return "Today, %s" % time.strftime("%H:%M", t)
+        return "Today, %s" % kitetime.clock(t)
     y = time.localtime(now - 86400)
     if (t.tm_year, t.tm_yday) == (y.tm_year, y.tm_yday):
-        return "Yesterday, %s" % time.strftime("%H:%M", t)
+        return "Yesterday, %s" % kitetime.clock(t)
     if t.tm_year == n.tm_year:
-        return "%d %s, %s" % (t.tm_mday, time.strftime("%b", t), time.strftime("%H:%M", t))
+        return "%d %s, %s" % (t.tm_mday, time.strftime("%b", t), kitetime.clock(t))
     return "%d %s %d" % (t.tm_mday, time.strftime("%b", t), t.tm_year)
 
 
@@ -78,7 +80,7 @@ def format_date_long(ts):
     if not ts:
         return "Unknown"
     t = time.localtime(ts)
-    return "%d %s %d, %s" % (t.tm_mday, time.strftime("%b", t), t.tm_year, time.strftime("%H:%M", t))
+    return "%d %s %d, %s" % (t.tm_mday, time.strftime("%b", t), t.tm_year, kitetime.clock(t))
 
 
 def format_mode(mode):

@@ -8,10 +8,10 @@ last save (kitenotes.sync); nothing else runs in the background.
 """
 import copy
 import os
-import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+import kitetime
 import kiteui
 
 from . import canvas as canvas_mod
@@ -1778,7 +1778,7 @@ class NotesWindow(kiteui.Window):
     def _show_sync(self):
         state = self.sync_status.get("state", "local")
         when = self.sync_status.get("when")
-        at = time.strftime("%H:%M", time.localtime(when)) if when else None
+        at = kitetime.clock(when) if when else None
         lines = {
             "local": ("Saved on this computer", "kite-notes-local-symbolic"),
             "idle": ("Up to date%s" % (" at %s" % at if at else ""), "kite-notes-synced-symbolic"),

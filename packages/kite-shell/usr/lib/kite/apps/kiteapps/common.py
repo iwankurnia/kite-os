@@ -8,6 +8,11 @@ import tempfile
 
 UI_DIR = os.environ.get("KITE_UI_DIR", "/usr/lib/kite/ui")
 APPS_CSS = os.environ.get("KITE_APPS_CSS", "/usr/share/kite/apps/apps.css")
+_UI = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "ui")
+if _UI not in sys.path:
+    sys.path.append(_UI)         # the toolkit beside these apps; use_toolkit() puts the chosen one first
+
+import kitetime  # noqa: E402, F401  (common.kitetime: the clock of 12 or 24 hours for every app)
 
 
 def config_dir():

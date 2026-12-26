@@ -516,6 +516,8 @@ class FolderView(Gtk.Box):
         self.connect("destroy", lambda *_: self.stop())
         self.connect("destroy", lambda *_: self._fit_source and GLib.source_remove(self._fit_source))
         self.connect("destroy", lambda *_: self.tap.cancel())    # no hold timer outlives the view
+        names.kitetime.follow(self._dates_again)
+        self.connect("destroy", lambda *_: names.kitetime.forget(self._dates_again))
 
     @staticmethod
     def _new_store():
@@ -1067,6 +1069,13 @@ class FolderView(Gtk.Box):
         return [e.name, names.ltr_name(shown), names.row_path(e.path),
                 ic.get(e.gicon, self.grid_icon, scale), ic.get(e.gicon, LIST_ICON, scale),
                 size, type_text, names.format_date(e.mtime), e.is_dir, e.path not in self.cut_paths]
+
+    def _dates_again(self):
+        """Settings changed the clock to 12 or 24 hours: the dates that are shown follow."""
+        for e in self.entries:
+            it = self._iter_for(e.path)
+            if it is not None:
+                self.store.set_value(it, 7, names.format_date(e.mtime))
 
     def _append(self, e, position=None):
         values = self._row_values(e)

@@ -12,6 +12,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
+import kitetime  # noqa: E402
 import kiteui  # noqa: E402
 
 from . import builds, containers, ui_dialog, util  # noqa: E402
@@ -20,7 +21,7 @@ from .ui_images import DetailPage  # noqa: E402
 from .ui_table import Column, Item, Line, Table, name_cell, set_sub, text_cell  # noqa: E402
 
 COLUMNS = (Column("status", "Status", 92, keep=5), Column("steps", "Steps", 150, keep=2), Column("took", "Took", 90, keep=3, right=True),
-           Column("started", "Started", 118, keep=4))
+           Column("started", "Started", containers.when_width(), keep=4))
 STATES = {"running": ("Building", "accent", "busy"), "done": ("Built", None, "running"), "failed": ("Failed", "warning", "failed"),
           "stopped": ("Stopped", None, "stopped")}
 FILTERS = [("all", "All"), ("done", "Built"), ("failed", "Failed")]
@@ -435,7 +436,7 @@ class BuildDetail(DetailPage):
                 text = "# %s: %s" % (record["file"], e.strerror)
             self.source.get_buffer().set_text(text)
             facts = [("Image", record.get("tag")), ("Image ID", said.get("image")), ("Folder", record["folder"]), ("Dockerfile", record["file"]),
-                     ("Stage", record.get("target")), ("Started", time.strftime("%-d %b %Y, %H:%M:%S", time.localtime(record["started"]))),
+                     ("Stage", record.get("target")), ("Started", kitetime.at("%-d %b %Y, ", record["started"], seconds=True)),
                      ("Took", took(record)), ("Steps", steps_of(record)), ("Cache", "Not used" if record.get("fresh") else "Used"),
                      ("Engine", record.get("engine"))]
             groups = [("General", [(k, str(v)) for k, v in facts if v])]
