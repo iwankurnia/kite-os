@@ -42,6 +42,7 @@ MODULES += ("cliphist", "emoji", "screenreader")     # Super+V, Super+., the scr
 MODULES += ("indexer",)     # Start's file search: the indexer with the session, paused in Battery saver (2026-12-20)
 MODULES += ("portal",)      # the exact accent for Flathub apps, through the settings portal (2026-12-21)
 MODULES += ("crashnotice",)  # after a kernel crash: one notification at sign-in, Report a problem (2026-12-21)
+MODULES += ("storagenotes",)  # App Centre kept both copies of a moved folder: told once (2026-12-27)
 MODULES += ("castui",)     # Cast to a wireless display: the `cast` action (Super+K); nothing runs until it is used
 MODULES += ("project",)    # Super+P: how a second screen is used (2026-12-23); nothing runs until it is pressed
 FIRST = ("wallpaper", "panel")

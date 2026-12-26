@@ -67,6 +67,8 @@ while IFS='=' read -r name value; do
 done < <(cat "${KITE_PROXY_FILE:-/etc/kite/proxy}" 2>/dev/null || true)
 unset name value
 
+# (App Centre shows this line in place of its own "Done.")
+partial() { printf 'kite-storage: partial: %s\n' "$*"; }
 log()  { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
 warn() { printf '%s: warning: %s\n' "$PROG" "$*" >&2; }
 die()  { printf '%s: error: %s\n' "$PROG" "$*" >&2; exit 1; }
@@ -157,6 +159,49 @@ hold_on() {
     HOLDER=$!
 }
 let_go() { [ -z "${HOLDER:-}" ] || kill "$HOLDER" 2>/dev/null || true; HOLDER=; }
+# Whoever's folder it is has to hear that two of it are there now: a note in a folder the
+# desktop watches (kiteshell/storagenotes.py; App Centre lists them too). Only that person can
+# read it, or the administrators where the folder is no one's own. Written before the folder
+# gets its other name and given out after it: a cut between the two is made good by heal.
+#   note WHY FOLDER OTHER [USER]     then: note_out
+# WHY: kept (the copies differ), anew (OTHER was made meanwhile), before (OTHER has what was in
+# it), late (written to during the move), older (OTHER was on the disk already)
+NOTES=$STATE_DIR/notes
+NOTE=
+note() {
+    local who=${4:-} name uid home _
+    NOTE=
+    [[ "$2$3" != *[$'\t\n']* ]] || return 0
+    if [ -z "$who" ] || [ "$who" = - ]; then
+        who=
+        while IFS=: read -r name _ uid _ _ home _; do
+            (( uid >= 1000 && uid < 60000 )) && [ "${home:-/}" != / ] && [[ "$2" == "$home"/* ]] || continue
+            who=$name; break
+        done < <(getent passwd)
+    fi
+    { mkdir -p "$NOTES" && chmod 755 "$NOTES" && NOTE=$(mktemp "$NOTES/.$(date +%Y%m%d%H%M%S)-XXXXXX"); } || { NOTE=; return 0; }
+    if ! { printf '%s\t%s\t%s\n' "$1" "$2" "$3" > "$NOTE" && sync "$NOTE"; }; then rm -f "$NOTE"; NOTE=; return 0; fi     # (a full disk)
+    if [ -n "$who" ]; then chown "$who" "$NOTE" && chmod 400 "$NOTE" || true
+    else chgrp sudo "$NOTE" && chmod 440 "$NOTE" || true; fi
+}
+note_out() {
+    [ -z "$NOTE" ] || mv -T "$NOTE" "$NOTES/$(basename "$NOTE" | cut -c2-)" || true
+    NOTE=
+}
+notes_left() { compgen -G "$NOTES/[0-9]*" >/dev/null || compgen -G "$NOTES/.[0-9]*" >/dev/null; }
+# (with the lock) Notes a cut left half way: given out where the other folder came to be.
+# One whose other folder was deleted since has done its work.
+notes_heal() {
+    local f other _
+    for f in "$NOTES"/[0-9]*; do
+        IFS=$'\t' read -r _ _ other < "$f" || other=
+        [ -n "$other" ] && { [ -e "$other" ] || [ ! -d "$(dirname "$other")" ]; } || rm -f "$f"
+    done
+    for f in "$NOTES"/.[0-9]*; do
+        IFS=$'\t' read -r _ _ other < "$f" || other=
+        if [ -n "$other" ] && [ -e "$other" ]; then NOTE=$f; note_out; else rm -f "$f"; fi
+    done
+}
 cut_here() { [ "${KITE_TEST_CUT:-}" != "$1" ] || kill -KILL $$; }       # (tests: the power goes at this moment)
 
 # --------------------------------------------------------- external disk --
@@ -294,13 +339,20 @@ moving_name() {
     echo "$name"
 }
 
+# (relocate_dir's and unrelocate_dir's variables: orig, user)
 # Delete OLD, whose copy is in place; not when something was still written to
-# it after SINCE (a program that stands in the folder itself, say).
+# it after SINCE (a program that stands in the folder itself, say): then it is kept beside NAME.
 drop_moved() {
-    local old=$1 since=$2 late
+    local old=$1 since=$2 name=$3 aside late
     late=$(find "$old" -xdev ! -type d -newerct "@$since" -print -quit 2>/dev/null) || late=unknown
     if [ -n "$late" ] || [ -n "$(writers "$old")" ]; then
-        warn "$old is kept: something was written to it while it was moved, and may be only there"
+        aside="$name.kept-$(date +%Y%m%d%H%M%S)"
+        note late "$orig" "$aside" "${user:-}"
+        cut_here late1
+        mv -T "$old" "$aside" || aside=$old
+        cut_here late2
+        note_out
+        partial "“$orig” was moved, but something was written to it meanwhile. What was in it before is kept in “$aside”: look at both before you delete one."
         return 0
     fi
     rm -rf --one-file-system "$old"
@@ -326,7 +378,10 @@ drop_copy() {
         rm -rf --one-file-system "$copy"
     else
         aside="$3.kept-$(date +%Y%m%d%H%M%S)"
+        note kept "$orig" "$aside" "${user:-}"
         mv -T "$copy" "$aside" || return 0
+        cut_here note1
+        note_out
         warn "a move of $orig was broken off, and $aside has something that is not in $kept: look at it before you delete it"
     fi
 }
@@ -336,9 +391,11 @@ drop_copy() {
 # disk since, so nothing is deleted on trust (drop_copy). What cannot be told now, as with
 # the disk away, stays in the list for the next time.
 heal() {
-    [ -f "$MOVING" ] || return 0
+    [ -f "$MOVING" ] || notes_left || return 0
     move_lock -n || { move_unlock; return 0; }          # somebody is at it: nothing was broken off
-    local op kind pkg user orig ext moving since disk
+    notes_heal
+    [ -f "$MOVING" ] || { move_unlock; return 0; }
+    local op kind pkg user orig ext moving since disk aside
     while IFS=$'\t' read -r op kind pkg user orig ext moving since disk; do
         [ -n "${since:-}" ] || continue
         [ "$user" != - ] || user=
@@ -361,7 +418,9 @@ make_way() {
     [ -L "$orig" ] || [ -z "$(writers "$orig")" ] || { warn "$orig: a move was broken off, and what was in it is in $1; close the programs that use the folder"; return 1; }
     [ -L "$orig" ] || ! rmdir "$orig" 2>/dev/null || return 0
     aside="$orig.new-$(date +%Y%m%d%H%M%S)"
+    note anew "$orig" "$aside" "${user:-}"
     mv -T "$orig" "$aside" || return 1
+    note_out
     warn "$orig was made anew after a move had been broken off: that one is $aside now"
 }
 heal_out() {
@@ -384,7 +443,12 @@ heal_out() {
     if ! right_disk || [ ! -d "$ext" ]; then
         if [ -d "$orig" ] && [ ! -L "$orig" ]; then     # begun afresh here: the rest gets a name that is seen
             state_del "$orig" || return 1
-            [ ! -d "$moving" ] || mv -T "$moving" "$orig.kept-$(date +%Y%m%d%H%M%S)" || return 1
+            if [ -d "$moving" ]; then
+                aside="$orig.kept-$(date +%Y%m%d%H%M%S)"
+                note kept "$orig" "$aside" "${user:-}"
+                mv -T "$moving" "$aside" || return 1
+                note_out
+            fi
             warn "$orig: what was in it before is on the disk it was moved to, and what was still here is beside it (.kept-…)"
             return 0
         fi
@@ -398,6 +462,7 @@ heal_out() {
         state_add "$kind" "$pkg" "$user" "$orig" "$ext" || return 1
     else
         state_del "$orig" || return 1
+        note before "$orig" "$ext" "${user:-}"; note_out
         warn "$orig was made anew after a move had been broken off: what was in it before is in $ext"
     fi
     [ ! -d "$moving" ] || drop_copy "$moving" "$ext" "$orig"
@@ -455,6 +520,7 @@ heal_back() {
     [ ! -d "$moving" ] || [ -e "$ext" ] || mv -T "$moving" "$ext" || return 1
     [ ! -d "$orig.kite-restoring" ] || [ ! -d "$ext" ] || drop_copy "$orig.kite-restoring" "$ext" "$orig"
     state_del "$orig"
+    note before "$orig" "$ext" "${user:-}"; note_out
     warn "$orig: bringing it back was broken off, and something else is in its place: what was in it is in $ext"
 }
 pending() { [ -f "$MOVING" ] && [ -n "$(O=$1 awk -F'\t' '$5 == ENVIRON["O"]' "$MOVING")" ]; }
@@ -477,7 +543,9 @@ relocate_dir() {
         local stale
         stale="$ext.stale-$(date +%Y%m%d%H%M%S)"
         warn "$ext already exists, keeping it as $stale"
-        mv "$ext" "$stale"
+        note older "$orig" "$stale" "${user:-}"
+        mv -T "$ext" "$stale"
+        note_out
     fi
     local need have
     need=$(dir_mib "$orig")
@@ -511,7 +579,7 @@ relocate_dir() {
     cut_here out4
     moving_drop "$orig" || die "$orig has its place, but what it was before could not be deleted ($moving): make room on the disk and try again"
     cut_here out-drop
-    drop_moved "$moving" "$since"
+    drop_moved "$moving" "$since" "$orig"
     cut_here out5
     moving_del "$orig"
     let_go
@@ -563,7 +631,7 @@ unrelocate_dir() {
     sync -f "$orig"
     moving_drop "$orig" || die "$orig has its place, but what it was before could not be deleted ($moving): make room on the disk and try again"
     cut_here back-drop
-    drop_moved "$moving" "$since"
+    drop_moved "$moving" "$since" "$ext"
     cut_here back6
     moving_del "$orig"
     let_go

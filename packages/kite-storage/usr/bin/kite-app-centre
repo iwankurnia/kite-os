@@ -64,6 +64,7 @@ KS = "/usr/sbin/kite-storage"
 KS_REFRESH = "/usr/lib/kite/storage/refresh"         # no password for whoever sits here
 KITE_UPDATE = "/usr/bin/kite-update"
 CONF = os.environ.get("KITE_STORAGE_CONF", "/etc/kite/storage.conf")
+KEPT_NOTES = os.environ.get("KITE_STORAGE_NOTES", "/var/lib/kite/storage/notes")
 APPS_DIR = "/usr/share/applications"
 DEFAULT_MOUNT = "/mnt/kite-external"
 LINUX_FS = ("ext4", "ext3", "btrfs", "xfs", "f2fs")
@@ -186,6 +187,26 @@ def moved_apps(moved, user):
 def moved_folders(moved, user):
     """Folders moved with move-dir: this user's and system-wide ones."""
     return [e for e in moved if e["pkg"] == "folder" and e["user"] in ("", user)]
+
+
+def kept_folders(folder=None):
+    """[(folder, the other one)]: what a move kept twice (kite-storage's notes,
+    readable for whoever's folder it is), for as long as both are there."""
+    folder, out = folder or KEPT_NOTES, []
+    for path in sorted(glob.glob(os.path.join(folder, "[0-9]*"))):
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape") as f:
+                parts = f.readline(65536).rstrip("\n").split("\t")
+        except OSError:                          # somebody else's
+            continue
+        if len(parts) == 3 and os.path.isdir(parts[2]) and (parts[1], parts[2]) not in out:
+            out.append((parts[1], parts[2]))
+    return out
+
+
+def shown(path):
+    """A path as a label can show it, whatever bytes are in it."""
+    return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
 def parse_df(text):
@@ -1387,7 +1408,7 @@ def collect_overview(user):
             "external": df.get(mount) if state == "ready" else None,
             "status_text": (status_text + err).strip() or "kite-storage status failed (%d)" % rc,
             "moved": status["moved"], "apps": apps, "sizes": sizes, "user": user,
-            "flatpaks": installed_flatpak_rows()}
+            "flatpaks": installed_flatpak_rows(), "kept": kept_folders()}
 
 
 def collect_system_updates():
@@ -3459,7 +3480,32 @@ class AppCentre:
             trail = [label(f["state"], dim=True)] if f["state"] != "ok" else []
             row_body(row, app_image("folder", 24), path, *(trail + [button("Bring back", self.restore_folder, f["path"])]))
             self.st_folders.pack_start(row, False, False, 0)
+        kept = ov.get("kept") or []
+        if kept:
+            self.st_folders.pack_start(heading("Kept twice"), False, False, 6)
+            self.st_folders.pack_start(label("Something came between while these were moved, so both folders were "
+                                             "kept. Look at both before you delete one.", dim=True, wrap=True),
+                                       False, False, 0)
+        for folder, other in kept:
+            row = Gtk.Box(spacing=10)
+            path = label(shown(other), ellipsize=True)
+            if kiteui:
+                kiteui.tooltip_when_cut(path)
+            row_body(row, app_image("folder", 24), path, button("Show both", self.show_both, folder, other))
+            self.st_folders.pack_start(row, False, False, 0)
         self.st_folders.show_all()
+
+    def show_both(self, *folders):
+        """Both in Files; without it (KiteOS's), in whatever opens folders."""
+        folders = [f for f in folders if os.path.isdir(f)]
+        try:
+            if shutil.which("kite-files"):
+                subprocess.Popen(["kite-files"] + folders, stdin=subprocess.DEVNULL, start_new_session=True)
+            else:
+                for f in folders:
+                    Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(f, None), None)
+        except (GLib.Error, OSError) as e:
+            self.message("Files could not be opened.", str(e))
 
     def show_kiteos_updates(self, r):
         self.up_kite_btn.set_visible(False)
@@ -3981,8 +4027,8 @@ class AppCentre:
             for piece in pieces:
                 self.log(piece + "\n")
                 note = task_note(piece)
-                if note:
-                    self.task_note = note
+                if note and note not in (self.task_note or "").split("\n"):
+                    self.task_note = "\n".join(filter(None, (self.task_note, note)))
                 f = progress.feed(piece) if progress is not None else None
                 if f is not None and f != last:
                     last = f
