@@ -711,6 +711,7 @@ class Tree:
     def __init__(self):
         self.dirs = []                  # every folder rsync will go into, the outer ones first
         self.links = {}                 # the symbolic links: {place: where they lead, by their words}
+        self.whole = True               # `find` was there and came to its end
         self.volumes = []               # folders that are a file system of their own (a btrfs subvolume, a mount)
 
 
@@ -735,6 +736,7 @@ def look_through(top, rel="", run=None, tree=None):
         argv += ["("] + sum((["-o", "-path", literal(os.path.join(top, p))] for p in skip), [])[1:] + [")", "-prune", "-o"]
     argv += ["-type", "d", "-printf", "d%D\\0%P\\0\\0", "-o", "-type", "l", "-printf", "l\\0%P\\0%l\\0"]
     out = (run or _output)(gentle(argv)).split(b"\0")
+    tree.whole = tree.whole and out[0][:1] == b"d"          # (TOP itself comes first)
     device = None
     for n in range(0, len(out) - 2, 3):
         what, name, to = out[n].decode("ascii", "replace"), os.fsdecode(out[n + 1]), os.fsdecode(out[n + 2])
@@ -1171,7 +1173,8 @@ class Run:
         self.proc = None
         self.problems = self.skipped = 0
         self.problem_names = []
-        self.vanished = []                      # what was there when rsync looked and gone when it came to copy it
+        self.gone = 0
+        self.vanished = []                      # (the first 5,000 of them)  what was there when rsync looked and gone when it came to copy it
         self.stage = None
         self.stopping = False
         self.last_progress = 0.0
@@ -1247,13 +1250,14 @@ class Run:
             return b""
         if self.stopping:
             self.on_term(None, None)
-        return self.proc.communicate()[0]
+        out = self.proc.communicate()[0]
+        return out if self.proc.returncode >= 0 else b""        # (1: a folder it may not read, nor may rsync)
 
     def not_whole(self, folder):
         """Did something of the moved FOLDER escape: gone when rsync came to
         it, but there again now, or gone with the folder it was in (renamed)?"""
         tops = [folder.source] + ([os.path.join(self.stage, folder.rel)] if self.stage else [])
-        return not os.path.isdir(folder.source) or any(
+        return not os.path.isdir(folder.source) or self.gone > len(self.vanished) or any(
             inside(path, top) and (os.path.lexists(path) or not os.path.isdir(os.path.dirname(path)))
             for path in self.vanished for top in tops)
 
@@ -1316,7 +1320,7 @@ class Run:
                  and link_on_the_way(newest, m.rel)]
         # The same for a folder, however deep, that was a link when the last backup was made.
         turned = [rel for rel in turned_real(self.tree.dirs, newest) if not any(inside(rel, m.rel) for m, _folder in first)]
-        if len(turned) > 200:                   # (all at once: no older backup to compare with is safe too)
+        if len(turned) > 200 or not self.tree.whole:        # (or nobody knows: no older backup to compare with is safe too)
             newest, turned = None, []
         for rel in turned:
             within = next((folder for m, folder in moved if folder is not None and inside(rel, m.rel)), None)
@@ -1384,7 +1388,7 @@ class Run:
                     skipped_links=skipped if one_copy(family) else 0,
                     problems=len(closed) + (max(1, self.problems) if code == 23 else 0),
                     problem_names=(list(dict.fromkeys(volume_name(p) for p in closed)) +
-                                   (self.problem_names if code == 23 else []))[:3], vanished=len(self.vanished),
+                                   (self.problem_names if code == 23 else []))[:3], vanished=self.gone,
                     label=config.get("label") or "")
         self.emit("done", stats["total"], stats["changed"], skipped, name)
         return OK
@@ -1449,7 +1453,9 @@ class Run:
                 line = _plain_names(raw.rstrip(b"\n"))
                 gone = VANISHED_RE.match(line)
                 if gone:                                # (a folder is said once; what was in it was not looked at yet)
-                    self.vanished.append(os.path.normpath(gone.group(1)))
+                    self.gone += 1
+                    if self.gone <= 5000:
+                        self.vanished.append(os.path.normpath(gone.group(1)))
                 line = _shown(line)
                 if line.startswith("rsync:"):         # one file or folder that could not be copied
                     self.problems += 1

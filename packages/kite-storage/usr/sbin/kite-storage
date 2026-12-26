@@ -195,11 +195,11 @@ notes_heal() {
     local f other _
     for f in "$NOTES"/[0-9]*; do
         IFS=$'\t' read -r _ _ other < "$f" || other=
-        [ -n "$other" ] && { [ -e "$other" ] || [ ! -d "$(dirname "$other")" ]; } || rm -f "$f"
+        [ -n "$other" ] && { [ -e "$other" ] || [ -L "$other" ] || [ ! -d "$(dirname "$other")" ]; } || rm -f "$f"
     done
     for f in "$NOTES"/.[0-9]*; do
         IFS=$'\t' read -r _ _ other < "$f" || other=
-        if [ -n "$other" ] && [ -e "$other" ]; then NOTE=$f; note_out; else rm -f "$f"; fi
+        if [ -n "$other" ] && { [ -e "$other" ] || [ -L "$other" ]; }; then NOTE=$f; note_out; else rm -f "$f"; fi
     done
 }
 cut_here() { [ "${KITE_TEST_CUT:-}" != "$1" ] || kill -KILL $$; }       # (tests: the power goes at this moment)
@@ -349,7 +349,11 @@ drop_moved() {
         aside="$name.kept-$(date +%Y%m%d%H%M%S)"
         note late "$orig" "$aside" "${user:-}"
         cut_here late1
-        mv -T "$old" "$aside" || aside=$old
+        if ! mv -T "$old" "$aside"; then
+            aside=$old
+            [ -z "$NOTE" ] || rm -f "$NOTE"
+            note late "$orig" "$aside" "${user:-}"
+        fi
         cut_here late2
         note_out
         partial "“$orig” was moved, but something was written to it meanwhile. What was in it before is kept in “$aside”: look at both before you delete one."

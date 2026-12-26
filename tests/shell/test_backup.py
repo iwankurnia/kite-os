@@ -1170,6 +1170,34 @@ def test_a_moved_folder_under_a_folder_that_is_a_link(tmp_path, absolute, older)
 
 
 @needs_rsync
+def test_the_same_on_a_drive_with_one_copy(tmp_path):
+    home, mounts = fake_home(tmp_path), usb(tmp_path)
+    os.rename(home / ".config", home / "config")
+    os.symlink(home / "config", home / ".config")
+    external(tmp_path, home, ".config/BraveSoftware")
+    mounts = two_drives(tmp_path, fstype="exfat")
+    for day in (18, 19):
+        snap = backup(home, day, mounts)
+        assert text(snap, "config/BraveSoftware/Brave-Browser/Default/Bookmarks") == "{}"
+        assert not os.path.lexists(os.path.join(snap, ".config"))
+
+
+@needs_rsync
+def test_without_a_look_at_the_home_no_older_backup_is_compared_with(tmp_path, monkeypatch):
+    home, mounts = fake_home(tmp_path), usb(tmp_path)
+    films = tmp_path / "usb" / "films"
+    films.mkdir()
+    (films / "one").write_text("one")
+    os.symlink(films, home / "Documents/Films")
+    backup(home, 18, mounts)
+    os.unlink(home / "Documents/Films")
+    subprocess.run(["cp", "-a", str(films), str(home / "Documents/Films")], check=True)
+    monkeypatch.setattr(E.Run, "look", lambda self, _argv: b"")               # find is not there, or was killed
+    snap = backup(home, 19, mounts)
+    assert text(snap, "Documents/Films/one") == "one" and not os.path.samefile(films / "one", os.path.join(snap, "Documents/Films/one"))
+
+
+@needs_rsync
 def test_a_folder_above_that_leads_out_of_the_home_is_named_itself(tmp_path, monkeypatch):
     monkeypatch.setattr(E, "NOT_FILES", tuple(n for n in E.NOT_FILES if n != "/tmp"))
     home, mounts = fake_home(tmp_path), usb(tmp_path)

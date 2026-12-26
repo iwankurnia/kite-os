@@ -84,7 +84,7 @@ def packages(folder, n, postinst="sleep 0.1\n"):
     """KiteOS at step N: a desktop that needs the plug-ins of the same step (and the other way
     round, as kite-shell and kite-wayfire-plugins do), from step 2 on something of Debian's."""
     deb(folder, "kite-shell", "2.1.%d" % n, "kite-wayfire-plugins (>= 0.5.%d), kite-system (>= 1.5.%d)" % (n, n) + (", madeup-new" if n > 1 else ""),
-        postinst=postinst)
+        more="Provides: kite-desktop\nBreaks: kite-desktop (<< 2.0~)\nReplaces: kite-desktop (<< 2.0~)\n", postinst=postinst)
     deb(folder, "kite-wayfire-plugins", "0.5.%d" % n, more="Breaks: kite-shell (<< 2.1.%d)\n" % n, postinst=postinst)
     deb(folder, "kite-system", "1.5.%d" % n, postinst=postinst)
     deb(folder, "kite-storage", "1.3.%d" % n, "kite-shell (>= 2.1.%d)" % n, postinst=postinst)
@@ -273,6 +273,12 @@ def short_release():
     fresh()
     os.unlink(HUB + "/releases/v2026.12.20/kite-wayfire-plugins_0.5.2_all.deb")
     nothing_changed("an update does not begin", "is not complete on GitHub")
+    fresh()
+    deb(HUB + "/releases/v2026.12.20", "kite-unheard-of", "1.0")
+    deb(HUB + "/releases/v2026.12.20", "kite-storage", "1.3.2", "kite-shell (>= 2.1.2), kite-unheard-of")
+    publish("v2026.12.20")
+    code, said = run()
+    check("one that needs a new package of the release's gets it", code == 0 and kites() == dict(TWO, **{"kite-unheard-of": "1.0"}) and sound(), (code, said, kites()))
     for name in ("kite-shell", "kite-storage"):
         torn(name)
         packages(HUB + "/releases/v2026.12.21", 3)
@@ -305,6 +311,11 @@ def kept_back():
     check("nothing needs it: the others go on", code == 0 and kites() == without(TWO, "kite-storage") and holds("kite-storage"), (code, said, kites()))
     code, said = run("--check", "--json")
     check("  and it is not offered", json.loads(said)["state"] == "current", said)
+    fresh()
+    must("apt-mark", "hold", "wayfire")
+    code, said = run()
+    check("Debian's own, whose place KiteOS's would take, is kept back: it stays", code == 0 and holds("wayfire") and "wayfire is kept back" in said
+          and {k: v for k, v in kites().items() if k in KITE} == {k: v for k, v in TWO.items() if k in KITE}, (code, said, kites()))
     torn("kite-shell")
     must("apt-mark", "hold", "kite-storage")
     packages(HUB + "/releases/v2026.12.21", 3)
