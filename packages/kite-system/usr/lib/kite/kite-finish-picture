@@ -1,0 +1,10 @@
+#!/bin/sh
+# The end of the start-up picture after an update that was cut off has been finished
+# (kite-update-finish.service), as plymouth-quit.service does it at every other start: the
+# login page waits until plymouthd has gone.
+[ -e /run/kite/finishing-update ] || exit 0
+rm -f /run/kite/finishing-update
+plymouth --ping 2>/dev/null || exit 0
+plymouth hide-message --text="KiteOS is finishing an update. Please leave the computer on." 2>/dev/null
+sh /usr/lib/kite/shell/kite-boot-handover 2>/dev/null || plymouth quit
+exit 0

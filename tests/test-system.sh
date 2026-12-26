@@ -1625,6 +1625,10 @@ check "who enables it by hand keeps it" test "$(modem)" = ""
 rm -rf "$M/kite"; touch "$M/dev/cdc-wdm0"
 check "with a modem it goes on running" test "$(modem)" = "disable ModemManager.service;"
 
+UF=$REPO/packages/kite-system/usr/lib/systemd/system
+check "an update that was cut off is finished before the sign-in: the picture stays, and only the sign-in waits" bash -c \
+    "grep -q '^Before=greetd.service' '$UF/kite-update-finish.service' && ! grep -q '^Before=.*\(multi-user\|plymouth\)' '$UF/kite-update-finish.service' && grep -q '^ExecStart=/usr/bin/kite-update --finish' '$UF/kite-update-finish.service' && grep -q '^ExecStopPost=-/usr/lib/kite/kite-finish-picture' '$UF/kite-update-finish.service' && grep -qx 'ConditionPathExists=!/run/kite/finishing-update' '$UF/plymouth-quit.service.d/60-kite-update.conf' && grep -qx 'ConditionPathExists=!/run/kite/finishing-update' '$UF/plymouth-quit-wait.service.d/60-kite-update.conf'"
+
 echo "== kite-small-start (a start-up image with this computer's drivers only: a choice, off)"
 SS=$REPO/packages/kite-system/usr/sbin/kite-small-start
 Z=$T/small; mkdir -p "$Z/bin" "$Z/boot/grub" "$Z/conf/conf.d" "$Z/dmi"; echo Test > "$Z/dmi/product_name"
