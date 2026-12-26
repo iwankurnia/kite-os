@@ -1595,9 +1595,18 @@ def confirm(parent, title, text=None, ok="OK", cancel="Cancel", destructive=Fals
     add_class(button, "destructive-action" if destructive else "suggested-action")
     dialog.set_default_response(Gtk.ResponseType.CANCEL if destructive else Gtk.ResponseType.OK)
     dialog_look(dialog)
+    if destructive:
+        # The second press of a double click on the question before lands on this one's button, which comes up at the
+        # same place: "Move to Trash" twice deleted a picture for ever.
+        button.set_sensitive(False)
+        wait = GLib.timeout_add(HOLD_OFF_MS, lambda: (button.set_sensitive(True), False)[1])
+        dialog.connect("destroy", lambda *_: GLib.source_remove(wait) if not button.get_sensitive() else None)
     answer = dialog.run()
     dialog.destroy()
     return answer == Gtk.ResponseType.OK
+
+
+HOLD_OFF_MS = 700               # before a button that cannot be undone takes a press
 
 
 def confirm_replace(parent, asked, target):

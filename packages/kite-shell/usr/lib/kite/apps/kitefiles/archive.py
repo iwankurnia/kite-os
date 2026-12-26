@@ -13,6 +13,7 @@ import os
 import select
 import shutil
 import subprocess
+import time
 
 from . import engine, names, places
 
@@ -205,7 +206,7 @@ def unlock(cmd, password=None, cancel=None, room=None):
     ends it (Locked). Returns (code, stderr)."""
     spare = _spare(_free(room)) if room is not None else 0
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
-    said, answered = b"", False
+    said, answered, looked = b"", False, 0.0
 
     def end():
         proc.kill()
@@ -213,6 +214,14 @@ def unlock(cmd, password=None, cancel=None, room=None):
     try:
         out = proc.stderr.fileno()
         while True:
+            if time.monotonic() - looked >= 0.2:            # (also while it complains without a pause)
+                looked = time.monotonic()
+                if cancel is not None and cancel.is_set():
+                    end()
+                    raise engine.Cancelled()
+                if spare and _free(room) < spare:
+                    end()
+                    raise OSError("What is in it does not fit on this drive. Nothing was unpacked.")
             if select.select([out], [], [], 0.2)[0]:
                 part = os.read(out, 1 << 16)
                 if not part:
@@ -229,12 +238,6 @@ def unlock(cmd, password=None, cancel=None, room=None):
                     except BrokenPipeError:
                         pass
                     answered = True
-            elif cancel is not None and cancel.is_set():
-                end()
-                raise engine.Cancelled()
-            elif spare and _free(room) < spare:
-                end()
-                raise OSError("What is in it does not fit on this drive. Nothing was unpacked.")
     finally:
         if proc.poll() is None:
             end()

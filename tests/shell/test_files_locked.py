@@ -90,3 +90,21 @@ def test_when_only_deleting_for_ever_is_left():
     assert "full" in trash.why_not(OSError(errno.ENOSPC, "No space left on device"))
     assert "no Trash" in trash.why_not(OSError(errno.EROFS, "x")) and "no Trash" in trash.why_not(OSError(errno.EIO, "This drive has no trash"))
     assert trash.why_not(OSError(errno.EACCES, "Permission denied")) is None
+
+
+def test_stopped_also_while_it_complains_without_a_pause():
+    stop = threading.Event()
+    threading.Timer(0.4, stop.set).start()
+    began = time.monotonic()
+    with pytest.raises(engine.Cancelled):
+        archive.unlock(["sh", "-c", "while :; do echo no >&2; done"], cancel=stop)
+    assert time.monotonic() - began < 2
+
+
+def test_another_thing_with_its_name_is_left_alone(tmp_path):
+    (tmp_path / "New folder").mkdir()
+    record = undo.Record("new", [(None, str(tmp_path / "New folder"))])
+    (tmp_path / "New folder").rename(tmp_path / "Taxes")
+    (tmp_path / "New folder").mkdir()
+    (tmp_path / "New folder" / "x").write_text("x")
+    assert record.reverse() == ([], []) and (tmp_path / "New folder" / "x").exists() and (tmp_path / "Taxes").exists()

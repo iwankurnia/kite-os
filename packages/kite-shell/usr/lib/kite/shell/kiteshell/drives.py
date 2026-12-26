@@ -39,6 +39,7 @@ def wanted(removable, can_eject, should_automount, already_mounted):
     return bool(should_automount and (removable or can_eject) and not already_mounted)
 
 
+UNLOCKED_S = 3
 LOCK = "org.kiteos.Lock"                        # on the bus while the lock screen is there
 
 
@@ -106,12 +107,20 @@ class Drives:
         volume.mount(Gio.MountMountFlags.NONE, None, None, self.mounted, key)
 
     def unlocked(self, *_args):
-        """The lock screen has gone: what was plugged in meanwhile."""
+        """The lock screen's name has gone from the bus; one that died comes back within a second or two."""
+        if self.later:
+            GLib.timeout_add_seconds(UNLOCKED_S, self.open_later)
+
+    def open_later(self):
+        """What was plugged in while the screen was locked."""
+        if locked():
+            return False                        # (it was the lock screen starting again)
         later, self.later = self.later, {}
         there = {v.get_identifier("unix-device") or v.get_name() for v in self.monitor.get_volumes()}
         for key, (volume, quiet) in later.items():
             if key in there:
                 self.consider(volume, quiet)
+        return False
 
     def mounted(self, volume, result, key):
         try:

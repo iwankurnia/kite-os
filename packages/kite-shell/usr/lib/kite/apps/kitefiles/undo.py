@@ -34,6 +34,7 @@ class Record:
             raise ValueError("unknown kind %r" % kind)
         self.kind = kind
         self.pairs = list(pairs)
+        self.made = {path: _which(path) for _none, path in self.pairs} if kind == "new" else {}
         self.folders = dict(folders or {})
         self.stopped = False            # reverse() was stopped before its end
         self._cancel = None
@@ -130,11 +131,10 @@ class Record:
         return None
 
 
-    @staticmethod
-    def _new(pair):
+    def _new(self, pair):
         path = pair[1]
-        if not os.path.lexists(path):
-            return None
+        if not os.path.lexists(path) or _which(path) != self.made.get(path):
+            return None                         # gone, or renamed and another one made with its name: not ours to take
         if os.path.isdir(path) and not os.path.islink(path):
             try:
                 os.rmdir(path)
@@ -142,6 +142,15 @@ class Record:
             except OSError:                     # something is in it by now
                 pass
         trash.trash(path)
+        return None
+
+
+def _which(path):
+    """The very thing at PATH, whatever its name (None: nothing there)."""
+    try:
+        st = os.lstat(path)
+        return st.st_dev, st.st_ino
+    except OSError:
         return None
 
 

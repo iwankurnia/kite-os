@@ -24,3 +24,14 @@ its own saving); photos with fill bytes; a hand-made note; patch 24, a dark scre
 Looked at again at 2086e359: the mends hold, nothing left that must be mended. Two more done: switching off properly in the middle is no failure (only a time-out or an error is counted); the start-up image with the new picture is made by a
 service of its own after the installation (`kite-start-picture`): inside dpkg one that cannot be made blocked every update. May wait: `--previous` beside a Debian package that cannot be set up says it did not work, though KiteOS's own went back;
 `rescue()` does not look at holds; a release that lacks one of its own files needs a second `--repair`.
+
+# The safety audit of 2026.12.21 (26 December 2026, evening)
+A fresh auditor, at 9b14bc10, everything made to happen. All mended, and the auditor's scripts run again on the mended code:
+- **A double click on "Move to Trash" deleted a picture for ever** where the Trash was refused: the second question's button came up under the pointer. A destructive button takes no press for 0.7 s (`kiteui.confirm`, desktop.py).
+- **A folder move that was broken off left the folder nowhere:** each move is written down first (`moving.tsv`), and the next kite-storage undoes or finishes it (`heal`). Cut at eleven moments in tests/test-storage.sh, also with the disk taken away meanwhile. One at a time (a lock),
+  and no shutdown in the last steps (logind's block; Restart says why).
+- **"In use" was not seen through a link in the path;** nor files that are only mapped. **Backup called a part of a folder "as it was before":** the state knows when each folder was last whole.
+- The copy is on the disk before the original goes; times to the nanosecond; Cancel and the guard for a full drive work while an archive complains without a pause; chown follows no link; a backup shares no file with a folder that had been a link; Undo of something new takes only that very
+  thing; a proxy's address is matched whole; going back to an older kite-system, or without it, takes apt's proxy away; a log that is a link is left alone; a lock screen that starts again opens no waiting stick.
+- May wait: a folder that was written to late is kept, but App Centre says "moved" (the words are in its log); links deeper in the home are not named by Backup; "not connected" is also said when the disk is there and the folder is not; an absolute link ~/.config with an older backup;
+  06_kite_black cannot see GRUB_COLOR_*, which grub-mkconfig does not hand on (it never did).

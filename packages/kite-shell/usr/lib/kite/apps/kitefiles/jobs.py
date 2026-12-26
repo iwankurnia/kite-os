@@ -364,8 +364,9 @@ class ConflictDialog(Gtk.Dialog):
             area.pack_start(kiteui.label("Same size and date: most likely the same file.",
                                          "kite-muted", wrap=True), False, False, 0)
         elif c.dead_link:
-            area.pack_start(kiteui.label("What is there is a link that leads nowhere now. Replace puts the "
-                                         "folder in its place.", "kite-muted", wrap=True), False, False, 0)
+            area.pack_start(kiteui.label("What is there is a link that leads nowhere now. If it leads to your "
+                                         "external disk, connect that first: the folder may be there. Replace puts "
+                                         "this one in its place.", "kite-muted", wrap=True), False, False, 0)
         elif c.kind == "mixed":
             area.pack_start(kiteui.label("One is a folder and one is a file, so it cannot be replaced.",
                                          "kite-muted", wrap=True), False, False, 0)

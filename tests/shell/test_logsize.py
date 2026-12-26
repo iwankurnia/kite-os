@@ -26,6 +26,14 @@ def test_it_is_shortened_under_its_writer(tmp_path):
     assert not logsize.shorten(str(log), most=100000) and not logsize.shorten(str(tmp_path / "none"))
 
 
+def test_a_link_and_what_is_no_file(tmp_path):
+    (tmp_path / "film").write_bytes(b"x\n" * 100000)
+    os.symlink(tmp_path / "film", tmp_path / "session.log")
+    os.mkfifo(tmp_path / "pipe")
+    assert not logsize.shorten(str(tmp_path / "session.log"), most=1000, keep=100) and (tmp_path / "film").stat().st_size == 200000
+    assert not logsize.shorten(str(tmp_path / "pipe"), most=1000)
+
+
 def test_who_writes_them_appends():
     shell = os.path.dirname(os.path.dirname(logsize.__file__))
     with open(os.path.join(shell, "kite-session"), encoding="utf-8") as f:

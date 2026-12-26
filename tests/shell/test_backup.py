@@ -985,3 +985,64 @@ def test_a_drive_whose_top_belongs_to_the_system(tmp_path, monkeypatch):
     assert E.Run(source=str(tmp_path), out=io.StringIO(), mounts=[])() == E.FAILED
     assert E.read_state()["last_error"] == ("KiteOS may not write in “KITE-EXT”. Choose a folder of your own on that "
                                             "drive instead.")
+
+
+def moved_away(tmp_path, first):
+    """A folder kept on the external disk is backed up as FIRST(folder) leaves it; then the disk is away: the page's words and what the backup has."""
+    home = fake_home(tmp_path)
+    (home / "Videos").mkdir()
+    for n in range(6):
+        (home / "Videos" / ("f%d" % n)).write_text("x" * n)
+    disk = external(tmp_path, home, "Videos")
+    (tmp_path / "usb").mkdir()
+    E.write_config(uuid="USB", label="STICK")
+    mounts = two_drives(tmp_path)
+    done = first(disk / "kite/home/u/Videos")
+    assert run_backup(home, mounts, day=18) == 0
+    done()
+    os.rename(disk, tmp_path / "away")
+    assert run_backup(home, mounts, day=19) == 0
+    root, names = snapshots_of(tmp_path / "usb")
+    return " ".join(E.elsewhere_words(E.read_state())), len(os.listdir(os.path.join(root, names[-1], "Videos")))
+
+
+def run_backup(home, mounts, day):
+    return E.Run(source=str(home), out=io.StringIO(), now=datetime.datetime(2026, 12, day, 10, 0), mounts=mounts)()
+
+
+def test_a_part_of_a_folder_is_not_called_the_folder(tmp_path, sandbox):
+    if os.geteuid() == 0:
+        pytest.skip("root reads everything")
+
+    def refuse(folder):
+        for name in ("f1", "f2"):
+            (folder / name).chmod(0)
+        return lambda: [(folder / name).chmod(0o600) for name in ("f1", "f2")]
+    words, count = moved_away(tmp_path, refuse)
+    assert count == 4 and "only a part of it is in this backup" in words and "as it was before" not in words
+
+
+def test_a_whole_one_is_and_says_since_when(tmp_path, sandbox):
+    words, count = moved_away(tmp_path, lambda _folder: lambda: None)
+    assert count == 6 and "this backup has it as it was before (copied " in words
+
+
+def test_a_link_that_is_a_folder_now_shares_nothing(tmp_path, sandbox):
+    """The last backup has a link to a folder on the backup's own drive, the home a real copy of it now."""
+    home = fake_home(tmp_path)
+    dest = tmp_path / "usb"
+    (dest / "films").mkdir(parents=True)
+    (dest / "films" / "one").write_text("one")
+    os.symlink(dest / "films", home / "Films")
+    E.write_config(uuid="USB", label="STICK")
+    mounts = two_drives(tmp_path)
+    assert run_backup(home, mounts, day=18) == 0
+    os.unlink(home / "Films")
+    subprocess.run(["cp", "-a", str(dest / "films"), str(home / "Films")], check=True)
+    assert run_backup(home, mounts, day=19) == 0
+    root, names = snapshots_of(dest)
+    kept = os.path.join(root, names[-1], "Films", "one")
+    assert os.path.isdir(os.path.dirname(kept)) and not os.path.samefile(kept, dest / "films" / "one")
+    (dest / "films" / "one").write_text("TWO")
+    with open(kept, encoding="utf-8") as f:
+        assert f.read() == "one"

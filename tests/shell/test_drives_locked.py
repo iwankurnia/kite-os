@@ -61,10 +61,18 @@ def test_not_opened_behind_the_lock_screen(one, monkeypatch):
     assert (stick.mounted, gone.mounted) == (0, 0)
     monkeypatch.setattr(drives, "locked", lambda: False)
     one.monitor = type("M", (), {"get_volumes": lambda self: [stick]})()
+    asked = []
+    monkeypatch.setattr(drives.GLib, "timeout_add_seconds", lambda s, call: asked.append((s, call)))
     one.unlocked()
+    monkeypatch.setattr(drives, "locked", lambda: True)                 # the lock screen had died, and is back
+    asked[0][1]()
+    assert stick.mounted == 0 and one.later
+    monkeypatch.setattr(drives, "locked", lambda: False)
+    one.unlocked()
+    asked[1][1]()
     assert (stick.mounted, gone.mounted) == (1, 0) and one.later == {}
     one.unlocked()
-    assert stick.mounted == 1
+    assert len(asked) == 2
 
 
 def test_what_it_says(one, monkeypatch):

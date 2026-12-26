@@ -16,7 +16,7 @@ def paths():
 def shorten(path, most=MOST, keep=KEEP):
     """The end of PATH alone, when it is larger than MOST. Whether it was."""
     try:
-        with open(path, "r+b") as f:
+        with os.fdopen(os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK), "r+b") as f:     # (a link leads to a file that is no log)
             size = f.seek(0, os.SEEK_END)
             if size <= most:
                 return False

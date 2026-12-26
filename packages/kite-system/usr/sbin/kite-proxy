@@ -22,7 +22,7 @@ _NOT = re.compile(r"^\*?\.?[A-Za-z0-9\[](?:[A-Za-z0-9.:\]/-]{0,253})$")
 
 
 def good_url(text):
-    m = _URL.match(text)
+    m = _URL.fullmatch(text)
     return bool(m) and 0 < int(m.group("port")) < 65536
 
 
@@ -31,7 +31,7 @@ def exceptions(words):
     out = []
     for word in ",".join(words).split(","):
         word = word.strip()
-        if word and _NOT.match(word) and word not in out:
+        if word and _NOT.fullmatch(word) and word not in out:
             out.append(word)
     return out[:100]
 
