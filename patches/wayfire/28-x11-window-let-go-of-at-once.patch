@@ -1,0 +1,38 @@
+Description: An X11 window's surface is not used after it has closed
+ An X11 window that closes while it is being resized is taken down when the
+ resize has ended or timed out. Until then its view still named the surface,
+ which was freed meanwhile when the window had changed its kind (a new view is
+ made for it then, and only that one was told): the list of windows the
+ taskbar asks for, or the keyboard coming back to it, read freed memory. Now
+ the view lets go of it at once, and takes the new one when the window is
+ shown again before that.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2026-12-27
+
+--- a/src/view/xwayland/xwayland-toplevel-view.hpp
++++ b/src/view/xwayland/xwayland-toplevel-view.hpp
+@@ -364,6 +364,9 @@ class wayfire_xwayland_view : public wf::toplevel_view_interface_t, public wayfi
+     {
+         LOGC(VIEWS, "Start unmapping ", self());
+         emit_view_pre_unmap();
++        // Until the transaction that unmaps it nobody is to use its surface: that can be half a second (the window
++        // has been asked for another size), and the surface is freed now.
++        priv->wsurface = nullptr;
+         // Store a reference to this until the view is actually unmapped with a transaction.
+         _self_ref = shared_from_this();
+         toplevel->set_main_surface(nullptr);
+@@ -439,6 +442,13 @@ class wayfire_xwayland_view : public wf::toplevel_view_interface_t, public wayfi
+         if (xw && xw->surface && !old_state.mapped && toplevel->current().mapped)
+         {
+             map(xw->surface);
++        } else if (xw && xw->surface && old_state.mapped && toplevel->current().mapped &&
++                   (priv->wsurface != xw->surface))
++        {
++            // Unmapped and mapped anew before the first of the two had been done
++            priv->set_mapped(xw->surface);
++            on_surface_commit.disconnect();
++            on_surface_commit.connect(&xw->surface->events.commit);
+         }
+ 
+         if (is_mapped() && !toplevel->current().mapped)

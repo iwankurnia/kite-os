@@ -83,6 +83,13 @@ jobs:
           path: out/debs/*.deb
           retention-days: 2                     # the release has them; the VM test needs them for an hour
           if-no-files-found: error
+      # What the record of a crash of the window manager is read with (scripts/explain-crash.sh)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kite-symbols
+          path: out/debs/symbols/*.tar.xz
+          retention-days: 30
+          if-no-files-found: error
 
   publish-debs:
     needs: debs
@@ -95,6 +102,10 @@ jobs:
         with:
           name: kite-debs
           path: debs
+      - uses: actions/download-artifact@v4
+        with:
+          name: kite-symbols
+          path: symbols
       - name: Put the packages on the release and make it a full release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,7 +128,8 @@ jobs:
           # never looks at one), then the release goes full: kite-update on
           # installed computers offers it from now on. "Latest" waits for
           # the VM test (the latest job).
-          gh release upload "$TAG" kite-*.deb kite-packages.sha256 --clobber
+          # (the symbols are for whoever reads a crash; no computer fetches them)
+          gh release upload "$TAG" kite-*.deb kite-packages.sha256 ../symbols/*.tar.xz --clobber
           gh release edit "$TAG" --prerelease=false --latest=false
           gh release view "$TAG" --json isPrerelease,assets -q '"pre-release: \(.isPrerelease), files: \(.assets | length)"'
 
