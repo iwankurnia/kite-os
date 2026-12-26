@@ -205,6 +205,16 @@ def test_without_the_internet_the_language_is_there_all_the_same(box):
     assert "th_TH.utf8" in state("made").read_text()
 
 
+def test_a_japanese_font_that_counts_is_also_used():
+    tool = importlib.util.module_from_spec(importlib.util.spec_from_loader(
+        "kite_language", importlib.machinery.SourceFileLoader("kite_language", TOOL)))
+    tool.__loader__.exec_module(tool)
+    with open(os.path.join(ROOT, "etc/fonts/conf.d/50-kite-fonts.conf"), encoding="utf-8") as f:
+        conf = f.read()
+    for family in ("Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "VL Gothic", "TakaoGothic"):
+        assert family in tool.OWN_FONTS["Japanese"] and "<string>%s</string>" % family in conf, family
+
+
 # ----------------------------------------------------------- what Settings does --
 def pkexec(tmp_path, monkeypatch, body):
     (tmp_path / "pkexec").write_text("#!/bin/sh\necho \"$*\" > %s\n%s" % (tmp_path / "asked", body))
