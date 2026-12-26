@@ -16,6 +16,24 @@ PAGES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 WANTED = ("id", "title", "icon", "keywords", "rows")
 
 
+def constant(module, name):
+    """NAME as it stands in kitesettings/MODULE.py (nightpanel.ROWS), without running it."""
+    with open(os.path.join(os.path.dirname(PAGES_DIR), module + ".py"), encoding="utf-8") as f:
+        for node in ast.parse(f.read()).body:
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                return ast.literal_eval(node.value)
+    raise ValueError("%s.%s is not a constant" % (module, name))
+
+
+def value_of(node):
+    """What NODE says, when it is written out: also A + B, and a constant of another module of Settings."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return value_of(node.left) + value_of(node.right)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return constant(node.value.id, node.attr)
+    return ast.literal_eval(node)
+
+
 def read_page(path):
     """An object with a page's id, title, icon, keywords and rows; None when
     the file has no such page."""
@@ -35,8 +53,8 @@ def read_page(path):
     for node in body:
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in WANTED:
             try:
-                setattr(page, node.targets[0].id, ast.literal_eval(node.value))
-            except ValueError:                  # worked out as the page is loaded: left out
+                setattr(page, node.targets[0].id, value_of(node.value))
+            except (ValueError, OSError, SyntaxError, TypeError):   # worked out as the page is loaded: left out (test_start_pages.py finds it)
                 pass
     return page if page.id and page.title else None
 

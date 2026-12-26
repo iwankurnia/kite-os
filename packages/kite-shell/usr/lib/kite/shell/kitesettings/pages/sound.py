@@ -249,6 +249,9 @@ class Side:
         self.touched = time.monotonic()
         percent, device = int(round(value)), self.device
         channels, balance = list(self.channels), self.balance
+        if self.mute.get_active() and percent > getattr(self, "last_percent", 100):     # louder: to be heard
+            self.mute.set_active(False)
+        self.last_percent = percent
         self.show_level(percent, self.mute.get_active())
         kiteui.run_async(lambda: sound.set_volume(device, percent, self.inputs, channels, balance), self.checked)
 

@@ -26,6 +26,7 @@ app = Gio.Application(application_id="org.kiteos.Test")
 app.register(None)
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 server = notify.start(app)
+server.store.last_id = 0          # (else they go on from the clock)
 server.on_dnd(app.lookup_action("do-not-disturb"), GLib.Variant("b", True))
 ask = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
 loop, heard, private, ids = GLib.MainLoop(), [], [], {}

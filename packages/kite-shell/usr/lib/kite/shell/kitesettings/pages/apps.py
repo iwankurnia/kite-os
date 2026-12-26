@@ -33,7 +33,15 @@ class Page(BasePage):
     icon = "view-app-grid-symbolic"
     keywords = ("default", "browser", "mail", "email", "files", "editor", "image", "video", "music", "player",
                 "startup", "start-up", "autostart", "login", "drive", "usb", "removable", "automount")
-    rows = tuple(("default-" + key, title, "default open with") for key, title, _k, _ks in looks.DEFAULT_APPS) + (
+    # (written out: Start reads them without running this; looks.DEFAULT_APPS, test_start_pages.py)
+    rows = (
+        ("default-browser", "Web browser", "default open with"),
+        ("default-mail", "Email", "default open with"),
+        ("default-files", "File manager", "default open with"),
+        ("default-text", "Text editor", "default open with"),
+        ("default-images", "Image viewer", "default open with"),
+        ("default-video", "Video player", "default open with"),
+        ("default-music", "Music player", "default open with"),
         ("startup", "Start-up apps", "autostart login boot run"),
         ("automount", "Make drives ready automatically", "usb removable mount card open plugged in"),
         ("automount-open", "Show a drive's files when it is plugged in", "usb removable open window mounted"))
