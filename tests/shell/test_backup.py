@@ -1077,3 +1077,9 @@ def test_whole_is_said_of_the_drive_that_has_it(tmp_path, sandbox, monkeypatch):
     assert run_backup(home, mounts, day=20) == 0
     assert "only a part of it is in this backup" in " ".join(E.elsewhere_words(E.read_state()))
     assert E.read_state()["whole_on"]["OTHER"] == {"Videos": 5.0}
+
+
+def test_every_place_has_a_memory_of_its_own():
+    places = [{"uuid": "USB"}, {"uuid": "USB", "subpath": "f1"}, {"uuid": "USB", "subpath": "f2"}, {"folder": "/srv/a"}, {"folder": "/srv/b"},
+              {"folder": "/srv/a", "mount": "nas:/x"}]
+    assert E.place_key(places[0]) == "USB" and len({E.place_key(p) for p in places}) == len(places)

@@ -35,3 +35,9 @@ A fresh auditor, at 9b14bc10, everything made to happen. All mended, and the aud
   thing; a proxy's address is matched whole; going back to an older kite-system, or without it, takes apt's proxy away; a log that is a link is left alone; a lock screen that starts again opens no waiting stick.
 - May wait: a folder that was written to late is kept, but App Centre says "moved" (the words are in its log); links deeper in the home are not named by Backup; "not connected" is also said when the disk is there and the folder is not; an absolute link ~/.config with an older backup;
   06_kite_black cannot see GRUB_COLOR_*, which grub-mkconfig does not hand on (it never did).
+
+**The second look, at the mends** (same auditor): the first `heal` lost files in five ways as soon as somebody had touched the link, the folder or the disk between the cut and the repair, because it went by names. Written anew:
+- nothing is deleted unless each file of it is in the copy that stays, and never when both names lead to one folder; the journal says when deleting has begun, and which disk it was; the record is written in one step.
+- 224 cuts times meddlings in tests/test-storage-cuts.sh, and 177 random double cuts of the auditor's: nothing lost. The repair runs at the start of the computer (tried in a container that starts with systemd).
+- Backup's "copied whole" is remembered for each place it backs up to, and forgotten before a drive with a single copy is changed.
+- May wait: `NAME.kept-DATE` and `NAME.new-DATE` are told in the log only; a folder deeper in the home that was a link in the last backup still shares its files on the backup's own drive; files that vanish during a run count as copied.

@@ -5590,8 +5590,8 @@ kite-shell 2.1.90, kite-system 1.5.25, kite-storage 1.3.21, kite-notes 1.1.7, ki
 Owner: "Do all, audit and release", to the list of the function check and the black boot menu. The list with done / left out: **docs/NEXT-2026-12-26.md**; what was found when every function was used: **docs/lessons/functions.md**;
 the auditors' reports: the ends of **docs/lessons/audit-safety.md** and **docs/lessons/audit-use.md**. Only what the next session needs is here.
 
-- **Folder moves** (`kite-storage`): each is written down first in `moving.tsv` beside the state; `heal` finishes or undoes what was broken off, at the start of every command that changes something. `KITE_TEST_CUT=moment` ends it there (tests/test-storage.sh does
-  so at eleven moments). A lock keeps it to one at a time, and logind's block keeps the computer on for the last steps.
+- **Folder moves** (`kite-storage`): each is written down first in `moving.tsv` beside the state; `heal` finishes or undoes what was broken off: at the start of the computer (`kite-storage-heal.service`, only when there is something) and of every command that changes something.
+  **It deletes no copy on trust:** only when each file in it is in the one that stays (`drop_copy`), else it becomes `NAME.kept-DATE`. `KITE_TEST_CUT=moment` ends it there; `tests/test-storage-cuts.sh` tries every moment times what a person may do before the repair. A lock keeps it to one at a time, and logind's block keeps the computer on for the last steps.
 - **Backup** knows for each folder that lies elsewhere when it was last copied whole (`"whole"` in the state): only then "as it was before" is said.
 - **A question that deletes** (`kiteui.confirm(destructive=True)`, desktop.py) takes no press for 0.7 s: a double click on the one before answered it.
 - **Proxy:** GNOME's setting stays the only one; `ui/kiteproxy.py` makes the variables for programs of the session, `/usr/sbin/kite-proxy` (polkit `org.kiteos.proxy`) writes it down for root. Brave reads GNOME's setting because the session calls itself `KiteOS:GNOME`.

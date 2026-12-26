@@ -85,6 +85,11 @@ wait; rm -rf "$T/way"; made; printf 'x' > "$CUT/tab"; mv "$CUT" "$CUT"$'\t'x
 check "a tab in the name: refused, and nothing happened" bash -c "[ $said = refused ] && [ -d '$CUT'\$'\\t'x ]"
 rm -rf "$CUT"*
 
+made; KITE_TEST_CUT=out1 "$KS" move-dir "$CUT" >/dev/null 2>&1 || true; mv "$T/ext/kite" "$T/ext/away"
+"$KS" heal >/dev/null 2>&1 || true; mv "$T/ext/away" "$T/ext/kite"
+check "kite-storage heal, as at the start of the computer, without the disk: the folder is in its place" bash -c "$(declare -f whole); CUT='$CUT'; [ ! -L '$CUT' ] && whole"
+rm -rf "$CUT"* "$CUTEXT"*
+
 echo "== every cut, and what a person does before it is put right"
 for n in 0 1 2 3; do "$REPO/tests/test-storage-cuts.sh" $n 4 > "$T/cuts-$n" 2>&1 & done; wait
 for n in 0 1 2 3; do check "part $n: $(tail -1 "$T/cuts-$n")" grep -q ' 0 faults$' "$T/cuts-$n"; grep FAIL "$T/cuts-$n" || true; done

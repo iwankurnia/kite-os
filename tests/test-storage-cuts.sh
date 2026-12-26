@@ -14,7 +14,7 @@ printf 'EXT_UUID=test-uuid\nEXT_MOUNT=%s\n' "$T/ext" > "$KITE_STORAGE_CONF"
 C="$T/opt/my \\films"; X=$T/ext/kite/system$C
 FILES="one two three four five six"
 OUT="out0 out1 out2 out3 out4 out-drop half-out out5"; BACK="back1 back2 back3 back4 back5 back-drop half-back back6"
-MEDDLE="nothing link-gone link-new link-elsewhere disk-away other-disk disk-lost heal1 heal2 heal3 heal4 heal5"
+MEDDLE="nothing link-gone link-new link-elsewhere disk-away other-disk second-disk disk-lost parent-link heal1 heal2 heal3 heal4 heal5"
 bad=0 n=0 i=0
 
 say() { echo "  FAIL cut at $at, then $what: $*"; bad=$((bad + 1)); }
@@ -28,6 +28,7 @@ quiet() { ( "$@"; exit $? ) >> "$T/said" 2>&1; }          # (a shell of its own:
 for at in $OUT $BACK; do for what in $MEDDLE; do
     i=$((i + 1)); [ $((i % parts)) = "$part" ] || continue
     n=$((n + 1))
+    sed -i 's/=second/=test-uuid/' "$KITE_STORAGE_CONF"
     rm -rf "$T/opt" "$T/ext" "$T/state" "$T/away" "$T/other" "$T/said" "$T/made"
     mkdir -p "$C/sub" "$T/ext/kite" "$T/other"; echo machine=test > "$T/ext/kite/.kite-storage"
     for f in $FILES; do echo "film $f" > "$C/$f"; done; mv "$C/four" "$C/five" "$C/sub/"
@@ -45,8 +46,13 @@ for at in $OUT $BACK; do for what in $MEDDLE; do
         link-gone) [ ! -L "$C" ] || rm "$C" ;;
         link-new) [ ! -L "$C" ] || rm "$C"; if [ ! -e "$C" ]; then mkdir "$C"; echo "made anew" > "$C/one"; touch "$T/made"; fi ;;
         link-elsewhere) if [ -L "$C" ]; then rm "$C"; ln -s "$T/other" "$C"; fi ;;
+        parent-link)            # the folder above is on the disk now, by hand: both names lead to one folder
+            if [ -d "$X" ]; then rm -rf "$T/opt"; ln -s "$T/ext/kite/system$T/opt" "$T/opt"; fi ;;
         disk-away) mv "$T/ext/kite" "$T/away"; kept=yes ;;
         other-disk) mv "$T/ext/kite" "$T/away"; kept=yes; mkdir -p "$X"; echo machine=other > "$T/ext/kite/.kite-storage"; echo "made anew" > "$X/one"; touch "$T/made" ;;
+        second-disk)            # a new one was set up in place of the first
+            mv "$T/ext/kite" "$T/away"; kept=yes; mkdir -p "$T/ext/kite"; echo machine=other > "$T/ext/kite/.kite-storage"
+            sed -i 's/=test-uuid/=second/' "$KITE_STORAGE_CONF" ;;
         disk-lost) if [ -d "$C" ] || [ -d "$C.kite-restored" ] || [ -d "$C.kite-restoring" ]; then
                        case $at in half-out|out-drop|out5) ;; *) [ -L "$C" ] && [ -d "$X" ] || rm -rf "$X" "$X".kite-moving; esac; fi
                    there "losing the disk's copy" >/dev/null || { bad=$((bad - 1)); continue; } ;;      # (then nobody can help)
@@ -57,6 +63,10 @@ for at in $OUT $BACK; do for what in $MEDDLE; do
     quiet "$KS" restore-dir "$C"; there "bringing it back at once" || { tail -5 "$T/said"; continue; }
     if [ -n "$kept" ]; then
         if [ "$what" = other-disk ]; then mv "$T/ext/kite" "$T/ext/second"; fi
+        if [ "$what" = second-disk ]; then
+            quiet "$KS" move-dir "$C"; there "a move to the second disk" || { tail -5 "$T/said"; continue; }
+            quiet "$KS" restore-dir "$C"; mv "$T/ext/kite" "$T/ext/second"; sed -i 's/=second/=test-uuid/' "$KITE_STORAGE_CONF"
+        fi
         mv "$T/away" "$T/ext/kite"
         quiet "$KS" verify --repair; there "the disk is back" || { tail -5 "$T/said"; continue; }
     fi

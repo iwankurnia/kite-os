@@ -589,9 +589,10 @@ sudo kite-storage remove gimp
 kite-storage status
 ```
 
-A move that was cut off (a power cut, a pulled cable) is finished or undone by
-the next `kite-storage` command that changes something, or by hand with
-`sudo kite-storage verify`; the disk has to be connected for it. A folder that
+A move that was cut off (a power cut, a pulled cable) is finished or undone when
+the computer starts next, or by hand with `sudo kite-storage heal`; for some of
+it the disk has to be connected. Where it cannot be sure that a copy is not
+needed any more, it stays beside the folder as `NAME.kept-DATE`. A folder that
 a program is using is not moved: close the program first.
 
 **Backup** (Settings) copies folders that you moved to the external disk too.

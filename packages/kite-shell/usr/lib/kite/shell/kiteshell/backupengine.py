@@ -355,6 +355,11 @@ def find_destination(config, mounts):
     return None
 
 
+def place_key(config):
+    """One name for the place that CONFIG backs up to."""
+    return "|".join(str(config.get(key) or "") for key in ("uuid", "subpath", "mount", "folder")).rstrip("|")
+
+
 def same_disk_as_home(dest, mounts, home=None):
     a = mount_for_path(dest["path"], mounts)
     b = mount_for_path(home or os.path.expanduser("~"), mounts)
@@ -1155,9 +1160,9 @@ class Run:
                             label=config.get("label") or "", phase="scanning")
         self.emit("start", family, dest["path"])
         closed = closed_volumes(self.source, lambda: self.stopping)
-        # which folder of the external disk this drive has whole, and since when: each drive has its own copy
+        # which folder of the external disk is whole there, and since when: each drive, and each folder on it, has a copy of its own
         drives = state.get("whole_on") if isinstance(state.get("whole_on"), dict) else {}
-        drives, drive = dict(drives), str(config.get("uuid") or "")
+        drives, drive = dict(drives), place_key(config)
         whole = dict(drives[drive]) if isinstance(drives.get(drive), dict) else {}
         moved, elsewhere, excludes = self.look_elsewhere(mounts, root, newest, dest, whole)
         # In a backup from before 2026-12-26 a moved folder is the link: to compare with "the same file
