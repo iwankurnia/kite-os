@@ -87,7 +87,7 @@ class Record:
 
     # ---- one item each ----
     def _trash(self, item):
-        where = trash.restore(item)
+        where = _out_of_trash(item)
         self._steps.append(("trash", None, where, _now(where)))
         return where
 
@@ -235,9 +235,7 @@ class Again:
     @staticmethod
     def _restore(step, _cancel):
         _what, source, item, _was = step
-        if not os.path.lexists(item.path):
-            raise FileNotFoundError(2, "It is no longer in the Trash", item.original)
-        where = trash.restore(item)
+        where = _out_of_trash(item)
         return where, (source, where)
 
     @staticmethod
@@ -246,6 +244,13 @@ class Again:
         os.mkdir(path, 0o700)
         os.chmod(path, mode)
         return path, (None, path)
+
+
+def _out_of_trash(item):
+    """Another file may have its name in the Trash by now (emptied meanwhile, then one of the same name deleted)."""
+    if not os.path.lexists(item.path) or item.was is not None and not _same(item.path, item.was, content=True):
+        raise FileNotFoundError(2, "It is no longer in the Trash", item.original)
+    return trash.restore(item)
 
 
 def _now(path):
