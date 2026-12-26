@@ -20,14 +20,11 @@ build_plymouth_theme() {
 }
 
 # An update with another start-up picture: the picture is shown from the
-# start-up image, which has a copy. Made anew once, at the end of the
-# installation (initramfs-tools' own trigger), and only with room for a second
-# one beside it: with a full /boot the old picture stays until the next kernel.
+# start-up image, which has a copy. Made anew by a service of its own, once
+# this installation has ended (kite-start-picture): one that cannot be made
+# must not leave the packages half set up.
 picture_into_initramfs() {
-    largest=$(du -k /boot/initrd.img-* 2>/dev/null | sort -n | tail -n 1 | cut -f 1)
-    free=$(df -kP /boot 2>/dev/null | awk 'NR == 2 { print $4 }')
-    [ -n "$largest" ] && [ -n "$free" ] && [ "$free" -gt $((largest * 2 + 20480)) ] || return 0
-    dpkg-trigger --no-await update-initramfs 2>/dev/null || true
+    mkdir -p /var/lib/kite && : > /var/lib/kite/new-start-picture || true
 }
 
 # Does the boot line in grub.cfg have what /etc/default/grub.d/kite-idle.cfg
@@ -166,6 +163,7 @@ case "$1" in
         mkdir -p /etc/brave/policies/managed && ln -sfn /run/kite/brave-memory.json /etc/brave/policies/managed/kite-memory.json || true
         # The start-up image with this computer's drivers only: a choice, off (kite-small-start)
         systemctl enable kite-small-start.service >/dev/null 2>&1 || true
+        systemctl enable kite-start-picture.service >/dev/null 2>&1 || true
         # Finishes an update that a power cut has broken off, before the sign-in
         systemctl enable kite-update-finish.service >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
@@ -173,6 +171,7 @@ case "$1" in
             systemctl restart tlp.service >/dev/null 2>&1 || true
             systemctl start kite-power.service >/dev/null 2>&1 || true
             systemctl start kite-low-memory.service >/dev/null 2>&1 || true
+            systemctl start --no-block kite-start-picture.service >/dev/null 2>&1 || true   # (its condition: see above)
         fi
         # sysctl.d applies at boot; apply now if we are on a live system
         if [ -d /run/systemd/system ]; then

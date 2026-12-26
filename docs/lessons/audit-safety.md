@@ -20,3 +20,7 @@ its own saving); photos with fill bytes; a hand-made note; patch 24, a dark scre
    What stays: cut while 2026.12.19 itself unpacks the new kite-system or kite-shell, a computer has that one's kite-update. The release notes say: plug in.
 4. A pending list that is no text; 5. ModemManager stays where a modem's connection is set up; 6. kite-powerd knows after a restart what scores it gave; 7. `"allowed": true` in firewall.json; 9. what is pending is kept when its rest cannot be installed. All done.
 8. (a signed release's key and older unsigned releases): only once there is a key; in docs/SIGNED-RELEASES.md's hands.
+
+Looked at again at 2086e359: the mends hold, nothing left that must be mended. Two more done: switching off properly in the middle is no failure (only a time-out or an error is counted); the start-up image with the new picture is made by a
+service of its own after the installation (`kite-start-picture`): inside dpkg one that cannot be made blocked every update. May wait: `--previous` beside a Debian package that cannot be set up says it did not work, though KiteOS's own went back;
+`rescue()` does not look at holds; a release that lacks one of its own files needs a second `--repair`.

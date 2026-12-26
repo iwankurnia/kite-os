@@ -233,6 +233,16 @@ else
     echo "  (skipped: kite-country.patch against linux-source-6.12, not installed here)"
 fi
 
+echo "== the new start-up picture into the start-up image"
+SP="$T/start-picture"; mkdir -p "$SP/bin" "$SP/boot"; head -c 100000 /dev/zero > "$SP/boot/initrd.img-6"
+printf '#!/bin/sh\necho made >> "%s/said"; [ ! -e "%s/broken" ]\n' "$SP" "$SP" > "$SP/bin/update-initramfs"; chmod 755 "$SP/bin/update-initramfs"
+picture() { PATH="$SP/bin:$PATH" KITE_NEW_PICTURE=$SP/ask KITE_BOOT_DIR=$1 KITE_PICTURE_WAIT=2 "$REPO/packages/kite-system/usr/lib/kite/kite-start-picture" >"$SP/out" 2>&1; }
+picture "$SP/boot"; check "nothing without being asked" test ! -e "$SP/said"
+: > "$SP/ask"; picture "$SP/boot"; check "made once" bash -c "[ \$(grep -c made '$SP/said') = 1 ] && [ ! -e '$SP/ask' ]"
+: > "$SP/ask"; : > "$SP/broken"; picture "$SP/boot"; code=$?
+check "one that cannot be made is no failure, and is not tried at every start" bash -c "[ $code = 0 ] && [ ! -e '$SP/ask' ] && grep -q 'the old one stays' '$SP/out'"
+rm -f "$SP/said"; : > "$SP/ask"; picture "$SP/none"; check "no image there: left alone" bash -c "[ ! -e '$SP/said' ] && [ ! -e '$SP/ask' ]"
+
 echo "== boot splash builder"
 if [ -f /usr/share/plymouth/themes/spinner/spinner.plymouth ]; then
     "$REPO/packages/kite-system/usr/lib/kite/kite-plymouth-theme" /usr/share/plymouth/themes/spinner "$T/kite" \

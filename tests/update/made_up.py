@@ -461,7 +461,7 @@ esac
     units, tool = TOP + "/packages/kite-system/usr/lib/systemd/system", TOP + "/packages/kite-system/usr/lib/kite/kite-finish-picture"
     env = dict(os.environ, KITE_UNITS=units, KITE_RUN=W + "/run")
     copy = W + "/run/kite/finish-picture"
-    for n, result in enumerate(("success", "timeout", "success", "exit-code"), 1):
+    for n, result in enumerate(("signal", "timeout", "signal", "exit-code"), 1):
         sh("sh", tool, "begin", env=env)
         held = os.path.exists(W + "/run/systemd/system/kite-update-finish.service") and os.path.exists(W + "/run/kite/finishing-update")
         sh("sh", copy, "end", env=env)                                  # (ExecStartPost or not: twice is no more than once)

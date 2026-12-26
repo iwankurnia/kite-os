@@ -1361,8 +1361,9 @@ def repair(get=None):
     (from the current cache, else from the release that has it)."""
     say("Repairing the KiteOS packages.")
     if not recover() and not rescue(get):
-        warn("The package system is not in order yet; not going on. “kite-update --previous” goes back "
-             "to the packages from before the last update.")
+        warn("The package system is not in order yet; not going on." + (
+            " “kite-update --previous” goes back to the packages from before the last update." if half_there() else
+            " “sudo apt-get -f install” in a terminal says which of Debian's packages it is."))
         return 1
     the_rest()
     forget_pending()
