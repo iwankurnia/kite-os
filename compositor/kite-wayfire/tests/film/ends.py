@@ -88,8 +88,9 @@ def menu_in_a_menu(s):
         for _ in range(3):
             other.sync()
         s.ok(f"{how}: the window's program goes on", s.view("with menus") is not None)
-        if end:
+        if how == "Alt+Tab":                    # (after Task view the keyboard may be this program's again, and they stay)
             s.ok(f"{how}: its menus are closed", all(m.closed for m in menus), str([m.closed for m in menus]))
+        if end:
             for m in reversed(menus):
                 m.gone()
         w.gone()

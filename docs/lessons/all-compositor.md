@@ -1,6 +1,6 @@
 # Everything still open, area compositor (branch claude/all-compositor, for KiteOS 2026.12.22)
 
-New: **kite-wayfire** patches 25 to 36, **kite-wayfire-plugins** (kite-overview, kite-decor, kite-place, kite-peek), small parts of **kite-shell** (kite-session, crashnotice, journal, report, randr). Built with the
+New: **kite-wayfire** patches 25 to 37, **kite-wayfire-plugins** (kite-overview, kite-decor, kite-place, kite-peek), small parts of **kite-shell** (kite-session, crashnotice, journal, report, randr). Built with the
 packages' own scripts, filmed at 100 % and 125 % and with the address sanitiser, and tried on the desk (`--over`) beside the released build.
 
 | Point | State |
@@ -20,18 +20,26 @@ packages' own scripts, filmed at 100 % and 125 % and with the address sanitiser,
 ## The crash of 26 December, 08:58:20
 Status 255 is Wayfire's own signal handler: a segmentation fault, or an assertion (abort); wlroots' assertions are on in Debian's build. Its log was lost, so no more is known than "as the Phone app was starting".
 Instead of repeating random use of the desktop, a **crowd** of small, badly behaved programs (tests/film/crowd: Wayland and X11, menus, dialogs, panels, drags, tokens, input methods, killed at any moment, with input, IPC and
-screens that come and go) ran under the sanitiser. In the build of that morning it found, most within a minute; each is mended and has a scene that ends the released Wayfire (`tests/film/ends.py`):
+screens that come and go) ran under the sanitiser. Each fault it found is mended and has a scene in `tests/film/ends.py`; the released Wayfire falls over every one of these scenes (checked; `x_hides_and_is_back` only with the sanitiser):
 
-1. **A program starts and makes its text input just after an X11 window hid while it was being resized** (patch 26): the input method's plug-in, always loaded, reads the freed surface. Segmentation fault at exactly the moment a GTK
-   program starts; or an assertion when the next window gets the keyboard. **The best suspect**, if an X11 program was running, which nobody knows.
-2. **A menu that Wayfire closed because another program's window came** (also "a program starting"), whose surface is named once more by its program: to come to the front, to keep the screen on (that one new since the night before, patch 23) (27). Segmentation fault.
-3. A window closes while it is asked for another size and the time for that (raised from 0.1 to 0.5 s that night) runs out between the two halves of its end (27). Segmentation fault, but the moment is very short.
-4. A window that got a configure before its first commit, showed itself, and hid (27): an assertion.
-5. Panels with margins larger than the screen; a panel's first change of layer (29). 6. A dialog asked to fill another screen (31): the session ends with 0. 7. An IPC request with a value of the wrong kind (30): an exception nobody caught.
-8. An X11 window that changed its kind while closing (28). 9. A full-screen surface without a picture (32), and the node that takes itself away over a click (34): by reading, no crash seen.
+1. **An X11 window hides, or closes, or changes its kind, while it has been asked for another size** (patch 28): Wayfire stayed on its freed surface's commit event for up to half a second, and taking the listener off wrote two pointers
+   into memory that was somebody else's by then. The session ends a moment or minutes later, wherever that memory is used next: **"as an unrelated program started" is what this looks like, so it is the best suspect**, if an X11 program had
+   been running, which nobody knows. Upstream still has it (`handle_dissociate()` was written for it, and is never called).
+2. A program starts and makes its text input just after an X11 window hid while it was being resized (26): the input method's plug-in, always loaded, reads the freed surface.
+3. A menu that Wayfire closed because another program's window came, whose surface is named once more by its program: to come to the front, to keep the screen on (27; the second was new since the night before, patch 23).
+4. Menus of menus closed while a keyboard grab ends (27): closing one moved the keyboard, which closed all of them once more from inside.
+5. A window closes while it is asked for another size, and the time for that runs out between the two halves of its end (27); the moment is very short.
+6. A window or a menu configured before its first commit that shows itself and hides (27), also one that wlroots configures by itself: an assertion.
+7. Two windows made each other's parents (37): the session stood still, or ended with a full stack.
+8. Panels with margins larger than the screen, a panel's first change of layer (29). 9. A dialog asked to fill another screen (31): the session ended, with 0. 10. An IPC request with a value of the wrong kind (30).
+11. A full-screen surface without a picture (32), and a listener that takes itself away over a click (34): by reading, no crash seen.
 
-So: 1 to 4 fit, 1 best; **that one of them was it is not proved and cannot be any more.** Compared too with everything upstream mended since (Wayfire 0.9 to December 2026, wlroots 0.18.2 to 0.18.3 and later): 27, 29 and 30 take
-over e7ae118b, 4fa04d44, 220a7a43, a1d73f58, f3086016, 03ba88ee; of wlroots' nothing that applies is left (Debian's 0.18.2-3 has the touch points' mend, the null source of a touch drag came later, no explicit sync here).
+**That one of them was the crash of that morning is not proved, and cannot be any more.** Compared too with what upstream mended since (Wayfire 0.9 to December 2026, wlroots 0.18.2 to 0.18.3 and later): 27, 29 and 30 take over e7ae118b,
+4fa04d44, 220a7a43, a1d73f58, f3086016, 03ba88ee; of wlroots' nothing that applies is left.
+
+**Why the sanitiser said nothing about the first for two days:** `wl_list_remove` is libwayland's, which is not built with it, so a write through a stale listener was invisible, in CI too. Only the normal build at 125 % ended, each time
+somewhere else; glibc's `MALLOC_CHECK_=3` showed that memory was written over, and valgrind who did it. `tests/film/lists.c` now puts instrumented lists before libwayland's in every `ASAN=1` run. A clean sanitiser run proves only what
+the sanitiser sees: always run the crowd with the normal build as well (the `films` and `at-125` jobs do).
 
 ## The next crash (patch 33)
 What an installed KiteOS kept until now was worthless: Wayfire asked `addr2line`, which only developers have, and printed what happened to be in memory. Now `~/.local/state/kite/wayfire-crash-<time>.log`: signal, address, each step as
@@ -48,4 +56,4 @@ Two real screens (Super+P with Task view open; locked, with the lid closed and a
 - No new dependency for computers. An updated one needs a sign-out for all of it.
 - build-iso.yml's publish job now also needs the artifact `kite-symbols` (made by `debs`), and puts it on the release beside the packages; `kite-packages.sha256` lists only .debs, as before.
 - The films' image has python3-xlib now (its cache key changes with the Dockerfile).
-- To tell the phone's project: patches 26, 27, 29, 30 and 34 are for it as well.
+- To tell the phone's project: patches 26 to 30, 34 and 37 are for it as well, and tests/film/lists.c.
