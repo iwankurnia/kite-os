@@ -14,3 +14,6 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 - **SMALL R8.** "Sign out now? All your apps are closed." reads as if they were closed already: "will be closed".
 - **SMALL R9.** The row with the turning circle: circle and words stand 2 and 4 px further left than those of the rows above (pictures b4, c4). "The disk is full" ends without a full stop after a sentence that has one.
 - **SMALL R10.** Between Choose and "Add this language?" a second or more passes with nothing to see (`kite-language missing`), and the button can be pressed again meanwhile.
+
+## Hotel Wi-Fi
+- **MUST W1. "“Home” wants you to sign in ... Until then there is no internet", with its button, stays in the notifications for ever**, also when signed in, on another network, or with none: `netsignin.Card` closes or replaces the card, but the list under the clock is a history that keeps what had gone into it (`notify.py`: CloseNotification and a transient replacement leave the record; `notify.dismiss` is what takes it out). Steps on a desk: Connectivity 2, ten seconds, Connectivity 4, ten seconds, press the clock. The red number counts it too. Pictures l.png, m.png.
