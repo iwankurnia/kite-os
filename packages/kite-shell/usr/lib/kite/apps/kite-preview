@@ -46,7 +46,7 @@ GAP = 16                      # between PDF pages
 ACTUAL = 96.0 / 72.0          # pixels per point at 100 %
 PAGE_TARGET = "application/x-kite-preview-page"
 PAGE_CACHE = 16               # drawn pages kept (about 5 MB each at A4 on 1366 x 768)
-THUMB_CACHE = 400
+THUMB_CACHE = 240             # thumbnails kept, 55 MB at the most (at 125 % and more they have four times the pixels)
 
 
 def main(argv):
@@ -719,13 +719,22 @@ def make_app():
                 pb = GdkPixbuf.Pixbuf.new_from_file(path) if small else \
                     GdkPixbuf.Pixbuf.new_from_file_at_scale(path, THUMB_W * 2, THUMB_H * 2, True)
                 pb = pb.apply_embedded_orientation() or pb
-                f = min(THUMB_W / float(pb.get_width()), THUMB_H / float(pb.get_height()), 1.0)
-                return pb.scale_simple(max(1, int(pb.get_width() * f)), max(1, int(pb.get_height() * f)),
-                                       GdkPixbuf.InterpType.BILINEAR)
+                w, h, scale = pb.get_width(), pb.get_height(), job[3]
+                f = min(THUMB_W / float(w), THUMB_H / float(h), 1.0)            # in units ...
+                k = min(scale, 1.0 / f)                                         # ... and as many pixels to one as it has
+                pw, ph = max(1, int(w * f * k)), max(1, int(h * f * k))
+                pb = pb if (pw, ph) == (w, h) else pb.scale_simple(pw, ph, GdkPixbuf.InterpType.BILINEAR)
+                surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, pw, ph)
+                cr = cairo.Context(surf)
+                Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+                cr.paint()
+                surf.set_device_scale(k, k)
+                return surf
             _kind, _key, path, gen, password, index, rotation, scale = job
             page = self._doc(path, gen, password).get_page(index)
             w, h = page.get_size()
             W, H = pv.rotated_size(w, h, rotation)
+            dots = scale
             if kind == "pdf-thumb":
                 scale = min(THUMB_W / W, THUMB_H / H) * scale       # scale is the screen's factor here
             sw, sh = max(1, int(math.ceil(W * scale))), max(1, int(math.ceil(H * scale)))
@@ -738,7 +747,7 @@ def make_app():
             page.render(cr)
             surf.flush()
             if kind == "pdf-thumb":
-                return Gdk.pixbuf_get_from_surface(surf, 0, 0, sw, sh)
+                surf.set_device_scale(dots, dots)       # (as a pixbuf it was twice as large at 125 % and more)
             return surf
 
     # ------------------------------------------------------- picture view --
@@ -1607,16 +1616,16 @@ def make_app():
             self.win = win
             kiteui.add_class(self, "kite-preview-sidebar")
             self.set_size_request(THUMB_W + 40, -1)
-            self.store = Gtk.ListStore(GdkPixbuf.Pixbuf, str)
+            self.store = Gtk.ListStore(Gtk.CellRendererPixbuf.find_property("surface").value_type, str)
             self.view = Grid(self.store, 1)
             kiteui.add_class(self.view, "kite-preview-thumbs")
             picture, words = Gtk.CellRendererPixbuf(), Gtk.CellRendererText(xalign=0.5, alignment=Pango.Alignment.CENTER)
             words.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
             self.view.pack_start(picture, False)
-            self.view.add_attribute(picture, "pixbuf", 0)
+            self.view.add_attribute(picture, "surface", 0)
             self.view.pack_start(words, False)
             self.view.add_attribute(words, "text", 1)
-            self.view.set_tall(lambda row: row[0].get_height())
+            self.view.set_tall(lambda row: math.ceil(row[0].get_height() / row[0].get_device_scale()[1]))
             self.view.between = True
 
             def line(*_):               # the words' height, again when the size of the text changes
@@ -1683,8 +1692,10 @@ def make_app():
             key = (int(w), int(h))
             pb = self.blank.get(key)
             if pb is None:
-                pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, max(1, key[0]), max(1, key[1]))
-                pb.fill(0x8080802E)
+                pb = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, key[0]), max(1, key[1]))
+                cr = cairo.Context(pb)
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.18)
+                cr.paint()
                 self.blank[key] = pb
             return pb
 
@@ -1710,8 +1721,7 @@ def make_app():
                 cr.line_to(cx + 8, cy - 5)
                 cr.stroke()
                 surf.flush()
-                pb = Gdk.pixbuf_get_from_surface(surf, 0, 0, w, h)
-                self.blank["broken"] = pb
+                pb = self.blank["broken"] = surf
             return pb
 
         def fill(self, rows):
@@ -1763,11 +1773,21 @@ def make_app():
             else:
                 self.win.thumb_cache[key] = pb
                 while len(self.win.thumb_cache) > THUMB_CACHE:
-                    self.win.thumb_cache.popitem(last=False)
+                    self._forget(*self.win.thumb_cache.popitem(last=False))
             for n, k in enumerate(self.keys):
                 if k == key and n < len(self.store):
                     self.store[n][0] = pb
                     self.have.add(n)
+
+        def _forget(self, key, picture):
+            """The oldest thumbnail goes from its row too (a folder of 5,000 seen to its end would keep them all):
+            a grey tile as large, until it is on the screen again."""
+            shown = self.visible() or (0, 0)
+            for n, k in enumerate(self.keys):
+                if k == key and n < len(self.store) and not shown[0] <= n <= shown[1]:
+                    kx, ky = picture.get_device_scale()
+                    self.store[n][0] = self._placeholder(math.ceil(picture.get_width() / kx), math.ceil(picture.get_height() / ky))
+                    self.have.discard(n)
 
         def select(self, n):
             if not (0 <= n < len(self.store)):
@@ -3377,7 +3397,7 @@ def make_app():
 
         def thumb_job(self, n, key):
             if self.kind == "image":
-                return ("image-thumb", key, key)
+                return ("image-thumb", key, key, float(self.sidebar.get_scale_factor()))
             pages = self.pdf_pages()
             if n >= len(pages):
                 return None

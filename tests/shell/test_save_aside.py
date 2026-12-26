@@ -122,6 +122,36 @@ def body_drawing(files):
     return out
 
 
+def body_thumbnails(files):
+    """The side column's pictures: their size in units whatever the screen's scale, and not all of a large folder kept."""
+    import cairo
+    folder = os.path.dirname(files["a"]) + "/many"
+    os.makedirs(folder)
+    cairo.ImageSurface(cairo.FORMAT_RGB24, 600, 400).write_to_png(folder + "/p000.png")
+    for n in range(1, 60):
+        os.link(folder + "/p000.png", folder + "/p%03d.png" % n)
+    _app, win = preview(folder + "/p000.png")
+    side = win.sidebar
+    win.show_sidebar(True)
+    until(lambda: 0 in side.have)
+    out = {"units": [
+        (lambda t: [round(t.get_width() / t.get_device_scale()[0]), round(t.get_height() / t.get_device_scale()[1]), t.get_width()])(
+            win.renderer._do(("image-thumb", "k", folder + "/p000.png", scale))) for scale in (1.0, 2.0)]}
+    out["pdf"] = [(lambda t: [round(t.get_height() / t.get_device_scale()[1]), t.get_height()])(
+        win.renderer._do(("pdf-thumb", "k", files["pdf"], 0, None, 0, 0, scale))) for scale in (1.0, 2.0)]
+    most = 10
+    preview_globals(win)["THUMB_CACHE"] = most
+    for n in range(60):
+        side.take(("image-thumb", side.keys[n], side.keys[n], 1.0), win.renderer._do(("image-thumb", "k", side.keys[n], 1.0)))
+    out["kept"] = len(side.have)
+    out["seen"] = len(range(side.visible()[0], side.visible()[1] + 1))
+    return out
+
+
+def preview_globals(win):
+    return type(win).__init__.__globals__
+
+
 def body_answers(files):
     """What the question "Save the changes?" leads to."""
     app, win = preview(files["a"])
@@ -245,6 +275,9 @@ def check(name, got):
         assert got["waits"] and got["whole"] == [H, W] and got["hold-up"] < 0.3, got
     elif name == "drawing":
         assert set(got.values()) == {True}, got
+    elif name == "thumbnails":
+        assert [u[0] for u in got["units"]] == [104, 104] and [u[2] for u in got["units"]] == [104, 208] and got["pdf"] == [[136, 136], [136, 272]], got
+        assert got["kept"] <= 10 + got["seen"], got
     elif name == "answers":
         assert got["cancel"] and got["not before it is written"] and got["went"] == [[H, W]], got
         assert got["failed"] == [1, False, True] and got["discard"] == [H, W], got
@@ -278,6 +311,10 @@ def test_a_photo_is_saved_aside(tmp_path):
 
 def test_a_photo_is_made_smaller_once(tmp_path):
     run_one("drawing", tmp_path)
+
+
+def test_thumbnails(tmp_path):
+    run_one("thumbnails", tmp_path)
 
 
 def test_save_the_changes(tmp_path):
