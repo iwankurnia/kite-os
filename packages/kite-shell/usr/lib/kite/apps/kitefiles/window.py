@@ -31,13 +31,13 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 import kiteui  # noqa: E402
 from kiteapps import common  # noqa: E402
 
-from . import archive, dialogs, drivetools, engine, jobs, journal, names, openwith, places, properties, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
+from . import archive, dialogs, dragging, drivetools, engine, jobs, journal, names, openwith, places, properties, selectmode, tabs, trash, udisks, undo  # noqa: E402,E501
 from .computer import ComputerView, home_and_folders  # noqa: E402
 from .preview import PreviewPane, PreviewRow  # noqa: E402
 from .sidebar import DIR_ICONS, Sidebar, add_bookmark, user_dirs  # noqa: E402
 from .toolbar import (Toolbar, menu_item, menu_look, menus, sort_menu, submenu_item,  # noqa: E402
                       view_menu)
-from .view import Entry, FolderView, drop_operation, mode_from_setting, pointer_mods  # noqa: E402
+from .view import Entry, FolderView, mode_from_setting  # noqa: E402
 
 SETTINGS = os.path.expanduser("~/.config/kite/files.json")
 DESKTOP_JSON = os.path.expanduser("~/.config/kite/desktop.json")
@@ -220,7 +220,7 @@ class FilesWindow(kiteui.Window):
         self.strip.on_close = lambda tab: self.close_tab(tab)
         self.strip.on_new = lambda: self.new_tab(HOME)
         self.strip.on_reorder = self._tab_reordered
-        self.strip.on_drop = self._tab_dropped
+        self.strip.on_drop, self.strip.drop_action = self._tab_dropped, self._tab_drop_action
         self.strip.on_take = self._tab_taken
         self.strip.on_tear_out = self._tab_torn_out
         self.strip.on_menu = self._tab_menu
@@ -561,6 +561,15 @@ class FilesWindow(kiteui.Window):
                 self._sync_strip()
                 return
 
+    def _tab_drop_action(self, tab, context, widget):
+        """What files from a Files window would be on TAB (another program's list is not known before the drop)."""
+        dragged = getattr(Gtk.drag_get_source_widget(context), "kite_dragged", None)
+        if dragged is None or not tab.location:
+            return None
+        if tab.location == "trash:":
+            return Gdk.DragAction.MOVE
+        return dragging.action(widget, context, tab.location, 0) if tab.location.startswith("/") else None
+
     def _tab_dropped(self, tab, uris, widget):
         paths = [p for p in (names.uri_to_path(u) for u in uris) if p]
         loc = tab.location
@@ -571,7 +580,8 @@ class FilesWindow(kiteui.Window):
             return
         if not loc.startswith("/"):
             return
-        op = drop_operation(paths, loc, pointer_mods(widget))
+        widget.kite_drag = None
+        op = dragging.operation(paths, loc, dragging.mods_now(widget))
         if op == "move" and all(os.path.dirname(p) == loc for p in paths):
             return
         self._drop_transfer(op, paths, loc)

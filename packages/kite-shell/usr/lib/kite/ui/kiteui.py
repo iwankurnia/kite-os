@@ -151,6 +151,11 @@ CONTRAST_CSS = os.environ.get("KITE_UI_CONTRAST_CSS", "/usr/share/kite/ui/kite-u
 _contrast = {"provider": None}
 
 
+def high_contrast():
+    """For what is drawn by hand (style sheets have kite-ui-contrast.css)."""
+    return _contrast["provider"] is not None
+
+
 def _follow_contrast(screen):
     """Settings > Accessibility > High contrast switches GTK's HighContrast
     theme on; while it is in use our own greys (muted text, hair lines)
@@ -2332,6 +2337,10 @@ class TitleTab(Gtk.EventBox):
         if target is not None and target.name() == URI_TARGET and not self._hover_timer \
                 and not self.is_active():
             self._hover_timer = GLib.timeout_add(TAB_HOVER_OPEN_MS, self._hover_open)
+        if target is not None and target.name() == URI_TARGET and self.strip.drop_action is not None:
+            action = self.strip.drop_action(self.tab, ctx, self)
+            if action is not None:
+                Gdk.drag_status(ctx, action, time)      # what the pointer shows (GTK's own answer was "copy")
         return False
 
     def _hover_open(self):
@@ -2413,6 +2422,7 @@ class TitleTabs(Gtk.Box):
         self.set_valign(Gtk.Align.FILL)
         self.close_tooltip = close_tooltip
         self.accept_files = accept_files
+        self.drop_action = None         # drop_action(tab, context, widget): the Gdk.DragAction of files dropped on a tab
         self.buttons = {}                    # tab id -> TitleTab
         self.on_select = self.on_close = self.on_reorder = self.on_drop = self.on_menu = \
             lambda *a: None

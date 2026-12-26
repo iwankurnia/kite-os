@@ -36,65 +36,47 @@ def decimal_mark():
     return "," if locale.localeconv()["decimal_point"] == "," else "."
 
 
-NUMBER = re.compile(r"[\d.,]*\d[\d.,]*")
-GROUPS = re.compile(r"[1-9]\d{0,2}(?:%s\d{3})+")
-
-
-def _number(typed):
-    """TYPED, a number as the region writes it, with a point for the decimals
-    and without thousands: "1.234,50" and "1.234" (German), "1,234.50"."""
+def number(typed):
+    """TYPED, digits with points and commas, as a plain number's text, or None. The other mark parts the thousands:
+    1.000 and 1.234,50 where the comma is the decimal mark, 1,000 and 1,234.50 elsewhere. There a point that parts no
+    thousands is a decimal point still (1.5; many a keyboard has no other); a comma elsewhere never is one."""
     mark = decimal_mark()
     other = "." if mark == "," else ","
     whole, _mark, rest = typed.partition(mark)
-    if other in whole and re.fullmatch(GROUPS.pattern % re.escape(other), whole):
-        whole = whole.replace(other, "")
-    out = whole + ("." + rest if _mark else "")
-    # (1.5 where the mark is a comma: the point of many a keyboard's number block)
-    if out.count(".") > 1 or mark == "," and "," in out:
-        raise CalcError("Not a number: %s" % typed)
-    return out
-
-
-def read_as(text):
-    """What to say about a number in TEXT that could be meant in two ways:
-    "1.000 is 1000" where a point stands between thousands; else ""."""
-    if decimal_mark() == ",":
-        for m in NUMBER.finditer(text):
-            if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", m.group()):
-                return "%s is %s" % (m.group(), _number(m.group()))
-    return ""
+    if re.fullmatch(r"[1-9]\d{0,2}(?:%s\d{3})+" % re.escape(other), whole) and re.fullmatch(r"\d*", rest):
+        return whole.replace(other, "") + "." + rest
+    if mark == ",":
+        typed = typed.replace(",", ".")
+    return typed if re.fullmatch(r"\d+\.?\d*|\.\d+", typed) else None
 
 
 def tokenize(text):
     """Return a list of (kind, value): ("num", Decimal), ("op", str), ("name", str)."""
     tokens = []
-    text = NUMBER.sub(lambda m: _number(m.group()), text)
     i, n = 0, len(text)
     while i < n:
         c = text[i]
         if c.isspace():
             i += 1
-        elif c.isdigit() or c == ".":
+        elif c.isdigit() or c in ".,":
             j = i
-            seen_dot = False
-            while j < n and (text[j].isdigit() or (text[j] == "." and not seen_dot)):
-                seen_dot = seen_dot or text[j] == "."
+            while j < n and (text[j].isdigit() or text[j] in ".,"):
                 j += 1
-            chunk = text[i:j]
-            if chunk == ".":
-                raise CalcError("Unexpected '.'")
+            chunk = number(text[i:j])
+            if chunk is None:
+                raise CalcError("Unexpected '%s'" % c if j == i + 1 else "Not a number: %s" % text[i:j])
             # an exponent such as 1e5 or 2.5E-3
             if j < n and text[j] in "eE" and j + 1 < n and (text[j + 1].isdigit() or (
                     text[j + 1] in "+-" and j + 2 < n and text[j + 2].isdigit())):
                 k = j + 2
                 while k < n and text[k].isdigit():
                     k += 1
-                chunk = text[i:k]
+                chunk += text[j:k]
                 j = k
             try:
                 tokens.append(("num", Decimal(chunk)))
             except InvalidOperation:
-                raise CalcError("Not a number: %s" % chunk)
+                raise CalcError("Not a number: %s" % text[i:j])
             i = j
         elif c == "π":
             tokens.append(("name", "pi"))

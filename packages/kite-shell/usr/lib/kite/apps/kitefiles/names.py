@@ -211,6 +211,17 @@ def path_of_row(text):
     return "".join(chr(ord(c) - _WHOLE + _HALF) if _WHOLE + 0x80 <= ord(c) <= _WHOLE + 0xFF else c for c in text)
 
 
+def kind_of_empty(name):
+    """What a file with nothing in it is, by its name: the system says "Empty document" of all of them, with a program's
+    cogwheel, also of the text file that was just made. One whose name says nothing is a text to be written, too."""
+    from gi.repository import Gio
+    kind = Gio.content_type_guess(name, None)[0] or ""
+    return "text/plain" if kind in ("", "application/octet-stream", EMPTY) else kind
+
+
+EMPTY = "application/x-zerosize"
+
+
 def is_hidden(name):
     return name.startswith(".") or name.endswith("~")
 
