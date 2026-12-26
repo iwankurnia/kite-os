@@ -16,6 +16,9 @@ import time
 
 from . import common, imglist
 
+PICTURE_POINT = 72.0 / 96.0     # points a pixel takes on paper at "Real size": 96 pixels an inch, as Paint prints
+PRINT_DPI = 300.0               # a printed picture has no more pixels an inch than this
+
 # ----------------------------------------------------------------- kinds --
 PDF_EXTS = {".pdf"}
 IMAGE_EXTS = set(imglist.IMAGE_EXTS)
@@ -1276,7 +1279,7 @@ def header_subtitle(bits, budget):
 def describe_time(ts):
     if not ts or ts <= 0:
         return None
-    return time.strftime("%-d %B %Y, %H:%M", time.localtime(ts))
+    return common.kitetime.at("%-d %B %Y, ", ts)
 
 
 # ------------------------------------------------------------------ EXIF --
@@ -1421,7 +1424,7 @@ def describe_exif(exif):
     if isinstance(taken, str) and len(taken) >= 16:
         try:
             t = time.strptime(taken[:19], "%Y:%m:%d %H:%M:%S")
-            rows.append(("Taken", time.strftime("%-d %B %Y, %H:%M", t)))
+            rows.append(("Taken", common.kitetime.at("%-d %B %Y, ", t)))
         except ValueError:
             pass
     exp = _ratio(exif.get("exposure"))

@@ -8,7 +8,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+
+_UI = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "ui")
+if _UI not in sys.path:
+    sys.path.append(_UI)
+
+import kitetime  # noqa: E402, F401  (util.kitetime: the clock of 12 or 24 hours for the pages)
 
 
 def config_dir():

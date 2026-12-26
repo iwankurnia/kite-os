@@ -24,7 +24,7 @@ from .ui_table import Column, Item, Line, Table, name_cell, set_sub, text_cell  
 ICON = {"folder": "folder-symbolic", "link": "insert-link-symbolic", "file": "text-x-generic-symbolic",
         "other": "application-x-executable-symbolic"}
 COLUMNS = (Column("mark", "Note", 80, keep=3), Column("size", "Size", 80, keep=6, right=True),
-           Column("mtime", "Changed", 118, keep=5), Column("mode", "Rights", 104, keep=2, shown=False),
+           Column("mtime", "Changed", containers.when_width(), keep=5), Column("mode", "Rights", 104, keep=2, shown=False),
            Column("owner", "Owner", 110, keep=1, shown=False))
 SHOWN = 1500                    # lines of one folder at most: the search finds the others
 MARKS = {"added": "accent", "changed": None, "deleted": "warning"}

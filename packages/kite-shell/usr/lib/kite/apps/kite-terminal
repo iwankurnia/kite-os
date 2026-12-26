@@ -51,7 +51,7 @@ def main(argv):
     GLib.set_application_name("Terminal")
     Gtk.Window.set_default_icon_name("kite-terminal")
 
-    URL_RE = r"(https?|ftp)://[^\s<>\"'`]+[^\s<>\"'`.,;:!?)\]]"
+    URL_RE = r"(https?|ftp)://[^\s<>\"'`]+[^\s<>\"'`.,;:!?)\]]|" + termargs.MAIL_RE
     PCRE2_MULTILINE = 0x00000400
     PCRE2_CASELESS = 0x00000008
 
@@ -181,11 +181,13 @@ def main(argv):
                 return False
             if event.button == 1 and event.state & Gdk.ModifierType.CONTROL_MASK:
                 url, tag = term.match_check_event(event)
-                if url and tag == self.url_tag:
+                url = term.hyperlink_check_event(event) or (termargs.address(url) if url and tag == self.url_tag else None)
+                if url:                                 # an address in the text, or a link a program made (OSC 8)
                     try:
                         Gio.AppInfo.launch_default_for_uri(url, common.launch_context(self))
                     except GLib.Error as e:
-                        print("kite-terminal: %s" % e.message)
+                        title, text = termargs.no_app_words(url, e.message)
+                        GLib.idle_add(lambda: (kiteui.message(self.win, title, text), False)[-1])      # the click first
                     return True
             if event.button == 3:
                 self.win.context_menu(self, event)

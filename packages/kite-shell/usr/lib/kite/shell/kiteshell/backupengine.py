@@ -909,13 +909,22 @@ def format_size(n):
     return "%d TB" % n
 
 
+def _clock(when):
+    """"14:05", or "2:05 pm" as the taskbar shows it (/usr/lib/kite/ui/kitetime.py)."""
+    ui = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "ui")
+    if ui not in sys.path:
+        sys.path.append(ui)
+    import kitetime
+    return kitetime.clock(when)
+
+
 def when_words(when, now=None):
     """"today at 10:30", "yesterday at 09:05", "15 December at 14:00",
     "15 December 2025 at 14:00". WHEN: a datetime or Unix time."""
     if isinstance(when, (int, float)):
         when = datetime.datetime.fromtimestamp(when)
     now = now or datetime.datetime.now()
-    clock = when.strftime("%H:%M")
+    clock = _clock(when)
     days = (now.date() - when.date()).days
     if days == 0:
         return "today at %s" % clock

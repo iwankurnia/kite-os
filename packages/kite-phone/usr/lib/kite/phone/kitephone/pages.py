@@ -25,11 +25,11 @@ is not; a drag copies only what it carries.
 """
 import os
 import time
-from datetime import datetime
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
 import kitepic
+import kitetime
 import kiteui
 import kitetouch  # noqa: E402  (beside kiteui)
 
@@ -591,7 +591,7 @@ class PhotosPage(Page):
         child = Gtk.FlowBoxChild()
         child.add(over)
         child.item = it
-        when = datetime.fromtimestamp(it["taken"] / 1000).strftime("%-d %B %Y, %H:%M") if it["taken"] else ""
+        when = kitetime.at("%-d %B %Y, ", it["taken"] / 1000) if it["taken"] else ""
         child.set_tooltip_text("\n".join(x for x in (it["name"], when, kiteui.format_size(it["size"])) if x))
         self.tiles[companion.thumb_name(it)] = image
         return child
@@ -982,7 +982,7 @@ class FilesPage(Page):
             icon = next((n for n in gicon.get_names() if Gtk.IconTheme.get_default().has_icon(n)),
                         "text-x-generic") if hasattr(gicon, "get_names") else "text-x-generic"
             words = library.human_size(e["size"])
-        when = datetime.fromtimestamp(e["mtime"]).strftime("%-d %b %Y, %H:%M") if e["mtime"] else ""
+        when = kitetime.at("%-d %b %Y, ", e["mtime"]) if e["mtime"] else ""
         more = kiteui.round_button("view-more-symbolic", "More", compact=True)
         under_more(more, lambda w, ev: self.menu(w, ev, e))
         row = kiteui.Row(e["name"], " · ".join(x for x in (words, when) if x),

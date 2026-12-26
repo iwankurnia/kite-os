@@ -26,6 +26,8 @@ import re
 import shlex
 import time
 
+import kitetime         # /usr/lib/kite/ui
+
 from . import util
 
 STATE_WORDS = {
@@ -134,6 +136,11 @@ def parse_time(text):
     return t
 
 
+def when_width():
+    """The width of a column with when_words() in it: "yesterday 12:05 pm" is longer."""
+    return 138 if kitetime.twelve() else 118
+
+
 def when_words(when, now=None):
     """A moment as words that stay true without a timer: "12:13" today,
     "yesterday 18:02", "20 Dec", "20 Dec 2025"."""
@@ -141,10 +148,10 @@ def when_words(when, now=None):
     t = time.localtime(when)
     today = time.localtime(now)
     if t[:3] == today[:3]:
-        return time.strftime("%H:%M", t)
+        return kitetime.clock(t)
     yesterday = time.localtime(now - 86400)
     if t[:3] == yesterday[:3]:
-        return "yesterday " + time.strftime("%H:%M", t)
+        return "yesterday " + kitetime.clock(t)
     day = "%d %s" % (t.tm_mday, time.strftime("%b", t))
     return day if t.tm_year == today.tm_year else "%s %d" % (day, t.tm_year)
 

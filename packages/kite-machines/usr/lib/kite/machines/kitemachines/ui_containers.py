@@ -581,7 +581,7 @@ COLUMNS = (
     Column("ports", "Ports", 110, keep=4),
     Column("cpu", "Processor", 82, keep=6, right=True),
     Column("mem", "Memory", 82, keep=5, right=True),
-    Column("started", "Last started", 118, keep=2),
+    Column("started", "Last started", containers.when_width(), keep=2),
 )
 
 

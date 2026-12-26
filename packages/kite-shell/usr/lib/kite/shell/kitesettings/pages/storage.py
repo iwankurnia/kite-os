@@ -21,7 +21,7 @@ from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from .. import storage, widgets  # noqa: E402
+from .. import storage, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 DETAIL_ITEMS = 60               # rows a folder's detail shows, biggest first
@@ -322,7 +322,7 @@ class Page(BasePage):
         self.spinner.stop()
         self.spinner.hide()
         self.refresh_button.set_sensitive(True)
-        self.status.set_text("Measured at %s" % time.strftime("%H:%M", time.localtime(m.finished))
+        self.status.set_text("Measured at %s" % util.kitetime.clock(m.finished)
                              + (". Some folders could not be read." if m.unreadable else ""))
         self.show_snapshot(snapshot(m))
         self.fill_cleanup()

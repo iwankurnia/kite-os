@@ -14,6 +14,7 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+import kiteprint  # noqa: E402
 import kiteui  # noqa: E402
 
 from kiteapps import common, imglist  # noqa: E402
@@ -922,31 +923,23 @@ class PaintWindow(kiteui.Window):
             self.save(then=go)
 
     def print_picture(self, export=None):
-        """Print through GTK's print dialog (EXPORT: write a PDF there
+        """At its own size, 96 pixels an inch, unless it does not fit the page (EXPORT: write a PDF there
         instead, without a dialog: the tests)."""
         self.canvas.commit_pending()
-        surface = self.canvas.surface
-        op = Gtk.PrintOperation()
-        if export:
-            op.set_export_filename(export)
-        op.set_n_pages(1)
-        op.set_job_name(names.base(self.path) if self.path else "Untitled")
-        op.set_unit(Gtk.Unit.POINTS)
+        shown = self.canvas.surface
+        w, h = shown.get_width(), shown.get_height()
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)         # a copy: painting goes on meanwhile
+        cr = cairo.Context(surface)
+        cr.set_source_surface(shown, 0, 0)
+        cr.paint()
+        surface.flush()
 
-        def draw(_op, ctx, _page):
-            cr = ctx.get_cairo_context()
-            pw, ph = ctx.get_width(), ctx.get_height()
-            k = ctx.get_dpi_x() / 96.0              # the picture at its own size (96 pixels an inch) ...
-            iw, ih = surface.get_width() * k, surface.get_height() * k
-            fit = min(1.0, pw / iw, ph / ih)        # ... unless it does not fit the page
-            cr.scale(k * fit, k * fit)
+        def draw(cr, _n, _chosen):
+            cr.scale(72 / 96.0, 72 / 96.0)
             cr.set_source_surface(surface, 0, 0)
             cr.paint()
-        op.connect("draw-page", draw)
-        try:
-            op.run(Gtk.PrintOperationAction.EXPORT if export else Gtk.PrintOperationAction.PRINT_DIALOG, self)
-        except GLib.Error as e:
-            kiteui.message(self, "Could not print", _message(e), error=True)
+        kiteprint.pages(self, names.base(self.path) if self.path else "Untitled", [(w * 72 / 96.0, h * 72 / 96.0)], draw,
+                        export=export, said=self.say, tab="Picture")
 
     # ------------------------------------------------------------- closing --
     def _delete(self, *_):

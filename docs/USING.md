@@ -312,6 +312,11 @@ just works).
   from the last ten years, by USB or network) appear in **Settings → Print
   Settings** and in **Document Scanner**. Nothing for them runs until you
   print or scan.
+- **Printing:** **Ctrl+P**, or **Print…** in the menu, in Preview (pictures
+  and PDFs), Text Editor, Notes, Paint and Brave. Pages keep their real size
+  and are made smaller only where they do not fit the paper; the last tab of
+  the dialog has the other sizes. **Preview** shows the pages first, and
+  **Print to File** makes a PDF of them. To print a PDF, open it in Preview.
 - **Older printers** (HP, Epson, Canon, Samsung, Brother, Kyocera and others):
   the drivers Debian has are included. Add the printer in **Print Settings**
   and choose its model there.

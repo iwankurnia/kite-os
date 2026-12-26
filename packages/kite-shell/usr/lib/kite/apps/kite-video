@@ -29,13 +29,14 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
-from kiteapps import common, videodata  # noqa: E402
+from kiteapps import common, subline, videodata  # noqa: E402
 from kitefiles import names  # noqa: E402
 
 VIDEO_CSS = os.environ.get("KITE_VIDEO_CSS", "/usr/share/kite/apps/video.css")
 SECOND = 1000000000
 HIDE_AFTER_MS = 2500                 # controls and pointer go when the pointer is still this long
 PICTURE_CHECK_MS = 2000
+LINE_LOOK_MS = 250                   # after a jump: before the line that is on there is looked for
 TICK_MS = 250                        # seek bar while it is on screen and playing (no timer otherwise)
 DECODER_THREADS = max(1, min(4, os.cpu_count() or 1))
 FLAGS = 1 | 2 | 4 | 16 | 512         # playbin: video, audio, text, soft volume, deinterlace (no visualisation)
@@ -153,6 +154,7 @@ def make_app():
             self.volume = videodata.clamp_volume(self.store.get("volume", 1.0))
             self.missing = []
             self.tick_id = self.hide_id = self.sub_clear_id = self.chip_id = self.watch_id = 0
+            self.sub_look_id = 0           # a look for the line that is on after a jump
             self.sub_end = 0
             self.sub_px = 0
             self.dragging = False
@@ -656,6 +658,33 @@ def make_app():
             GLib.idle_add(self._show_text, text, start + dur if 0 <= start < 2 ** 62 else -dur)
             return Gst.FlowReturn.OK
 
+        def _line_here_later(self):
+            """After a jump: the line that is on there, when the video does not send it (kiteapps/subline.py).
+            Once the jumping has stopped for a moment."""
+            if self.sub_look_id:
+                GLib.source_remove(self.sub_look_id)
+            self.sub_look_id = GLib.timeout_add(LINE_LOOK_MS, self._line_here)
+
+        def _line_here(self):
+            self.sub_look_id = 0
+            if not self.get_realized() or not self.path or not self.prerolled or not self.subs_on \
+                    or self.sub_label.get_visible():
+                return False
+            if not self.path.lower().endswith((".mkv", ".webm")):
+                return False                            # the others send it themselves
+            current, inside = self.playbin.get_property("current-text"), [i for i, ext, _t in self.text_streams() if not ext]
+            if current not in inside:
+                return False                            # none, or a file beside the video
+            path, at = self.path, self.position()
+
+            def found(line):
+                if line and self.get_realized() and path == self.path and not self.sub_look_id and self.position(ns=True) < line[1] \
+                        and self.position() >= at - 1 and not self.sub_label.get_visible() \
+                        and current == self.playbin.get_property("current-text"):
+                    self._show_text(*line)
+            kiteui.run_async(lambda: subline.line_at(path, inside.index(current), at), found)
+            return False
+
         def _show_text(self, text, end):
             if not self.subs_on or not text:
                 return False
@@ -769,6 +798,8 @@ def make_app():
             self._drop_texts()
             self.playbin.seek_simple(Gst.Format.TIME, flags, int(max(0, seconds) * SECOND))
             self._update_time(seconds)
+            if accurate:
+                self._line_here_later()
             if not quiet:
                 self.app.mpris.seeked(int(seconds * 1000000))
 

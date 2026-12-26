@@ -516,6 +516,8 @@ class FolderView(Gtk.Box):
         self.connect("destroy", lambda *_: self.stop())
         self.connect("destroy", lambda *_: self._fit_source and GLib.source_remove(self._fit_source))
         self.connect("destroy", lambda *_: self.tap.cancel())    # no hold timer outlives the view
+        names.kitetime.follow(self._dates_again)
+        self.connect("destroy", lambda *_: names.kitetime.forget(self._dates_again))
 
     @staticmethod
     def _new_store():
@@ -730,7 +732,7 @@ class FolderView(Gtk.Box):
         self._add_column(tree, col, "name")
         for title, column, key, width, xalign in (("Size", COL_SIZE, "size", 90, 1.0),
                                                   ("Type", COL_TYPE, "type", 170, 0.0),
-                                                  ("Modified", COL_DATE, "date", 150, 0.0)):
+                                                  ("Modified", COL_DATE, "date", self._date_width(tree), 0.0)):
             cell = Gtk.CellRendererText(xalign=xalign, ellipsize=Pango.EllipsizeMode.END)
             kiteui.add_class(tree, "kite-files-list")
             col = Gtk.TreeViewColumn(title, cell, text=column)
@@ -1067,6 +1069,20 @@ class FolderView(Gtk.Box):
         return [e.name, names.ltr_name(shown), names.row_path(e.path),
                 ic.get(e.gicon, self.grid_icon, scale), ic.get(e.gicon, LIST_ICON, scale),
                 size, type_text, names.format_date(e.mtime), e.is_dir, e.path not in self.cut_paths]
+
+    @staticmethod
+    def _date_width(tree):
+        """Room for the longest date in it: "Yesterday, 12:48 pm" with large text is more than the usual 150."""
+        longest = "Yesterday, %s" % names.kitetime.clock((2026, 12, 26, 12, 48, 0, 0, 0, 0))
+        return max(150, tree.create_pango_layout(longest).get_pixel_size()[0] + 14)
+
+    def _dates_again(self):
+        """Settings changed the clock to 12 or 24 hours: the dates that are shown follow."""
+        self.columns["date"].set_fixed_width(self._date_width(self.tree))
+        for e in self.entries.values():
+            it = self._iter_for(e.path)
+            if it is not None:
+                self.store.set_value(it, 7, names.format_date(e.mtime))
 
     def _append(self, e, position=None):
         values = self._row_values(e)

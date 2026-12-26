@@ -8,10 +8,10 @@ last save (kitenotes.sync); nothing else runs in the background.
 """
 import copy
 import os
-import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+import kitetime
 import kiteui
 
 from . import canvas as canvas_mod
@@ -451,6 +451,7 @@ class NotesWindow(kiteui.Window):
             ("Rename…", lambda: self.rename_notebook(nb), True, "document-edit-symbolic"),
             ("Paper and cover…", lambda: self.notebook_settings(nb), True, "kite-notes-paper-symbolic"),
             ("Export…", lambda: self.export(nb), True, "document-export-symbolic"),
+            ("Print…", lambda: self.print_notebook(nb), True, "document-print-symbolic"),
             None] + self._encryption_items(nb) + [
             None,
             ("Delete…", lambda: self.delete_notebook(nb), True, "user-trash-symbolic"),
@@ -804,6 +805,7 @@ class NotesWindow(kiteui.Window):
             ("Move down", lambda: self.move_page(pid, index + 1), index < last, "go-down-symbolic"),
             None] + patterns + [None,
             ("Export this page…", lambda: self.export(nb, [pid]), True, "document-export-symbolic"),
+            ("Print this page…", lambda: self.print_notebook(nb, [pid]), True, "document-print-symbolic"),
             ("Delete page…", lambda: self.delete_page(pid), last > 0, "user-trash-symbolic"),
         ]
 
@@ -1606,14 +1608,28 @@ class NotesWindow(kiteui.Window):
 
     def export(self, nb=None, pages=None):
         nb = nb or self.nb
-        if nb is None or not self.unlocked(nb):
-            return
-        if nb is self.nb:
-            self.save_now()
-        elif not self._try("Couldn't read the notebook", nb.reload)[0]:
+        if not self._read_for_paper(nb):
             return
         current = self.canvas.current if nb is self.nb else None
         dialogs.export_dialog(self, nb, pages or ([current] if current else None))
+
+    def _read_for_paper(self, nb):
+        """NB as it is now, unlocked and saved: True when its pages can be exported or printed."""
+        if nb is None or not self.unlocked(nb):
+            return False
+        if nb is self.nb:
+            self.save_now()
+            return True
+        return bool(self._try("Couldn't read the notebook", nb.reload)[0])
+
+    def print_notebook(self, nb=None, pages=None, target=None, ended=None):
+        """All pages, or PAGES. TARGET, ENDED: a PDF without a dialog, for the tests."""
+        nb = nb or self.nb
+        if not self._read_for_paper(nb):
+            return
+        from . import printing
+        printing.print_pages(self, nb, pages or nb.page_ids, self.canvas.current if nb is self.nb else None, target,
+                             ended=ended)
 
     def encryption(self, nb=None, action="encrypt"):
         """Put a password on a notebook, change it, or take it off."""
@@ -1702,6 +1718,7 @@ class NotesWindow(kiteui.Window):
                      ("Redo", self.canvas.redo, self.canvas.can_redo(), "edit-redo-symbolic", "Ctrl+Shift+Z"),
                      None,
                      ("Export…", lambda: self.export(), True, "document-export-symbolic", "Ctrl+E"),
+                     ("Print…", lambda: self.print_notebook(), True, "document-print-symbolic", "Ctrl+P"),
                      ("Paper and cover…", lambda: self.notebook_settings(), True, "kite-notes-paper-symbolic"),
                      ("Add page", lambda: self.add_page(), True, "list-add-symbolic"),
                      ("Rename…", lambda: self.rename_notebook(self.nb), True, "document-edit-symbolic"),
@@ -1778,7 +1795,7 @@ class NotesWindow(kiteui.Window):
     def _show_sync(self):
         state = self.sync_status.get("state", "local")
         when = self.sync_status.get("when")
-        at = time.strftime("%H:%M", time.localtime(when)) if when else None
+        at = kitetime.clock(when) if when else None
         lines = {
             "local": ("Saved on this computer", "kite-notes-local-symbolic"),
             "idle": ("Up to date%s" % (" at %s" % at if at else ""), "kite-notes-synced-symbolic"),
@@ -1917,6 +1934,8 @@ class NotesWindow(kiteui.Window):
             self.canvas.select_all()
         elif ctrl and key == Gdk.KEY_e:
             self.export()
+        elif ctrl and key == Gdk.KEY_p:
+            self.print_notebook()
         elif ctrl and key in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
             self.canvas.set_zoom(self.canvas.zoom * 1.2)
         elif ctrl and key in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):

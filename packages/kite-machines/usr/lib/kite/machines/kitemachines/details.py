@@ -143,9 +143,9 @@ def limits_of(info, cpus_here=0):
 
 
 def _moment(text):
-    import time
+    import kitetime
     when = containers.parse_time(text)
-    return time.strftime("%-d %b %Y, %H:%M:%S", time.localtime(when)) if when else ""
+    return kitetime.at("%-d %b %Y, ", when, seconds=True) if when else ""
 
 
 def _join(argv):
