@@ -1304,4 +1304,18 @@ def test_a_file_system_of_its_own_in_the_home_is_named(tmp_path, monkeypatch):
         rb"d\d+\0Documents\0", b"d999\0Documents\0", real(self, argv)))
     backup(home, 18, mounts)
     assert E.read_state()["elsewhere"] == {"volume": ["Documents"]}
-    assert "“Documents” is a file system of its own and is not in this backup." in page()
+    assert "“Documents” is kept apart from the rest of your home folder on the disk and is not in this backup." in page()
+
+
+def test_what_is_lost_comes_first_and_all_names_are_there():
+    names = ["folder %d" % n for n in range(40)]
+    state = {"last_result": "ok", "last_ok": time.time(), "vanished": 2, "problems": 5, "problem_names": ["a", "b", "c", "d", "e"],
+             "elsewhere": {"link": names, "same": ["Films"], "gone": ["Videos"], "out": ["Cloud"], "before": ["Music"]}}
+    info = {"configured": True, "present": True, "config": {}, "state": state}
+    _head, line, notes = E.report(info)
+    assert [n.lost for n in notes] == [True, True] + [False] * 5 and line == "Everything else is backed up."
+    assert notes[0].names == ["a", "b", "c", "d", "e"] and "“Videos” is missing" in notes[1].words
+    assert next(n for n in notes if "outside your home" in n.words).names == names
+    assert "file system" not in " ".join(n.words for n in notes)
+    assert all(n.words.endswith(".") and "{" not in n.words for n in notes)
+    assert E.report(dict(info, state=dict(state, last_result="stopped", last_attempt=time.time())))[2] == []

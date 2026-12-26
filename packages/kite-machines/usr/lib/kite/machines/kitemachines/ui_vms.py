@@ -310,6 +310,8 @@ class VmsPage(Gtk.Box):
     # ---- the page contract ----
     def shown(self):
         self.on_screen = True
+        if self.view_stack and self.view_stack[-1] in self.tasks:
+            self.home()                         # back from another page: the machines, not the job that goes on
         if self.manager is None:
             self.stack.set_visible_child_name("busy")
             self.spinner.start()
@@ -338,7 +340,10 @@ class VmsPage(Gtk.Box):
         elif action == "import":
             self.import_vmware()
         elif action == "task" and self.tasks:
-            self.show_task(self.tasks[0])
+            if len(self.tasks) == 1:
+                self.show_task(self.tasks[0])
+            else:                               # which one? the list has them all, above the machines
+                self.home()
         elif vm:
             if any(v["name"] == vm for v in self.vms):
                 self.show_detail(vm)
@@ -1239,7 +1244,10 @@ class DetailView(Gtk.Box):
 # --------------------------------------------------------------------- task --
 class TaskView(Gtk.Box):
     """A long job in the page (copy, import, download): its progress, a
-    Cancel button; the page goes back when it ends."""
+    Cancel button; the page goes back when it ends. Nobody has to stay: Back,
+    Escape and "Virtual machines" lead to the machines, and the job goes on in
+    the list there and in the side bar."""
+    escapes = True                          # (kite-machines on_key)
 
     def __init__(self, page, title, text, cancellable=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -1249,11 +1257,18 @@ class TaskView(Gtk.Box):
         self.done = False
         self.last = 0.0
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        back = kiteui.round_button("go-previous-symbolic", "Back to the virtual machines (Alt+Left)")
+        back.connect("clicked", lambda _b: page.back())
+        head = Gtk.Box()
+        head.pack_start(back, False, False, 0)
+        top = kiteui.page(head, width=PAGE_WIDTH, scroll=False)
+        self.pack_start(top, False, False, 0)
         box.pack_start(kiteui.label(title, "kite-machines-task-title", wrap=True), False, False, 0)
         self.bar = Gtk.ProgressBar()
         box.pack_start(self.bar, False, False, 0)
         self.text = kiteui.label(text, "kite-muted", wrap=True)
         box.pack_start(self.text, False, False, 0)
+        box.pack_start(kiteui.label("You can go back and use the other machines meanwhile.", "kite-muted", "kite-small", wrap=True), False, False, 0)
         if cancellable:
             cancel = kiteui.pill_button("Cancel")
             cancel.set_halign(Gtk.Align.END)

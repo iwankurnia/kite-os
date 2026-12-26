@@ -181,8 +181,28 @@ def test_a_job_is_seen_on_every_page():
     context.Context.working(ctx, [task("Downloading Debian", 0.4)])
     assert line.get_visible() and line.title.get_text() == "Downloading Debian" and abs(line.bar.get_fraction() - 0.4) < 0.01
     context.Context.working(ctx, [task("Copying a", 0.1), task("Importing b", 0.9)])
-    assert line.title.get_text() == "Copying a and 1 more"
+    assert line.title.get_text() == "2 jobs: Copying a"
     line.clicked()
     assert ctx.shown == [("vms", {"action": "task"})]
     context.Context.working(ctx, [])
     assert not line.get_visible()
+
+
+def test_a_job_holds_nobody():
+    """ui_vms: from another page back to the machines; one job is shown, of several the list (which has them all)."""
+    if ui_containers is None:
+        return
+    from kitemachines import ui_vms
+    job, other, seen = object(), object(), []
+    page = types.SimpleNamespace(view_stack=[job], tasks=[job], manager=1, on_screen=False, refresh=lambda: None,
+                                 stack=types.SimpleNamespace(get_visible_child=lambda: None),
+                                 home=lambda: seen.append("home"), show_task=lambda t: seen.append(t))
+    ui_vms.VmsPage.shown(page)
+    assert seen == ["home"]
+    page.view_stack = [other]                       # (a machine's own page stays)
+    ui_vms.VmsPage.shown(page)
+    assert seen == ["home"]
+    ui_vms.VmsPage.open(page, action="task")
+    page.tasks = [job, other]
+    ui_vms.VmsPage.open(page, action="task")
+    assert seen == ["home", job, "home"]
