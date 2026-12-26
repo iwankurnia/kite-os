@@ -3445,8 +3445,7 @@ def _make_card(app):
                 self.cast_page.entered()
             else:
                 self.refresh()
-            if name != "main":
-                self.stack.get_visible_child().fit_list()
+            self.fit_page()
 
         def on_key(self, window, event):
             if event.keyval == Gdk.KEY_Escape and self.page != "main":
@@ -3655,7 +3654,12 @@ def _make_card(app):
             if self.is_open and self.page == "main":
                 self.fit_tiles()
             elif self.is_open:
-                self.stack.get_visible_child().fit_list()
+                self.fit_page()
+
+        def fit_page(self):
+            page = self.stack.get_visible_child()       # (none before the card has been shown once)
+            if page is not None and self.page != "main":
+                page.fit_list()
             return False
 
         def free_room(self):

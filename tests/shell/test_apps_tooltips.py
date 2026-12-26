@@ -115,11 +115,13 @@ def test_cut_text_gets_its_tooltip_only_while_cut(display):
     win.destroy()
 
 
-@pytest.mark.parametrize("name, most", [("appearance", 13), ("users", 0), ("accessibility", 0)])
-def test_settings_pages_tooltips(display, name, most):
-    """Appearance keeps only its accent swatches' colour names (12 and the
+@pytest.mark.parametrize("name", ["appearance", "users", "accessibility"])
+def test_settings_pages_tooltips(display, name):
+    """Appearance keeps only its accent swatches' colour names (the presets, the wallpaper's and the
     custom one); account pictures and wallpapers carry none."""
+    from kitesettings import looks
     from kitesettings.app import load_pages
+    most = len(looks.ACCENTS) + 2 if name == "appearance" else 0
     page = next(p for p in load_pages(None) if p.id == name)
     body = page.build()
     page.on_screen = True
