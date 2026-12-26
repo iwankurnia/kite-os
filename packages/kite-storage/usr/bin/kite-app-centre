@@ -206,6 +206,25 @@ def kept_folders(folder=None):
     return out
 
 
+def kept_words(folder, other):
+    """(title, line) for one of kept_folders(): what tells the two apart comes first."""
+    m = re.search(r"\.(kept|new|stale)-(\d{14})$", other)
+    when = ""
+    if m:
+        try:
+            t = time.strptime(m.group(2), "%Y%m%d%H%M%S")
+            months = ("January February March April May June July August September October November December").split()
+            when = "%d %s %d at %02d:%02d" % (t.tm_mday, months[t.tm_mon - 1], t.tm_year, t.tm_hour, t.tm_min)
+        except ValueError:
+            pass
+    place = "beside it" if os.path.dirname(folder) == os.path.dirname(other) else "on the external disk"
+    home = os.path.expanduser("~")
+    up = os.path.dirname(folder)
+    where = "in your home folder" if up == home else "in “%s”" % shown(os.path.relpath(up, home) if up.startswith(home + "/") else up)
+    what = {"new": "The new one", "stale": "The older one"}.get(m.group(1) if m else "", "The other one")
+    return "“%s”, %s" % (shown(os.path.basename(folder)), where), "%s is %s%s" % (what, place, when and ", from %s" % when)
+
+
 def shown(path):
     """A path as a label can show it, whatever bytes are in it."""
     return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
@@ -2293,6 +2312,8 @@ class AppCentre:
         for row in self.nav.get_children():
             if row.page == page:
                 self.nav.select_row(row)
+                if not launcher:
+                    row.grab_focus()            # (else the frame stays round Home)
         if launcher:
             self.wanted = launcher
             if self.inst_rows:
@@ -2308,7 +2329,8 @@ class AppCentre:
                 if rows == self.inst_rows:
                     name = parse_desktop_entry(read_text(path)).get("Name") or os.path.basename(path).removesuffix(".desktop")
                     self.message("%s is not in this list." % name,
-                                 "It did not come from Debian or Flathub, or it is a part of KiteOS.", kind="info")
+                                 "It is a part of KiteOS, or was added in another way, so App Centre cannot uninstall it.",
+                                 kind="info")
                 else:                           # the list was read anew meanwhile
                     self.wanted = path
                     self.show_wanted()
@@ -2319,7 +2341,7 @@ class AppCentre:
         self.bg(lambda: app_of_launcher(path, [r[0] for r in rows]), found)
 
     def point_at(self, app, card_, menu, tries=40):
-        """The app's row in the middle of the page, with its menu open."""
+        """The app's row in the middle of the page, with its menu open at Uninstall (what Start was asked for)."""
         scroller = self.stack.get_child_by_name("installed")
         if card_.get_parent() is None:
             return False
@@ -2332,7 +2354,15 @@ class AppCentre:
         adj.set_value(max(0, min(adj.get_upper() - adj.get_page_size(),
                                  top - (adj.get_page_size() - card_.get_allocated_height()) / 2)))
         menu.grab_focus()
-        GLib.idle_add(lambda: (menu.get_mapped() and menu.set_active(True), False)[-1])
+
+        def open_menu():
+            if menu.get_mapped():
+                menu.set_active(True)
+                item = next((i for i in menu.get_popover().get_child().get_children() if i.get_property("text") == "Uninstall"), None)
+                if item is not None:
+                    GLib.idle_add(lambda: (item.grab_focus(), False)[1])      # (the popover gives it to its first one)
+            return False
+        GLib.idle_add(open_menu)
         return False
 
     # ----------------------------------------------------------- layout --
@@ -3174,7 +3204,7 @@ class AppCentre:
     def message(self, text, secondary=None, kind="error"):
         types = {"error": Gtk.MessageType.ERROR, "info": Gtk.MessageType.INFO}
         d = Gtk.MessageDialog(transient_for=self.win, modal=True, message_type=types[kind],
-                              buttons=Gtk.ButtonsType.OK, text=text)
+                              buttons=Gtk.ButtonsType.CLOSE, text=text)
         if secondary:
             d.format_secondary_text(secondary)
         dialog_look(d)
@@ -3564,16 +3594,23 @@ class AppCentre:
                                        False, False, 0)
         for folder, other in kept:
             row = Gtk.Box(spacing=10)
-            path = label(shown(other), ellipsize=True)
-            if kiteui:
-                kiteui.tooltip_when_cut(path)
-            row_body(row, app_image("folder", 24), path, button("Show both", self.show_both, folder, other))
+            title, line = kept_words(folder, other)
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            words.pack_start(label(title, wrap=True, cls="kite-ac-row-title"), False, False, 0)
+            words.pack_start(label(line, wrap=True, cls="kite-ac-row-sub"), False, False, 0)
+            words.set_tooltip_text("%s\n%s" % (shown(folder), shown(other)))
+            row_body(row, app_image("folder", 24), words, button("Show both", self.show_both, folder, other))
             self.st_folders.pack_start(row, False, False, 0)
         self.st_folders.show_all()
 
     def show_both(self, *folders):
-        """Both in Files, a window each."""
+        """Both in Files, selected beside each other; without KiteOS's Files, a window each."""
         try:
+            if shutil.which("kite-files"):
+                line = " ".join(shlex.quote(a).replace("%", "%%") for a in ("kite-files", "--select") + folders)
+                context = kiteui.launch_context(self.win) if kiteui else self.win.get_display().get_app_launch_context()
+                Gio.AppInfo.create_from_commandline(line, "Files", Gio.AppInfoCreateFlags.NONE).launch([], context)
+                return
             for f in folders:
                 if os.path.isdir(f):
                     context = kiteui.launch_context(self.win) if kiteui else self.win.get_display().get_app_launch_context()
