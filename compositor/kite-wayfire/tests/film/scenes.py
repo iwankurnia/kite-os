@@ -854,6 +854,32 @@ def dialog_closes(s):
     s.wait(lambda: s.view("x-main") is None)
 
 
+def crowd(s):
+    """Badly behaved programs, five at a time and X11 ones, killed at random, with input, requests, screens that come and go: it stands."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "crowd")
+    seconds = os.environ.get("CROWD", "25")
+    s.ipc.ask("film/end")                       # in real time
+    env = dict(os.environ, DISPLAY=s.ipc.ask("stipc/get_xwayland_display")["display"])
+    try:
+        for seed in range(1, int(os.environ.get("SEEDS", "3")) + 1):
+            many = [subprocess.Popen(argv + [str(seed), seconds] + more, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    for argv, more in (([os.environ["CROWD_BIN"]], ["5"]), ([sys.executable, "-B", here + "/xcrowd.py"], []))]
+            asked = subprocess.run([sys.executable, "-B", here + "/drive.py", str(seed), seconds], env=env, text=True, capture_output=True)
+            for p in many:
+                p.kill()
+                p.wait()
+            s.ok(f"seed {seed}: it stands", asked.returncode == 0, asked.stdout[-1500:] + asked.stderr[-300:])
+            if asked.returncode:
+                raise EOFError("the compositor has gone")
+    finally:
+        s.ipc = F.Ipc(s.path)
+        s.ipc.each = s.c.sync
+        s.ipc.ask("film/start", dir="")
+    s.wait(lambda: False, 1.5)
+    s.park()
+    ends.stands(s, "windows open as ever")
+
+
 def slow_answer(s):
     """A program that needs 0.3 s to draw the size it was asked for gets that size, and is not asked for the old one again."""
     w = s.window("red", RED, (100, 100, 600, 500))
@@ -911,7 +937,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [windows_move, dialog_closes, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once, *ends.ENDS, hostile]
+SCENES = [windows_move, dialog_closes, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once, *ends.ENDS, hostile, crowd]
 
 
 def quiet(e):

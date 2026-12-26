@@ -21,6 +21,9 @@ mkdir -p "$BUILD"
 nice ninja -j"${JOBS:-$(nproc)}" -C "$BUILD/b" >"$OUT/build.log" 2>&1 \
     || { grep -E 'error|Error|undefined' -A6 "$OUT/build.log" | head -n 150; exit 1; }
 
+[[ $# -gt 0 && " $* " != *" crowd"* ]] || bash "$HERE/crowd/build.sh" "$BUILD/crowd" 2>&1 | tail -n 20
+export CROWD_BIN=$BUILD/crowd/crowd
+
 export HOME=$BUILD/home XDG_RUNTIME_DIR=$BUILD/run
 rm -rf "$HOME" "$XDG_RUNTIME_DIR"
 mkdir -p "$HOME/.config/kite" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
