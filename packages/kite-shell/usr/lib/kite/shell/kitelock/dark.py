@@ -97,11 +97,12 @@ def close_menus(widget):
 
 
 class Dark:
-    """Over SCREEN (a Gtk.Overlay in WINDOW). BUSY(): something goes on that must be seen. The window's key
-    handler asks key() first."""
+    """Over SCREEN (a Gtk.Overlay in WINDOW). BUSY(): something goes on that must be seen. DARKENED(): called
+    as it goes dark. The window's key handler asks key() first."""
 
-    def __init__(self, window, screen, busy, bus=None, after=AFTER):
+    def __init__(self, window, screen, busy, bus=None, after=AFTER, darkened=None):
         self.window, self.screen, self.busy, self.bus, self.after = window, screen, busy, bus, after
+        self.darkened = darkened or (lambda: None)
         self.last, self.spot, self.button, self.asked = time.monotonic(), None, None, False
         self.backlight = Backlight(bus)
         self.backlight.mend()
@@ -180,6 +181,7 @@ class Dark:
         close_menus(self.screen)                            # they would stand on the black
         self.screen.reorder_overlay(self.cloth, -1)         # over the on-screen keyboard too
         self.cloth.show()
+        self.darkened()
         self.backlight.off()
         if self.bus is not None and not self.asked and self.button is None:
             self.asked = True

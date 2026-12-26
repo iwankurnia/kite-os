@@ -785,6 +785,8 @@ def _make_start(app):
             card.pack_start(overlay, True, True, 0)
             self.foot = startfoot.Foot(self)
             card.pack_start(self.foot, False, False, 0)
+            self.closes_folder(self.field)
+            self.closes_folder(self.foot)
             holder.show_all()
             self.results.hide()
 
@@ -862,6 +864,14 @@ def _make_start(app):
             """An open folder over the lists (startapps.Pane)."""
             self.over.add_overlay(pane)
             self.over.reorder_overlay(pane, -1)
+
+        def closes_folder(self, widget):
+            """A press on WIDGET, outside the lists, closes an open folder too;
+            it does its own work as well."""
+            press = Gtk.GestureMultiPress(widget=widget)
+            press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            press.connect("pressed", lambda *_: self.home.close_folder())
+            widget.closes_folder = press        # it lives as long as WIDGET
 
         def pale(self, part):
             """What an open folder leaves of the lists behind it."""
@@ -1335,8 +1345,10 @@ def _make_start(app):
         def on_finger_slides(self, gesture, dx, dy):
             """A finger drags only what it has held first (kitetouch's rule, owner
             2026-12-07): one that moves at once scrolls the list, or
-            sideways turns an open folder's page."""
-            if self.slide_from and abs(dx) > SLIDE_PX and abs(dx) > abs(dy):
+            sideways turns an open folder's page. In the folder there is no
+            list that would take the ones up and down."""
+            inside = self.home.pane is not None and gesture.get_widget() is self.home.pane.ground
+            if self.slide_from and (abs(dx) > SLIDE_PX and abs(dx) > abs(dy) or inside and abs(dy) > SLIDE_PX):
                 if self.touch_time(gesture) - self.slide_from < HELD_MS:
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 self.slide_from = 0

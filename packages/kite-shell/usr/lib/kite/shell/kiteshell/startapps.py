@@ -80,7 +80,7 @@ class Home(Gtk.Box):
         s = self.start
         cfg, have = s.cfg, {a["id"] for a in s.shown}
         base = (s.generation, s.window.get_scale_factor() if s.window is not None else 1, s.text_scale())
-        opened = self.pane.name if self.pane is not None else None
+        opened = self.pane.name if self.pane is not None and not self.pane.folding else None
         cards = startdata.shown_pins(cfg, have)
         members = [cfg["folders"][k[7:]] for k in cards if k.startswith("folder:")]
         recent = startdata.recent(cfg, have)
@@ -90,6 +90,7 @@ class Home(Gtk.Box):
         if wanted == self.drawn and opened is None:
             return
         page, place = self.pane.page if self.pane is not None else 0, s.scroll.get_vadjustment().get_value()
+        under = self.pane.under if self.pane is not None else None
         if self.pane is not None:
             self.drop_pane()
         if wanted["cards"] != self.drawn.get("cards"):
@@ -106,7 +107,7 @@ class Home(Gtk.Box):
             self.fill_phones(phones)
         self.drawn = wanted
         if opened is not None and opened in cfg["folders"]:
-            self.open_folder(opened, animate=False)
+            self.open_folder(opened, animate=False, under=under)
             if self.pane is not None and page:
                 self.pane.show_page(page)
             s.keep_place(place)
@@ -198,9 +199,10 @@ class Home(Gtk.Box):
         return item
 
     # ---------------------------------------------------------------- folders --
-    def open_folder(self, name, animate=True):
+    def open_folder(self, name, animate=True, under=None):
         """The folder NAME over Start, as Windows 11 opens one (owner, 2026-12-26: "we
-        need to follow windows about expand a folder"); the same again closes it."""
+        need to follow windows about expand a folder"); the same again closes it.
+        UNDER: the glass of the one it is made for again."""
         if self.pane is not None:
             same = self.pane.name == name and not self.pane.folding
             if same:
@@ -214,7 +216,7 @@ class Home(Gtk.Box):
             return
         self.pane = Pane(self, name, holder)
         self.start.lay_over(self.pane)
-        self.pane.unfold(animate)
+        self.pane.unfold(animate, under)
 
     def close_folder(self, animate=True):
         if self.pane is not None:
@@ -282,6 +284,11 @@ class Pane(Gtk.EventBox):
         ground.add(card)
         s.target(ground, "pane")
         s.follow_finger(ground)
+        # The second press of a double click on the card would start the app that came up under the pointer.
+        self.fresh = 0 if s.keyed or s.drag is not None else GLib.get_monotonic_time()
+        self.first = Gtk.GestureMultiPress(widget=self)
+        self.first.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self.first.connect("pressed", self.on_first_press)
         self.ground = ground
         self.add(ground)
         card.pack_start(self.head(), False, False, 0)
@@ -295,6 +302,11 @@ class Pane(Gtk.EventBox):
         self.dots.set_no_show_all(True)
         card.pack_start(self.dots, False, False, 0)
         self.show_page(0)
+
+    def on_first_press(self, gesture, *_a):
+        twice = Gtk.Settings.get_default().get_property("gtk-double-click-time") * 1000
+        if GLib.get_monotonic_time() - self.fresh < twice:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
     # ---- where it stands ----
     def wide(self, room):
@@ -473,12 +485,22 @@ class Pane(Gtk.EventBox):
         self.under = cairo.ImageSurface(cairo.FORMAT_ARGB32, width // FROST + 1, height // FROST + 1)
         cr = cairo.Context(self.under)
         cr.scale(1 / FROST, 1 / FROST)
+        level, self.level = self.level, 0.0     # without the panel itself
         card.draw(cr)
+        self.level = level
+        self.queue_draw()
 
     # ---- opening and closing ----
-    def unfold(self, animate):
+    def unfold(self, animate, under=None):
         mark(self.holder, "open", True)
-        self.look_under()
+        self.under = under
+        if not animate:
+            self.fresh = 0              # it was open already
+        if under is None:
+            if animate:
+                self.look_under()
+            else:                       # the lists were made again just now and are not laid out yet
+                GLib.idle_add(lambda: self.home.pane is self and self.look_under() and False, priority=GLib.PRIORITY_LOW)
         self.show_all()
         self.cells.fit()
         if self.start.keyed and self.cells.shown_items() and self.start.drag is None:
@@ -557,9 +579,12 @@ class Pane(Gtk.EventBox):
         self.name_button.show()
         self.launch.show()
         s = self.start
-        cfg = startdata.rename_folder(s.cfg, self.name, self.entry.get_text()) if keep else s.cfg
+        wanted = self.entry.get_text().strip()
+        if keep and wanted != self.name:        # a name another folder has: "Work 2", not silently the old one
+            wanted = startdata.free_name(s.cfg, wanted)
+        cfg = startdata.rename_folder(s.cfg, self.name, wanted) if keep else s.cfg
         if cfg is not s.cfg:
-            self.name = self.entry.get_text().strip()
+            self.name = wanted
             s.cfg = cfg
             s.save()
             GLib.idle_add(lambda: s.is_open and s.home.update() and False)

@@ -338,3 +338,11 @@ def test_settings_is_the_best_match_when_only_its_name_begins_so():
     assert best(["brave"], ["settings"], names, "web") == ["brave"]
     assert best([], ["settings"], names, "tt") == ["settings"] and best(["brave"], [], names, "se") == ["brave"]
     assert best([], [], names, "x") == []
+
+
+def test_a_folder_gets_a_name_of_its_own():
+    """A name another folder has was silently not taken."""
+    cfg = {"order": [fkey("Work"), fkey("Work 2"), fkey("Play")], "folders": {"Work": ids("a", "b"), "Work 2": ids("c", "d"), "Play": ids("e", "f")}}
+    assert data.free_name(cfg, "Tools") == "Tools" and data.free_name(cfg, "Work") == "Work 3"
+    new = data.rename_folder(cfg, "Play", data.free_name(cfg, "Work"))
+    assert new["folders"]["Work 3"] == ids("e", "f") and new["folders"]["Work"] == ids("a", "b")

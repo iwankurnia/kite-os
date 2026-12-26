@@ -313,6 +313,14 @@ def remove_from_folder(cfg, name, app_id):
     return tidy(dict(cfg, order=order, folders=folders))
 
 
+def free_name(cfg, name):
+    """NAME, or NAME 2, 3, ... when a folder is called that already."""
+    n, free = 2, name
+    while free in cfg["folders"]:
+        n, free = n + 1, "%s %d" % (name, n)
+    return free
+
+
 def rename_folder(cfg, old, new):
     """The folder OLD called NEW; unchanged when NEW is empty or taken."""
     new = (new or "").strip()

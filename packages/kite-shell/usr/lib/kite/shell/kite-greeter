@@ -243,7 +243,8 @@ def run(windowed):
             self.arm_clock()
             # Alone for a minute it goes dark, with the backlight (kitelock/dark.py). Not while somebody's
             # finger, face or password is looked at.
-            self.dark = dark.Dark(self.window, self.view, lambda: self.busy, None if windowed else system.system_bus())
+            self.dark = dark.Dark(self.window, self.view, lambda: self.busy, None if windowed else system.system_bus(),
+                                  darkened=self.nobody_there)
 
             first = self.state.get("person")
             names = [p.name for p in self.people]
@@ -775,6 +776,13 @@ def run(windowed):
                 self.choose(self.person)        # start this person's attempt again
                 return True
             return False
+
+        def nobody_there(self):
+            """It goes dark: what was half typed, and what was wrong with the
+            last try, are nothing for whoever comes next."""
+            self.view.card.clear()
+            if not self.wait.on and not getattr(self, "broken", False):
+                self.view.card.say("")
 
         def arm_clock(self):
             if self.timer:
