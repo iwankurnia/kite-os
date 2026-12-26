@@ -108,3 +108,9 @@ Each finding of the first look attacked again on the merged code; and what the m
 **S9 HOLDS.** The note is the person's; `notes_heal` reads what it points at as that person (`is -e`), so a note that names `/root/x` is answered the same whether the file exists or not (owner suite "a note is no question to root").
 
 **T1 HOLDS.** `tests/test-storage.sh` now runs to the end: 146 passed, 1 failed, and that one ("says which program it is") is a container-only process-name quirk, present before the mends too. The self-killing late-cut was moved into its own `bash -c`, with a new check that the cut really happened.
+
+**U2 HOLDS.** `release_before` now uses `key[0] < major`: against GitHub's real calendar-tagged list, kite-shell 2.1.91 → current v2026.12.22, back to v2026.12.21; 2.1.90 → v2026.12.21/.20; 2.1.72 → v2026.12.3/.2. A USB-installed machine with no undo.json can go back again.
+
+**S10 HOLDS.** `lacking()` reads Provides of installed kite-* packages too: the coming release's real debs over a 2026.12.22 set give no gap, and the first-look false alarm (`Depends: kite-desktop`, virtual, from an installed kite-shell) now returns none.
+
+**Update round-trips hold.** Real v2026.12.21 → the coming build → `--previous`, by the kite-update that is out there: upgrades 7 packages, dpkg --audit clean, dpkg --verify of every kite-* clean, a second --check says up to date, and --previous returns to exactly the installed set ("as before"). The same from v2026.12.22. The big kite-storage change (S1) carries a version bump (1.3.21 → 1.3.22) and differs from the released file, so it reaches installed machines.
