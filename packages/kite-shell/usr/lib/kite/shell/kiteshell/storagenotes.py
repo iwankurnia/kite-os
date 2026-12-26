@@ -14,9 +14,9 @@ system: the administrators), so what is readable here is ours to tell. This
 module looks at the shell's start and then has a watch on the folder (inotify:
 no timer):
 
-    Two folders of “Videos” were kept
-    Moving “Videos” was broken off, and the two copies are not the same. ...
-                                                        [Show both folders]
+    There are two of “Videos” now
+    Moving it was broken off, and the two copies are not the same. Look at
+    both before you delete one.                        [Show both folders]
 
 The button opens both in Files. The names of the notes that were told are kept
 in ~/.local/state/kite/storage-notes. App Centre > Storage lists the same notes
@@ -39,12 +39,12 @@ NOTIFY_PATH = "/org/freedesktop/Notifications"
 APP_NAME = "App Centre"
 ACTION = ["show", "Show both folders"]
 LOOK = "Look at both before you delete one."
-WORDS = {
-    "kept": "Moving “{name}” was broken off, and its two copies are not the same, so both are kept. The other one is “{other}”.",
-    "anew": "Moving “{name}” was broken off, and a new “{name}” was made before that could be put right. The new one is “{other}” now.",
-    "before": "Moving “{name}” was broken off, and a new one was made before that could be put right. What was in it before is in “{other}”.",
-    "late": "Something was written to “{name}” while it was moved, so what was there before is kept as well, in “{other}”.",
-    "older": "“{name}” was moved to the external disk, where there was one already. The older one is “{other}” now.",
+WORDS = {                                # (short: a card shows four lines; the button and App Centre show where)
+    "kept": "Moving it was broken off, and the two copies are not the same.",
+    "anew": "Moving it was broken off, and a new one was made meanwhile.",
+    "before": "Moving it was broken off, and a new one was made. The other has what was in it before.",
+    "late": "Something was written to it while it was moved, so the one from before is kept too.",
+    "older": "When it was moved to the external disk there was one already, which is kept.",
 }
 
 
@@ -87,17 +87,9 @@ def shown(path):
     return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
-def message(why, folder, other):
+def message(why, folder):
     """(title, body) for a note."""
-    name = os.path.basename(folder)
-    # beside it: its name says it all; elsewhere (on the disk): where
-    where = os.path.basename(other) if os.path.dirname(other) == os.path.dirname(folder) else other
-    words = WORDS.get(why, WORDS["kept"])
-    return "There are two of “%s” now" % shown(name), "%s %s" % (words.format(name=shown(name), other=shown(where)), LOOK)
-
-
-def escape(text):                       # a notification's body is markup
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return "There are two of “%s” now" % shown(os.path.basename(folder)), "%s %s" % (WORDS.get(why, WORDS["kept"]), LOOK)
 
 
 class Notes:
@@ -154,7 +146,7 @@ class Notes:
             self.bus = bus
             self.signal = bus.signal_subscribe(None, NOTIFY, "ActionInvoked", NOTIFY_PATH, None,
                                                Gio.DBusSignalFlags.NONE, self.on_action)
-        title, body = message(why, folder, other)
+        title, body = message(why, folder)
         hints = {"urgency": GLib.Variant("y", 1), "category": GLib.Variant("s", "device"),
                  "desktop-entry": GLib.Variant("s", "kite-apps")}
 
@@ -165,7 +157,7 @@ class Notes:
                 log("notification: %s" % e.message)     # not told: at the next start, then
                 write_seen(self.state, read_seen(self.state) - {name})
         self.bus.call(NOTIFY, NOTIFY_PATH, NOTIFY, "Notify",
-                      GLib.Variant("(susssasa{sv}i)", (APP_NAME, 0, "folder-symbolic", title, escape(body),
+                      GLib.Variant("(susssasa{sv}i)", (APP_NAME, 0, "folder-symbolic", title, body,
                                                        ["default", ACTION[1]] + ACTION, hints, 0)),
                       GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, -1, None, notified)
         log("told about a folder that was kept")
@@ -224,6 +216,6 @@ def stop(_app):
 
 
 if __name__ == "__main__":
-    for _name, _why, _folder, _other in notes():
-        print("\n".join(message(_why, _folder, _other)))
+    for _name, _why, _folder, _ in notes():
+        print("\n".join(message(_why, _folder)))
     sys.exit(0)

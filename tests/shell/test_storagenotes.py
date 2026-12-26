@@ -35,7 +35,7 @@ def test_told_once_with_a_button_that_shows_both(tmp_path, monkeypatch):
     assert [c[0] for c in bus.calls] == ["Notify"]
     _app, _id, _icon, title, body, actions, _hints, _timeout = bus.calls[0][1]
     assert title == "There are two of “Videos & <films>” now"
-    assert "“Videos &amp; &lt;films&gt;.kept-20261227031500”" in body and "Look at both" in body
+    assert body == "Moving it was broken off, and the two copies are not the same. Look at both before you delete one."
     assert "Show both folders" in actions
     opened = []
     monkeypatch.setattr(storagenotes, "show_folders", opened.append)
@@ -81,7 +81,8 @@ def test_what_is_no_note_or_somebody_elses(tmp_path):
     (tmp_path / "notes" / "2").mkdir()
     assert storagenotes.notes(str(tmp_path / "notes")) == []
     assert storagenotes.notes(str(tmp_path / "none")) == []
-    assert "/mnt/x/kite/home/me/Videos" in storagenotes.message("before", "/home/me/Videos", "/mnt/x/kite/home/me/Videos")[1]
+    assert max(len(storagenotes.message(why, "/home/me/Videos")[1]) for why in storagenotes.WORDS) < 140      # four lines of a card
+    assert storagenotes.message("new", "/home/me/A\udce9")[0] == "There are two of “A\ufffd” now"
     assert not storagenotes.gone("/no/such/disk/kite/home/me/Videos")
 
 
