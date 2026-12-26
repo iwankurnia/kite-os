@@ -24,6 +24,7 @@ echo "== package build"
 # the release's own package build fetches and checks them)
 d=$(mktemp -d); KITE_NO_DOWNLOADS=1 scripts/build-packages.sh "$d"; rm -rf "$d"
 tests/test-system.sh
+tests/test-update.sh
 tests/test-hardware.sh
 tests/test-bios.sh
 tests/test-graphics.sh

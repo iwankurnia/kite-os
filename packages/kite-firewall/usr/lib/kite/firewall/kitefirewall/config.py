@@ -13,6 +13,8 @@ them. The file holds:
                 app asks about it once
     allowed     [{"name", "proto": "tcp" | "udp", "ports": "8000" or
                  "1714-1764", "where": "private" | "all"}]
+    wifi_only   [ids of .desktop files]: apps that may not use a metered
+                connection (metered.py)
 
 Nothing in it is trusted as it stands: load() keeps only well-formed
 values, so a hand-edited file can never put text into the rules.
@@ -29,6 +31,8 @@ CONFIG = os.environ.get("KITE_FIREWALL_CONF", "/etc/kite/firewall.json") if _TES
     else "/etc/kite/firewall.json"
 RUN_DIR = os.environ.get("KITE_FIREWALL_RUN", "/run/kite/firewall") if _TESTING \
     else "/run/kite/firewall"
+SAVED = os.environ.get("KITE_FIREWALL_SAVED", "/var/lib/kite/firewall") if _TESTING \
+    else "/var/lib/kite/firewall"                   # the rules for the next start (kite-firewall-start)
 STATE = os.path.join(RUN_DIR, "state.json")         # what the last apply loaded (helper)
 BLOCKED = os.path.join(RUN_DIR, "blocked.json")     # what was blocked lately (watcher)
 
@@ -38,6 +42,7 @@ PROFILES = ("private", "public")
 NAME_MAX = 60
 ALLOWED_MAX = 200
 _UUID = re.compile(r"[0-9a-fA-F-]{8,64}")          # asked with fullmatch: "$" lets a line end through
+_APP = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._:+@-]{0,119}")
 _PORTS = re.compile(r"([0-9]{1,5})(?:-([0-9]{1,5}))?")
 
 DEFAULTS = {
@@ -47,6 +52,7 @@ DEFAULTS = {
     "ping": True,
     "networks": {},
     "allowed": [],
+    "wifi_only": [],
 }
 OPTIONS = ("notify", "discovery", "ping")
 
@@ -71,6 +77,10 @@ def clean_name(text):
     """A name to show for an allowed app: printable, one line, not too long."""
     text = "".join(ch for ch in str(text) if ch.isprintable()).strip()
     return text[:NAME_MAX]
+
+
+def valid_app(text):
+    return bool(_APP.fullmatch(str(text)))
 
 
 def valid_uuid(text):
@@ -111,6 +121,9 @@ def clean(raw):
         })
         if len(conf["allowed"]) >= ALLOWED_MAX:
             break
+    apps = raw.get("wifi_only")
+    if isinstance(apps, list):
+        conf["wifi_only"] = sorted({a for a in apps if isinstance(a, str) and valid_app(a)})[:ALLOWED_MAX]
     return conf
 
 
@@ -123,15 +136,18 @@ def load(path=None):
 
 
 def write_json(path, data, mode=0o644, keep=False):
-    """Write DATA to PATH in one step (a reader never sees half a file).
+    write_text(path, json.dumps(data, indent=1, sort_keys=True) + "\n", mode, keep)
+
+
+def write_text(path, text, mode=0o644, keep=False):
+    """Write TEXT to PATH in one step (a reader never sees half a file).
     KEEP: settings, which have to be on the disk; not what lies in /run."""
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1, sort_keys=True)
-            f.write("\n")
+            f.write(text)
             if keep:
                 f.flush()
                 os.fsync(f.fileno())        # a power cut never leaves an empty file under the name

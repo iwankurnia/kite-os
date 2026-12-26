@@ -1057,6 +1057,10 @@ def friendly_update_error(message):
     """kite-update's last line -> a sentence for people; the raw line stays
     available as a tooltip."""
     m = message or ""
+    clock = re.search(r"this computer's clock says ([^,]+),", m)
+    if clock:
+        return ("This computer's clock says %s, and no secure connection can be made with a wrong date. "
+                "Set the date and time, then try again." % clock.group(1))
     if re.search(r"CERTIFICATE|SSL|certificate", m):
         return ("Could not make a secure connection to GitHub to check for KiteOS updates. "
                 "Check that the date and time are right; the network may also be blocking it.")

@@ -27,9 +27,10 @@ sys.path.insert(0, "/usr/lib/kite/apps")
 
 APP_ID = "org.kiteos.Firewall"
 HELPER = os.path.join(HERE, "kite-firewall-helper")
+METERED = os.path.join(HERE, "kite-firewall-metered")
 NOTIFIER = os.path.join(HERE, "kite-firewall-notify")
 CSS = os.environ.get("KITE_FIREWALL_CSS", "/usr/share/kite/firewall/firewall.css")
-PAGES = ("overview", "networks", "allowed", "blocked", "settings")
+PAGES = ("overview", "networks", "allowed", "metered", "blocked", "settings")
 USAGE = """kite-firewall [PAGE]
 
 Open the KiteOS Firewall, on PAGE when one is named (%s).""" % ", ".join(PAGES)
@@ -99,7 +100,7 @@ def make_app():
     from kiteapps import common
     common.use_toolkit()
     import kiteui
-    from kitefirewall import blocked, config, network
+    from kitefirewall import blocked, config, metered, network
 
     def notifier_running():
         try:
@@ -167,6 +168,7 @@ def make_app():
             for page_id, title, icon in (("overview", "Overview", "security-high-symbolic"),
                                          ("networks", "Networks", "network-wireless-symbolic"),
                                          ("allowed", "Allowed apps", "view-app-grid-symbolic"),
+                                         ("metered", "Metered networks", "network-cellular-symbolic"),
                                          ("blocked", "Blocked", "action-unavailable-symbolic"),
                                          ("settings", "Settings", "preferences-system-symbolic")):
                 row = Gtk.ListBoxRow()
@@ -480,10 +482,47 @@ def make_app():
             return body
 
         # Blocked: everything stopped since start-up.
+        def page_metered(self):
+            """Which apps wait for a network that costs nothing."""
+            now = self.state.get("metered") or []
+            body = [kiteui.page_title("Metered networks",
+                                      "On a phone's hotspot, mobile data or another connection that costs money, "
+                                      "the apps you switch off here wait for the next network that does not.")]
+            waiting = self.conf["wifi_only"]
+            if waiting and now:
+                body.append(kiteui.banner("This computer is on a metered network: %d app%s wait%s." % (
+                    len(waiting), "" if len(waiting) == 1 else "s", "s" if len(waiting) == 1 else "")))
+            card = kiteui.Card()
+            apps = {}
+            for info in Gio.AppInfo.get_all():
+                app = (info.get_id() or "").removesuffix(".desktop")
+                if info.should_show() and app not in apps and metered.offered(app, info.get_commandline() or ""):
+                    apps[app] = info
+            for app in waiting:
+                apps.setdefault(app, None)              # removed, or not shown: still on the list
+            for app, info in sorted(apps.items(), key=lambda i: (i[1].get_name() if i[1] else i[0]).lower()):
+                name = info.get_name() if info else app
+                control = self.switch(app not in waiting, lambda on, a=app: self.set_metered(a, on))
+                icon = info.get_icon() if info else None
+                image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR) if icon else \
+                    kiteui.icon_image(FALLBACK_ICON, 24)
+                image.set_pixel_size(24)
+                card.add_row(kiteui.Row(name, "Waits for another network" if app in waiting else None,
+                                        icon=image, control=control))
+            if apps:
+                body.append(card)
+            else:
+                body.append(kiteui.empty_state("network-cellular-symbolic", "No apps to choose from",
+                                               "Apps you install appear here."))
+            body.append(kiteui.label("Settings > Network says whether a connection is metered. Web apps go with "
+                                     "their browser. An app is known by its icon in Start: one that was started "
+                                     "in a terminal is not kept back.", "kite-muted", "kite-small", wrap=True))
+            return body
+
         def page_blocked(self):
             body = [kiteui.page_title("Blocked",
                                       "Connections the firewall stopped since this computer started. "
-                                      "Nothing going out is ever blocked.")]
+                                      "What goes out is not listed here.")]
             if not self.blocked_apps and not self.blocked_other:
                 body.append(kiteui.empty_state("emblem-ok-symbolic", "Nothing blocked",
                                                self.quiet_words()))
@@ -585,15 +624,15 @@ def make_app():
             control.connect("state-set", state_set)
             return control
 
-        def helper(self, args):
-            """Run kite-firewall-helper ARGS through pkexec; the window
-            follows the change through its file monitors."""
+        def helper(self, args, program=HELPER):
+            """Run kite-firewall-helper (or PROGRAM) with ARGS through pkexec;
+            the window follows the change through its file monitors."""
             def failed(words):
                 kiteui.message(self, "The firewall could not be changed", words, error=True)
                 self.queue_refresh(again=True)
 
             try:
-                proc = Gio.Subprocess.new(["pkexec", HELPER, *args],
+                proc = Gio.Subprocess.new(["pkexec", program, *args],
                                           Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE)
             except GLib.Error as e:
                 failed(e.message)
@@ -622,6 +661,9 @@ def make_app():
                 self.queue_refresh(again=True)
                 return
             self.helper(["enable" if on else "disable"])
+
+        def set_metered(self, app, on):
+            self.helper([app, "on" if on else "off"], METERED)
 
         def set_option(self, key, on):
             self.helper(["option", key, "on" if on else "off"])

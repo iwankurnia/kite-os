@@ -1,0 +1,32 @@
+# An update of KiteOS that a power cut has broken off, finished with what it
+# had fetched, before anybody signs in: a shell of which half is new may not
+# come up, and with it Settings, where "Repair updates" is. The same for
+# Debian's own packages: dpkg leaves its notes in the second folder only when it
+# was cut off. When there is nothing to finish it does not start.
+[Unit]
+Description=KiteOS: finishing an update that was cut off
+Documentation=file:/usr/bin/kite-update
+ConditionPathExists=|/var/cache/kite-update/pending/kite-packages.sha256
+ConditionDirectoryNotEmpty=|/var/lib/dpkg/updates
+After=systemd-tmpfiles-setup.service
+Before=greetd.service display-manager.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+# The words over the start-up picture, which stays meanwhile (plymouth-quit.service.d,
+# plymouth-quit-wait.service.d: both wait for nothing while the file in /run is there, so nothing
+# of the start waits for this but the sign-in).
+ExecStartPre=/bin/sh -c 'mkdir -p /run/kite && : > /run/kite/finishing-update'
+ExecStartPre=-/usr/bin/plymouth display-message --text="KiteOS is finishing an update. Please leave the computer on."
+ExecStart=/usr/bin/kite-update --finish
+# (twice: after a failure or the time below only the second is run; once is enough)
+ExecStartPost=-/usr/lib/kite/kite-finish-picture
+ExecStopPost=-/usr/lib/kite/kite-finish-picture
+# A maintainer script that waits for something of this start must not keep the
+# sign-in away for ever; kite-update --repair is there afterwards.
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=graphical.target

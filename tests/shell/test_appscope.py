@@ -472,7 +472,7 @@ def test_lock_screen_names_itself_before_any_mode_runs():
 
 def avoid_pattern():
     text = source(EARLYOOM)
-    m = re.search(r"--avoid (\^\S+)", text)
+    m = re.search(r"--avoid (\^[^\s\"]+)", text)
     return re.compile(m.group(1))
 
 

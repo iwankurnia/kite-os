@@ -185,6 +185,7 @@ case "$*" in
     *UUID,TYPE,DEVICE*--active*) printf '%s\n' '6c4d4876-fd97-40c9-915d-5bd48955dde3:802-11-wireless:wlan0' \
                               'e3f58ff6-e708-4040-992c-b30988299745:loopback:lo' \
                               '7a7a7a7a-1111-2222-3333-444444444444:802-11-wireless:kiteap0' ;;
+    *GENERAL.METERED*) cat "$(dirname "$0")/devices" ;;
     *UUID,NAME*) printf '%s\n' '6c4d4876-fd97-40c9-915d-5bd48955dde3:Home\:Net' 'e3f58ff6-e708-4040-992c-b30988299745:lo' \
                               '7a7a7a7a-1111-2222-3333-444444444444:Hotspot' \
                               '99999999-1111-2222-3333-444444444444:802-11-wireless:wlan0' ;;     # a name with a line end in it
@@ -197,7 +198,7 @@ chmod -R a+rwX "$T/h"
 H="$T/lib/kite-firewall-helper"
 helper() {
     as_user env -i PATH=/usr/bin:/bin HOME="$T/home" KITE_FIREWALL_TEST=1 KITE_FIREWALL_CONF="$T/h/firewall.json" \
-        KITE_FIREWALL_RUN="$T/h/run" KITE_NFT="$T/h/nft" KITE_NMCLI="$T/h/nmcli" KITE_NM_RUN="$T/h/nm" python3 "$H" "$@"
+        KITE_FIREWALL_RUN="$T/h/run" KITE_FIREWALL_SAVED="$T/h/saved" KITE_NFT="$T/h/nft" KITE_NMCLI="$T/h/nmcli" KITE_NM_RUN="$T/h/nm" python3 "$H" "$@"
 }
 conf() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]], sort_keys=True))' \
              "$T/h/firewall.json" "$1"; }
@@ -214,6 +215,41 @@ mv "$T/h/nm" "$T/h/nm-later"; mv "$T/h/nmcli" "$T/h/nmcli-later"
 helper apply >/dev/null 2>&1
 check "at start-up, before NetworkManager runs: the rules load without asking it" bash -c \
     "grep -q 'policy drop' '$T/h/loaded.nft' && grep -q '\"interfaces\": \[\]' '$T/h/run/state.json'"
+cat > "$T/h/helper-ran" <<'SH'
+#!/bin/sh
+echo ran > "$(dirname "$0")/ran"
+SH
+mkdir -p "$T/h/startlib"; mv "$T/h/helper-ran" "$T/h/startlib/kite-firewall-helper"; chmod -R a+rwX "$T/h/startlib"; chmod 755 "$T/h/startlib/kite-firewall-helper"
+# kite-firewall-start as at a start of the computer: "quick" when it did without the helper
+start() {
+    rm -f "$T/h/loaded.nft" "$T/h/run/state.json" "$T/h/startlib/ran"
+    as_user env -i PATH=/usr/bin:/bin KITE_FIREWALL_TEST=1 KITE_FIREWALL_LIB="$T/h/startlib" KITE_FIREWALL_CONF="$T/h/firewall.json" \
+        KITE_FIREWALL_RUN="$T/h/run" KITE_FIREWALL_SAVED="$T/h/saved" KITE_NFT="$T/h/nft-file" KITE_NM_RUN="$T/h/nm" sh "$T/lib/kite-firewall-start"
+    if [ -e "$T/h/startlib/ran" ]; then echo helper; else echo quick; fi
+}
+cat > "$T/h/nft-file" <<'SH'
+#!/bin/sh
+[ -e "$(dirname "$0")/nft-fails" ] && exit 1
+cp "$2" "$(dirname "$0")/loaded.nft"
+SH
+chmod 755 "$T/h/nft-file"; chmod a+rwX "$T/h" "$T/h/run"
+check "at the next start the login does not wait for Python: the rules written down are loaded, and the app has its state" bash -c \
+    "[ '$(start)' = quick ] && grep -q 'policy drop' '$T/h/loaded.nft' && python3 -c 'import json; s = json.load(open(\"$T/h/run/state.json\")); assert s[\"enabled\"] is True and s[\"interfaces\"] == [] and s[\"watch\"]'"
+cp "$T/h/firewall.json" "$T/h/firewall.json.kept"; sed -i 's/"ping": true/"ping": false/' "$T/h/firewall.json"
+check "settings changed by hand meanwhile: worked out afresh" test "$(start)" = helper
+mv "$T/h/firewall.json.kept" "$T/h/firewall.json"
+touch "$T/h/nft-fails"
+check "rules that do not load: worked out afresh" test "$(start)" = helper
+rm -f "$T/h/nft-fails"
+mkdir "$T/h/nm"
+check "the test mode never speaks to this computer's systemd" bash -c "grep -q 'nm=\$KITE_NM_RUN systemd=/nonexistent' '$PKG/usr/lib/kite/firewall/kite-firewall-start' && ! grep -q ' /run/systemd/system \]' '$PKG/usr/lib/kite/firewall/kite-firewall-start'"
+check "NetworkManager runs (an update, a restart of the service): worked out for the networks in use" test "$(start)" = helper
+rmdir "$T/h/nm"
+cp "$T/h/saved/start.nft" "$T/h/start.kept"; : > "$T/h/saved/start.nft"
+check "an empty file is not taken for a firewall without rules" test "$(start)" = helper
+rm -f "$T/h/saved/start.nft"
+check "no file (the first start after an update): worked out" test "$(start)" = helper
+cp "$T/h/start.kept" "$T/h/saved/start.nft"; chmod a+rw "$T/h/saved/start.nft"
 mv "$T/h/nm-later" "$T/h/nm"; mv "$T/h/nmcli-later" "$T/h/nmcli"
 helper network 6c4d4876-fd97-40c9-915d-5bd48955dde3 private >/dev/null 2>&1
 check "network ... private: saved and that network's interface gets the private chain" bash -c \
@@ -261,6 +297,48 @@ assert config.CONFIG == "/etc/kite/firewall.json" and not config._TESTING' || rc
 fi
 rc=0; as_user env -i PATH=/usr/bin:/bin python3 "$H" apply >/dev/null 2>&1 || rc=$?
 check "not root and not in test mode: refused (4)" test "$rc" = 4
+
+echo "== apps that may not use a metered network"
+dev() { printf 'GENERAL.DEVICE:%s\nGENERAL.TYPE:%s\nGENERAL.IP-IFACE:%s\nGENERAL.METERED:%s\nGENERAL.STATE:%s\n\n' "$@"; }
+{ dev wlan0 wifi wlan0 'yes (guessed)' '100 (connected)'; dev lo loopback lo 'no (guessed)' '100 (connected (externally))'
+  dev kiteap0 wifi kiteap0 no '100 (connected)'; dev tun0 tun tun0 unknown '100 (connected)'
+  dev cdc-wdm0 gsm wwan0 yes '30 (disconnected)'; } > "$T/h/devices"; chmod a+r "$T/h/devices"
+helper metered org.example.Drive off >/dev/null 2>&1
+check "metered ... off: refused on the metered device and on the VPN that goes over it, not on the hotspot or a modem that is off" bash -c \
+    "[ \"\$(grep -o 'oifname \"[a-z0-9]*\" socket cgroupv2 level 5 @wifi_only reject' '$T/h/loaded.nft' | cut -d'\"' -f2 | tr '\n' ' ')\" = 'tun0 wlan0 ' ]"
+helper disable >/dev/null 2>&1
+check "with the firewall off the apps still wait, and nothing coming in is looked at" bash -c \
+    "grep -q '@wifi_only reject' '$T/h/loaded.nft' && ! grep -q 'hook input' '$T/h/loaded.nft' && grep -q '\"watch\": true' '$T/h/run/state.json'"
+helper enable >/dev/null 2>&1
+{ dev wlan0 wifi wlan0 yes '100 (connected)'; dev eth0 ethernet eth0 'no (guessed)' '100 (connected)'; dev tun0 tun tun0 unknown '100 (connected)'
+  dev cdc-wdm0 gsm wwan0 'yes (guessed)' '100 (connected)'; } > "$T/h/devices"
+helper apply >/dev/null 2>&1
+check "a free network beside it: the VPN is left alone; a modem by the name its traffic has" bash -c \
+    "[ \"\$(grep -o 'oifname \"[a-z0-9]*\"' '$T/h/loaded.nft' | cut -d'\"' -f2 | tr '\n' ' ')\" = 'wlan0 wwan0 ' ]"
+rc=0; helper metered 'x"; drop' off >/dev/null 2>&1 || rc=$?
+check "a name that is none of an app: refused (2)" test "$rc" = 2
+helper metered org.example.Drive on >/dev/null 2>&1
+check "metered ... on: no chain, no set" bash -c "! grep -q wifi_only '$T/h/loaded.nft'"
+check "the names of scopes, Chromium's own, what is offered, and the ear for new ones" as_user env -i PATH=/usr/bin:/bin KITE_FIREWALL_TEST=1 \
+    KITE_PROC="$T/chromium" HOME="$T/home" python3 -I -c '
+import os, sys, tempfile; sys.path.insert(0, "'"$T/lib"'")
+from kitefirewall import metered
+metered.PROC = p = tempfile.mkdtemp()
+assert metered.app_of(r"app-kite-brave\x2dbrowser-812.scope") == "brave-browser" == metered.app_of("app-kite-brave\\x2dbrowser-812.scope")
+assert metered.app_of("app-flatpak-org.example.Drive-4711.scope") == metered.app_of("app-org.example.Drive-4711.scope") == "org.example.Drive"
+assert metered.app_of("session.slice") is None and metered.app_of("app-kite-x-1.scope\n") is None
+os.mkdir(p + "/77"); os.symlink("/opt/brave.com/brave/brave", p + "/77/exe")
+assert metered.app_of("app-org.chromium.Chromium-77.scope") == "brave-browser"
+assert metered.app_of("app-org.chromium.Chromium-78.scope") == "org.chromium.Chromium"
+assert metered.offered("org.example.Drive", "drive %U") and not metered.offered("kite-files") and not metered.offered("org.kiteos.Firewall")
+assert not metered.offered("brave-abc-Default", "/usr/bin/brave-browser --profile-directory=Default --app-id=abc")
+root = tempfile.mkdtemp(); ear = metered.Scopes(root)
+os.makedirs(root + "/user.slice/user-1000.slice/user@1000.service/app.slice/app-kite-a-1.scope")
+heard = ear.new() + ear.new()
+os.mkdir(root + "/user.slice/user-1000.slice/user@1000.service/app.slice/app-kite-b-2.scope")
+heard += ear.new()
+assert [os.path.basename(s) for s in dict.fromkeys(heard)] == ["app-kite-a-1.scope", "app-kite-b-2.scope"], heard
+'
 
 echo "== what was blocked"
 mkdir -p "$T/proc/net" "$T/proc/4242/fd" "$T/proc/77/fd"
@@ -325,7 +403,7 @@ echo "== the package"
 check "dispatcher, maintainer scripts and launcher are valid sh" bash -c \
     "for f in '$PKG/usr/lib/NetworkManager/dispatcher.d/90-kite-firewall' '$PKG/DEBIAN/postinst' '$PKG/DEBIAN/prerm' '$PKG/DEBIAN/postrm' '$PKG/usr/bin/kite-firewall'; do sh -n \"\$f\" || exit 1; done"
 check "dispatcher reloads only when a network comes or goes" bash -c \
-    "grep -q 'up|down|vpn-up|vpn-down) ;;' '$PKG/usr/lib/NetworkManager/dispatcher.d/90-kite-firewall'"
+    "grep -q 'up|down|vpn-up|vpn-down|reapply) ;;' '$PKG/usr/lib/NetworkManager/dispatcher.d/90-kite-firewall'"
 check "polkit lets pkexec run exactly the helper, with an administrator's password" bash -c \
     "grep -q 'exec.path\">/usr/lib/kite/firewall/kite-firewall-helper<' '$PKG/usr/share/polkit-1/actions/org.kiteos.firewall.policy' && \
      grep -q '<allow_active>auth_admin_keep</allow_active>' '$PKG/usr/share/polkit-1/actions/org.kiteos.firewall.policy'"
@@ -333,8 +411,10 @@ check "the polkit file is well-formed XML" python3 -c "import sys, xml.etree.Ele
 check "removing it takes the rules away; purging takes the settings" bash -c \
     "grep -q 'nft delete table inet kite_firewall' '$PKG/DEBIAN/prerm' && grep -q 'rm -f /etc/kite/firewall.json' '$PKG/DEBIAN/postrm'"
 check "an upgrade loads the new rules at once (the service runs the helper again)" bash -c \
-    "grep -q 'systemctl restart kite-firewall.service' '$PKG/DEBIAN/postinst' && \
-     grep -q '^ExecStart=/usr/lib/kite/firewall/kite-firewall-helper apply$' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
+    "grep -q 'kite-firewall-helper apply' '$PKG/DEBIAN/postinst' && grep -q 'rm -f /var/lib/kite/firewall/start.nft' '$PKG/DEBIAN/postinst' && \
+     grep -q '^ExecStart=/usr/lib/kite/firewall/kite-firewall-start$' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
+check "the kernel's parts for the rules are loaded beside the rest of the start: every one that the rules need" bash -c \
+    "for m in nf_tables nft_ct nft_fib_inet nft_limit nft_log nf_log_syslog; do grep -qx \$m '$PKG/usr/lib/modules-load.d/kite-firewall.conf' || exit 1; done"
 check "rules load before any network is up, from sysinit" bash -c \
     "grep -q '^Before=network-pre.target' '$PKG/usr/lib/systemd/system/kite-firewall.service' && grep -q '^WantedBy=sysinit.target' '$PKG/usr/lib/systemd/system/kite-firewall.service'"
 check "opt-in: an extra in kite-update and App Centre, never on the ISO" bash -c \

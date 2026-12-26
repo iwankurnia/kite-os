@@ -162,6 +162,7 @@ class Side:
             balance.pack_start(knob)
             balance.pack_start(self.balance_text)
             self.balance_row = self.card.add_row(page.row("output-balance", control=balance))
+            self.careful = False
             self.enhance = widgets.switch(True, self.on_enhance)
             self.enhance_row = self.card.add_row(page.row(
                 "output-enhance", "Fuller, clearer sound from the built-in speakers", control=self.enhance))
@@ -282,13 +283,18 @@ class Side:
         self.enhance.set_quietly(on)
         self.sound_mode.set_quietly(state.get("mode", "music"))
         self.leveller.set_quietly(state.get("leveller") == "on")
+        self.careful = bool(state.get("careful"))
+        self.enhance_row.set_subtitle(
+            "Kept gentle: the amplifier of these speakers has not found its firmware (see Drivers)" if self.careful
+            else "Fuller, clearer sound from the built-in speakers")
+        on = on and not self.careful            # there is no mode and no leveller then
         widgets.show(self.enhance_row, here)
         widgets.show(self.mode_row, here and on)
         widgets.show(self.leveller_row, here and on)
 
     def on_enhance(self, on):
-        widgets.show(self.mode_row, on)
-        widgets.show(self.leveller_row, on)
+        widgets.show(self.mode_row, on and not self.careful)
+        widgets.show(self.leveller_row, on and not self.careful)
         self.page.save(lambda: ran(SPEAKER, "set", "on" if on else "off"))
 
     def on_sound_mode(self, mode):
