@@ -97,5 +97,15 @@ def test_a_decimal_comma_is_never_taken_for_thousands(monkeypatch):
             evaluate(text)
     from kiteapps import calcparse
     monkeypatch.setattr(calcparse.locale, "localeconv", lambda: {"decimal_point": ","})
-    with pytest.raises(CalcError):              # 1.25 there, not 1250
-        evaluate("1,250")
+    assert evaluate("1,250") == Decimal("1.25")         # there, not 1250
+
+
+def test_where_the_comma_is_the_decimal_mark(monkeypatch):
+    from kiteapps import calcparse
+    monkeypatch.setattr(calcparse.locale, "localeconv", lambda: {"decimal_point": ","})
+    assert evaluate("1,5+0,25") == Decimal("1.75") and evaluate("1.5+1") == Decimal("2.5")
+    assert evaluate("1.234,50") == Decimal("1234.5") and evaluate("1.234.567") == Decimal("1234567")
+    assert format_number(Decimal("1.5")) == "1,5" and format_number(Decimal("1.5e30")) == "1,5E+30"
+    assert evaluate(format_number(Decimal(1) / 3)) == Decimal("0.3333333333333333")     # an answer goes on as it is
+    with pytest.raises(CalcError):
+        evaluate("1,5,")

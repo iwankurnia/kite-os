@@ -154,6 +154,7 @@ ACTIONS = {
     "org.kiteos.file-access": "change who owns an item and who may use it",
     "org.kiteos.clean-apt": "delete the downloaded app packages",
     "org.kiteos.fonts": "install or remove fonts for everyone",
+    "org.kiteos.language": "change the languages of this computer",
 }
 
 # "Changing the graphics driver needs your password" -> "change the ..."

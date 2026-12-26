@@ -19,6 +19,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)     # English words: see kiteui.py
+
 # Icon buttons get a name for a screen reader (kitespoken), before any part
 # of the shell makes one: /usr/lib/kite/ui, or the tree's own beside shell/.
 _UI = os.environ.get("KITE_UI_LIB") or os.path.join(
@@ -44,6 +46,7 @@ MODULES += ("portal",)      # the exact accent for Flathub apps, through the set
 MODULES += ("crashnotice",)  # after a kernel crash: one notification at sign-in, Report a problem (2026-12-21)
 MODULES += ("storagenotes",)  # App Centre kept both copies of a moved folder: told once (2026-12-27)
 MODULES += ("castui",)     # Cast to a wireless display: the `cast` action (Super+K); nothing runs until it is used
+MODULES += ("netsignin",)  # a hotel's Wi-Fi: "wants you to sign in", and its page (2026-12-27); waits for NetworkManager
 MODULES += ("project",)    # Super+P: how a second screen is used (2026-12-23); nothing runs until it is pressed
 FIRST = ("wallpaper", "panel")
 SEEN = ("wallpaper", "panel", "desktop", "notify")   # what the desktop looks like; the sign-in picture waits for them

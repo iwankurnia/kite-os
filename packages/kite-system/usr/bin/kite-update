@@ -886,6 +886,8 @@ def run(cmd, capture=False, cwd=None):
     """Run a command; its output goes straight to ours unless captured."""
     try:
         env = env_lists() if cmd[:2] == ["apt-get", "update"] else env_noninteractive()
+        if capture:
+            env["LC_ALL"] = "C.UTF-8"           # what is read is read in English, whatever language is set
         return subprocess.run(cmd, env=env, text=True, cwd=cwd,
                               stdout=subprocess.PIPE if capture else None,
                               stderr=subprocess.STDOUT if capture else None)

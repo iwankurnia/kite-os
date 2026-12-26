@@ -116,9 +116,43 @@ def weekday_short(weekday):
 
 # ---------------------------------------------------------------- data
 
-def first_weekday(order=None):
-    """The calendar's first column: 6 (Sunday) for mdy, else 0 (Monday)."""
-    return 6 if date_order(order) == "mdy" else 0
+WEEK_STARTS = {"monday": 0, "sunday": 6, "saturday": 5}
+
+
+def region_weekday():
+    """The first day of the week in the region whose formats are in use
+    (LC_TIME; Monday is 0), or None where none is set (the C locale)."""
+    import ctypes
+    import locale
+    try:
+        if (locale.setlocale(locale.LC_TIME) or "C").split(".")[0] in ("C", "POSIX"):
+            return None
+        libc = ctypes.CDLL(None)
+        libc.nl_langinfo.restype = ctypes.c_void_p
+        # glibc's own items, as GtkCalendar reads them: a date the count begins
+        # at (the number itself, in 32 bits), and which day after it is the first
+        base = {19971130: 6, 19971201: 0}.get((libc.nl_langinfo(0x20066) or 0) & 0xffffffff)
+        day = ctypes.string_at(libc.nl_langinfo(0x20068), 1)[0]
+    except (AttributeError, OSError, ValueError, TypeError, locale.Error):
+        return None
+    return (base + day - 1) % 7 if base is not None and 1 <= day <= 7 else None
+
+
+def first_weekday(order=None, chosen=None):
+    """The calendar's first column (0 is Monday): the day chosen in Settings
+    (kite-shell week_start), else Sunday for mdy, else the region's."""
+    if chosen is None:
+        try:
+            from . import shellconf
+            chosen = shellconf.values().get("week_start")
+        except Exception:
+            chosen = None
+    chosen = WEEK_STARTS.get(str(chosen or "").strip().lower())
+    if chosen is not None:
+        return chosen
+    if date_order(order) == "mdy":
+        return 6
+    return region_weekday() or 0
 
 
 def time_text(now, twenty_four=True):
@@ -188,9 +222,11 @@ def step_month(year, month, delta):
 
 
 def month_title(year, month, order=None):
+    # the month's name on its own: in a date some languages bend it (Russian "января" for "январь")
+    name = _locale_name("%OB", datetime.date(2001, month, 1), MONTH_NAMES[month - 1])
     if date_order(order) == "ymd":
-        return "%d %s" % (year, month_name(month))
-    return "%s %d" % (month_name(month), year)
+        return "%d %s" % (year, name)
+    return "%s %d" % (name[:1].upper() + name[1:], year)
 
 
 # ------------------------------------------------- paging the month
@@ -1188,7 +1224,7 @@ def _make_calendar(app):
             """Settings > Region changed the date order while the calendar
             is open: the long date, the month's title and the first day of
             the week follow at once."""
-            if "date_order" in keys and self.page is not None:
+            if ("date_order" in keys or "week_start" in keys) and self.page is not None:
                 self.set_today()
                 self.show_month()
 

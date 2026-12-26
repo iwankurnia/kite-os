@@ -146,6 +146,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | ↳ `wallpaper_<OUTPUT>`, `wallpaper_fit`, `wallpaper_fit_<OUTPUT>` | Settings > Appearance | kiteshell/wallpaper.py | a picture for one screen (else desktop.json's); `fill` (default), `fit`, `stretch`, `centre`, `tile`, for every screen or one |
   | ↳ `slideshow_folder`, `slideshow_minutes` | Settings > Appearance | kiteshell/wallpaper.py | pictures in name order on every screen without its own; one timer at the interval (0: off), none in Battery saver, the change waits for the screen to be on and unlocked; the accent stays desktop.json's picture's |
   | ↳ `date_order` | Settings > Region and language (`kitesettings/locales.py` `set_date_order`) | kiteshell/clock.py (to wire: the short date under the time) | `dmy` (default, 02/12/2026), `mdy` (12/02/2026), `ymd` (2026-12-02). 12 or 24 hours stays GSettings `org.gnome.desktop.interface clock-format` |
+  | ↳ `week_start` | Settings > Region and language | kiteshell/clock.py (the calendar, live) | unset (as the region has it), `monday`, `sunday`, `saturday` |
   | ↳ `theme_mode` | `kite-shell-config mode light\|dark\|mixed` (= `set kite-shell theme_mode X`; Settings > Appearance "Choose your mode", the quick-settings tile through `kite-shell-action theme-mode light\|dark\|mixed\|toggle\|cycle`) | kiteshell/thememode.py; `kite-shell-config build` (the compositor's colours); kite-accent (the apps' theme and colour scheme) | `light` (default, also when missing), `dark`, `mixed`. See "Dark and mixed modes" |
   | ↳ `theme_shell` | written with `theme_mode`, never on its own | the shell and Kite apps (agent B's kitetheme.py, through the shell's one watch) | `light` or `dark` (dark in dark and mixed mode): how the shell, Start, quick settings, notifications and title bars are drawn |
   | ↳ `theme_last_dark` | written with a dark choice | the tile's click (`toggle`) | `dark` (default) or `mixed`: the dark choice a click on the tile goes back to |
@@ -161,7 +162,7 @@ the Wayland session is the default, the X11-only pieces can leave kite-desktop.
   | `notifications.conf` | the shell (an app's first notification), Settings > Notifications | kiteshell/notify.py | one app per line, tab-separated: on or off, name, icon (kiteshell/notifyprefs.py); off = not shown at all, not kept in the list |
   | `notifications.json` | the shell | the shell | Do not disturb |
   | `desktop.json`, `taskbar.json`, `start.json` | Settings, the shell | the shell | wallpaper and taskbar alignment, pins, Start's layout |
-  | `locale.conf` | Settings > Region and language | `kite-session` at sign-in (to wire: `set -a; . file; set +a` before Wayfire) | `LANG=` your language; `LC_TIME`, `LC_NUMERIC`, `LC_MONETARY`, `LC_MEASUREMENT`, `LC_PAPER` = your formats; only locales in `locale -a`. The whole computer's is `/etc/default/locale` (localed, polkit) |
+  | `locale.conf` | Settings > Region and language | `kite-session` at sign-in (to wire: `set -a; . file; set +a` before Wayfire) | `LANG=` your language; `LC_TIME`, `LC_NUMERIC`, `LC_MONETARY`, `LC_MEASUREMENT`, `LC_PAPER` = your formats; any language Debian knows; one that is not in `locale -a` is made ready first by `/usr/lib/kite/kite-language` (root, polkit org.kiteos.language), which also writes the whole computer's, `/etc/locale.conf` (`/etc/default/locale` is Debian's link to it) |
   | `picture` | Settings > Your account | the same | which of KiteOS's pictures `~/.face` was made from (the picker marks it) |
   | `backup.json` | Settings > Backup | `kite-backup` (kiteshell/backupengine.py), kiteshell/backup.py | where the home folder is backed up: `uuid` + `subpath` (a drive, found by its filesystem UUID wherever it is mounted) or `folder` (a place that is always there); `label`; `auto` (default true: a backup starts when the drive is mounted, after sign-in and after a wake, if the last good one is over a day old and Battery saver is off). What happened is in `~/.local/state/kite/backup.json`; the run's progress in `$XDG_RUNTIME_DIR/kite/backup-progress` |
   | `backup-exclude` | you (optional) | `kite-backup` | more rsync exclude patterns, as `/usr/share/kite/backup/excludes` |
@@ -726,7 +727,9 @@ After the audit (`docs/AUDIT-desktop2.md`, section 3):
   Adwaita where DMZ-White is not installed. 192 KB to download, 3.5 MB
   installed.
 - **The calendar's weeks** start on Sunday when `kite-shell date_order` is
-  `mdy`, on Monday otherwise (`kiteshell/clock.py` `first_weekday`); an open
+  `mdy`, else on the first day of the region whose formats are in use
+  (LC_TIME; Monday without one); `week_start` (Settings > Region) says
+  another (`kiteshell/clock.py` `first_weekday`); an open
   calendar follows a change at once.
 - **Tabs** in the title bar for Files, Terminal and Text Editor (A4-17,
   A5-14).
