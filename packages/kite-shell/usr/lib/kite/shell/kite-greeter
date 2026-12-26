@@ -115,6 +115,7 @@ def run(windowed):
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk, Pango
+    Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)     # English words: see kiteui.py
     from kitelock import clock, cover, dark, greetd, keyboard, loginconf, people, sessions, signin, system, tries, ui
     from kitelock import wallpaper
 

@@ -132,12 +132,17 @@ def known():
 _LRM, _FSI, _PDI = "\u200e", "\u2068", "\u2069"
 
 
+def apart(text):
+    """TEXT for the middle of an English line, whichever way it runs."""
+    return text if text.isascii() else _LRM + _FSI + text + _PDI
+
+
 def label_for(words):
     """One line of the list: "Deutsch (Deutschland)  ·  German (Germany)"."""
     own, english = words
     if own == english:
         return own
-    return "%s%s%s%s  ·  %s" % (_LRM, _FSI, own, _PDI, english)
+    return "%s  ·  %s" % (apart(own), english)
 
 
 # ---------------------------------------------------------------- examples --

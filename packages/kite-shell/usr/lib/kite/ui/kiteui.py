@@ -44,6 +44,12 @@ import kitespoken  # noqa: E402,F401  (in this folder: names icon buttons for a 
 import kitetabs  # noqa: E402  (GTK-free, in this folder)
 import kitetouch  # noqa: E402  (in this folder)
 
+# KiteOS's own words are English, so its windows run from the left also where
+# the language of the desktop runs from the right (GTK would turn them round:
+# an English sentence then has its full stop in front). Names and texts in
+# Arabic or Hebrew still run their own way, each by itself.
+Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)
+
 CSS = os.environ.get("KITE_UI_CSS", "/usr/share/kite/ui/kite-ui.css")
 _loaded = False
 _css_files = set()          # each CSS file is put on the screen once (apps sharing kite-apphost)

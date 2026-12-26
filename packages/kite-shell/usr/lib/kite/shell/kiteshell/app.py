@@ -19,6 +19,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)     # English words: see kiteui.py
+
 # Icon buttons get a name for a screen reader (kitespoken), before any part
 # of the shell makes one: /usr/lib/kite/ui, or the tree's own beside shell/.
 _UI = os.environ.get("KITE_UI_LIB") or os.path.join(

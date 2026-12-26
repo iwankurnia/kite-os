@@ -297,3 +297,21 @@ def test_the_update_joins_the_two_language_files(tmp_path, newer, wins):
         assert old.read_text() == "LANG=%s.UTF-8\n" % wins
         assert sorted(os.listdir(tmp_path / "etc")) == ["default", "locale.conf"]
         assert os.listdir(tmp_path / "etc/default") == ["locale"]
+
+
+# ------------------------------------------- English words run from the left --
+def test_kiteos_windows_run_from_the_left_under_arabic():
+    code = ("import sys; sys.path[:0] = [%r, %r]\nimport gi; gi.require_version('Gtk', '3.0')\n"
+            "from gi.repository import Gtk\nGtk.Widget.set_default_direction(Gtk.TextDirection.RTL)\n"      # as GTK does itself
+            "%%s\nassert Gtk.Widget.get_default_direction() == Gtk.TextDirection.LTR"
+            % (os.path.join(LIB, "ui"), os.path.join(LIB, "shell")))
+    for line in ("import kiteui", "from kiteshell import app"):
+        r = subprocess.run([sys.executable, "-c", code % line], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        if b"No module named 'gi'" in r.stdout or b"not available" in r.stdout:
+            pytest.skip("no GTK here")
+        assert r.returncode == 0, r.stdout.decode()
+    # the programs that make a window without either
+    for name in ("desktop/kite-auth-overlay", "shell/kite-greeter", "shell/kite-lock", "shell/kite-safety", "shell/kite-share-picker"):
+        with open(os.path.join(LIB, name), encoding="utf-8") as f:
+            assert "set_default_direction(Gtk.TextDirection.LTR)" in f.read(), name

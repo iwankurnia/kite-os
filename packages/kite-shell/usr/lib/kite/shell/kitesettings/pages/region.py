@@ -144,7 +144,8 @@ class Page(BasePage):
         widgets.button_words(self.formats_button, self.words(formats))
         examples = info["examples"]
         self.formats_row.set_subtitle("%s · %s · %s · weeks begin on %s" % (
-            examples["date"], examples["number"], examples["money"], examples["week"].capitalize())
+            locales.apart(examples["date"]), examples["number"], locales.apart(examples["money"]),
+            examples["week"].capitalize())
             if examples else "Dates, numbers and money")
         self.login_value.set_text(self.words(locales.normalise(info["system"]) or ""))
         self.date_drop.set_quietly(info["order"])
