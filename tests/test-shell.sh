@@ -23,9 +23,9 @@ run=(env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XD
 if command -v xvfb-run >/dev/null; then
     run+=(GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1366x768x24")
 fi
-# whole files side by side, where pytest can
+# whole files side by side, where pytest can (it cannot hand on a warning of GLib's: none of them then)
 side=()
-if python3 -c 'import xdist' 2>/dev/null; then side=(-n 4 --dist loadfile); fi
+if python3 -c 'import xdist' 2>/dev/null; then side=(-n 4 --dist loadfile -p no:warnings); fi
 "${run[@]}" python3 -m pytest -p no:cacheprovider -q -rs "${side[@]}" tests/shell "$@"
 # As root (GitHub, tests/local) what only an ordinary account can show is passed over: those files again as one.
 if [ "$(id -u)" = 0 ] && [ $# = 0 ]; then
