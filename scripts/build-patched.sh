@@ -82,6 +82,8 @@ for p in "${PATCHED[@]}"; do
     for f in "$dir/debian/$deb".*; do
         [ -e "$f" ] && mv "$f" "$dir/debian/$bin.${f##*/"$deb".}"
     done
+    # Without dwz: it puts parts of the symbols into a file of its own, where addr2line does not find them.
+    grep -q '^override_dh_dwz' "$dir/debian/rules" || printf '\noverride_dh_dwz:\n' >>"$dir/debian/rules"
     [ -f "$dir/debian/lintian-overrides" ] && sed -i "s/^$deb:/$bin:/" "$dir/debian/lintian-overrides"
     (cd "$dir" && dpkg-buildpackage -b -us -uc -j"$(nproc)" >"$WORK/$pkg.log" 2>&1) \
         || { tail -n 40 "$WORK/$pkg.log" >&2; exit 1; }
