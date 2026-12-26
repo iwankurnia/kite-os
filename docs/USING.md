@@ -172,7 +172,8 @@ in `/etc/keyd/`.
   a press of any length. Not every button can: some send down and up at once,
   and some let only one press through every second or two.
   When the screen is dark a press only switches it on again, locked or not
-  (any key or the touchpad does too); on the lock screen a press switches
+  (any key or the touchpad does too, and that key does nothing else, but for
+  volume, brightness and play); on the lock screen a press switches
   the screen off. While
   the screen is dark, however it went dark, the touchscreen and pen are off:
   a touch does nothing. Holding it down for several seconds still forces it
@@ -182,6 +183,8 @@ in `/etc/keyd/`.
 - Change the delay: `sudo KITE_HIBERNATE_DELAY=30min kite-hibernate-setup`
 - Status/diagnosis: `sudo kite-hibernate-setup --check`
 - Hibernating and resuming takes roughly 10–30 s on eMMC.
+- **At the login page** the screen goes dark after a minute without use, and a
+  laptop on battery sleeps after five.
 - A laptop that is warm in the bag has been woken by something: Settings > Battery (and `kite-power sleep`)
   says what ended the last sleep, where the computer tells (the lid, a button, a timer, a USB device by its name,
   the network). After deep sleep (S3) many do not.
@@ -674,7 +677,9 @@ release's checksum list, together with any new Debian packages they need. Your
 own changes to files under `/etc` are kept. Log out and in again afterwards.
 It looks first whether there is room on the disk, and only one runs at a time.
 If the power goes during an update, the next start finishes it before the
-sign-in, also without the internet.
+sign-in, also without the internet. Switch nothing off meanwhile. An update that
+cannot be finished at two starts is left to **Repair updates** (Settings >
+Troubleshoot); **Go back to the previous version**, beside it, works then too.
 
 ## Light-weight defaults you may want to change
 

@@ -5550,3 +5550,33 @@ judged by and how it went: **docs/AUDIT-2026-12-25.md**. Only what the next sess
 - **Not tried on real hardware:** the lists at the end of each docs/audit file. First to look at on a real computer: the lock with a finger or face, a real access point (WPA3), a stick with a large copy, App Centre
   installing while it is closed, an external disk's new fstab line, the on-screen keyboard over Start and Quick settings.
 - **Proposals nobody has answered yet** (owner's taste): the last lines of each docs/audit file.
+
+## The phone's lessons, copies that go on, Start's folders over Start, a new start screen (2026-12-26, for KiteOS 2026.12.20)
+
+kite-shell 2.1.89, kite-system 1.5.24, kite-storage 1.3.20, kite-wayfire 0.9.0-5+kite3, kite-wayfire-plugins 0.5.43, kite-qt-style 1.0.4, kite-notes 1.1.6, kite-machines 1.1.1, kite-phone 1.3.27, kite-firewall 1.0.3.
+
+Owner: "2,3" (interrupted copies; the audit's small ideas), "kite os phone port have lesson learn for desktop kite os, implement all of them, do audit when you confident do release", "Fix all the finding along the way"; on Start:
+all quoted in docs/audit/start.md; and through the phone's session: "also the botting screen I want it black with nice kite os icon, name and spinner", kite "A", "include in his release".
+How it went and what was decided: **docs/LESSONS-2026-12-26.md**; each lesson with done / was there / left out and why: **docs/lessons/*.md** (shell, apps, compositor, tests, system; audit-safety and audit-use are the two
+auditors who had built nothing of it). Only what the next session needs is here.
+
+- **Files' journal** (`kitefiles/journal.py`): what a copy or move is about to do is written down before it does it; a run that did not end is offered again. 30 undo steps.
+- **Start's folders** open in a panel over Start (`startapps.Pane`), as square as the number of apps allows (`startdata.folder_shape`).
+- **Text Editor** closes without a question and keeps drafts (`kiteapps/drafts.py`) that know the file they came from: before writing it compares with the disk.
+- **One window group for each `kiteui.Window`:** kite-apphost has most apps in one program, and a question in one of them made all the others deaf. A dialog must have its parent (`transient_for`).
+- **Video and Camera** hand the picture to the compositor (`kiteapps/under.py`): off with `"picture": "gl"` in video.json / camera.json.
+- **The password guard** (`kite-password-guard`, three pam-auth-update profiles) only ever delays; each error in it lets PAM go on. tests/test-password-guard.sh, 68 checks with real PAM.
+- **Updates:** what is being installed lies in `/var/cache/kite-update/pending`; `kite-update-finish.service` ends it before the sign-in, from copies in /run (going back takes its own files away), and gives up after two failures
+  (`pending/gave-up`). `rescue()` fetches KiteOS's own packages that are half there. tests/test-update.sh breaks a real dpkg on purpose; `tests/update/released.sh` goes from a released version to the checkout and back.
+- **Nothing in a maintainer script may be able to fail for a reason of its own:** the start-up image with the new picture is made by `kite-start-picture.service` after the installation. As dpkg's trigger, one that could not be made blocked every update.
+- **The start screen:** `artwork/render-start.py` from `start-kite.svg`. Plymouth's two-step places things only by a part of the screen's height, so the ring and the picture have the same part (.6) and the picture is empty there: the distance is
+  the same on every screen. `kitelock/cover.py` reads the theme and draws the same.
+- **Signed releases** are built and off until the owner makes a key: docs/SIGNED-RELEASES.md.
+- **`wf.methods()`** waits up to 15 s, once: a compositor that was busy at the sign-in passed for one without plug-ins.
+- **A dark screen:** patches 17, 21, 24 and `kite-power-key`: any key lights it and is not passed on.
+- **A crash without an explanation:** a stress run (seed 301, 08:58) ended Wayfire with a segmentation fault, and its log was thrown away with the desk. After it: more than 60 runs of the same kind, 32 with all of Wayfire under the address
+  sanitiser, 300 turned screens and 72 rounds of the hostile scene, none of which found anything. Keep each run's log before `desk down`. How the sanitiser's Wayfire was built: DEB_*FLAGS_APPEND with
+  -fsanitize=address in build-patched.sh, -Db_sanitize=address -Db_lundef=false in build-compositor.sh, no strip; then `desk up NAME --over` with ASAN_OPTIONS=detect_leaks=0.
+- **Battery:** the kernel options `rcu_nocbs=all workqueue.power_efficient=1` (`/etc/default/grub.d/kite-idle.cfg`), not measured; Video 63 % to 14 % of a core in the sandbox. New that runs: nothing without an occasion.
+- **Not tried on real hardware:** the new boot line on the Chromebook, a finger on glass, two screens, replies to Telegram or Brave, real headphones, a modem, a laptop asleep at the login page, the start screen on a real panel.
+- **Left out:** an encrypted home for installed computers (encryption.md), rows made while a list scrolls (audit-fluid.md 4, to be measured), the start-up image with this computer's drivers only is built and off (`kite-small-start on`).
