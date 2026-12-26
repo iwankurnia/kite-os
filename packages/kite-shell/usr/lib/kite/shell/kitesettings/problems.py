@@ -47,7 +47,7 @@ def show_in_files(path):
 
 def open_file(path):
     try:
-        Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), None)
+        Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), kiteui.launch_context())
     except GLib.Error as e:
         print("kite-settings: troubleshoot: %s" % e.message)
 

@@ -133,6 +133,7 @@ class Result:
         self.failed = []         # (source, message)
         self.cancelled = False
         self.trouble = ""        # why the whole job ended early, one sentence
+        self.unplugged = False   # that was: a drive went
 
     @property
     def ok(self):
@@ -471,6 +472,7 @@ class Job:
                 there = os.path.exists("%s/%d:%d" % (known, os.major(device), os.minor(device))) or \
                     not os.path.isdir(known)
             if not there:
+                self.result.unplugged = True
                 raise _Ended("“%s” is no longer connected, so this stopped before the end. What was not %s yet is "
                              "still where it was." % (name, "moved" if self.op == "move" else "copied"))
 
@@ -529,6 +531,7 @@ class Job:
                 raise
             except _Skip:
                 self.result.skipped.append(src)
+                self._pass_over(src)
                 return None
             except OSError as e:
                 answer = self._error(src, e)
@@ -536,6 +539,16 @@ class Job:
                     continue
                 self.result.failed.append((src, _message(e)))
                 return None
+
+    def _pass_over(self, src):
+        """A file that is skipped counts as done; of a folder nobody knows."""
+        try:
+            st = os.lstat(src)
+        except OSError:
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            self.progress.done_items += 1
+            self.progress.done_bytes += st.st_size if stat.S_ISREG(st.st_mode) else 0
 
     def _error(self, path, e):
         self._still_there()
@@ -844,6 +857,7 @@ def _message(e):
             errno.ENOSPC: "There is no space left on the drive.",
             errno.EROFS: "The drive is read-only.",
             errno.EFBIG: TOO_LARGE,
+            errno.EINVAL: "This drive does not take such a name (a card or stick takes none of \" * : < > ? \\ |).",
             errno.ENAMETOOLONG: "The name is too long for this drive.",
             errno.ENOENT: "It is no longer there.",
             errno.EDQUOT: "Your disk quota is full.",

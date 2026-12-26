@@ -151,7 +151,7 @@ def search_dialog(ctx, client):
     box.pack_start(status, False, False, 0)
     results = kiteui.Card()
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-    scroller.add(results)
+    kiteui.let_go(scroller).add(results)
     scroller.set_vexpand(True)
     box.pack_start(scroller, True, True, 0)
     close = dialog.add_button("Close", Gtk.ResponseType.CLOSE)
@@ -684,7 +684,7 @@ class DetailPage(Gtk.Box):
         if scroll:
             scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
             widget.set_margin_bottom(12)
-            scroller.add(widget)
+            kiteui.let_go(scroller).add(widget)
             widget = scroller
         widget.show()
         self.stack.add_named(widget, key)

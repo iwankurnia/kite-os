@@ -275,7 +275,7 @@ def run_dialog(ctx, client, image="", preset=None):
     scroller.set_max_content_height(max(300, screen_h - 160))
     scroller.set_propagate_natural_width(True)
     form.set_size_request(min(460, kiteui.fit_to_screen(520, 400, ctx.window)[0] - 60), -1)
-    scroller.add(form)
+    kiteui.let_go(scroller).add(form)
     area.pack_start(scroller, True, True, 0)
     error.set_margin_start(22)                  # under the form, not at its end: it is seen wherever the form stands
     error.set_margin_end(22)

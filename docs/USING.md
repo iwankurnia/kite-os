@@ -9,9 +9,9 @@ view and your apps in the middle; the tray, the quick settings (network,
 volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
 
 - **Start:** tap the **Search** key (Super + Space) or click Start. On top are your **Pinned** apps, under them the four
-  you used last and **All Apps** by the alphabet (the letters at the right edge jump). Drag an app up to pin it, along
-  the cards to arrange them, onto another app to make a folder of the two; a click on a folder unfolds it right there:
-  rename it with the pencil, **Launch All** opens everything in it. A right click has the rest (pin to Start or the
+  you used last and **All Apps** by the alphabet (the letters beside it jump). Drag an app up to pin it, along
+  the cards to arrange them, onto another app to make a folder of the two; a click on a folder opens it over Start:
+  click its name to change it, click beside it to close it, **Launch All** opens everything in it. A right click has the rest (pin to Start or the
   taskbar, move into or out of a folder). Red numbers count an app's notifications. At the bottom: you (Your account),
   processor and memory (Task Manager), Settings and Power (lock, sleep, restart, shut down, sign out); a right click
   there chooses what is shown.
@@ -52,7 +52,7 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   a new window.
 - **Quick settings** (click the network, volume and battery icons): Wi-Fi,
   Bluetooth, volume, brightness and the power mode, plus Settings, Lock and
-  the power menu. **Notifications** pop up at the bottom right; the calendar
+  the power menu. **Notifications** pop up at the bottom right (messages of apps that offer it have a Reply button, there and later in the list); the calendar
   (click the clock) keeps the ones you have not read.
 - **Keys:** Super+L locks the screen, Super+E opens Files, Super+I Settings,
   Ctrl+Shift+Esc Task Manager, Print Screen takes a screenshot (Shift+Print
@@ -385,6 +385,15 @@ stay on the open driver (Debian 13 has no driver for them).
   choose *Enroll MOK*, *Continue*, *Yes*, and type that password. Until that
   is done, neither NVIDIA's driver nor the open one drives the chip.
 - Every kernel update builds the driver again (about a minute).
+
+## Wrong passwords
+
+Four wrong passwords in a row cost nothing. After the fifth the next try waits
+30 seconds, and longer after each further one, 15 minutes at most; the screen
+says how long, also after a restart. The right password ends it, and a day
+later it is forgotten. The lock screen, the login screen, `sudo` and remote
+sign-in count for themselves, so nobody who types nonsense at one of them
+shuts you out of another. A finger or your face still works meanwhile.
 
 ## Signing in with a finger or your face
 

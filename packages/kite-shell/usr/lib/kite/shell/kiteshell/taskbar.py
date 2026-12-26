@@ -469,14 +469,19 @@ MORE_COLUMNS = 6                # the overflow card's grid
 
 class Taskbar:
     ICON = 24
+    evened = False                              # icons of one size to the eye (appicon.even): in the dock
 
-    def set_icon_size(self, px):
-        """The apps' icon size (the tablet layout's dock draws them larger)."""
-        self.ICON = int(px)
+    def set_icon_size(self, px, evened=False):
+        """The apps' icon size (the tablet layout's dock draws them larger, and
+        EVENED: a round icon no larger to the eye than a narrow one)."""
+        self.ICON, self.evened = int(px), evened
+        self.show_icons()
+
+    def show_icons(self):
+        """All again: another size, icon theme or screen scale."""
         for item in list(self.buttons.values()):
-            image = getattr(item, "image", None)
-            if image is not None:
-                image.set_pixel_size(self.ICON)
+            if hasattr(item, "set_icon"):
+                item.set_icon()
 
     def set_docked(self, on):
         """The tablet layout's dock: a divider between the pinned apps and
@@ -863,13 +868,13 @@ class Taskbar:
         labels = peek_labels(windows, aligned, item.desktop_name)
         if labels:
             data["labels"] = labels                 # "Title · Desktop 2" (kite-wayfire-plugins 0.5.6)
-        try:
-            wf.call("kite-peek/show", data)
-            self.set_peek_for(item)
-        except wf.Error as e:
-            print("kiteshell.taskbar: kite-peek: %s" % e)
-            self.peek = None
-            self.set_peek_for(None)
+        def shown(answer):
+            if answer is None:                      # no such plug-in any more: looked for again at the next one
+                self.peek = None
+                self.set_peek_for(None)
+        self.set_peek_for(item)
+        if not wf.order("kite-peek/show", data, shown):
+            shown(None)
 
     def hide_peek(self, now=True):
         self.cancel_hover()
@@ -878,10 +883,7 @@ class Taskbar:
         from . import wf
         if now:
             self.set_peek_for(None)
-        try:
-            wf.call("kite-peek/hide", {"now": bool(now)})
-        except wf.Error as e:
-            print("kiteshell.taskbar: kite-peek: %s" % e)
+        if not wf.order("kite-peek/hide", {"now": bool(now)}, lambda answer: answer is None and self.set_peek_for(None)):
             self.set_peek_for(None)
 
     def on_peek_event(self, event):
@@ -1024,7 +1026,6 @@ class AppButton:
         return "Window"
 
     def set_icon(self):
-        Gtk = self.bar.Gtk
         icon = appicon.of(self.info)
         if icon is None:
             for window in self.all_windows():
@@ -1035,11 +1036,8 @@ class AppButton:
                     icon = None
                 if icon is not None:
                     break
-        if icon is not None:
-            self.image.set_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
-        else:
-            self.image.set_from_icon_name("application-x-executable", Gtk.IconSize.LARGE_TOOLBAR)
-        self.image.set_pixel_size(self.bar.ICON)
+        icon = icon or self.bar.Gio.ThemedIcon.new("application-x-executable")
+        appicon.show(self.image, icon, self.bar.ICON, self.bar.evened)
 
     def set_windows(self, windows, elsewhere=()):
         """WINDOWS on the desktop on screen, ELSEWHERE on the others."""
@@ -1214,17 +1212,14 @@ class AppButton:
             return
         stamps = {v["id"]: v.get("last-focus-timestamp", 0) for v in apps}
         how, order = group_action([(v["id"], bool(v.get("minimized"))) for v in mine], on_screen, stamps)
-        try:
-            if how == "minimise" and not raise_only:
-                for i in order:
-                    wf.call("wm-actions/set-minimized", {"view_id": mine[i]["id"], "state": True})
-                return
+        if how == "minimise" and not raise_only:
             for i in order:
-                if mine[i].get("minimized"):
-                    wf.call("wm-actions/set-minimized", {"view_id": mine[i]["id"], "state": False})
-                wf.call("window-rules/focus-view", {"id": mine[i]["id"]})
-        except wf.Error as e:
-            print("kiteshell.taskbar: %s" % e)
+                wf.order("wm-actions/set-minimized", {"view_id": mine[i]["id"], "state": True})
+            return
+        for i in order:
+            if mine[i].get("minimized"):
+                wf.order("wm-actions/set-minimized", {"view_id": mine[i]["id"], "state": False})
+            wf.order("window-rules/focus-view", {"id": mine[i]["id"]})
 
     def go_elsewhere(self):
         """The app has no window here but has some on another desktop: go
@@ -1310,12 +1305,9 @@ class AppButton:
             return
 
         def bring():
-            try:
-                if mine[view_id].get("minimized"):
-                    wf.call("wm-actions/set-minimized", {"view_id": view_id, "state": False})
-                wf.call("window-rules/focus-view", {"id": view_id})
-            except wf.Error as e:
-                print("kiteshell.taskbar: %s" % e)
+            if mine[view_id].get("minimized"):
+                wf.order("wm-actions/set-minimized", {"view_id": view_id, "state": False})
+            wf.order("window-rules/focus-view", {"id": view_id})
             return False
         if desktop is None:
             bring()

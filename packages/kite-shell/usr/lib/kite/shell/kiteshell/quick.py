@@ -1286,7 +1286,7 @@ def _make_card(app):
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
     from . import tips
-    from . import appicon, mpris, popup
+    from . import appicon, appscope, mpris, popup
 
     def image(name, size=16):
         img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
@@ -1335,7 +1335,8 @@ def _make_card(app):
                 self.long_press = Gtk.GestureLongPress.new(self.main)
                 self.long_press.set_touch_only(True)       # a slow mouse click still switches it
                 self.long_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-                self.long_press.connect("pressed", self.on_long_press, on_more)
+                from . import hold
+                hold.long_press(self.long_press, lambda _x, _y: self.on_long_press(on_more))
                 self.main.connect("button-press-event", self.on_button, on_more)
             # Wrapped to the tile's width (a small natural width, so a name
             # never widens its column); "…" only past the second line.
@@ -1347,9 +1348,8 @@ def _make_card(app):
             # The name is under the tile: a tooltip only while it is cut.
             tips.when_cut(self, self.label)
 
-        @staticmethod
-        def on_long_press(gesture, _x, _y, on_more):
-            gesture.set_state(Gtk.EventSequenceState.CLAIMED)     # no click after it
+        def on_long_press(self, on_more):
+            self.long_press.set_state(Gtk.EventSequenceState.CLAIMED)     # no click after it
             on_more()
 
         @staticmethod
@@ -2958,7 +2958,7 @@ def _make_card(app):
                 from gi.repository import Gio as _Gio
                 info = _Gio.DesktopAppInfo.new("org.kiteos.Phone.desktop")
                 if info:
-                    info.launch([], None)
+                    info.launch([], appscope.launch_context(info))
             except (GLib.Error, TypeError):
                 pass
             return True
@@ -3128,7 +3128,7 @@ def _make_card(app):
                 Gdk.cairo_set_source_pixbuf(cr, self.art, 0, 0)
                 cr.paint()
                 return False
-            fg = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+            fg = widget.get_style_context().get_color(widget.get_state_flags())
             cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.08)
             cr.paint()
             scale = widget.get_scale_factor()
@@ -3786,7 +3786,7 @@ def _make_card(app):
             try:
                 info = Gio.DesktopAppInfo.new(desktop_id)
                 if info:
-                    info.launch([], None)
+                    info.launch([], appscope.launch_context(info))
                 else:
                     print("kiteshell.quick: no %s" % desktop_id)
             except (GLib.Error, TypeError) as e:

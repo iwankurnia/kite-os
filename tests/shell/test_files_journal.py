@@ -66,7 +66,6 @@ def never(clash):
 
 
 def go_on(entry, ask=never):
-    journal.clean(entry)
     left = journal.left(entry)
     job = engine.Job(entry.op, left, entry.dest, ask_conflict=journal.answer(entry, ask))
     return journal.written(entry.op, left, entry.dest, job.run, entry)
@@ -218,7 +217,7 @@ def test_no_note_does_not_stop_the_copy(place, monkeypatch):
 def test_undo_keeps_more_than_one_step():
     with open(os.path.join(APPS, "kitefiles", "window.py")) as f:
         text = f.read()
-    assert "last_undo" not in text and "self.app.undos.pop()" in text and undo.STEPS > 1
+    assert "last_undo" not in text and "self.app.undos.remove(record)" in text and undo.STEPS > 1
 
 
 def test_a_note_cut_short_itself_goes_in_time(place):
@@ -230,3 +229,117 @@ def test_a_note_cut_short_itself_goes_in_time(place):
         os.utime(path, (time.time() - age,) * 2)
     journal.interrupted()
     assert os.listdir(journal.folder()) == ["copy-2.json.new"]
+
+
+def test_a_folder_that_was_there_before_is_asked_about(place):
+    """The first time the answer may have been "Keep both"."""
+    mine = write(place / "dst" / "folder" / "mine.txt", b"mine")
+    note(place)
+    asked = []
+    entry, = journal.interrupted()
+    assert entry.there == {"folder"}
+    assert go_on(entry, lambda c: (asked.append(c.name), (engine.KEEP, True))[1]).ok
+    assert asked == ["folder"] and os.listdir(mine.parent) == ["mine.txt"]
+    assert (place / "dst" / "folder (2)" / "b.bin").exists()
+
+
+def test_what_the_copy_made_is_still_its_own_the_second_time(place, monkeypatch):
+    note(place)
+    entry, = journal.interrupted()
+    write(place / "dst" / "folder" / "b.bin", b"b")          # as far as it came
+    again = journal.begin("copy", entry.sources, entry.dest, entry)
+    with open(again) as f:
+        data = json.load(f)
+    assert data["there"] == [] and data["started"] == entry.started
+
+
+def test_links_and_drives_without_dates_are_not_asked_about(place):
+    os.symlink("nowhere", place / "src" / "folder" / "link")
+    os.makedirs(place / "dst" / "folder")
+    os.symlink("nowhere", place / "dst" / "folder" / "link")
+    os.utime(place / "dst" / "folder" / "link", (1000, 1000), follow_symlinks=False)
+    os.utime(write(place / "dst" / "a.txt", b"alpha"), (1000, 1000))
+    note(place, there=[])
+    entry, = journal.interrupted()
+    assert go_on(entry).ok and tree(place / "dst" / "folder" / "deep") == {"c.txt": b""}
+
+
+def test_a_link_is_not_taken_for_what_it_leads_to(place):
+    os.symlink(place / "src" / "a.txt", place / "src" / "link")
+    write(place / "dst" / "link", b"alpha")
+    assert journal._compare(str(place / "src" / "link"), str(place / "dst" / "link")) == (False, False)
+
+
+def test_only_one_window_takes_it(place):
+    note(place)
+    entry, = journal.interrupted()
+    assert journal.take(entry) and not journal.take(entry) and journal.interrupted() == []
+    journal.give_back(entry)
+    assert len(journal.interrupted()) == 1
+
+
+def test_going_on_that_had_no_room_is_offered_again(place):
+    def full():
+        r = engine.Result()
+        r.trouble = "There is not enough room"
+        return r
+    note(place)
+    entry, = journal.interrupted()
+    assert journal.take(entry)
+    journal.written("copy", entry.sources, entry.dest, full, entry)
+    again, = journal.interrupted()
+    assert go_on(again).ok and journal.interrupted() == []
+
+
+def test_a_stick_that_was_pulled_out_is_offered_when_it_is_back(place):
+    def pulled():
+        r = engine.Result()
+        r.trouble, r.unplugged = "no longer connected", True
+        return r
+    journal.written("copy", sources(place), str(place / "dst"), pulled)
+    entry, = journal.interrupted()
+    assert go_on(entry).ok and tree(place / "dst") == tree(place / "src")
+
+
+def test_half_files_of_a_kept_both_name_go_too(place):
+    write(place / "dst" / ".a (2).txt.kite-part-abcdef", b"x")
+    write(place / "dst" / ".b (2).txt.kite-part-abcdef", b"x")
+    note(place)
+    assert journal.clean(journal.interrupted()[0]) == 1
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_an_edit_that_kept_the_date_is_asked_about(place, monkeypatch, op):
+    """"touch -r", "exiftool -P": the copy was changed by hand while the rest waited."""
+    monkeypatch.setattr(engine, "_same_device", lambda *_a: False)
+    path = note(place, op)
+    edited = write(place / "dst" / "a.txt", b"ALPHA")
+    os.utime(edited, (1000, 1000))
+    os.utime(place / "src" / "a.txt", (1000, 1000))
+    entry, = journal.interrupted()
+    asked = []
+    go_on(entry, lambda c: (asked.append(c.name), (engine.SKIP, False))[1])
+    assert asked == ["a.txt"] and edited.read_bytes() == b"ALPHA" and (place / "src" / "a.txt").read_bytes() == b"alpha"
+    assert not os.path.exists(path)
+
+
+def test_the_source_s_drive_that_is_away_is_waited_for(place):
+    """Its empty mount point is there, the files are not: the move is not over."""
+    path = note(place, "move", sources=[str(place / "src" / "gone.txt")])
+    with open(path) as f:
+        data = json.load(f)
+    data["from"] = ["/media/ann/STICK"]
+    with open(path, "w") as f:
+        json.dump(data, f)
+    assert journal.interrupted() == [] and os.path.exists(path)
+
+
+def test_a_time_out_of_this_world(place):
+    path = note(place)
+    with open(path) as f:
+        text = f.read()
+    import re
+    with open(path, "w") as f:
+        f.write(re.sub(r'"started": \d+', '"started": 1e999', text))
+    good = note(place)
+    assert [e.path for e in journal.interrupted()] == [good]

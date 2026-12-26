@@ -65,7 +65,7 @@ class ProjectDetail(Gtk.Box):
         self.stack.add_named(self.logs, "logs")
         self.cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        scroller.add(self.cards)
+        kiteui.let_go(scroller).add(self.cards)
         self.stack.add_named(scroller, "containers")
         self.file = text_view("The project's compose file")
         self.stack.add_named(framed(self.file), "file")

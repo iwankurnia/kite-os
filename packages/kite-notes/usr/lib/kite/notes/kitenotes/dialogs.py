@@ -345,7 +345,7 @@ def export_dialog(parent, nb, chosen=None):
     scroll.set_min_content_height(170)
     scroll.set_max_content_height(260)
     scroll.set_propagate_natural_height(True)
-    scroll.add(flow)
+    kiteui.let_go(scroll).add(flow)
     area.pack_start(scroll, False, False, 0)
 
     pattern = Gtk.CheckButton(label="Include the paper's lines, squares or dots")

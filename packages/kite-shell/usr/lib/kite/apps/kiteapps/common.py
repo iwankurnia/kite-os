@@ -1,12 +1,12 @@
 """Small things every app needs: the JSON settings file (written whole, then
 renamed into place) and the import path of the shared toolkit."""
+import errno
 import json
 import os
 import sys
 import tempfile
 
 UI_DIR = os.environ.get("KITE_UI_DIR", "/usr/lib/kite/ui")
-SHELL_DIR = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
 APPS_CSS = os.environ.get("KITE_APPS_CSS", "/usr/share/kite/apps/apps.css")
 
 
@@ -21,28 +21,16 @@ def use_toolkit():
         sys.path.insert(0, UI_DIR)
 
 
-def _appscope():
-    if SHELL_DIR not in sys.path:
-        sys.path.append(SHELL_DIR)
-    try:
-        from kiteshell import appscope
-    except Exception:                           # noqa: BLE001 - not installed: apps start all the same
-        return None
-    return appscope
-
-
 def launch_context(widget):
-    """For Gio's app.launch(): each app started gets a scope of its own, as
-    from Start. Else it counts as a part of the app it was opened from (its
-    memory, and what ends when that one is ended)."""
-    context = widget.get_display().get_app_launch_context()
-    scope = _appscope()
-    return scope.hook(context) if scope is not None else context
+    """kiteui.launch_context: an app that is opened gets a scope of its own."""
+    import kiteui
+    return kiteui.launch_context(widget)
 
 
 def own_scope(pid, app):
     """The same for process PID, started without Gio; APP names it."""
-    scope = _appscope()
+    import kiteui
+    scope = kiteui.appscope()
     return scope.move(pid, app) if scope is not None else False
 
 
@@ -80,6 +68,33 @@ def write_new(choose, write):
     finally:
         os.close(fd)
     return path
+
+
+def write_over(path, write):
+    """WRITE(tmp) a file next to PATH, then rename it over PATH (keeping PATH's
+    permissions), so a failed write never leaves half a file, nor a power cut
+    none (it is on the disk before it takes the old one's place). A link stays
+    one: what it leads to is written. A file marked read-only stays as it is:
+    the rename would not have asked."""
+    path = os.path.realpath(path)
+    if os.path.exists(path) and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, "The file is read-only. Save it as a copy, or change that in its "
+                              "Properties in Files.", path)
+    fd, tmp = tempfile.mkstemp(prefix=".kite-save-", suffix=os.path.splitext(path)[1], dir=os.path.dirname(path) or ".")
+    os.close(fd)
+    try:
+        write(tmp)
+        try:
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        except OSError:
+            os.chmod(tmp, 0o644)
+        with open(tmp, "rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def load_json(path, default=None):

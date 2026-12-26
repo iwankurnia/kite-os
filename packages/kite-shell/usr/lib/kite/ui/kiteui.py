@@ -93,6 +93,31 @@ def init(name=None, extra_css=None):
     _loaded = True
 
 
+SHELL_DIR = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
+
+
+def appscope():
+    """The shell's kiteshell.appscope, or None where it is not installed."""
+    import sys
+    if SHELL_DIR not in sys.path:
+        sys.path.append(SHELL_DIR)
+    try:
+        from kiteshell import appscope as found
+    except Exception:                           # noqa: BLE001 - apps start all the same
+        return None
+    return found
+
+
+def launch_context(widget=None):
+    """For Gio's app.launch() and launch_default_for_uri(): each app started
+    gets a scope of its own, as from Start. Else it counts as a part of the app
+    it was opened from (its memory, and what ends when that one is ended)."""
+    display = widget.get_display() if widget is not None else Gdk.Display.get_default()
+    context = display.get_app_launch_context() if display is not None else None
+    scope = appscope()
+    return scope.hook(context) if scope is not None else context
+
+
 def _follow_theme(screen):
     """Light, dark or mixed mode (kite-shell theme_mode): the shared
     kitetheme.py puts the dark style sheets on the screen and takes them
@@ -178,6 +203,32 @@ class Window(Gtk.ApplicationWindow):
         # held lift) leaves no GTK widget with its press still down
         # (kitetouch.watch_cancels: found on the Fujitsu, Files' side bar)
         kitetouch.watch_cancels()
+        self._bars_timer = 0
+        self.connect("notify::is-active", self._bars_rest_soon)
+        self.connect("destroy", lambda *_: self._bars_rest_soon())
+
+    # GTK's scroll bars fade by themselves, frame by frame, and look twice a second whether they have gone.
+    # A window that is minimised or covered before that gets no frames, and went on looking for good.
+    def _bars_rest_soon(self, *_):
+        if self._bars_timer:
+            GLib.source_remove(self._bars_timer)
+            self._bars_timer = 0
+        if not self.is_active() and not self.in_destruction():
+            self._bars_timer = GLib.timeout_add(BARS_FADED_MS, self._bars_ask)
+
+    def _bars_ask(self):
+        """Does the window still get frames?"""
+        seen = []
+        tick = self.add_tick_callback(lambda *_: bool(seen.append(1)))      # (append gives None: once)
+        self._bars_timer = GLib.timeout_add(500, self._bars_rest, seen, tick)
+        return False
+
+    def _bars_rest(self, seen, tick):
+        self._bars_timer = 0
+        if not seen:
+            self.remove_tick_callback(tick)
+            put_bars_away(self)
+        return False
 
     def _caption_buttons_allocated(self, header, _allocation):
         # GTK centres the caption buttons (minimise, maximise, close) in the
@@ -328,6 +379,21 @@ class Window(Gtk.ApplicationWindow):
 SMALLEST = (360, 400)
 PAGE_ROOM = 420                 # px a page keeps beside its side bar before the bar hides
 TASKBAR = 40                    # px, the taskbar at the screen's foot
+
+
+BARS_FADED_MS = 3500        # the 2 s GTK leaves a scroll bar, and its 1 s of fading
+
+
+def put_bars_away(widget):
+    """The scroll bars in WIDGET that wait for a frame to fade: gone now."""
+    if isinstance(widget, Gtk.ScrolledWindow) and widget.get_overlay_scrolling():
+        if any(bar is not None and bar.get_mapped() and bar.get_opacity() > 0
+               for bar in (widget.get_vscrollbar(), widget.get_hscrollbar())):
+            widget.set_overlay_scrolling(False)         # the only way to end its timer from outside
+            widget.set_overlay_scrolling(True)
+    if isinstance(widget, Gtk.Container) and widget.get_mapped():
+        for child in widget.get_children():
+            put_bars_away(child)
 
 
 def fit_to_screen(width, height, widget=None):
@@ -840,6 +906,14 @@ def let_go(scroller):
             child.destroy()
     scroller.connect("destroy", gone)
     return scroller
+
+
+def menu_of(button, popover):
+    """POPOVER is the menu of BUTTON (a Gtk.MenuButton) and goes with it. GTK
+    only takes it off the button, and what is in it then keeps the closed
+    window, with all it held, until the program ends."""
+    button.set_popover(popover)
+    button.connect("destroy", lambda *_: popover.destroy())
 
 
 def focus_place(top):

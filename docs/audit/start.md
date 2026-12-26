@@ -78,3 +78,19 @@ With 100 pins: opening 12 to 38 ms, scrolling 3.4 ms a frame (worst 18), an app 
 - Not looked at: 1920x1080 at 125 %, 1024x600, text 150 %, folders of 40 apps, 300 apps, a damaged start.json in the running shell, Launch All and each app's own actions one by one, "Uninstall in App Centre…".
 - On the device only: a finger's long press and drag, the on-screen keyboard under the search box (the rig has no touch screen that brings it up), a real indexer, the Chromebook's speed.
 - `can_uninstall` opens App Centre's Installed page, not the app itself: App Centre has no option for that.
+
+## Sizes after the release (owner, 26 December: "recent and all apps need slightly bigger icon, also little bit mor space between app in pinned folder tiles", "please refer to windows about this")
+Microsoft's icon guide (learn.microsoft.com, "Construct your Windows app's icon") names 24 px for the list of all apps, search results and the taskbar. So: Recent, All Apps 24 px (20 before) in rows of 34 px and more, search results 24 (22).
+A folder's card: 8 px between its four icons (4 before), the icons 18 (19); Microsoft gives no number for that. The cards' own icons stay 42, larger than Windows' 32.
+
+## The open folder, as Windows 11 has it (owner, 26 December, after the release)
+"I think we need to follow windows about expand a folder"; "since the folder not open in bottom anymore, please remove the arrow down"; "make the popup grid more square, based on the app in folder"; "also this index should follow the all apps
+container"; "by default after fresh install no pinned apps and no app in folder"; "also give some more space between section". This replaces the folder unfolded under its row (22 December's pictures) and the first pins.
+- `startapps.Pane` is a panel in the overlay over the lists: it grows out of its card or row (0.90 to 1 in 160 ms; with Reduce motion only a fade), the rest of Start is at 45 % and does not move. A press beside it, Esc or the same card closes it. Its glass is
+  Start itself, drawn 14 times smaller when it opens and stretched; high contrast: solid. A click on the name (or F2) changes it. Launch All stayed. Gone: the pencil, "(5 items)", the Esc button and the line under the apps.
+- `startdata.folder_shape()`: 2 x 1, 2 x 2, 3 x 2, 3 x 3, 4 x 3, 4 x 4, then pages (a wheel notch or a sideways slide turns one); a low screen gets fewer rows.
+- Dragging: something held beside the open folder for 300 ms closes it, so that it can be dropped anywhere in Start; an app held over a folder's card for 700 ms opens it, as before.
+- A to Z stands beside All Apps and scrolls with it until it is under the title; what is below the lists' edge is cut, as the list is.
+- A fresh installation (and "reset the desktop"): nothing pinned, no folders, every app in All Apps; only the live stick pins "Install KiteOS". An arrangement somebody has stays as it is.
+- 30 px over a section's title (19 before).
+

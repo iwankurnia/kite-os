@@ -705,7 +705,7 @@ class Picture(Gtk.DrawingArea):
             ctx = self.get_style_context()
             found, accent = ctx.lookup_color("theme_selected_bg_color")
             if not found:
-                accent = ctx.get_color(Gtk.StateFlags.NORMAL)
+                accent = ctx.get_color(self.get_state_flags())
             cr.set_source_rgba(accent.red, accent.green, accent.blue, 0.16)
             cr.paint()
             layout = self.create_pango_layout(self.initial)
@@ -717,7 +717,7 @@ class Picture(Gtk.DrawingArea):
             cr.move_to((w - tw) / 2, (h - th) / 2)
             PangoCairo.show_layout(cr, layout)
         else:
-            colour = self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+            colour = self.get_style_context().get_color(self.get_state_flags())
             cr.set_source_rgba(colour.red, colour.green, colour.blue, 0.10)
             cr.paint()
         return False

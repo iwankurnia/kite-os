@@ -17,7 +17,7 @@ from . import filesearch, startcommands, startdata, tips  # noqa: E402
 from .startkit import Item, chip, clear, kiteui, label, mark, style, symbol  # noqa: E402
 
 BEST_ICON = 38
-LINE_ICON = 22
+LINE_ICON = 24          # as Windows 11: 24 px for search results, the list of all apps and the taskbar (its icon guide)
 SIGN = 20               # px of a one-colour sign in that room: a size they are drawn for
 MOST_APPS = 4           # under the best match, until "more" is asked for
 MORE_APPS = 50          # and so many with each "more"
@@ -175,7 +175,7 @@ class Results(Gtk.Box):
     def show_search(self, text):
         s = self.start
         best, settings = startdata.search(s.shown, text, s.settings_ids)
-        first = (best + settings)[:1]
+        first = startdata.best_of(best, settings, {i: s.by_id[i]["name"] for i in best[:1] + settings[:1]}, text)
         power = [self.line(self.sign("system-shutdown-symbolic"), name if name != "Power" else "Power menu",
                            "Lock, sleep, restart, shut down, sign out" if name == "Power" else "Opens the Power menu", ("power", name))
                  for name in startcommands.power_entries(text)]

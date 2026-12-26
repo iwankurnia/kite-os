@@ -70,7 +70,7 @@ class FileBrowser(Gtk.Box):
         body.pack_start(self.note, False, False, 0)
         body.set_margin_bottom(12)
         self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.scroller.add(body)
+        kiteui.let_go(self.scroller).add(body)
         self.pack_start(self.scroller, True, True, 0)
         self.drag_dest_set(Gtk.DestDefaults.ALL, [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
         self.connect("drag-data-received", self.on_drop)

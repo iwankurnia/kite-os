@@ -187,7 +187,7 @@ class Thumb(Gtk.DrawingArea):
             try:
                 info = theme.lookup_icon("kite-machines-vm-symbolic", size, 0)
                 if info is not None:
-                    fg = ctx.get_color(Gtk.StateFlags.NORMAL)
+                    fg = ctx.get_color(widget.get_state_flags())
                     fg.alpha = 0.45
                     icon, _sym = info.load_symbolic(fg, None, None, None)
                     Gdk.cairo_set_source_pixbuf(cr, icon, (w - icon.get_width()) / 2.0,
