@@ -173,6 +173,7 @@ def test_do_not_disturb_goes_to_history_only():
     assert s.add(note("loud", urgency=CRITICAL)) == "shown"
     assert [r["summary"] for r in s.history()] == ["loud", "quiet"]
     assert [n.summary for n in s.shown] == ["loud"]
+    assert s.add(note("The computer did not restart", category="x-kite.answer")) == "shown"      # it answers a button
 
 
 def test_quiet_goes_to_history_only():

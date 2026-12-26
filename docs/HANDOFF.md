@@ -5582,3 +5582,23 @@ auditors who had built nothing of it). Only what the next session needs is here.
 - **Battery:** the kernel options `rcu_nocbs=all workqueue.power_efficient=1` (`/etc/default/grub.d/kite-idle.cfg`), not measured; Video 63 % to 14 % of a core in the sandbox. New that runs: nothing without an occasion.
 - **Not tried on real hardware:** the new boot line on the Chromebook, a finger on glass, two screens, replies to Telegram or Brave, real headphones, a modem, a laptop asleep at the login page, the start screen on a real panel.
 - **Left out:** an encrypted home for installed computers (encryption.md), rows made while a list scrolls (audit-fluid.md 4, to be measured), the start-up image with this computer's drivers only is built and off (`kite-small-start on`).
+
+## Everything on the next list, a black boot menu, and an audit (2026-12-26, for KiteOS 2026.12.21)
+
+kite-shell 2.1.90, kite-system 1.5.25, kite-storage 1.3.21, kite-notes 1.1.7, kite-machines 1.1.2, kite-phone 1.3.28 (the last three need kite-shell 2.1.90). The compositor is that of 2026.12.20.
+
+Owner: "Do all, audit and release", to the list of the function check and the black boot menu. The list with done / left out: **docs/NEXT-2026-12-26.md**; what was found when every function was used: **docs/lessons/functions.md**;
+the auditors' reports: the ends of **docs/lessons/audit-safety.md** and **docs/lessons/audit-use.md**. Only what the next session needs is here.
+
+- **Folder moves** (`kite-storage`): each is written down first in `moving.tsv` beside the state; `heal` finishes or undoes what was broken off, at the start of every command that changes something. `KITE_TEST_CUT=moment` ends it there (tests/test-storage.sh does
+  so at eleven moments). A lock keeps it to one at a time, and logind's block keeps the computer on for the last steps.
+- **Backup** knows for each folder that lies elsewhere when it was last copied whole (`"whole"` in the state): only then "as it was before" is said.
+- **A question that deletes** (`kiteui.confirm(destructive=True)`, desktop.py) takes no press for 0.7 s: a double click on the one before answered it.
+- **Proxy:** GNOME's setting stays the only one; `ui/kiteproxy.py` makes the variables for programs of the session, `/usr/sbin/kite-proxy` (polkit `org.kiteos.proxy`) writes it down for root. Brave reads GNOME's setting because the session calls itself `KiteOS:GNOME`.
+- **Printing:** `ui/kiteprint.py`. No window of its own while it prints: that took the keyboard. Copies and page ranges are not kept for the next document.
+- **`x-kite.answer`:** the notification category for the answer to a button that was pressed (a refused Restart, a tile): it comes up in spite of Do not disturb.
+- **Boot menu:** `/etc/grub.d/06_kite_black`, tried by kite-system's postinst (`black_menu_fits`), which leaves it out where grub-mkconfig would not take it.
+- **Session log** is cut at each lock of the screen (`kiteshell/logsize.py`).
+- **Battery:** nothing new runs by itself. Printers on the network are asked for only while Settings > Printers is open.
+- **Not tried on real hardware:** a printer, a disk pulled out in the middle of a move, a proxy of a real office, the boot menu on the Chromebook and beside Windows, HEIC from a real iPhone.
+- **Left out:** changing the system's language without a terminal; the sign-in page of hotel Wi-Fi; `~/.config` as an absolute link with an older backup; what "may wait" in the auditors' reports.

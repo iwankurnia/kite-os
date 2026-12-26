@@ -3906,6 +3906,7 @@ def _make_card(app):
         def say(self, title, text):
             """What went wrong with a tile: the tile itself has no room for it, and the card may be closed by now."""
             note = Gio.Notification.new(title)
+            note.set_category("x-kite.answer")
             note.set_body(text)
             self.app.send_notification("quick-settings", note)
 

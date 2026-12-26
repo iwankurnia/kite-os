@@ -51,7 +51,7 @@ A notification's own picture sent as image-data is kept beside it in
                               the same methods and the signal "history-changed"
     the application's stateful action "do-not-disturb" (boolean, so a switch
     can bind to "app.do-not-disturb"): while on, only critical notifications
-    come up; the others go straight to the history. It is remembered in
+    and answers to a button of the shell (category "x-kite.answer") come up; the others go straight to the history. It is remembered in
     ~/.config/kite/notifications.json.
 
 Per app: ~/.config/kite/notifications.conf (kiteshell/notifyprefs.py) lists
@@ -383,6 +383,9 @@ def app_gicon(app_name="", desktop_entry="", app_icon=""):
     return found
 
 
+ANSWER = "x-kite.answer"
+
+
 class Note:
     """One notification as the server keeps it."""
 
@@ -412,6 +415,7 @@ class Note:
         self.reply = {"hint": reply_hint, "send": reply_send} if REPLY in self.actions[::2] else None
         # an alarm or a call: its sender rings until the card is answered or closed
         self.ringing = urgency >= CRITICAL and category.startswith(("x-kite.clock", "call"))
+        self.answer = category == ANSWER      # to what was pressed a moment ago: Do not disturb is not meant for it
         self.count = 0                        # > 0: a summary card for this many (a burst)
         self.members = []                     # the ids a summary card stands for
         self.time = time.time() if when is None else when
@@ -529,7 +533,7 @@ class Store:
             # notification stays in the list (found 2026-12-08)
             note.id = self.new_id()
         self.record(note)
-        if (self.dnd or note.quiet) and note.urgency < CRITICAL:
+        if (note.quiet or self.dnd and not note.answer) and note.urgency < CRITICAL:
             return "silent"
         if len(self.shown) < self.show_max:
             self.shown.append(note)

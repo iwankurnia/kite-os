@@ -317,6 +317,10 @@ just works).
   and are made smaller only where they do not fit the paper; the last tab of
   the dialog has the other sizes. **Preview** shows the pages first, and
   **Print to File** makes a PDF of them. To print a PDF, open it in Preview.
+  A document that takes long to print says so in a notification with
+  **Cancel**, and you can work on meanwhile.
+- **Printers on your network** are listed in **Settings → Printers** without
+  being added; they are looked for while that page is open.
 - **Older printers** (HP, Epson, Canon, Samsung, Brother, Kyocera and others):
   the drivers Debian has are included. Add the printer in **Print Settings**
   and choose its model there.
@@ -584,6 +588,24 @@ sudo kite-storage move-data brave-browser --user "$USER"
 sudo kite-storage remove gimp
 kite-storage status
 ```
+
+A move that was cut off (a power cut, a pulled cable) is finished or undone by
+the next `kite-storage` command that changes something, or by hand with
+`sudo kite-storage verify`; the disk has to be connected for it. A folder that
+a program is using is not moved: close the program first.
+
+**Backup** (Settings) copies folders that you moved to the external disk too.
+While that disk is not connected, the backup keeps the copy from before and
+says from which day; it also says when only a part of a folder was copied, and
+names links to other drives, which it does not follow.
+
+## Behind a proxy
+
+**Settings → Network → Proxy**, only where the network's owner asks for one.
+With **Manual**, apps, Terminal, updates and App Centre use it; for the last
+two an administrator's password is asked for, as they run as the system
+(`/etc/kite/proxy` and `/etc/apt/apt.conf.d/62kite-proxy`). A **setup script**
+works for apps only. A Terminal that was open before has to be opened again.
 
 ## Drives in Files: format, check and partitions
 

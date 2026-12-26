@@ -139,6 +139,7 @@ class Drives:
         name = volume.get_name() or "The drive"
         locked_one = volume.get_identifier("class") == "device" and is_encrypted(volume.get_identifier("unix-device"))
         note = Gio.Notification.new("%s is locked" % name if locked_one else "%s could not be opened" % name)
+        note.set_category("x-kite.answer")
         note.set_body("It is encrypted. Open it in Files and type its password." if locked_one else
                       "It may be damaged, or have a format that this computer does not know. Files can check it.")
         icon = volume.get_symbolic_icon()
