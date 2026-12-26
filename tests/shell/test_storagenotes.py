@@ -93,3 +93,20 @@ def test_app_centre_lists_them_while_both_are_there(tmp_path):
     one(tmp_path, name="Gone", note="20261227031501-x", there=False)
     assert ac.kept_folders(str(tmp_path / "notes")) == [(folder, other)]
     assert ac.kept_folders(str(tmp_path / "none")) == []
+
+
+def test_the_shell_has_it_and_hears_of_a_new_one_at_once(tmp_path):
+    from kiteshell import app
+    assert "storagenotes" in app.MODULES and "storagenotes" not in app.FIRST
+    from gi.repository import GLib
+    (tmp_path / "notes").mkdir()
+    bus = Bus()
+    p = part(tmp_path, bus).start()
+    assert bus.calls == []
+    one(tmp_path)                                      # while the session runs
+    loop = GLib.MainLoop()
+    GLib.timeout_add(50, lambda: not (bus.calls and (loop.quit(), True)[1]))
+    GLib.timeout_add(5000, loop.quit)
+    loop.run()
+    p.stop()
+    assert [c[0] for c in bus.calls] == ["Notify"]

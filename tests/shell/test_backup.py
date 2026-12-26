@@ -1319,3 +1319,23 @@ def test_what_is_lost_comes_first_and_all_names_are_there():
     assert "file system" not in " ".join(n.words for n in notes)
     assert all(n.words.endswith(".") and "{" not in n.words for n in notes)
     assert E.report(dict(info, state=dict(state, last_result="stopped", last_attempt=time.time())))[2] == []
+
+
+def test_thousands_of_links_take_no_time(tmp_path):
+    newest = tmp_path / "newest"
+    (newest / "d0").mkdir(parents=True)
+    dirs = ["d0"]
+    for n in range(3000):
+        os.symlink("/", newest / ("l%d" % n))
+        dirs += ["l%d" % n, "l%d/sub" % n]
+    begun = time.monotonic()
+    turned = E.turned_real(dirs, str(newest))
+    assert len(turned) == E.TURNED_MOST + 1 and not [t for t in turned if "/" in t]
+    home = tmp_path / "home"
+    home.mkdir()
+    links = {"a/%d" % n: "/mnt/data/%d" % n for n in range(30000)}
+    links.update({"b": "/usr/bin/x", "c": str(home) + "/d", "e": "/run/media/u/stick"})
+    out = E.links_out(str(home), links)
+    assert len(out) == 30001 and "e" in out and "b" not in out and "c" not in out
+    assert time.monotonic() - begun < 5
+    assert E.not_excluded([], list(links), [], stop=lambda: True) == set()

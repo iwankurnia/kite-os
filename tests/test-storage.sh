@@ -71,10 +71,12 @@ rm -rf "$CUT".new-*
 # written to at the last moment, and the power goes before it has its name, or before it is told
 for at in late1 late2; do
     made; rm -rf "$KITE_STATE_DIR/notes"
-    ( set +u; . "$KS"; eval "real_$(declare -f moving_drop)"
-      # shellcheck disable=SC2317  # relocate_dir calls it
-      moving_drop() { real_moving_drop "$@"; echo late > "$CUT.kite-moving/late"; }
-      export KITE_TEST_CUT=$at; cmd_move_dir "$CUT" ) >/dev/null 2>&1 || true
+    # (a shell of its own: the cut ends $$, which in "( )" is this script)
+    # shellcheck disable=SC2016
+    KS=$KS CUT=$CUT KITE_TEST_CUT=$at bash -c 'set +u; . "$KS"; eval "real_$(declare -f moving_drop)"
+        moving_drop() { real_moving_drop "$@"; echo late > "$CUT.kite-moving/late"; }
+        cmd_move_dir "$CUT"; echo "not cut" > "$KITE_STATE_DIR/not-cut"' >/dev/null 2>&1 || true
+    check "(the power went at $at)" test ! -e "$KITE_STATE_DIR/not-cut"
     "$KS" heal >/dev/null 2>&1 || true
     check "written to late, cut at $at: kept, and told once" bash -c "grep -qx late '$CUT'.kept-*/late && [ \"\$(cat '$KITE_STATE_DIR'/notes/* | wc -l)\" = 1 ] &&
         [ -e \"\$(cut -f3 '$KITE_STATE_DIR'/notes/*)/late\" ] && ! ls '$KITE_STATE_DIR'/notes/.[0-9]* 2>/dev/null"

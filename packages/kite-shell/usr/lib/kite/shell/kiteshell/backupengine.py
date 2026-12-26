@@ -631,6 +631,12 @@ def exclude_args(home, dest_root, moved=()):
 
 
 # ------------------------------------------ what is not in the home itself --
+def inside_any(places):
+    """inside() for many paths and the same PLACES: a function of the path."""
+    same, under = frozenset(p.rstrip("/") or "/" for p in places), tuple(p.rstrip("/") + "/" for p in places)
+    return lambda path: path in same or path.startswith(under)
+
+
 def inside(path, folder):
     """PATH is FOLDER or lies in it (by the words: no links are followed)."""
     return path == folder or path.startswith(folder.rstrip("/") + "/")
@@ -767,22 +773,23 @@ def links_out(home, links, moved=()):
     were never anybody's files (a lock, Wine's drive Z:)."""
     out = {}
     homes = {home.rstrip("/"), os.path.realpath(home)} | {m.source for m in moved}
+    at_home, systems, volume, drives = (inside_any(p) for p in (homes, NOT_FILES, VOLUMES, DRIVES))
     for name, to in sorted(links.items()):
-        if any(inside(to, h) for h in homes):
+        if at_home(to) or systems(to) and not inside(to, "/run/media"):
             continue
-        if any(inside(to, place) for place in NOT_FILES) and not inside(to, "/run/media"):
-            continue
-        if "/" in name and (any(inside(h, to) for h in homes) or "/dosdevices/" in name or
-                            any(inside(name, tree) for tree in VOLUMES) or
-                            not (drives_place(to) or os.path.exists(to))):
+        if "/" in name and (any(inside(h, to) for h in homes) or "/dosdevices/" in name or volume(name) or
+                            not (drives(to) or os.path.exists(to))):
             continue
         out[name] = to
     return out
 
 
+DRIVES = ("/media", "/mnt", "/run/media")
+
+
 def drives_place(path):
     """PATH is where drives come and go."""
-    return any(inside(path, place) for place in ("/media", "/mnt", "/run/media"))
+    return any(inside(path, place) for place in DRIVES)
 
 
 def on_other_drive(path, home, mounts):
@@ -811,9 +818,10 @@ def mounts_in(home, mounts):
     return [rel for rel in dict.fromkeys(out) if not any(rel != o and inside(rel, o) for o in out)]
 
 
-def not_excluded(folders, links, excludes):
+def not_excluded(folders, links, excludes, stop=lambda: False):
     """The paths of FOLDERS and LINKS (from the home) that EXCLUDES let
-    through, as rsync itself reads them: it copies a tree of empty ones."""
+    through, as rsync itself reads them: it copies a tree of empty ones.
+    Nothing when STOP() says so meanwhile."""
     if not folders and not links:
         return set()
     try:
@@ -823,6 +831,8 @@ def not_excluded(folders, links, excludes):
             for rel in folders:
                 os.makedirs(os.path.join(here, rel), exist_ok=True)
             for rel in links:
+                if stop():
+                    return set()
                 os.makedirs(os.path.dirname(os.path.join(here, rel)), exist_ok=True)
                 os.symlink("nowhere", os.path.join(here, rel))
             subprocess.run([env("KITE_BACKUP_RSYNC", "rsync"), "-rl"] + excludes + [here + "/", there + "/"],
@@ -833,14 +843,21 @@ def not_excluded(folders, links, excludes):
         return set(folders) | set(links)
 
 
+TURNED_MOST = 200
+
+
 def turned_real(dirs, newest):
     """Of the folders DIRS (outer ones first) those that were links in the
     backup NEWEST: compared with what the link leads to, rsync would join the
     backup to files in use there."""
     out = []
     for rel in dirs if newest else ():
-        if os.path.islink(os.path.join(newest, rel)) and not any(inside(rel, o) for o in out):
+        if out and inside(rel, out[-1]):            # (what is in a folder comes right after it)
+            continue
+        if os.path.islink(os.path.join(newest, rel)):
             out.append(rel)
+            if len(out) > TURNED_MOST:              # (the caller does without the older backup then)
+                break
     return out
 
 
@@ -1341,8 +1358,9 @@ class Run:
         first = [(m, folder) for m, folder in moved if folder is not None and newest
                  and link_on_the_way(newest, m.rel)]
         # The same for a folder, however deep, that was a link when the last backup was made.
-        turned = [rel for rel in turned_real(self.tree.dirs, newest) if not any(inside(rel, m.rel) for m, _folder in first)]
-        if len(turned) > 200 or not self.tree.whole:        # (or nobody knows: no older backup to compare with is safe too)
+        turned = turned_real(self.tree.dirs, newest)
+        many, turned = len(turned) > TURNED_MOST, [rel for rel in turned if not any(inside(rel, m.rel) for m, _folder in first)]
+        if many or not self.tree.whole:        # (or nobody knows: no older backup to compare with is safe too)
             newest, turned = None, []
         for rel in turned:
             within = next((folder for m, folder in moved if folder is not None and inside(rel, m.rel)), None)
@@ -1428,7 +1446,7 @@ class Run:
         links.update({rel: link_target(os.path.join(self.source, rel)) for rel in lost})
         mounted = mounts_in(self.source, mounts)
         volumes = [rel for rel in self.tree.volumes if not any(inside(rel, m) for m in mounted)]
-        wanted = not_excluded([m.rel for m in moved] + mounted + volumes, list(links), excludes)
+        wanted = not_excluded([m.rel for m in moved] + mounted + volumes, list(links), excludes, lambda: self.stopping)
         other = {n for n, to in links.items() if on_other_drive(to, self.source, mounts)}
         out = {"out": [n for n in list(links) + mounted if n in wanted and (n in other or n not in links)],
                "link": [n for n in links if n in wanted and n not in other], "volume": [n for n in volumes if n in wanted],
