@@ -189,12 +189,13 @@ Last-Update: 2026-12-27
      };
  
      std::function<void(void*)> commit = [&] (void*)
-@@ -438,6 +444,11 @@ struct wf_xdg_decoration_t
+@@ -438,6 +444,12 @@ struct wf_xdg_decoration_t
          {
              wf_surface->set_decoration_mode(use_csd);
          }
 +
-+        if (decor->toplevel->base->initial_commit)
++        if (decor->toplevel->base->initial_commit &&
++            (decor->scheduled_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE)) // (a plugin may have answered)
 +        {
 +            mode_request(NULL);
 +        }
