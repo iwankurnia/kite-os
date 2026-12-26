@@ -81,3 +81,4 @@ Pictures 2*.png in the same folder.
   - **SMALL N1 (new).** `hindi` has "Fiji Hindi" before "Hindi (India)" (the alphabet, both being whole words), and Enter takes the first. A name that begins with the word should come before one that has it inside.
 - **L1, L4 hold.** Looked at on the login page under en_US ("5:35 am · Sunday, December 27"), ja, de and none ("Sunday 27 December": the day first); worked out for 19 regions and for no region at all: never a month first without one.
   - **SMALL N2 (new).** en_CA says "2026 December 7" (its figures' order used for words); CLDR has "December 7, 2026" there. fa_IR likewise.
+- **W1 to W3, B1, B2, Q1 to Q3 hold** (the card gone from the list after signing in, after seven quick changes and after leaving the network; the switch back in its place and to be pressed again; a wrong code asked again, 1234 then answered, Enter pairs, the code large; the lock page's sign).
