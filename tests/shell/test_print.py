@@ -365,6 +365,47 @@ def test_a_line_without_an_end_and_a_long_name():
     assert textio.paper_title("50%.txt") == "50%%.txt" and len(textio.paper_title("n" * 300)) == 70
 
 
+def body_cancel(files):
+    """The window that says which page it is at, and its Cancel, while a page is on the drawing thread."""
+    import time
+    from gi.repository import GLib, Gtk
+    import kiteprint
+    import kiteui
+    kiteui.init("kite-print-test")
+    drawn, got, said, plain = [], [], [], Gtk.PrintOperation
+
+    class Watched(plain):                       # as after the dialog, which an export does not have
+        def __init__(self):
+            super().__init__()
+            kiteprint._Progress(self, None, "Long report")
+    Gtk.PrintOperation = Watched
+
+    def draw(_cr, n, _chosen):
+        time.sleep(0.2)
+        drawn.append(n)
+
+    def dialogs():
+        return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.MessageDialog) and w.get_visible()]
+
+    def cancel():
+        dialog = dialogs()[0]
+        said.extend([dialog.get_property("text"), dialog.get_property("secondary-text")])
+        dialog.response(Gtk.ResponseType.CANCEL)
+        return False
+    GLib.timeout_add(2700, cancel)
+    kiteprint.pages(None, "x", [A4] * 200, draw, export=files["out"], ended=got.append)
+    until(lambda: got, 10)
+    pages = len(drawn)
+    time.sleep(0.6)
+    return {"error": repr(got[0]), "pages": pages, "after": len(drawn) - pages, "said": said, "left": len(dialogs())}
+
+
+def test_a_long_print_can_be_stopped(tmp_path):
+    got = in_a_window("cancel", tmp_path, out=tmp_path / "x.pdf")
+    assert got["error"] == "None" and 5 <= got["pages"] < 25 and got["after"] == 0 and got["left"] == 0, got
+    assert "Long report" in got["said"][0] and got["said"][1].startswith("Page 1"), got
+
+
 def body_dates(files):
     """For test_clock_format.py: the list in Files when the clock is changed."""
     from gi.repository import Gio, Gtk
