@@ -24,6 +24,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Atk, Gdk, GLib, Gtk  # noqa: E402
 
+from . import dragging  # noqa: E402
+
 EDGE = 28               # px from the view's edge where a drag scrolls it
 EDGE_MS = 25
 KEEP_BYTES = 24 * 1024 * 1024       # of items drawn already, so that scrolling does not write their names again
@@ -146,6 +148,7 @@ class Grid(Gtk.IconView):
         self.name_column = name_column
         self.tall = self.heights = None         # set_tall()
         self.between = False            # things are dropped between the items, not into them
+        self.does = None                # does(context, path or None, time): the Gdk.DragAction of a drop there
         self.accepts = None             # accepts(path): may things be dropped into that item? (None: into none)
         self.lay = Layout()
         self.cells = []                 # [renderer, expand, {property: column}, function, its data]
@@ -497,12 +500,19 @@ class Grid(Gtk.IconView):
             self._draw_item(n)
 
     # --------------------------------------------------- where things are --
+    def _up_to_date(self):
+        """Somebody asks where things are before GTK has shared out the room anew."""
+        if self.lay.count != self._count() and self.get_allocated_width() > 1:
+            self._measure(self.get_allocated_width())
+
     def get_path_at_pos(self, x, y):
+        self._up_to_date()
         n = self.lay.at(x, y, self.get_item_padding())
         return _path(n) if n is not None else None
 
     def get_cell_rect(self, path, _cell=None):
         """(there is one, its rectangle in the widget's own coordinates)."""
+        self._up_to_date()
         n = _number(path)
         if n is None or not 0 <= n < self.lay.count:
             return False, _rect(0, 0, 0, 0)
@@ -520,12 +530,12 @@ class Grid(Gtk.IconView):
     def _show(self, n):
         if n is None or not 0 <= n < self._count():
             return
-        height = self.get_allocated_height()
-        if self.lay.count != self._count() or height <= 1 or not self.get_mapped():
+        height, down = self.get_allocated_height(), self.get_vadjustment()
+        if self.lay.count != self._count() or height <= 1 or not self.get_mapped() or down.get_upper() != max(height, self.lay.total):
             self._wanted = n                    # it has no place yet
             return
         _x, y = self.lay.place(n)
-        down, gap = self.get_vadjustment(), self.lay.gap
+        gap = self.lay.gap
         first, last = n < self.lay.columns, n // self.lay.columns == self.lay.lines - 1
         top = 0 if first else y - gap
         bottom = self.lay.total if last else y + self.lay.tall(n) + gap
@@ -812,9 +822,26 @@ class Grid(Gtk.IconView):
         self._paint(cairo.Context(surface), self.get_style_context(), n, Gtk.CellRendererState(0), at=(0, 0), bare=True)
         return surface
 
+    def drag_picture(self, path):
+        """Item PATH, with the number of all that go with it."""
+        surface, n = self.create_drag_icon(path), _number(path)
+        if surface is not None and n in self.chosen and len(self.chosen) > 1:
+            dragging.badge(self, surface, len(self.chosen), *self._corner(n))
+        return surface
+
+    def _corner(self, n):
+        """Where the number goes: over the right upper corner of item N's picture (just drawn, so its cell has it)."""
+        for (cell, *_rest), _background, area in self._parts(0, 0, self.lay.tall(n)):
+            picture = cell.get_property("surface") if isinstance(cell, Gtk.CellRendererPixbuf) else None
+            if picture is not None:
+                w, h = (size / scale for size, scale in zip((picture.get_width(), picture.get_height()), picture.get_device_scale()))
+                x, y = area.x + (area.width + w) / 2, area.y + (area.height - h) * cell.get_property("yalign")
+                return min(self.lay.width - 1, x + 8), max(1, y - 4)
+        return self.lay.width - 2, 2
+
     def do_drag_begin(self, context):
         n, x, y = getattr(self, "_dragged", None) or (None, 0, 0)
-        surface = self.create_drag_icon(_path(n)) if n is not None else None
+        surface = self.drag_picture(_path(n)) if n is not None else None
         if surface is not None:
             left, top = self.lay.place(n)
             scale = self.get_scale_factor()
@@ -836,7 +863,8 @@ class Grid(Gtk.IconView):
         self._near_edge(y, EDGE if self.lay.total > self.get_allocated_height() else -10 ** 6)
         self._dragged_at = (x, y)
         self._aim()
-        Gdk.drag_status(context, context.get_suggested_action(), time)
+        over = _path(self.drop) if self.drop is not None and not self.between else None
+        Gdk.drag_status(context, self.does(context, over, time) if self.does is not None else context.get_suggested_action(), time)
         return True
 
     def _aim(self):

@@ -22,7 +22,7 @@ import kitepic  # noqa: E402
 import kitetouch  # noqa: E402
 import kiteui  # noqa: E402
 
-from . import hug, names, places, search, thumbs  # noqa: E402
+from . import dragging, hug, names, places, search, thumbs  # noqa: E402
 from .grid import Grid  # noqa: E402
 
 (COL_NAME, COL_SHORT, COL_PATH, COL_PIX, COL_SMALL, COL_SIZE, COL_TYPE, COL_DATE, COL_IS_DIR,
@@ -197,31 +197,6 @@ def icons():
     if ICONS is None:
         ICONS = Icons()
     return ICONS
-
-
-def drop_operation(paths, target, mods):
-    """What a drop of PATHS on the folder TARGET does, as other file managers
-    do it: Shift moves, Ctrl copies, a plain drop moves on the same drive and
-    copies across drives."""
-    if mods & Gdk.ModifierType.SHIFT_MASK and not mods & Gdk.ModifierType.CONTROL_MASK:
-        return "move"
-    if mods & Gdk.ModifierType.CONTROL_MASK:
-        return "copy"
-    try:
-        same = os.lstat(paths[0]).st_dev == os.stat(target).st_dev
-    except OSError:
-        same = False
-    return "move" if same else "copy"
-
-
-def pointer_mods(widget):
-    """The modifier keys held now (for a drop)."""
-    win = widget.get_window()
-    seat = Gdk.Display.get_default().get_default_seat() if win else None
-    if seat is None:
-        return 0
-    _w, _x, _y, mask = win.get_device_position(seat.get_pointer())
-    return mask
 
 
 def grid_layout(widget, text, width):
@@ -473,6 +448,8 @@ class FolderView(Gtk.Box):
         self._flash = None         # the GrabFlash of the view a finger holds an item in
         self._flashes = {}         # view -> its GrabFlash
         self._touch_press = None   # (widget, x, y, path, press event, GTK did not see it) of a finger's press
+        self._pressed_row = None   # what a drag that GTK begins in Details would take along
+        self._held = None          # (widget, x, y, path, event, what the lift does): a mouse's press on a row (_hold_row)
         self._touch_saved = None   # (widget, selected paths) before a finger's press GTK saw (a cancel restores it)
         self._touch_band = False   # that finger has gone past drag_px(): GTK sees its motion (the rubber band)
         self._touch_drag = None    # the view whose drag the touch rule started (drag-begin sets its picture)
@@ -1475,6 +1452,12 @@ class FolderView(Gtk.Box):
     def _pressed(self, widget, event):
         touch = kitetouch.is_touch(event)
         if event.type != Gdk.EventType.BUTTON_PRESS:
+            if event.button == 1 and widget is self.tree and not touch and not self.select_mode and \
+                    event.type == Gdk.EventType._2BUTTON_PRESS:
+                tree_path, self._held = self.path_at(widget, event.x, event.y), None
+                if tree_path is not None:           # (GTK did not see the press on a chosen row: _hold_row)
+                    self._activate(tree_path)
+                    return True
             if event.button == 1 and (touch or self.select_mode):
                 # GTK's own double click is the mouse's: a finger opens by
                 # the touch rule (kitetouch.TapToOpen), and in selection
@@ -1507,7 +1490,7 @@ class FolderView(Gtk.Box):
                 self.emit("menu", self._model_paths([tree_path])[0], event)
             return True
         if event.button == 1:
-            tree_path = self.path_at(widget, event.x, event.y)
+            tree_path = self._pressed_row = self.path_at(widget, event.x, event.y)
             if tree_path is None and touch and isinstance(widget, Gtk.IconView):
                 # a finger that lands in the gap round an icon or its name
                 # still means that item
@@ -1543,6 +1526,8 @@ class FolderView(Gtk.Box):
                 self.tap.press(None, False, event.x, event.y, event.time, kitetouch.drag_px(widget))
                 self._touch_press = (widget, event.x, event.y, None, event.copy(), False)
                 self._touch_saved = (widget, self._selected_tree_paths(widget))
+            if widget is self.tree and not touch and tree_path is not None and self._hold_row(tree_path, event, mods):
+                return True
             if tree_path is None and widget is self.tree and not event.state & (
                     Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
                 self._unselect(widget)
@@ -1556,7 +1541,32 @@ class FolderView(Gtk.Box):
                     return True
         return False
 
+    def _hold_row(self, tree_path, event, mods):
+        """Details: a press with Ctrl, and one on a chosen row, may begin a drag of all that are chosen, so what it does
+        to the choice is done at the lift (GTK draws a rubber band with Ctrl). True: GTK need not see it."""
+        chosen = self._is_selected(self.tree, tree_path)
+        if mods & Gdk.ModifierType.SHIFT_MASK or not (chosen or mods):
+            return False
+        if not chosen:
+            self.tree.get_selection().select_path(tree_path)
+        self.tree.grab_focus()
+        self._held = (self.tree, event.x, event.y, tree_path, event.copy(), ("without" if mods else "alone") if chosen else None)
+        return True
+
+    def _let_go(self, event):
+        held, self._held = self._held, None
+        if held is None or event is None or event.button != 1:
+            return False
+        if held[5] and self.path_at(self.tree, event.x, event.y) == held[3]:
+            if held[5] == "alone":
+                self._select_only(self.tree, held[3])
+            else:
+                self.tree.get_selection().unselect_path(held[3])
+        return True
+
     def _released(self, widget, event):
+        if self._held is not None and widget is self.tree:
+            return self._let_go(event)
         held, self._touch_press = self._touch_press, None
         if event is None or not kitetouch.is_touch(event) or event.button != 1:
             return False
@@ -1643,7 +1653,15 @@ class FolderView(Gtk.Box):
         sees the motion first). A finger on the bare background goes through
         past drag_px(), for the rubber band, as before."""
         if not kitetouch.is_touch(event):
-            return False
+            held = self._held
+            if held is None or held[0] is not widget:
+                return False
+            if not event.state & Gdk.ModifierType.BUTTON1_MASK:
+                self._held = None                   # its lift went somewhere else
+            elif widget.drag_check_threshold(int(held[1]), int(held[2]), int(event.x), int(event.y)):
+                self._held = None
+                self._start_drag(widget, held)
+            return True
         held = self._touch_press
         if held is None or held[0] is not widget:
             # A finger's motion with no touch of ours under way. GTK must not
@@ -1726,18 +1744,24 @@ class FolderView(Gtk.Box):
                 widget.stop_emission_by_name("drag-begin")
                 GLib.idle_add(lambda c=context: Gtk.drag_cancel(c) and False)
                 return True
-            return False
+            if widget is not self.tree or self._pressed_row is None:
+                return False
+            own = (widget, self._pressed_row, 0, 0)
         widget.stop_emission_by_name("drag-begin")
         self._ungrabbed()                 # the picture is the item as it looks, never the flash
         _w, tree_path, x, y = own
         try:
             if isinstance(widget, Gtk.IconView):
-                surface = widget.create_drag_icon(tree_path)
+                surface = widget.drag_picture(tree_path)
                 ok, rect = widget.get_cell_rect(tree_path, None)
             else:
-                surface = widget.create_row_drag_icon(tree_path)
-                rect = widget.get_background_area(tree_path, None)
-                ok = True
+                row = self.filter[tree_path]
+                surface = dragging.row_picture(widget, row[COL_SMALL], LIST_ICON, names.shown(row[COL_NAME] or ""),
+                                               widget.get_selection().count_selected_rows())
+                scale = widget.get_scale_factor()
+                surface.set_device_offset(-14 * scale, -14 * scale)
+                Gtk.drag_set_icon_surface(context, surface)
+                return True
             if surface is not None and ok:
                 scale = widget.get_scale_factor()
                 hx = max(0, min(x - rect.x, rect.width))
@@ -1865,22 +1889,66 @@ class FolderView(Gtk.Box):
         widget.connect("drag-data-get", self._drag_get)
         widget.connect("drag-begin", self._drag_begin)
         widget.connect("drag-end", self._drag_end)
+        widget.kite_dragged = self.selected_paths
+        # a drop that says "moved" asks GTK to take the row away; the files' own news does that
+        widget.connect("drag-data-delete", lambda w, _context: w.stop_emission_by_name("drag-data-delete"))
         self._dnd_dest(widget, highlight=True)
 
     def _dnd_dest(self, widget, highlight):
         actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE
-        if highlight and isinstance(widget, (Gtk.IconView, Gtk.TreeView)):
+        if highlight:
             widget.enable_model_drag_dest(self.TARGETS, actions)
-            widget.accepts = lambda path: bool(self.filter[path][COL_IS_DIR])       # (a TreeView: not asked)
         else:
-            widget.drag_dest_set(Gtk.DestDefaults.ALL, self.TARGETS, actions)
+            widget.drag_dest_set(0, self.TARGETS, actions)
+        if isinstance(widget, Gtk.IconView):
+            widget.accepts = lambda path: bool(self.filter[path][COL_IS_DIR])
+            widget.does = lambda context, path, time: dragging.action(widget, context, self._folder_at(path), time)
+        else:
+            widget.connect("drag-motion", self._drag_over)
+            widget.connect("drag-drop", self._drag_dropped)
         widget.connect("drag-data-received", self._drag_received)
+
+    def _folder_at(self, tree_path):
+        """The folder that a drop on the row TREE_PATH goes into: that one, else the one that is shown."""
+        row = self._model_paths([tree_path]) if tree_path is not None else None
+        entry = self.entries.get(row[0]) if row else None
+        return row[0] if entry is not None and entry.is_dir else self.folder
+
+    def _drag_over(self, widget, context, x, y, time):
+        """Details, and an empty folder: GTK marks the row, and what would be done is ours to say."""
+        if widget.drag_dest_find_target(context, None) == Gdk.Atom.intern("NONE", False):
+            return False
+        tree_path = None
+        if widget is self.tree:
+            Gtk.TreeView.do_drag_motion(widget, context, x, y, time)        # (it scrolls at the edges, too)
+            hit = widget.get_dest_row_at_pos(x, y)
+            tree_path = hit[0] if hit else None
+            if tree_path is not None and self._folder_at(tree_path) != self.folder:
+                widget.set_drag_dest_row(tree_path, Gtk.TreeViewDropPosition.INTO_OR_AFTER)
+            else:
+                widget.set_drag_dest_row(None, Gtk.TreeViewDropPosition.BEFORE)     # a file takes nothing in
+        Gdk.drag_status(context, dragging.action(widget, context, self._folder_at(tree_path), time), time)
+        return True
+
+    @staticmethod
+    def _drag_dropped(widget, context, _x, _y, time):
+        target = widget.drag_dest_find_target(context, None)
+        if target == Gdk.Atom.intern("NONE", False):
+            return False
+        widget.drag_get_data(context, target, time)
+        return True
 
     def _drag_get(self, widget, _ctx, data, _info, _time):
         uris = [names.path_to_uri(p) for p in self.selected_paths()]
         data.set_uris(uris)
 
     def _drag_received(self, widget, ctx, x, y, data, _info, time):
+        if isinstance(widget, Gtk.TreeView):
+            widget.stop_emission_by_name("drag-data-received")      # GTK's own looks for a row
+        if dragging.looked(widget, ctx, data):
+            return
+        if isinstance(widget, Gtk.TreeView):
+            widget.set_drag_dest_row(None, Gtk.TreeViewDropPosition.BEFORE)
         uris = data.get_uris() or []
         paths = [p for p in (names.uri_to_path(u) for u in uris) if p]
         target = self.folder
@@ -1901,17 +1969,8 @@ class FolderView(Gtk.Box):
         if not paths or not target:
             Gtk.drag_finish(ctx, False, False, time)
             return
-        op = drop_operation(paths, target, self._pointer_mods(widget))
+        op = dragging.operation(paths, target, dragging.mods_now(widget), ctx)
         Gtk.drag_finish(ctx, True, False, time)
         if all(os.path.dirname(p) == target for p in paths) and op == "move":
             return
         self.emit("dropped", paths, target, op)
-
-    @staticmethod
-    def _pointer_mods(widget):
-        win = widget.get_window()
-        seat = Gdk.Display.get_default().get_default_seat() if win else None
-        if seat is None:
-            return 0
-        _w, _x, _y, mask = win.get_device_position(seat.get_pointer())
-        return mask
