@@ -23,3 +23,8 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 ## Settings > Battery > What may wake the computer
 - **SHOULD B1. After a choice that could not be saved the switch stays in the wrong place, grey, for as long as Settings is open** (also after another page and back): the receiver is pulled out, its switch pressed, "The device is no longer connected.", Close: Network cable shows on and cannot be pressed, though it is off. `battery.show_wake` / `widgets.sync_rows`: the row's key (name, on) did not change, so the row is not made again, and `failed` does not set it. Pictures p2-p4.png.
 - **SMALL B2.** Nothing on the page says that the lid and the power button always wake it (somebody who switches everything off may wonder), nor that a password is asked for. "A call from another computer" for Wake-on-LAN reads like a telephone.
+
+## Quick settings > Bluetooth, the pairing question
+- **SHOULD Q1. "That is not a number. Type the digits the device shows." is a dead end:** the wrong code has been answered with "Rejected" already (`quick.Bluetooth.answer` takes the question away before it looks at the text), so the digits typed next go nowhere: the question closes without a word and nothing is paired. A wrong code should leave the question open.
+- **SMALL Q2.** The question has the same pale grey for its title, its words and the code: the code to compare, the one thing to look at, does not stand out (picture r.png). Nothing in it has the keyboard when a code is only compared, so Enter does nothing.
+- **SMALL Q3.** Long names of devices end in "…" without a tooltip.
