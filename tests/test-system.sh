@@ -1597,7 +1597,7 @@ check "kite-idle.cfg adds its words to the boot line behind the others; KITE_FEW
     "a=\$(GRUB_CMDLINE_LINUX_DEFAULT='quiet splash'; . '$IC'; echo \"\$GRUB_CMDLINE_LINUX_DEFAULT\"); b=\$(KITE_FEWER_WAKEUPS=no; GRUB_CMDLINE_LINUX_DEFAULT=quiet; . '$IC'; echo \"\$GRUB_CMDLINE_LINUX_DEFAULT\"); [ \"\$a\" = 'quiet splash rcu_nocbs=all workqueue.power_efficient=1' ] && [ \"\$b\" = quiet ]"
 G=$T/grubonce; mkdir -p "$G/etc/default/grub.d" "$G/etc/grub.d" "$G/boot/grub" "$G/bin"
 : > "$G/etc/default/grub"; cp "$REPO/packages/kite-system/etc/default/grub.d/"*.cfg "$G/etc/default/grub.d/"; touch "$G/etc/grub.d/01_kite_failed_boot"; chmod +x "$G/etc/grub.d/01_kite_failed_boot"
-{ sed -n '/^idle_words_fit() {/,/^}/p; /^update_grub_once() {/,/^}/p' "$SP/postinst" | sed "s#/etc/#$G/etc/#g; s#/boot/#$G/boot/#g"; echo "update_grub_once"; } > "$G/once"
+{ sed -n '/^black_menu_fits() {/,/^}/p; /^idle_words_fit() {/,/^}/p; /^update_grub_once() {/,/^}/p' "$SP/postinst" | sed "s#/etc/#$G/etc/#g; s#/boot/#$G/boot/#g"; echo "update_grub_once"; } > "$G/once"
 # (as grub-mkconfig does: the mark, and a boot line from the same files)
 cat > "$G/bin/update-grub" <<GRUB
 #!/bin/sh
