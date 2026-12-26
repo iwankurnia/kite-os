@@ -726,7 +726,9 @@ After the audit (`docs/AUDIT-desktop2.md`, section 3):
   Adwaita where DMZ-White is not installed. 192 KB to download, 3.5 MB
   installed.
 - **The calendar's weeks** start on Sunday when `kite-shell date_order` is
-  `mdy`, on Monday otherwise (`kiteshell/clock.py` `first_weekday`); an open
+  `mdy`, else on the first day of the region whose formats are in use
+  (LC_TIME; Monday without one); `week_start` (Settings > Region) says
+  another (`kiteshell/clock.py` `first_weekday`); an open
   calendar follows a change at once.
 - **Tabs** in the title bar for Files, Terminal and Text Editor (A4-17,
   A5-14).

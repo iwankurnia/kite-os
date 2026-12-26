@@ -84,6 +84,20 @@ if [ "$1" = configure ]; then
     if getent passwd _greetd >/dev/null; then       # tmpfiles.d makes it again at every start
         install -d -m 0755 -o _greetd -g "$(id -gn _greetd)" /var/cache/kite-cover || true
     fi
+    # kite-language: begin
+    # The computer's language is in /etc/locale.conf, and /etc/default/locale
+    # is Debian's link to it. KiteOS's setup had put a file of its own there,
+    # which hid what Settings wrote later. The newer of the two counts.
+    old=/etc/default/locale new=/etc/locale.conf
+    if [ -f "$old" ] && [ ! -L "$old" ]; then
+        if [ ! -s "$new" ] || [ "$old" -nt "$new" ]; then
+            cp "$old" "$new.kite-new" && mv -T "$new.kite-new" "$new" || true
+        fi
+        if [ -s "$new" ]; then
+            ln -sfn ../locale.conf "$old.kite-new" && mv -T "$old.kite-new" "$old" || true
+        fi
+    fi
+    # kite-language: end
     # kite-password-guard: begin
     # Wrong passwords in a row make the next try wait, in the login stack itself
     # (three profiles for pam-auth-update; whatever fails in them lets PAM go on).

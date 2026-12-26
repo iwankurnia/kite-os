@@ -106,6 +106,7 @@ def test_locale_switches_on_and_makes_it(tmp):
     assert "\nen_GB.UTF-8 UTF-8\n" in "\n" + gen and "\nid_ID.UTF-8 UTF-8\n" in "\n" + gen
     assert "# en_GB.UTF-8" not in gen
     locale = fixture.read(root, "etc/default/locale")
+    assert os.readlink(os.path.join(root, "etc/default/locale")) == "../locale.conf"      # Debian's link, not a second file
     assert "LANG=en_GB.UTF-8\n" in locale and "LC_TIME=id_ID.UTF-8\n" in locale and "LC_MONETARY=id_ID.UTF-8" in locale
     assert any(c["cmd"] == "locale-gen" for c in fixture.calls(tmp))
     # again: already made, locale-gen not run again
