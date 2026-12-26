@@ -383,6 +383,16 @@ esac
     code, said = run("--finish")
     check("one that had not begun is not begun by a start", code == 0 and kites() == ONE and not os.path.exists(PENDING), (said, kites()))
 
+    fresh()
+    must("mkdir", "-p", PENDING)
+    for name in os.listdir(HUB + "/releases/v2026.12.20"):
+        shutil.copy(HUB + "/releases/v2026.12.20/" + name, PENDING)
+    open(PENDING + "/started", "w", encoding="ascii").close()
+    online(False)
+    code, said = run("--finish")
+    check("cut while apt was still fetching Debian's part: nothing is half there, and that is no failure", code == 0 and kites() == ONE and sound()
+          and not os.path.exists(PENDING), (code, said, kites()))
+
     print("== going back is cut off")
     fresh()
     must(sys.executable, KU)

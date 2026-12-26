@@ -1007,7 +1007,7 @@ def the_rest():
                        + cmd + KEEP_CONFIG + paths).returncode != 0
                 or not recover()):
             warn("That was not possible now. The next update of KiteOS does it.")
-            return False
+            return not any(there(p) for p in paths)      # (nothing of it is in: it never really began, nothing is half)
     if pending():                            # (recover() may have settled it)
         settle(paths)
     return True
