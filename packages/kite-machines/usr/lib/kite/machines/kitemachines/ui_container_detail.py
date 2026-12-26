@@ -13,6 +13,7 @@ import json
 import os
 import re
 import threading
+import time
 
 import gi
 
@@ -37,6 +38,7 @@ LOG_TAIL = 2000          # lines asked for when the log opens
 LOG_CAP = 5000           # lines kept in the view (memory stays bounded) ...
 LOG_CHARS = 2000000      # ... and characters: a program may write for ever without a line end
 SEARCH_CAP = 2000        # matches highlighted at most
+SEARCH_S = 1.0           # the window stands still for a pattern no longer than that
 # Lines coloured by what they say, whichever stream they came on (nginx and
 # many others write ordinary notices to stderr, so stderr itself is no sign)
 ERROR_LINE = re.compile(r"^.*\b(error|err|fatal|panic|exception|traceback|critical|crit|emerg|alert)\b.*$",
@@ -143,9 +145,11 @@ class Finder:
         self.wrong = ""
         try:
             want = util.Pattern(self.text())
-            found, line = 0, start.copy()
+            found, line, until = 0, start.copy(), time.monotonic() + SEARCH_S
             line.set_line_offset(0)
             while found < SEARCH_CAP:
+                if time.monotonic() > until:        # each line gives up by itself, but there are many
+                    raise ValueError("This pattern takes too long")
                 stop = line.copy()
                 if not stop.ends_line():
                     stop.forward_to_line_end()

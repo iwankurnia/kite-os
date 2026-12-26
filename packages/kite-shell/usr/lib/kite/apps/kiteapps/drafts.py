@@ -54,14 +54,14 @@ class Draft:
         self.file = file or os.path.join(folder(), uuid.uuid4().hex + ".json")
         self.turn = 0
 
-    def keep(self, turn, path, text, encoding, newline, disk=None):
+    def keep(self, turn, path, text, encoding, newline, disk=None, place=(0, False)):
         """True when it is on the disk."""
         if turn != self.turn:
             return False
         try:
             os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
             common.save_json(self.file, {"path": path, "text": text, "encoding": encoding, "newline": newline,
-                                         "disk": disk},
+                                         "disk": disk, "place": place[0], "front": place[1]},
                              sync=True)
         except OSError as e:
             print("kite-text: the draft is not kept: %s" % e)
@@ -83,13 +83,13 @@ class Draft:
 
 
 def left():
-    """[(Draft, dict)] of what was not saved when Text Editor ended, oldest first."""
+    """[(Draft, dict)] of what was not saved when Text Editor ended, as the tabs stood."""
     try:
         files = [os.path.join(folder(), n) for n in os.listdir(folder()) if n.endswith(".json") and n[0] != "."]
         files.sort(key=os.path.getmtime)
     except OSError:
         return []
-    out = []
+    out, places = [], []
     for file in files:
         data = common.load_json(file, {})
         if isinstance(data, dict) and isinstance(data.get("text"), str):
@@ -98,13 +98,14 @@ def left():
             out.append((Draft(file), {"path": path if isinstance(path, str) else None, "text": data["text"],
                                       "encoding": str(data.get("encoding") or "utf-8"),
                                       "newline": data["newline"] if data.get("newline") in ("\n", "\r\n", "\r") else "\n",
-                                      "disk": disk, "changed": changed}))
+                                      "disk": disk, "changed": changed, "front": data.get("front") is True}))
+            places.append(data.get("place") if isinstance(data.get("place"), int) else 0)
         else:
             try:                    # it may be the only copy of somebody's words: out of the way, not gone
                 os.replace(file, file + ".bad")
             except OSError:
                 pass
-    return out
+    return [out[n] for n in sorted(range(len(out)), key=lambda n: places[n])]       # (the same place: the oldest first)
 
 
 def _disk(file, path, data):

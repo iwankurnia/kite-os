@@ -21,7 +21,7 @@ def test_a_draft_is_there_until_it_is_dropped():
     draft.keep(draft.turn, "/home/me/a.txt", "one\ntwo 🪁", "utf-8", "\r\n")
     (again, kept), = drafts.left()
     assert kept == {"path": "/home/me/a.txt", "text": "one\ntwo 🪁", "encoding": "utf-8", "newline": "\r\n",
-                    "disk": None, "changed": False}
+                    "disk": None, "changed": False, "front": False}
     assert stat.S_IMODE(os.stat(again.file).st_mode) == 0o600
     again.drop()
     assert drafts.left() == []
@@ -109,3 +109,10 @@ def test_the_question_stays_until_it_is_answered(sandbox, tmp_path):
         draft.drop()
         again = drafts.Draft()
         again.keep(again.turn, str(file), kept["text"], "utf-8", "\n", kept["disk"])
+
+
+def test_the_tabs_come_back_as_they_stood(sandbox):
+    for n, front in ((2, False), (0, False), (1, True)):
+        one = drafts.Draft()
+        assert one.keep(one.turn, None, "tab %d" % n, "utf-8", "\n", None, (n, front))
+    assert [(kept["text"], kept["front"]) for _d, kept in drafts.left()] == [("tab 0", False), ("tab 1", True), ("tab 2", False)]

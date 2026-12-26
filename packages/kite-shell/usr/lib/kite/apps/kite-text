@@ -272,15 +272,16 @@ def make_app():
         def _kept(self, _result):
             self.draft_busy = False
 
-        def keep_now(self):
+        def keep_now(self, place):
             """Its window closes: kept at once, whatever is still being
-            written of it. False when it could not be."""
+            written of it, with its PLACE (which tab, the one in front?).
+            False when it could not be."""
             if self.loading:
                 return False
             self.forget()
             self.draft = drafts.Draft()
             return self.draft.keep(self.draft.turn, self.path, self.buffer.get_text(*self.buffer.get_bounds(), True),
-                                   self.encoding, self.newline, self.disk)
+                                   self.encoding, self.newline, self.disk, place)
 
         def forget(self):
             """Saved, thrown away or read again: no draft of it."""
@@ -389,6 +390,10 @@ def make_app():
             kiteui.run_async(work, finished, failed)
 
         def reload(self):
+            if self.modified() and not kiteui.confirm(
+                    self.win, "Throw away what is not saved?", "What is in the file “%s” now takes the place of your text." % self.name(),
+                    ok="Throw it away", destructive=True):
+                return
             self.banner.hide()
             offset = self.buffer.get_property("cursor-position")
             self.buffer.set_modified(False)
@@ -490,8 +495,8 @@ def make_app():
                        "save-as": self.save_as, "close-tab": lambda: self.close_doc(self.current()),
                        "find": lambda: self.show_find(False), "replace": lambda: self.show_find(True),
                        "find-next": lambda: self.find_step(True), "find-prev": lambda: self.find_step(False),
-                       "goto": self.show_goto, "undo": lambda: self.current().buffer.undo(),
-                       "redo": lambda: self.current().buffer.redo(),
+                       "goto": self.show_goto, "undo": lambda: self.current().buffer.can_undo() and self.current().buffer.undo(),
+                       "redo": lambda: self.current().buffer.can_redo() and self.current().buffer.redo(),
                        "zoom-in": lambda: self.zoom(10), "zoom-out": lambda: self.zoom(-10),
                        "zoom-reset": lambda: self.zoom(None),
                        "next-tab": lambda: self.step_tab(1), "prev-tab": lambda: self.step_tab(-1)}
@@ -1036,7 +1041,7 @@ def make_app():
             there again the next time (as Windows' Notepad does it). Closing
             one tab, or one window of several, asks as before."""
             unsaved = [d for d in self.docs() if d.modified() and (d.path or d.buffer.get_char_count())]
-            if any(w is not self for w in state["windows"]) or not all(d.keep_now() for d in unsaved):
+            if any(w is not self for w in state["windows"]) or not all(d.keep_now((n, d is self.current())) for n, d in enumerate(unsaved)):
                 return self.close_all()
             for d in self.docs():
                 d.unwatch()
@@ -1108,8 +1113,13 @@ def make_app():
             if fresh:
                 win = Editor(self)
                 if not any(w is not win for w in state["windows"]):
+                    front = None
                     for draft, kept in drafts.left():
-                        win.add_doc(Doc(win)).take_up(draft, kept)
+                        doc = win.add_doc(Doc(win))
+                        doc.take_up(draft, kept)
+                        front = doc if kept["front"] else front
+                    if front is not None:
+                        win.select_doc(front)
             cwd = cl.get_cwd() or os.getcwd()
             paths = [os.path.join(cwd, a) for a in cl.get_arguments()[1:] if not a.startswith("-")]
             if paths:
