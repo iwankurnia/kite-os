@@ -94,7 +94,11 @@ class Client:
         self.locking.dispatcher["locked"] = lambda _l: setattr(self, "locked", True)
         self.lock_page = Surface(self, "lock")
         self.lock_role = self.locking.get_lock_surface(self.lock_page.surface, self.bind(self.wl.WlOutput, 1))
-        self.lock_role.dispatcher["configure"] = lambda r, serial, w, h: r.ack_configure(serial)
+
+        def configure(role, serial, w, h):
+            role.ack_configure(serial)
+            self.lock_size = (w, h)
+        self.lock_role.dispatcher["configure"] = configure
         self.sync()
         self.sync()
 

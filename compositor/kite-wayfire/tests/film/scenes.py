@@ -654,7 +654,7 @@ def hostile(s):
                 else:
                     s.c.lock()
                     if r.random() < 0.7:
-                        s.c.lock_page.draw(P.plain(W, H, BLUE))
+                        s.c.lock_page.draw(P.plain(*s.c.lock_size, BLUE))
                 locked = not locked
             elif what == 21 and w:
                 inhibitors.append((w, s.c.inhibitors.create_inhibitor(w.surface)))
