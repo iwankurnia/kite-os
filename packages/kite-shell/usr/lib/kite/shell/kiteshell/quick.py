@@ -1128,8 +1128,10 @@ class Bluetooth:
         args = params.unpack()
         name = self.device_name(args[0]) if args else "the device"
         wanted = agent_prompt(method, args, name)
-        if method == "Cancel":
+        if method in ("Cancel", "Release"):         # the device gave up: its question goes
             self.answer(False)
+            if self.on_prompt is not None:
+                self.on_prompt(None)
         if wanted is None:
             invocation.return_value(None)           # AuthorizeService, Cancel, Release
             return
@@ -1957,7 +1959,10 @@ def _make_card(app):
             self.reorder_child(self.ask, 1)
 
         def on_prompt(self, req):
-            """BlueZ asks something (Bluetooth.on_agent_call)."""
+            """BlueZ asks something (Bluetooth.on_agent_call), or no longer does (None)."""
+            if req is None:
+                self.hide_prompt()
+                return
             self.ask_title.set_text(req["title"])
             self.ask_line.set_text(req["detail"])
             typed = req["kind"] in ("pin", "passkey")

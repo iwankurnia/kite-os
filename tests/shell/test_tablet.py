@@ -236,6 +236,31 @@ def test_agent_questions_are_the_same_as_settings():
     assert quick.agent_prompt("Cancel", (), "JBL") is None
 
 
+def test_a_device_that_gives_up_takes_its_question_along():
+    shown, replies = [], []
+
+    class Asked:
+        def return_dbus_error(self, name, _words):
+            replies.append(name)
+
+        def return_value(self, value):
+            replies.append(value)
+
+    class Params:
+        def __init__(self, *args):
+            self.args = args
+
+        def unpack(self):
+            return self.args
+
+    bt = quick.Bluetooth(lambda: None)
+    bt.on_prompt = shown.append
+    bt.on_agent_call(None, None, None, None, "RequestConfirmation", Params("/dev", 42), Asked())
+    assert shown[0]["kind"] == "confirm" and not replies
+    bt.on_agent_call(None, None, None, None, "Cancel", Params(), Asked())
+    assert shown[1:] == [None] and replies == ["org.bluez.Error.Rejected", None] and bt.prompt is None
+
+
 def test_agent_replies():
     assert quick.agent_reply("confirm", True) == ("", ())
     assert quick.agent_reply("confirm", False) is None
