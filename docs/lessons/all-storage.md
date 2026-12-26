@@ -32,3 +32,4 @@
 - **A1 to A4** Uninstall has the keyboard; the frame is on the page that is open; "Kept twice" in words; both folders selected in one window of Files (`kite-files --select PATH ...`, new). **K1 to K3** a line each, what is lost first with a warning sign, "Show all" for the names. **M1, M2** a job has Back, Escape, Alt+Left, and
   "Virtual machines" leads to the list; two jobs: the list has both.
 - Tests for C1, C10 and C13 that notice when a mend is taken out (tried: seven, one by one).
+- **U2** `--previous` without a kept update knows releases numbered by year, and the one that was noted (tried with a real dpkg, tests/update/made_up.py). **C14, C16:** tests/test-machines.sh has a screen of its own that nobody sees, opens the real window, and says what it passes over (in the tests' image: 11 that need libvirt or qemu-img).
