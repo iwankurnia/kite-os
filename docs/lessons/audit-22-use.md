@@ -17,3 +17,9 @@ Pictures: `/tmp/claude-1000/s/562743745713/scratchpad/use22/pic/`.
 
 ## Hotel Wi-Fi
 - **MUST W1. "“Home” wants you to sign in ... Until then there is no internet", with its button, stays in the notifications for ever**, also when signed in, on another network, or with none: `netsignin.Card` closes or replaces the card, but the list under the clock is a history that keeps what had gone into it (`notify.py`: CloseNotification and a transient replacement leave the record; `notify.dismiss` is what takes it out). Steps on a desk: Connectivity 2, ten seconds, Connectivity 4, ten seconds, press the clock. The red number counts it too. Pictures l.png, m.png.
+- **SMALL W2.** The lock and login pages' small network sign stays a plain fan on a network that wants a sign-in or has no internet (picture n2).
+- **SMALL W3.** In Quick settings > Wi-Fi the way to sign in is hidden: the row says "Sign-in needed" and the button comes only when the row is pressed (picture i1). Settings has it in the row.
+
+## Settings > Battery > What may wake the computer
+- **SHOULD B1. After a choice that could not be saved the switch stays in the wrong place, grey, for as long as Settings is open** (also after another page and back): the receiver is pulled out, its switch pressed, "The device is no longer connected.", Close: Network cable shows on and cannot be pressed, though it is off. `battery.show_wake` / `widgets.sync_rows`: the row's key (name, on) did not change, so the row is not made again, and `failed` does not set it. Pictures p2-p4.png.
+- **SMALL B2.** Nothing on the page says that the lid and the power button always wake it (somebody who switches everything off may wonder), nor that a password is asked for. "A call from another computer" for Wake-on-LAN reads like a telephone.
