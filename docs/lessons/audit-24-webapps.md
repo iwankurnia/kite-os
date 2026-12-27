@@ -92,3 +92,49 @@ Each compared with an ordinary window (picture under Xvfb): **the same page ever
 - **Found: the first check right after the network came up said "unreachable" after 0.6 s.** It tries once more after 8 s now.
 - `navigator.webdriver` is true and there is no WebGL; none of these sites minded before the sign-in.
 - **Still unproved:** all of this with somebody signed in: whether they tell their messages, and how long a check with real chats lasts.
+
+## Second look (27 December 2026, by the auditor, at ae81afe0)
+
+The same reproductions again: the real Brave on the desk, the Keeper's pretended world, look-ups of the real sites. 253 tests pass (check-in, web apps without _window, notifications).
+
+| # | | Seen now |
+| --- | --- | --- |
+| 1 | holds | both halves of an emoji and the tag: message and "Second" come, "ok" |
+| 2 | holds | the socket page: 60.9 s, its message comes. Small frames at an uneven pace go on to the person's limit |
+| 3 | holds | the script of 24 s: 36 s, its message comes |
+| 4 | holds | "does not answer since", connected again by itself within 12 s of the site's return; 503: said so, tried again more and more rarely |
+| 5 | holds | the real WhatsApp: name and icons; Gmail, Google Calendar, Teams by their names |
+| 6 | holds for checks, **not for "Stay connected"** | "3 unread" once, not at the second and third check. See 20 to 23 |
+| 7 | holds | clock 30 days back, 30 on, 72 minutes back, each also with a new shell: 24 checks in 6 hours |
+| 8 | holds | 4 s after Battery saver or the paid connection; a check after 12 s |
+| 9 | holds | both starts are offered, the typed one first; "#..." stays |
+| 10 | by reading only | the property is there; no systemd in desk or container |
+| 11, 12 | hold | three apps with 40 or 90 s: 95 to 96 checks each; twenty apps: even turns. See 24 |
+| 13 | holds in the Keeper | 4 and 12 s after the keyring's signal; a real unlocking was not tried |
+| 14, 16, 18, 19 | hold | 16: five openings during the very first check, nothing left in /tmp |
+| 15, 17 | by reading | |
+
+### New
+
+| # | Severity | What happens | How it was seen | Cause | Mend |
+| --- | --- | --- | --- | --- | --- |
+| 20 | Medium | **"Wants you to sign in again" at every reload of the page** (Stay connected). A sign-in page that renews itself tells it again and again | page with a password field that reloads each 24 s: three notifications in 80 s | background.py `on_moved` sets `asks = False`, so `stands` writes "ok" and `told = False` until `look()` 15 s later | after a load nothing is known until the first `look()`: write neither "ok" nor `told = False` before it |
+| 21 | Medium | **The same message for an app where nobody was ever signed in**, seconds after it was added with "Stay connected" | form that appears after 3 s: first "Connected", 15 s later "wants you to sign in again" | the same early "ok" sets `inside` | as 20 |
+| 22 | Medium | **"3 unread" does not come while connected** when the site says it in its title only. Brave reports a title (`targetInfoChanged`) at navigations, not when a script changes it | title "(3) Chat" after 8 s: nothing told in 80 s; the event with that title came only at the reload after 25 s. The pretended Brave of the tests does send it | background.py `on_info`; `look()` takes the title without `counted()` | tell the title from page.js (MutationObserver on the title). Then mind titles that blink ("(1) Chat", "Ann wrote"): a count that goes and comes back within a minute is no news |
+| 23 | Low | **"2 unread" again after each closing of the window**, for a site that counts on its icon only | `setAppBadge(2)`: told at the first check, and after both of two openings | rules.py `closed_with`: a title without a number counts as 0 | when the count came from the icon last time: -1 (not known) |
+| 24 | Medium | **No pause between rounds, and nobody is told.** What takes longer than the interval begins again at once | with the builder's times, WhatsApp, Telegram, Teams, Outlook every 5 minutes: a browser runs 83 % of the day (every 15: 27 %). Twenty apps with 80 s: 88 % at 15 minutes, 96 % at 5, up to 53 minutes without a pause; each app's turn comes after 27 to 30 minutes, though the page says "every 5 minutes" and "little power" | webapps.py `plan` | rest at least as long as the round took; when the interval cannot be kept, say how often it really is, and offer "Stay connected" or a longer one |
+| 25 | Low | A site that answers 404 or 403 and works all the same (some one-page apps) is "not reached": told after three checks, loaded anew every 15 minutes when connected | page with 404 whose message even came: "unreachable" | background.py `look`, status >= 400 | only 5xx, 408, 429; or none when the page has told something or opened a connection |
+| 26 | Low | A search for people with `autocomplete="username"` counts as a sign-in. Newsletter, search and hidden password fields do not | "signed-out" | background.py `LOOK` | username only together with a password field or in a form of its own |
+| 27 | Low | In titles and app names the newest emoji (Unicode 16) vanish and England's flag turns black; texts are whole: Arabic, Hebrew, families, skin, flags unchanged | `clean("face 🫩")` gives "face" | store.py `clean`: categories Cn and Cf | let Cn and U+E0020 to E007F pass |
+| 28 | Low | The two "Starts at" choices are 20 px high, 2 px apart: small for a finger. In high contrast the empty one is a pale grey disc without an edge | `desk check`, pictures | kite-webapps `offer_starts` | rows of 32 px or more; an outline in kite-ui-contrast.css |
+| 29 | Low | A network signal in the first tenth of a second ends a connection that is just starting; it is back after 10 s | SIGUSR1 after 0.05 s: exit -10; after 0.2 s and later: nothing | the handlers come with `run()` | ignore both signals as the first thing in kite-webapp |
+
+### Attacked, and it held
+- **Network gone and back every 5 s for an hour:** 15 checks at a step of 5 minutes, one connection throughout, no timer left over.
+- **Endless pages:** advertisements, a film, uneven small frames: ended at the person's limit (3 minutes). Regular pings: 61 s; small questions every 2 s: 20 s.
+- **Signals to somebody else:** a child's number stays taken until the shell has heard of its end, and an adopted one is followed by a pidfd. By reading; the gap left is some milliseconds.
+- **200 animation frames:** a heavy canvas loop had them within 0.55 s, then rests (201 in 9 s).
+- **checkin.py:** "in an hour" stays an hour when the clock goes 30 days back or 60 on; "at" keeps the clock's time. Its only other user is the backup's reminder, which wants the first. Sleep is counted by both clocks alike (by reading: no real sleep was tried).
+- **Keyboard only:** from Start to a finished app and its settings, everything reached in order; Escape goes back; Enter on both questions means Cancel. **Finger:** rows, switch, drop-down, the three ways, scrolling. **High contrast:** readable, ring visible, but for 28.
+
+Still open: anything signed in, real sleep, the memory limit, how much a second and third WhatsApp check downloads (7.9 MB the first time; at that rate 760 MB a day).
