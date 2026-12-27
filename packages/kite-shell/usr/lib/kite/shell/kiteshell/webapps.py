@@ -5,7 +5,9 @@ connected. Part of kite-shell; the settings are made in the window Web Apps
 
 One waker for all apps: a single shared check-in (checkin.py) for the next
 moment, when whatever is due is looked at, one after the other, never two at
-once. A check that was cut off (memory ran short) is made again, once. Nothing
+once. After a round no browser runs for at least as long as it took, on battery
+three times as long. A check that was cut off (memory ran short) is made again,
+once. Nothing
 while offline, behind a network's sign-in page, on a connection paid by use
 (unless the app may), in Battery saver for apps that shall not, or while the
 app's window is open; after waking up and coming online soon, once. It never
@@ -32,6 +34,7 @@ BACK_OFF = (10, 60, 600, 1800)  # s before a connection that broke is tried agai
 ENDED = 1800                    # s: a person ended it: not back at once
 STEADY = 600                    # s: one that stood so long had not broken at once
 LATE = 180                      # s: a check that is so late means the computer slept
+JUST = 2                        # s: a connection that is only starting has no ears yet, and sees for itself how it is
 UNLOCKED = 3                    # s after the keyring was opened
 
 _WINDOW = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$", re.I)
@@ -185,6 +188,10 @@ class Real:
         from . import checkin
         return checkin.read_power_state() == "saving"
 
+    def on_battery(self):
+        from . import checkin
+        return checkin.read_power_state() in ("saving", "balanced")
+
     def browser(self):
         from kitewebapps import brave
         return brave.find() is not None
@@ -212,7 +219,9 @@ class Keeper:
         self.soon = 0                   # the timer of SOON
         self.looked = {}                # id -> (what its state says, when the round of its last check began, steady)
         self.not_before = {}            # id -> until when (steady), and why
-        self.round = 0
+        self.round = 0                  # when the round began
+        self.began = False
+        self.rested = None              # (when the last one was over, how long it took)
         self.connections = {}           # id -> Connection
         self.beginning = 0              # the timer between two connections
         self.online = self.known = None
@@ -267,7 +276,7 @@ class Keeper:
         times = []
         for app in self.of(self.store.TIMES):
             wait, window = self.rules.due(app, self.age(app), saving)
-            times.append((max(wait, self.blocked(app["id"]) - now), window))
+            times.append((max(wait, self.blocked(app["id"]) - now, self.rest()), window))
         if times:
             wait, window = min(times, key=lambda t: t[0] + t[1])
             self.moment = now + wait + window
@@ -280,6 +289,13 @@ class Keeper:
         if self.looked.get(app["id"], (None, 0))[0] != when:
             self.looked[app["id"]] = when, self.world.steady() - max(0, self.world.now() - when)
         return self.world.steady() - self.looked[app["id"]][1]
+
+    def rest(self):
+        """Seconds that no browser runs yet, whatever is due: a round is followed by a rest that goes by how long it took."""
+        if self.rested is None:
+            return 0
+        over, took = self.rested
+        return max(0, over + self.rules.rest(took, self.world.on_battery()) - self.world.steady())
 
     def blocked(self, ident):
         return self.not_before.get(ident, (0, ""))[0]
@@ -309,6 +325,9 @@ class Keeper:
         self.soon = 0
         if self.ended or self.running or self.queue:
             return
+        if self.rest():
+            self.plan()                         # (the network is back, say: in the middle of the rest)
+            return
         for app in self.due():
             why = self.why_not(app)
             if why is None:
@@ -316,6 +335,7 @@ class Keeper:
             else:
                 self.put_off(app, why)          # (changed() forgets it when that is over)
         self.again, self.round = {}, self.world.steady()
+        self.began = bool(self.queue)
         self.next()
 
     def put_off(self, app, why=""):
@@ -332,6 +352,9 @@ class Keeper:
                 self.running = ident
                 return
             self.put_off(self.apps[ident])
+        if self.began:                          # a round is over
+            now, self.began = self.world.steady(), False
+            self.rested = now, now - self.round
         self.plan()
 
     def over(self, ident, code):
@@ -366,7 +389,7 @@ class Keeper:
         was, self.online = self.online, online
         if online is not was and was is not None:
             for link in self.connections.values():
-                if link.pid:                    # SIGUSR1: look whether the site is there; SIGUSR2: there is no network
+                if link.pid and self.world.steady() - link.since > JUST:        # SIGUSR1: look whether the site is there; SIGUSR2: there is no network
                     self.world.signal(link.pid, 10 if online else 12)
         self.free(back=online and was is False)
         self.connect()
@@ -399,7 +422,7 @@ class Keeper:
             return
         for link in self.connections.values():
             self.calm(link)
-            if link.pid and self.online:
+            if link.pid and self.online and self.world.steady() - link.since > JUST:
                 self.world.signal(link.pid, 10)
         self.connect()
 

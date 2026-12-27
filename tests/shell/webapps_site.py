@@ -165,6 +165,17 @@ def answer(path, query, site):
         return 200, {"Content-Type": "text/javascript", "Pause": "1", "Stream": "24"}, "/*" + "x" * 39996 + "*/"
     if path == "/count":
         return 200, html, "<title>(3) Count</title><script>navigator.setAppBadge && setTimeout(() => navigator.setAppBadge(3), 1000)</script>"
+    if path == "/blink":                    # its title counts after a while, and blinks; later one more
+        return 200, html, ("<title>Chat</title><script>let n = 0; setTimeout(() => { n = 3; let on = 0; setInterval(() => {"
+                           "document.title = (on = !on) ? '(' + n + ') Chat' : 'Ann wrote'; }, 700); }, 4000);"
+                           "setTimeout(() => { n = 4; }, 30000);</script>")
+    if path == "/renew":                    # a sign-in that loads itself again
+        return 200, html, "<title>Sign in</title><form><input type=password></form><script>setTimeout(() => location.reload(), 6000)</script>"
+    if path == "/people":
+        return 404, html, ("<title>People</title><form role=search><input autocomplete=username placeholder='Find people'><button>Find</button></form>"
+                           "<form><input name=q><input autocomplete=username><button>Go</button></form>")
+    if path == "/name-first":
+        return 200, html, "<title>Hello</title><form method=post><input type=email autocomplete='username webauthn'><input type=submit></form>"
     if path == "/away":                     # loads itself again; the test takes the site away meanwhile
         return 200, html, "<title>Away</title><script>fetch('/log?away=1'); setTimeout(() => location.reload(), 6000)</script>"
     if path == "/naughty":

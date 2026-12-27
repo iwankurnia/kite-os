@@ -181,6 +181,31 @@ def test_the_same_address_with_much_in_it_counts():
     assert q.left(23.0) > 5
 
 
+def test_a_rest_goes_by_the_round():
+    assert R.rest(100, False) == 100 and R.rest(100, True) == 300
+    a = app(every=5)
+    others = [(dict(a, id=str(n)), 70) for n in range(4)]
+    assert R.pace(a, others[:1], False) == (70, 300)                    # one chat: as chosen
+    took, real = R.pace(a, others, True)
+    assert took == 280 and 1115 <= real <= 1125                         # four: a quarter of the time on battery
+    assert 555 <= R.pace(a, others, False)[1] <= 565
+    slow = [(a, 70)] + [(dict(app(every=60), id="x"), 70)] * 2                # what is asked rarely takes little of it
+    assert R.pace(a, slow, True)[1] < 340 and R.pace(slow[1][0], slow, True)[1] == 3600
+    assert R.pace(a, [], True) == (R.USUAL, 300)
+
+
+def test_the_page_says_what_comes_of_it():
+    a = app(every=5)
+    few = words.explained(app(every=15), 21, 21, 900, 900)
+    assert "little power" in few and "With these apps" not in few
+    much = words.explained(a, 70, 280, 560, 1120)
+    assert "With these apps a check takes about 5 minutes, so each is looked at about every 19 minutes on battery and every 9 on mains." in much
+    assert "little power" not in words.explained(a, 70, 70, 300, 300) and "about a quarter of the time" in words.explained(a, 70, 70, 300, 300)
+    assert "power" in words.better_connected(a, 70) and "MB of memory" in words.better_connected(a, 70)
+    assert words.better_connected(app(every=15), 70) is None and words.better_connected(a, 21) is None
+    assert R.usual(state(), 60) == 60 and R.usual(state(usual=60), 90) == 70
+
+
 def test_the_number_in_a_title():
     for title, count in (("(3) Chat", 3), ("(12+) WhatsApp", 12), ("Inbox (4) - a@example.org - Mail", 4), ("Chat", 0), ("", 0), (None, 0),
                          ("Report (2024) - Archive", 0), ("Episode (3)", 0), ("About (12) monkeys", 0), ("(x) Chat", 0), ("((3)) Chat", 0)):
@@ -235,6 +260,7 @@ def test_a_connections_line():
     def clock(when):
         return "%d:00" % when
     line = state(running="stay", started=3, when=5, result=R.OK)
+    assert words.connected(dict(line, result=""), clock) == "Connecting…"
     assert words.connected(line, clock) == "Connected since 5:00" and words.connected(state(), clock) == "Not connected now"
     for result in (R.UNREACHABLE, R.OFFLINE, R.SIGNED_OUT):
         assert "Connected" not in words.connected(dict(line, result=result), clock)

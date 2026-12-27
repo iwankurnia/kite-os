@@ -19,6 +19,7 @@ class World:
         self.set = 0                            # how far somebody has set the clock from the time that passes
         self.started, self.running, self.signals, self.followed = [], {}, [], []
         self.net, self.is_saving, self.has_browser = (True, False, False), False, True
+        self.battery = False
 
     def now(self):
         return self.time + self.set
@@ -62,6 +63,9 @@ class World:
 
     def saving(self):
         return self.is_saving
+
+    def on_battery(self):
+        return self.battery
 
     def browser(self):
         return self.has_browser
@@ -164,6 +168,42 @@ def test_a_round_is_one_waking_up_all_day(world):
     assert counts == [96, 96, 96]
 
 
+@pytest.mark.parametrize("battery,part", [(True, .26), (False, .51)])
+def test_a_browser_does_not_run_all_day(world, battery, part):
+    """Twenty apps of 80 s every five minutes: on battery a quarter of the time at most, each in its turn."""
+    world.battery = battery
+    keeper(world, *({"id": "chat%02d" % n, "background": "times", "every": 5} for n in range(20)))
+    busy = 0
+    while world.time < NOON + 12 * 3600:
+        if world.running:
+            world.end(next(iter(world.running.values()))[1], took=80)
+            busy += 80
+        else:
+            world.go(10)
+    assert busy / (12 * 3600) < part
+    counts = [len([s for s in world.started if s[2] == "chat%02d" % n]) for n in range(20)]
+    assert max(counts) - min(counts) <= 1 and min(counts) >= (6 if battery else 12)
+
+
+def test_the_rest_holds_when_the_network_comes_back(world):
+    world.battery = True
+    k = keeper(world, {"id": "chat1", "background": "times", "every": 5})
+    world.go(300)
+    world.end("chat1", took=200)
+    for _ in range(10):
+        world.net = (False, False, False)
+        k.changed()
+        world.go(20)
+        world.net = (True, False, False)
+        k.changed()
+        world.go(20)
+    assert len(world.started) == 1
+    world.battery = False                               # plugged in: a shorter rest
+    k.window_gone()
+    world.go(400)
+    assert len(world.started) == 2
+
+
 def test_too_many_for_one_round_take_turns(world):
     """Twenty apps every five minutes, 40 s each: nobody waits for ever, nobody is asked twice as often."""
     keeper(world, *({"id": "chat%02d" % n, "background": "times", "every": 5} for n in range(20)))
@@ -173,7 +213,7 @@ def test_too_many_for_one_round_take_turns(world):
         else:
             world.go(30)
     counts = [len([s for s in world.started if s[2] == "chat%02d" % n]) for n in range(20)]
-    assert max(counts) - min(counts) <= 1 and min(counts) > 20
+    assert max(counts) - min(counts) <= 1 and min(counts) >= 12          # (13 minutes of it, and as long a rest)
 
 
 @pytest.mark.parametrize("by", [-30 * 86400, -3600, 30 * 86400])
@@ -247,7 +287,8 @@ def test_an_opened_keyring_is_noticed(world):
     k = keeper(world, {"id": "chat1", "background": "times", "every": 60}, {"id": "chat2", "background": "always"})
     world.go(webapps.BETWEEN)
     world.end("chat2", code=3, took=0)
-    world.go(3700)
+    while ("check", "chat1") not in world.names():
+        world.go(10)
     world.end("chat1", code=3, took=0)
     world.end("chat2", code=3, took=0) if ("stay", "chat2") in world.names() else None
     k.unlocked()
@@ -426,7 +467,7 @@ def test_a_connection_on_money_or_battery(world):
 
 def test_back_online_it_is_told(world):
     k = keeper(world, {"id": "chat1", "background": "always"})
-    world.go(webapps.BETWEEN)
+    world.go(webapps.BETWEEN + 60)
     world.net = (False, False, False)
     k.changed()
     assert [s for _p, s in world.signals] == [12]                       # "Connected" is not said any more
@@ -492,6 +533,15 @@ def test_what_is_no_news_does_nothing(world, monkeypatch):
 
 
 # ---- whose is it
+def test_a_connection_that_is_only_starting_is_left_alone(world):
+    """It has no ears yet: a signal would end it."""
+    k = keeper(world, {"id": "chat1", "background": "always"})
+    world.go(webapps.BETWEEN)
+    world.net = (False, False, False)
+    k.changed()
+    assert world.signals == []
+
+
 def test_the_last_title_says_what_was_left_unread(tmp_path, monkeypatch):
     home(tmp_path, monkeypatch)
     webapps.left_with(["brave-a.example__-kite-webapp-chat1"], "(2) Chat")

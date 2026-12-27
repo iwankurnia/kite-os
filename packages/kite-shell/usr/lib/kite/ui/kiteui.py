@@ -152,7 +152,18 @@ def dark_content():
 
 
 CONTRAST_CSS = os.environ.get("KITE_UI_CONTRAST_CSS", "/usr/share/kite/ui/kite-ui-contrast.css")
-_contrast = {"provider": None}
+_contrast = {"provider": None, "controls": None}
+# Check boxes and radio buttons are drawn by the person's style sheet for all GTK apps (gtk-apps.css), which is above an
+# app's own: so this goes above that one. What is not chosen has an edge: a grey disc on white could not be seen.
+CONTRAST_CONTROLS = b"""
+check, checkbutton check, treeview.view check, list row check,
+radio, checkbutton radio, radiobutton radio, treeview.view radio, list row radio, radio:hover, radio:active {
+    border-color: @theme_fg_color; background-color: @theme_base_color; box-shadow: inset 0 0 0 1px @theme_fg_color;
+}
+check:checked, check:indeterminate, radio:checked, radio:checked:hover, radio:checked:active {
+    border-color: @theme_selected_bg_color; background-color: @theme_selected_bg_color; box-shadow: none;
+}
+"""
 
 
 def high_contrast():
@@ -180,10 +191,14 @@ def _follow_contrast(screen):
                 return
             Gtk.StyleContext.add_provider_for_screen(screen, provider,
                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-            _contrast["provider"] = provider
+            controls = Gtk.CssProvider()
+            controls.load_from_data(CONTRAST_CONTROLS)
+            Gtk.StyleContext.add_provider_for_screen(screen, controls, Gtk.STYLE_PROVIDER_PRIORITY_USER + 2)
+            _contrast.update(provider=provider, controls=controls)
         elif not high and _contrast["provider"] is not None:
-            Gtk.StyleContext.remove_provider_for_screen(screen, _contrast["provider"])
-            _contrast["provider"] = None
+            for provider in _contrast.values():
+                Gtk.StyleContext.remove_provider_for_screen(screen, provider)
+            _contrast.update(provider=None, controls=None)
 
     settings.connect("notify::gtk-theme-name", follow)
     follow()

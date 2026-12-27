@@ -79,6 +79,44 @@ def is_due(app, age, saving=False):
     return app["background"] == store.TIMES and due(app, age, saving)[0] <= 1
 
 
+USUAL = 25                      # s a check is taken to last before one has been made
+REST_MAINS, REST_BATTERY = 1, 3 # rounds rest at least so many times as long as the last one took
+
+
+def rest(took, on_battery):
+    """Seconds without a browser after a round that took TOOK: on battery one runs a quarter of the time at most."""
+    return took * (REST_BATTERY if on_battery else REST_MAINS)
+
+
+def usual(state, took):
+    """What a check of the app takes, with one more that took TOOK."""
+    return round((state["usual"] * 2 + took) / 3 if state["usual"] else took, 1)
+
+
+def pace(app, others, on_battery):
+    """(how long a round takes, how long it really is between two looks at APP), in seconds. OTHERS: [(app, usual)] of
+    all apps that are looked at now and then, APP among them."""
+    sizes = [(interval(a), u or USUAL) for a, u in others if a["background"] == store.TIMES]
+    own = interval(app)
+    if not sizes:
+        return USUAL, own
+    cycle = min(step for step, _u in sizes)
+    for _again in range(50):                    # in each turn of the fastest, the others are there as often as they come due
+        took = sum(u * min(1.0, cycle / step) for step, u in sizes)
+        longer = max(cycle, took + rest(took, on_battery))
+        if longer - cycle < 1:
+            break
+        cycle = longer
+    return took, max(own, cycle)
+
+
+def may_say_signed_out(state, app, when):
+    """Is "wants you to sign in again" true, and news? Only of an app where somebody is known to have been signed in, not
+    in its first minutes, and once a day at most."""
+    today = state["told_out"] and 0 <= when - state["told_out"] < 86400
+    return bool((state["proved"] or state["inside"]) and when - app["created"] > 300 and not today)
+
+
 def after(state, result, when):
     """The state after a check that ended with RESULT, and whether the person is told now (three in a row, once)."""
     failed = state["failed"] + 1 if result in BAD else 0 if result in (OK, LIMIT) else state["failed"]
@@ -199,8 +237,9 @@ class Quiet:
 # --------------------------------------------------------- is it there? --
 def closed_with(state, title):
     """The state of an app whose window was closed: TITLE, its last one, says what the person had left unread. Without
-    one (None) nobody knows, and the next number is only taken down."""
-    return dict(state, count=-1 if title is None else count_of(title))
+    one (None), or when it counts on its icon only, nobody knows, and the next number is only taken down."""
+    count = count_of(title)
+    return dict(state, count=-1 if title is None or state["on_icon"] and not count else count)
 
 
 def count_of(title):

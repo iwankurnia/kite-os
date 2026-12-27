@@ -160,11 +160,34 @@ try:
     drawn = int((log().rsplit("drawn=", 1) + ["0"])[1].split("\n")[0])
     say("frames=hidden" in log() and "cancelled" not in log() and 2 < drawn < 210, "a page that waits for its first frames begins, and then rests (%d)" % drawn)
 
+    state, _sent = checked("people1", "/people")
+    say(state["result"] == "ok", "a search for people is no sign-in, and a 404 that works is no failure")
+    state, _sent = checked("name1", "/name-first")
+    say(state["result"] == "signed-out", "a form that wants a name first is one")
+
+    print("== numbers and sign-ins while connected")
+    before = {n["id"] for n in notes()}
+    app("blink1", "/blink")
+    app("renew1", "/renew")
+    store.note("renew1", proved=True)
+    both = [run("stay", "blink1"), run("stay", "renew1")]
+
+    def told(ident):
+        return [n["summary"] for n in reversed(notes()) if n["id"] not in before and n["desktop_entry"] == "kite-webapp-" + ident]
+    say(until(lambda: told("blink1") == ["3 unread"], 25), "a number that a script puts into the title")
+    say(until(lambda: told("renew1") == ["App renew1 wants you to sign in again"], 30), "a sign-in is told")
+    more = until(lambda: told("blink1") != ["3 unread"], 40)
+    time.sleep(25)
+    say(more and told("blink1")[-1:] == ["4 unread"] and len(told("blink1")) <= 2 and len(told("renew1")) == 1,
+        "a title that blinks counts once, a sign-in that renews itself too: %s %s" % (told("blink1"), told("renew1")))
+    for ident in ("blink1", "renew1"):
+        subprocess.run([PROGRAM, "stop", ident])
+
     print("== a connection whose site goes away")
     app("away1", "/away")
     link = run("stay", "away1")
     until(lambda: "away=1" in log(), 20)
-    say(until(lambda: store.state("away1")["result"] == "ok", 10), "connected")
+    say(until(lambda: store.state("away1")["result"] == "ok", 30), "connected")
     site.terminate()
     site.wait()
     say(until(lambda: store.state("away1")["result"] == "unreachable", 20), "the site has gone and the page loaded itself again: not connected")

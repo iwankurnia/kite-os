@@ -23,8 +23,14 @@ FACES, FACES_PER = 12, 60       # pictures of senders decoded at most in so many
 LOOK = """(() => {
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden"; };
   const n = performance.getEntriesByType("navigation")[0] || {};
+  // a field for a password, or a form that wants nothing but a name (many ask for the password on the next page); not one
+  // that finds people by their names
+  const alone = (e) => e.form && e.type !== "search" && e.form.getAttribute("role") !== "search" && e.form.method !== "dialog" &&
+    [...e.form.elements].filter((o) => o !== e && /^(text|email|tel|search|textarea|select-one)$/.test(o.type) && seen(o)).length === 0 &&
+    [...e.form.elements].some((o) => o.type === "submit" || o.type === "button" || o.type === "password");
   return { status: n.responseStatus || 0, title: String(document.title).slice(0, 300),
-           asks: [...document.querySelectorAll("input[type=password], input[autocomplete~=username], input[autocomplete~=webauthn]")].some(seen) };
+           asks: [...document.querySelectorAll("input[type=password]")].some(seen) ||
+                 [...document.querySelectorAll("input[autocomplete~=username], input[autocomplete~=webauthn]")].some((e) => seen(e) && alone(e)) };
 })()"""
 AGAIN = 24 * 3600               # s: a connection that has stood so long begins anew (the site has been renewed, memory)
 
@@ -61,6 +67,9 @@ class Page:
         self.url, self.failed, self.crashed = app["url"], "", False
         self.asks, self.title, self.badge, self.tries, self.moved = False, "", None, 0, False
         self.count = self.state["count"]        # the unread ones that are known of
+        self.shown, self.heard = 0, False       # the title's number, and whether this page has said one
+        self.sure = False                       # the page that is there has been looked at (look()): before that nothing is known
+        self.spoke = False                      # it has told something, or opened a connection
         self.count_due = self.last_told = None
         self.faces = []                         # when a picture was decoded
         self.kinds = {}
@@ -72,7 +81,7 @@ class Page:
         for method, handler in (
                 ("Target.attachedToTarget", self.attached), ("Target.targetCrashed", self.on_crash),
                 ("Debugger.paused", self.on_paused), ("Runtime.bindingCalled", self.on_word),
-                ("Page.javascriptDialogOpening", self.on_question), ("Target.targetInfoChanged", self.on_info),
+                ("Page.javascriptDialogOpening", self.on_question),
                 ("Page.loadEventFired", self.on_there), ("Page.frameNavigated", self.on_moved),
                 ("Page.navigatedWithinDocument", self.on_moved_inside)):
             self.b.on(method, handler)
@@ -123,7 +132,6 @@ class Page:
         self.front = {t["targetId"] for t in b.ask("Target.getTargets").get("targetInfos", []) if t.get("type") == "page"}
         self.target = b.ask("Target.createTarget", url="about:blank", background=True).get("targetId")
         b.ask("Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
-        b.tell("Target.setDiscoverTargets", discover=True)          # (its title, each time it changes)
         end = self.clock() + 10
         while self.session is None and self.clock() < end:
             b.step(0.2)
@@ -140,10 +148,11 @@ class Page:
             answer = {"errorText": "it took too long"}
         self.failed = self.failed or answer.get("errorText") or answer.get("error") or ""
         if not self.quiet:
-            self.look()                         # "connected" is said of a site that has answered, not of an error page
+            self.look(first=True)               # "connected" is said of a site that has answered, not of an error page
 
-    def look(self):
-        """Is the site itself there, and does it ask who one is? What the page's address does not say."""
+    def look(self, first=False):
+        """Is the site itself there, and does it ask who one is? What the page's address does not say. FIRST: it has only
+        just come; whether it is an error is known by now, a sign-in may still appear."""
         if self.failed or not self.frame:
             return
         try:
@@ -156,11 +165,17 @@ class Page:
         found = (answer.get("result") or {}).get("value")
         if not isinstance(found, dict):
             return                              # (on its way to another page)
-        self.asks = found.get("asks") is True
-        self.title = str(found.get("title") or self.title)
         status = found.get("status")
-        if isinstance(status, int) and status >= 400:
+        # (some sites of one page answer 404 to each address of their own and work all the same)
+        if isinstance(status, int) and (status >= 500 or status in (408, 429)) and not self.spoke:
             self.failed = "the site says %d" % status
+        if first:
+            return
+        self.asks, self.sure = found.get("asks") is True, True
+        self.title = str(found.get("title") or "")
+        if not self.heard:                      # (page.js tells of numbers only, not that there is none)
+            self.shown = rules.count_of(self.title)
+            self.counted()
 
     def attached(self, params, _parent):
         info, session = params.get("targetInfo") or {}, params.get("sessionId")
@@ -220,7 +235,10 @@ class Page:
         if session == self.session and not frame.get("parentId"):
             self.frame = frame.get("id")
             self.failed = "it cannot be reached" if frame.get("unreachableUrl") or str(frame.get("url")).startswith("chrome-error:") else ""
-            self.asks = False
+            again = self.sure and not self.failed and frame.get("url") == self.url
+            if not again:                       # (a page that loads itself again is taken for what it was, until the next look)
+                self.asks = self.sure = False
+            self.heard = self.spoke = False
             self.moved = True
             if not self.failed:
                 self.url = frame.get("url") or self.url
@@ -235,19 +253,15 @@ class Page:
         if self.quiet and session == self.session:
             self.quiet.message(self.clock())    # now its own work begins
 
-    def on_info(self, params, _session):
-        info = params.get("targetInfo") or {}
-        if info.get("targetId") == self.target and info.get("title") != self.title:
-            self.title = str(info.get("title") or "")
-            self.counted()
-
     # ---- the number of unread ones
     def unread(self):
         """What the site shows: the number on its icon, else the one its title begins with."""
-        return self.badge if self.badge is not None else rules.count_of(self.title)
+        return self.badge if self.badge is not None else self.shown
 
     def counted(self):
-        """It has changed, perhaps: a message may follow, and that says more."""
+        """It has changed, perhaps. Fewer: noted; more: a message may follow, and that says more."""
+        if 0 <= self.unread() < self.count:
+            self.count = self.unread()
         if self.unread() != self.count and self.count_due is None:
             self.count_due = self.clock() + COUNT_LATER
             self._wake()
@@ -256,6 +270,7 @@ class Page:
         """Told as one message, when there are more than before and no message of the site itself has said so."""
         self.count_due = None
         now, before, self.count = self.unread(), self.count, self.unread()
+        self.state["on_icon"] = self.badge is not None
         if now > 0:
             self.knows()
         told = self.last_told is not None and self.clock() - self.last_told < 60
@@ -278,6 +293,7 @@ class Page:
         self.quiet.part(params.get("requestId"), params.get("dataLength") or 0, self.clock())
 
     def on_socket(self, params, _session):
+        self.spoke = True
         self.quiet.connect(params.get("requestId"), self.clock())
 
     def on_frame(self, params, _session):
@@ -300,6 +316,9 @@ class Page:
     def take(self, word):
         if word.get("k") == "badge":
             self.badge = int(word.get("n") or 0)
+            self.counted()
+        elif word.get("k") == "count":
+            self.shown, self.heard = max(0, int(word.get("n") or 0)), True
             self.counted()
         elif word.get("k") == "close":
             number = self.numbers.pop(word["id"], 0)
@@ -373,6 +392,7 @@ class Page:
 
     def knows(self):
         """It has told something: somebody is signed in, here."""
+        self.spoke = True
         self.state.update(proved=True, home=self.host())
 
     def check(self):
@@ -411,7 +431,8 @@ class Page:
                 return rules.BROKEN
             now = self.clock()
             if self.moved:                      # also when the site loads itself again
-                self.moved, settled = False, now + SETTLED
+                self.moved = False
+                settled = settled or now + SETTLED      # (some load themselves again all the time)
             if now - self.began >= AGAIN:
                 return rules.CUT
             if self.online:
@@ -428,15 +449,16 @@ class Page:
                 self.load()
                 continue
             if settled is not None and now >= settled:
-                settled = None
                 self.look()
+                settled = None if self.sure or self.failed else now + SETTLED
                 if not self.failed:
                     tries = 0
                 continue
             if self.count_due is not None and now >= self.count_due:
                 self.tell_count()
             case = self.failed != "", self.offline, self.url, self.asks, tries >= 3
-            if case != before:
+            # What a page is that has only just come is not known yet: neither "connected" nor a sign-in is said of it.
+            if case != before and (self.sure or self.failed or self.offline):
                 before, self.tries = case, tries
                 changed(self)
             times = [self.began + AGAIN, settled, self.count_due, None if self.offline else again]
@@ -491,6 +513,8 @@ def run(app, browser, what, longest=None, page=Page):
     started = store.now()
     if what == "check":
         store.note(ident, running=what, started=started)
+    else:                                       # "Connecting": nothing is known before its page has been looked at
+        store.note(ident, running=what, started=started, when=started, result="")
     here = None
     result = rules.BROKEN
     ends = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -523,7 +547,7 @@ def run(app, browser, what, longest=None, page=Page):
     state = store.state(ident)
     if here is not None:
         state = dict(state, tags=here.state["tags"], greeted=here.messages.greeted(), count=here.count,
-                     proved=here.state["proved"], home=here.state["home"])
+                     proved=here.state["proved"], home=here.state["home"], on_icon=here.state["on_icon"])
     if what == "check":
         ended(app, here, state, result, started)
     else:
@@ -533,13 +557,17 @@ def run(app, browser, what, longest=None, page=Page):
 
 def ended(app, here, state, result, started):
     """Write a check down, and say once when it has failed three times in a row."""
-    was_inside = state["inside"]
-    if result == rules.SIGNED_OUT and not was_inside:
+    if result == rules.SIGNED_OUT and not (state["inside"] or state["proved"]):
         state, tell = dict(state, result=result, running="", failed=0), False   # never signed in: nothing new
     else:
         state, tell = rules.after(state, result, started)
-    if result in (rules.OK, rules.LIMIT):
+        if tell and result == rules.SIGNED_OUT:
+            tell = rules.may_say_signed_out(state, app, started)
+            state.update(told_out=started) if tell else state.update(told=False)       # (asked again at the next one)
+    if result in (rules.OK, rules.LIMIT) and started - app["created"] > 300:
         state["inside"] = True
+    if result in (rules.OK, rules.LIMIT, rules.SIGNED_OUT):
+        state["usual"] = rules.usual(state, store.now() - started)
     if result != rules.OPENED:
         state.update(when=started, took=round(store.now() - started, 1), messages=here.told if here else 0,
                      bytes=here.quiet.bytes if here and here.quiet else 0)
@@ -553,12 +581,14 @@ def stands(page, started):
     """A connection's state: since when, and whether the site is there."""
     state = store.state(page.app["id"])
     result = rules.OFFLINE if page.offline else rules.UNREACHABLE if page.failed else rules.SIGNED_OUT if page.signed_out() else rules.OK
-    if (result == rules.SIGNED_OUT and state["inside"] or result == rules.UNREACHABLE and page.tries >= 3) and not state["told"]:
+    now = store.now()
+    out = result == rules.SIGNED_OUT and rules.may_say_signed_out(state, page.app, now)
+    if out or result == rules.UNREACHABLE and page.tries >= 3 and not state["told"]:
         from . import words
         send.notify(page.app, *words.failing(page.app, result))
-        state["told"] = True
+        state.update(told_out=now) if out else state.update(told=True)
     if result == rules.OK:
-        state.update(inside=True, told=False)
+        state.update(inside=state["inside"] or now - page.app["created"] > 300, told=False)
     if result != state["result"] or state["running"] != "stay":
-        state["when"] = store.now()             # since when it is so
+        state["when"] = now                     # since when it is so
     store.note(page.app["id"], **dict(state, running="stay", started=started, result=result, failed=0))

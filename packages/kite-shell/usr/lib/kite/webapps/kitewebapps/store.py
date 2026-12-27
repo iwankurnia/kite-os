@@ -82,10 +82,17 @@ def of_window(app_id):
 
 
 # --------------------------------------------------------------- words --
+def _can_be_seen(c):
+    """Not a control or direction sign, nor half a character. What this Python does not know yet (the emoji of the next
+    Unicode) can be seen, and so can what flags are made of (England's: tags after a black flag)."""
+    kind, n = unicodedata.category(c), ord(c)
+    return kind[0] != "C" or kind == "Cn" and n & 0xFFFE != 0xFFFE and not 0xFDD0 <= n <= 0xFDEF or \
+        c in "\u200c\u200d" or 0xE0020 <= n <= 0xE007F
+
+
 def clean(text, most=200):
     """TEXT from a stranger as one line: no control or direction signs, no line breaks."""
-    text = "".join(" " if c.isspace() else c for c in str(text or "")[:most * 20]
-                   if c.isspace() or not unicodedata.category(c).startswith("C") or c in "\u200c\u200d")
+    text = "".join(" " if c.isspace() else c for c in str(text or "")[:most * 20] if c.isspace() or _can_be_seen(c))
     text = " ".join(text.split())
     return text if len(text) <= most else text[:most - 1].rstrip() + "…"
 
@@ -264,6 +271,9 @@ def write_launcher(app):
 STATE = {"when": 0, "took": 0, "bytes": 0, "result": "", "messages": 0, "failed": 0, "told": False,
          "running": "", "started": 0, "tags": {}, "greeted": [], "inside": False,
          "count": 0,            # how many unread the site showed last (its title, its badge); -1: nobody knows
+         "on_icon": False,      # by its badge: a closed window's title says nothing about that
+         "usual": 0,            # s that a check of it takes, mostly
+         "told_out": 0,         # when it was said last that it wants a sign-in
          "home": "",            # the host its page ended at when a message or a count came last: there it knows one
          "proved": False}       # a message or a count has come from it before: it can tell when there is something
 
