@@ -9,8 +9,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 desk=$here/../desk/desk name=${1:-webapps}
 [ $# = 0 ] || shift
 command -v brave-browser-stable >/dev/null || { echo "no Brave here: passed over"; exit 0; }
-trap '"$desk" down "$name"' EXIT
-"$desk" up "$name" --no-sound "$@"
+home=$(mktemp -d)
+trap '"$desk" down "$name"; rm -rf "${home:?}"' EXIT
+mkdir -p "$home/.config/kite"
+echo "LOCK_AFTER=0" > "$home/.config/kite/idle.conf"       # nobody touches it for ten minutes: it would lock itself, and take no keys
+"$desk" up "$name" --no-sound --home "$home" "$@"
 # (in the background, as one command inside a desk has ten minutes; asking for its words keeps the desk in use)
 "$desk" run "$name" bash -c 'python3 -B /tests/webapps/inside.py > /tmp/webapps.log 2>&1; echo "status $?" >> /tmp/webapps.log' > /dev/null
 shown=0
