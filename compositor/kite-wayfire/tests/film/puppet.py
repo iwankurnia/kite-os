@@ -25,7 +25,7 @@ def protocols(folder):
     files = ["/usr/share/wayland/wayland.xml", std + "stable/xdg-shell/xdg-shell.xml", std + "stable/viewporter/viewporter.xml",
              std + "staging/ext-session-lock/ext-session-lock-v1.xml", std + "unstable/text-input/text-input-unstable-v3.xml",
              std + "unstable/idle-inhibit/idle-inhibit-unstable-v1.xml", std + "staging/xdg-activation/xdg-activation-v1.xml",
-             std + "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml", os.path.join(HERE, "protocols", "wlr-layer-shell-unstable-v1.xml")]
+             std + "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml", *(os.path.join(HERE, "protocols", n + "-unstable-v1.xml") for n in ("wlr-layer-shell", "wlr-foreign-toplevel-management"))]
     out = os.path.join(folder, "proto")
     if not os.path.exists(os.path.join(out, "__init__.py")):
         os.makedirs(out, exist_ok=True)
@@ -34,7 +34,7 @@ def protocols(folder):
     sys.path.insert(0, folder)
     return [importlib.import_module("proto." + n) for n in
             ("wayland", "xdg_shell", "viewporter", "ext_session_lock_v1", "text_input_unstable_v3", "idle_inhibit_unstable_v1",
-             "xdg_activation_v1", "xdg_decoration_unstable_v1", "wlr_layer_shell_unstable_v1")]
+             "xdg_activation_v1", "xdg_decoration_unstable_v1", "wlr_layer_shell_unstable_v1", "wlr_foreign_toplevel_management_unstable_v1")]
 
 
 LAYERS = {"background": 0, "bottom": 1, "top": 2, "overlay": 3}
@@ -42,18 +42,19 @@ LAYERS = {"background": 0, "bottom": 1, "top": 2, "overlay": 3}
 
 class Client:
     def __init__(self, folder):
-        self.wl, self.xdg, self.vp, self.sl, self.ti, self.idle, self.act, self.deco, self.layer = protocols(folder)
-        self.names, self.outputs = {}, []
+        self.wl, self.xdg, self.vp, self.sl, self.ti, self.idle, self.act, self.deco, self.layer, self.foreign = protocols(folder)
+        self.names, self.outputs, self.no_more = {}, [], set()
         self.display = Display()
         self.display.connect()
         self.registry = self.display.get_registry()
         self.registry.dispatcher["global"] = self._global
+        self.registry.dispatcher["global_remove"] = self._gone
         self.display.roundtrip()
         self.compositor = self.bind(self.wl.WlCompositor, 4)
         self.shm = self.bind(self.wl.WlShm, 1)
         self.seat = self.bind(self.wl.WlSeat, 5)
         self.viewports = self.bind(self.vp.WpViewporter, 1)
-        self.wm = self.bind(self.xdg.XdgWmBase, 3)
+        self.wm = self.bind(self.xdg.XdgWmBase, 6)
         self.wm.dispatcher["ping"] = lambda wm, serial: wm.pong(serial)
         # (what a program in a sandbox is not shown is None)
         self.shell = self.bind(self.layer.ZwlrLayerShellV1, 3)
@@ -79,6 +80,13 @@ class Client:
         self.names[interface] = (name, version)
         if interface == "wl_output":
             self.outputs.append(name)
+
+    def _gone(self, _registry, name):
+        """A screen has gone: "the" screen is one that is left."""
+        self.no_more.add(name)
+        left = [n for n in self.outputs if n not in self.no_more]
+        if name in self.outputs and left:
+            self.names["wl_output"] = (left[-1], self.names["wl_output"][1])
 
     def bind(self, cls, version):
         if cls.name not in self.names:
@@ -230,7 +238,8 @@ class Window(Surface):
         self.top = self.xs.get_toplevel()
         self.asked, self.closed = [], False
         self.xs.dispatcher["configure"] = self._configure
-        self.top.dispatcher["configure"] = lambda top, w, h, states: self.asked.append((w, h))
+        self.suspended = False
+        self.top.dispatcher["configure"] = self._asked
         self.top.dispatcher["close"] = lambda top: setattr(self, "closed", True)
         self.top.set_title(name)
         self.top.set_app_id(app_id or name)
@@ -241,6 +250,10 @@ class Window(Surface):
         client.sync()
         client.sync()
         self.answer()
+
+    def _asked(self, _top, w, h, states):
+        self.asked.append((w, h))
+        self.suspended = 9 in np.frombuffer(bytes(states), np.uint32)
 
     def _configure(self, xs, serial):
         self.serial = serial

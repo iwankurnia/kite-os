@@ -1,5 +1,5 @@
 project('kite-wayfire', 'c', 'cpp',
-    version: '0.5.46',
+    version: '0.5.47',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -219,6 +219,21 @@ if json.found()
 else
     warning('nlohmann_json not found: kite-hang is not built')
 endif
+
+# kite-away: windows that are open and on no screen (web apps in the
+# background; the shell asks over IPC).
+if json.found()
+    shared_module('kite-away', 'src/kite-away.cpp', xdg_shell_header,
+        dependencies: [wayfire, wlroots, wfconfig, json],
+        install: true,
+        install_dir: plugin_dir)
+    install_data('metadata/kite-away.xml', install_dir: metadata_dir)
+endif
+
+# kite-away's rules (meson test).
+away_rules = executable('away-rules', 'tests/away-rules.cpp',
+    include_directories: include_directories('src'))
+test('away-rules', away_rules)
 
 # kite-rotate's turn maths (meson test).
 turn = executable('turn', 'tests/turn.cpp',

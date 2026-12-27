@@ -1,0 +1,583 @@
+// kite-away: windows that are open and on no screen (docs/WEBAPPS-SHARED.md:
+// a web app shared with Brave goes on in the background as its own window).
+//
+// Away is not minimised: a minimised window has a button in the taskbar, a
+// picture in Task view and a turn in Alt+Tab. One that is away is taken off its
+// output, out of the set of windows and out of the scene graph, dialogs with
+// it. Everything that lists the windows of a screen, Wayfire's plug-ins and
+// ours, then has nothing to leave out; it cannot be drawn, clicked or focused;
+// and screens can come, go, turn and lock without it. Wayfire's list for
+// taskbars leaves out windows without a screen since patch 39.
+//
+//   expect  the next new window with an app id is away before anybody hears of
+//           it: at view_pre_map its own listener is set, which runs first when
+//           it is mapped, before the plug-ins that place, animate and list it.
+//   put     away; the focus goes where it goes when a window is minimised.
+//   bring   back where it was, on the desktop in front, focused.
+//   keep    windows with this app id are put away when somebody closes them
+//           (Wayfire's patch 39 asks before it tells the program).
+//   close   really closes.
+//
+// The state is the compositor's: the shell may end and start again. When the
+// plug-in is taken out of the list, every window comes back.
+//
+// Battery: nothing runs; it acts on requests and on the windows' own events.
+#include <wayfire/core.hpp>
+#include <wayfire/nonstd/wlroots-full.hpp>
+#include <wayfire/output-layout.hpp>
+#include <wayfire/output.hpp>
+#include <wayfire/plugin.hpp>
+#include <wayfire/plugins/common/move-drag-interface.hpp>
+#include <wayfire/plugins/common/shared-core-data.hpp>
+#include <wayfire/plugins/ipc/ipc-helpers.hpp>
+#include <wayfire/plugins/ipc/ipc-method-repository.hpp>
+#include <wayfire/scene-operations.hpp>
+#include <wayfire/scene.hpp>
+#include <wayfire/seat.hpp>
+#include <wayfire/signal-definitions.hpp>
+#include <wayfire/toplevel-view.hpp>
+#include <wayfire/toplevel.hpp>
+#include <wayfire/unstable/wlr-view-events.hpp>
+#include <wayfire/util.hpp>
+#include <wayfire/util/log.hpp>
+#include <wayfire/view-helpers.hpp>
+#include <wayfire/window-manager.hpp>
+#include <wayfire/workarea.hpp>
+#include <wayfire/workspace-set.hpp>
+
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "kite-away-mark.hpp"
+#include "kite-away-rules.hpp"
+#include "kite-rest.hpp"
+#include "kite-screens-rules.hpp"
+
+namespace kite
+{
+namespace away
+{
+using screens::rect_t;
+
+static rect_t rect(const wf::geometry_t& g)
+{
+    return {g.x, g.y, g.width, g.height};
+}
+
+/** On a window that is away (MARK): since when, and how it stood. */
+struct away_t : public wf::custom_data_t
+{
+    int64_t since = 0;
+    bool placed   = false; // it had a place on a screen
+    screens::spot_t spot;
+    rect_t workarea;
+    wf::signal::connection_t<wf::view_unmapped_signal> on_unmapped;
+};
+
+/** On a window that is about to be mapped and was expected. */
+struct coming_t : public wf::custom_data_t
+{
+    wf::signal::connection_t<wf::view_mapped_signal> on_mapped;
+};
+
+class kite_away : public wf::plugin_interface_t
+{
+    wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
+    wf::shared_data::ref_ptr_t<wf::move_drag::core_drag_t> drag_helper;
+    std::set<wf::ipc::client_interface_t*> watchers;
+    rests_t rests;
+    bool able = false;
+    expected_t expected;
+    std::set<std::string> kept;   // app ids
+    uint32_t really_closing = 0;  // the id of the window "close" is asking
+    std::vector<uint32_t> to_put; // closed a moment ago: put away on the next idle
+    std::set<uint32_t> new_here;  // dialogs mapped in this very moment
+    wf::wl_idle_call idle_put, idle_new, idle_tell;
+
+    // ------------------------------------------------------- the windows --
+
+    static away_t *data_of(wayfire_view view)
+    {
+        return view->get_data<away_t>(MARK).get();
+    }
+
+    static wayfire_toplevel_view find(const nlohmann::json& id)
+    {
+        return wf::toplevel_cast(wf::ipc::find_view_by_id(id.get<uint32_t>()));
+    }
+
+    /** VIEW with its dialogs, off its screen and out of the scene graph. */
+    static void take_off(wayfire_toplevel_view view)
+    {
+        const auto wset = view->get_wset();
+        wf::emit_view_pre_moved_to_wset_pre(view, wset, nullptr);
+        if (wset)
+        {
+            wset->remove_view(view);
+        }
+
+        view->set_output(nullptr); // while it is in the scene still: that hears that the keyboard has to go elsewhere
+        wf::scene::remove_child(view->get_root_node());
+        wf::emit_view_moved_to_wset(view, wset, nullptr);
+    }
+
+    /** The menus and tooltips of PARENT: they are in a layer of the screen, and
+     *  would stay there until the program noticed. */
+    static void close_menus(wayfire_toplevel_view parent)
+    {
+        std::vector<std::shared_ptr<wf::view_interface_t>> menus;
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            auto surface = view->is_mapped() ? view->get_wlr_surface() : nullptr;
+            auto popup   = surface ? wlr_xdg_popup_try_from_wlr_surface(surface) : nullptr;
+            while (popup && popup->parent)
+            {
+                if (auto up = wlr_xdg_popup_try_from_wlr_surface(popup->parent))
+                {
+                    popup = up;
+                    continue;
+                }
+
+                auto window = wf::toplevel_cast(wf::wl_surface_to_wayfire_view(popup->parent->resource));
+                if (window && (wf::find_topmost_parent(window) == parent))
+                {
+                    menus.push_back(view->shared_from_this());
+                }
+
+                break;
+            }
+        }
+
+        for (auto& menu : menus)
+        {
+            wf::scene::set_node_enabled(menu->get_root_node(), false);
+            menu->close(); // (on the next idle)
+        }
+    }
+
+    /** VIEW stays MARKed until it is brought back or gone. */
+    void mark(wayfire_toplevel_view view, std::unique_ptr<away_t> data)
+    {
+        data->since = wf::get_current_time();
+        data->on_unmapped = [this] (wf::view_unmapped_signal *ev) { gone(ev->view); };
+        view->connect(&data->on_unmapped);
+        view->store_data(std::move(data), MARK);
+        tell();
+    }
+
+    /** A window that was away has been unmapped: should it ever be shown
+     *  again, it is a new window like any other. */
+    void gone(wayfire_view view)
+    {
+        view->set_output(wf::get_core().seat->get_active_output());
+        const auto id = view->get_id();
+        idle_gone.push_back(id);
+        idle_tell.run_once([this] { tell_now(); });
+    }
+
+    std::vector<uint32_t> idle_gone; // (a listener cannot take itself away)
+
+    void put(wayfire_toplevel_view view)
+    {
+        view = wf::find_topmost_parent(view);
+        if (!view || !view->is_mapped() || view->has_data(MARK))
+        {
+            return;
+        }
+
+        for (auto& one : view->enumerate_views())
+        {
+            if (drag_helper->view == one)
+            {
+                drag_helper->handle_input_released();
+            }
+        }
+
+        auto data = std::make_unique<away_t>();
+        if (auto *output = view->get_output(); output && view->get_wset())
+        {
+            going_signal ev;
+            ev.view = view;
+            wf::get_core().emit(&ev);
+            data->placed = true;
+            data->spot   = screens::spot_of(rect(view->get_pending_geometry()),
+                output->wset()->get_current_workspace().x, output->get_screen_size().width);
+            data->workarea = rect(output->workarea->get_workarea());
+        }
+
+        close_menus(view);
+        // Marked first: who hears of the move can see what it is.
+        mark(view, std::move(data));
+        take_off(view);
+        LOGI("kite-away: ", view, " is away");
+    }
+
+    /** False: there is no screen at all. */
+    bool bring(wayfire_toplevel_view view)
+    {
+        view = wf::find_topmost_parent(view);
+        auto& core = wf::get_core();
+        auto *data = data_of(view);
+        if (!data)
+        {
+            core.default_wm->focus_raise_view(view, true);
+            return true;
+        }
+
+        auto *output = core.seat->get_active_output();
+        if (!output && !core.output_layout->get_outputs().empty())
+        {
+            output = core.output_layout->get_outputs().front();
+        }
+
+        if (!output)
+        {
+            return false;
+        }
+
+        const auto was = view->release_data<away_t>(MARK);
+        was->on_unmapped.disconnect();
+        view->set_minimized(false);
+        wf::start_move_view_to_wset(view, output->wset());
+        place(view, *was);
+        wf::emit_view_moved_to_wset(view, nullptr, output->wset());
+        back_signal ev;
+        ev.view  = view;
+        ev.first = !was->placed;
+        core.emit(&ev);
+        core.default_wm->focus_raise_view(view, false);
+        LOGI("kite-away: ", view, " is back");
+        tell();
+        return true;
+    }
+
+    /** VIEW, on its screen already, where it was on its desktop, on the one in
+     *  front now; its dialogs where they were over it. */
+    static void place(wayfire_toplevel_view view, const away_t& was)
+    {
+        auto *output  = view->get_output();
+        const auto ws = output->wset()->get_current_workspace();
+        std::vector<std::pair<wayfire_toplevel_view, wf::geometry_t>> dialogs;
+        for (auto& one : view->enumerate_views())
+        {
+            if (one != view)
+            {
+                dialogs.push_back({one, one->get_pending_geometry()});
+            }
+        }
+
+        const auto before = view->get_pending_geometry();
+        const auto wa     = rect(output->workarea->get_workarea());
+        if (view->pending_fullscreen())
+        {
+            wf::get_core().default_wm->fullscreen_request(view, output, true, ws);
+        } else if (view->pending_tiled_edges())
+        {
+            wf::get_core().default_wm->tile_request(view, view->pending_tiled_edges(), ws);
+        } else
+        {
+            rect_t at = rect(before); // (it may have become another size while it was away)
+            if (was.placed)
+            {
+                at.x = was.spot.at.x;
+                at.y = was.spot.at.y;
+            }
+
+            const auto from = was.placed ? was.workarea : wa;
+            if (!was.placed || !(from == wa))
+            {
+                if (!was.placed)
+                {
+                    at.x = wa.x + (wa.width - at.width) / 2;
+                    at.y = wa.y + (wa.height - at.height) / 2;
+                }
+
+                const auto& margins = view->toplevel()->pending().margins;
+                const auto smallest = view->toplevel()->get_min_size();
+                at = screens::fit(at, from, wa, std::max(1, smallest.width) + margins.left + margins.right,
+                    std::max(1, smallest.height) + margins.top + margins.bottom);
+            }
+
+            if ((at.width == before.width) && (at.height == before.height))
+            {
+                view->move(at.x, at.y);
+            } else
+            {
+                view->set_geometry({at.x, at.y, at.width, at.height});
+            }
+        }
+
+        const auto now = view->get_pending_geometry();
+        for (auto& [dialog, g] : dialogs)
+        {
+            dialog->move(g.x + now.x - before.x, g.y + now.y - before.y);
+        }
+    }
+
+    // ------------------------------------------------- a new one, expected --
+
+    wf::signal::connection_t<wf::view_pre_map_signal> on_pre_map = [this] (wf::view_pre_map_signal *ev)
+    {
+        auto view = wf::toplevel_cast(ev->view);
+        if (!view || view->parent || expected.empty() || !expected.take(view->get_app_id(), wf::get_current_time()))
+        {
+            return;
+        }
+
+        auto data = std::make_unique<coming_t>();
+        data->on_mapped = [this] (wf::view_mapped_signal *ev)
+        {
+            // The first to hear of it: from here on it is on no screen, so
+            // those after this one place, animate and focus nothing.
+            auto view = wf::toplevel_cast(ev->view);
+            mark(view, std::make_unique<away_t>());
+            take_off(view);
+            LOGI("kite-away: ", view, " came, and is away");
+        };
+        view->connect(&data->on_mapped);
+        view->store_data(std::move(data));
+    };
+
+    wf::signal::connection_t<wf::view_mapped_signal> on_mapped = [this] (wf::view_mapped_signal *ev)
+    {
+        ev->view->erase_data<coming_t>();
+        auto view = wf::toplevel_cast(ev->view);
+        if (view && view->parent && is_away(view))
+        {
+            new_here.insert(view->get_id()); // Wayfire asks for the focus for it next
+            idle_new.run_once([this] { new_here.clear(); });
+        }
+    };
+
+    // ------------------------------------------------- what others ask for --
+
+    wf::signal::connection_t<wf::view_focus_request_signal> on_focus = [this] (wf::view_focus_request_signal *ev)
+    {
+        auto view = wf::toplevel_cast(ev->view);
+        if (ev->carried_out || !view || !is_away(view))
+        {
+            return;
+        }
+
+        ev->carried_out = true;
+        auto window = wf::find_topmost_parent(view);
+        if (!new_here.count(view->get_id()) &&
+            focus_brings_back(wf::get_current_time() - data_of(window)->since))
+        {
+            bring(window);
+        }
+    };
+
+    wf::signal::connection_t<close_request_signal> on_close = [this] (close_request_signal *ev)
+    {
+        auto view = wf::toplevel_cast(ev->view);
+        if (!view || !view->is_mapped() || ev->carried_out || (view->get_id() == really_closing))
+        {
+            return;
+        }
+
+        const auto what = closing(view->parent != nullptr, kept.count(view->get_app_id()), is_away(view));
+        ev->carried_out = (what != close_t::CLOSE);
+        if (what == close_t::PUT_AWAY)
+        {
+            // Not from here: it is its own title bar that is being clicked.
+            to_put.push_back(view->get_id());
+            idle_put.run_once([this] ()
+            {
+                for (auto id : std::exchange(to_put, {}))
+                {
+                    if (auto view = wf::toplevel_cast(wf::ipc::find_view_by_id(id)))
+                    {
+                        put(view);
+                    }
+                }
+            });
+        }
+    };
+
+    // --------------------------------------------------------------- IPC --
+
+    nlohmann::json state() const
+    {
+        auto out = nlohmann::json::object();
+        out["away"] = nlohmann::json::array();
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            if (view->is_mapped() && view->has_data(MARK))
+            {
+                pid_t pid = -1;
+                if (auto client = view->get_client())
+                {
+                    wl_client_get_credentials(client, &pid, nullptr, nullptr);
+                }
+
+                out["away"].push_back({{"id", view->get_id()}, {"app_id", view->get_app_id()},
+                    {"title", view->get_title()}, {"pid", pid}});
+            }
+        }
+
+        out["keep"] = kept;
+        return out;
+    }
+
+    /** To whoever watches, once for all that happens now. */
+    void tell()
+    {
+        idle_tell.run_once([this] { tell_now(); });
+    }
+
+    void tell_now()
+    {
+        for (auto id : std::exchange(idle_gone, {}))
+        {
+            if (auto view = wf::ipc::find_view_by_id(id); view && !view->is_mapped())
+            {
+                view->erase_data(MARK);
+            }
+        }
+
+        auto event = state();
+        event["event"] = "kite-away/changed";
+        for (auto client : watchers)
+        {
+            client->send_json(event);
+        }
+    }
+
+    wf::ipc::method_callback on_expect = [this] (nlohmann::json data)
+    {
+        WFJSON_EXPECT_FIELD(data, "app_id", string);
+        WFJSON_OPTIONAL_FIELD(data, "seconds", number);
+        expected.add(data["app_id"], data.value("seconds", 20.0), wf::get_current_time());
+        return wf::ipc::json_ok();
+    };
+
+    wf::ipc::method_callback on_put = [this] (nlohmann::json data)
+    {
+        WFJSON_EXPECT_FIELD(data, "view_id", number_unsigned);
+        auto view = find(data["view_id"]);
+        if (!view || !view->is_mapped())
+        {
+            return wf::ipc::json_error("no such window");
+        }
+
+        put(view);
+        return wf::ipc::json_ok();
+    };
+
+    wf::ipc::method_callback on_bring = [this] (nlohmann::json data)
+    {
+        WFJSON_EXPECT_FIELD(data, "view_id", number_unsigned);
+        auto view = find(data["view_id"]);
+        if (!view || !view->is_mapped())
+        {
+            return wf::ipc::json_error("no such window");
+        }
+
+        return bring(view) ? wf::ipc::json_ok() : wf::ipc::json_error("no screen");
+    };
+
+    wf::ipc::method_callback on_keep = [this] (nlohmann::json data)
+    {
+        WFJSON_EXPECT_FIELD(data, "app_id", string);
+        WFJSON_EXPECT_FIELD(data, "on", boolean);
+        const std::string app_id = data["app_id"];
+        if (data["on"].get<bool>() ? kept.insert(app_id).second : (kept.erase(app_id) > 0))
+        {
+            tell();
+        }
+
+        return wf::ipc::json_ok();
+    };
+
+    wf::ipc::method_callback on_really_close = [this] (nlohmann::json data)
+    {
+        WFJSON_EXPECT_FIELD(data, "view_id", number_unsigned);
+        auto view = find(data["view_id"]);
+        if (!view || !view->is_mapped())
+        {
+            return wf::ipc::json_error("no such window");
+        }
+
+        really_closing = view->get_id();
+        view->close();
+        really_closing = 0;
+        return wf::ipc::json_ok();
+    };
+
+    wf::ipc::method_callback on_list = [this] (nlohmann::json) { return state(); };
+
+    wf::ipc::method_callback_full on_watch = [this] (nlohmann::json, wf::ipc::client_interface_t *client)
+    {
+        watchers.insert(client);
+        return wf::ipc::json_ok();
+    };
+
+    wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_gone =
+        [this] (wf::ipc::client_disconnected_signal *ev) { watchers.erase(ev->client); };
+
+  public:
+    void init() override
+    {
+        auto& core = wf::get_core();
+        rests.init();
+        able = core.has_data(CORE_KNOWS);
+        if (!able)
+        {
+            LOGI("kite-away: not before the next sign-in, this Wayfire is an older one");
+            return;
+        }
+
+        core.connect(&on_pre_map);
+        core.connect(&on_mapped);
+        core.connect(&on_focus);
+        core.connect(&on_close);
+        ipc->connect(&on_client_gone);
+        ipc->register_method("kite-away/expect", on_expect);
+        ipc->register_method("kite-away/put", on_put);
+        ipc->register_method("kite-away/bring", on_bring);
+        ipc->register_method("kite-away/keep", on_keep);
+        ipc->register_method("kite-away/close", on_really_close);
+        ipc->register_method("kite-away/list", on_list);
+        ipc->register_method("kite-away/watch", on_watch);
+    }
+
+    void fini() override
+    {
+        if (!able)
+        {
+            rests.fini();
+            return;
+        }
+
+        for (auto m : {"expect", "put", "bring", "keep", "close", "list", "watch"})
+        {
+            ipc->unregister_method(std::string("kite-away/") + m);
+        }
+
+        const bool running = wf::get_core().get_current_state() == wf::compositor_state_t::RUNNING;
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            view->erase_data<coming_t>();
+            if (view->has_data(MARK) && running && view->is_mapped())
+            {
+                bring(wf::toplevel_cast(view));
+            }
+
+            view->erase_data(MARK);
+        }
+
+        rests.fini();
+        watchers.clear();
+        idle_put.disconnect();
+        idle_new.disconnect();
+        idle_tell.disconnect();
+    }
+};
+}
+}
+
+DECLARE_WAYFIRE_PLUGIN(kite::away::kite_away);

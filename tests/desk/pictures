@@ -90,6 +90,7 @@ SCREENS = [
     app("web-apps", "kite-webapps"),
     app("web-apps-add", "kite-webapps --add https://chat.example.org"),
     app("web-apps-settings", "kite-webapps --app chat0a1b", pages=3),
+    app("web-apps-profiles", "kite-webapps --profiles"),
     app("machines", "kite-machines"),
     app("firewall", "/usr/lib/kite/firewall/kite-firewall", pages=2),
     app("phone", "/usr/lib/kite/phone/kite-phone", pages=2),

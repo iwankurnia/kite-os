@@ -393,13 +393,20 @@ def app_gicon(app_name="", desktop_entry="", app_icon=""):
 BROWSER = re.compile(r"\b(brave|chromium|chrome|microsoft-edge|vivaldi)\b", re.I)
 
 
-def as_web_app(note, app):
-    """NOTE as the message of the web app APP ({"id", "name", "url"}): its browser sent it, calls itself Brave, and
-    begins the text with the site's address."""
-    note.app, note.desktop_entry, note.icon = app["name"], "kite-webapp-" + app["id"], ""
+def site_of(note):
+    """(the address of the site, the rest of the text) of a browser's message: it begins the text with it."""
     first, _, rest = note.body.partition("\n")
-    if plain_text(first).strip() == app["url"].split("/")[2]:
-        note.body = rest.strip()
+    first = plain_text(first).strip()
+    return (first, rest.strip()) if first and " " not in first and re.fullmatch(r"\S+[.:]\S+|localhost", first) else ("", note.body)
+
+
+def as_web_app(note, app):
+    """NOTE as the message of the web app APP ({"id", "name", "url"}): its browser sent it, and calls itself Brave."""
+    note.app, note.desktop_entry, note.icon = app["name"], "kite-webapp-" + app["id"], ""
+    site, rest = site_of(note)
+    host, own = re.sub(r":\d+$", "", site.lower()), app["url"].split("/")[2].lower()
+    if site and (site.lower() == own or host == re.sub(r":\d+$", "", own) or host.endswith("." + own) or own.endswith("." + host)):
+        note.body = rest                        # (the app's name says it; of another site it is told)
     note.actions = [word for pair in zip(note.actions[::2], note.actions[1::2]) if pair[0] != "settings" for word in pair]
 
 
@@ -1659,13 +1666,16 @@ def _make_server(app):
                         reply_send=hint_text(hints, "x-kde-reply-submit-button-text"),
                         address=hint_text(hints, ADDRESS_HINT))
             web = self.web_app(note, sender)
+            how = "show"
             if web:
                 as_web_app(note, web)
+                how = webapps.heard(web, (note.tag, note.summary, note.body))
+                note.quiet = note.quiet or how == "quiet"
             key = notifyprefs.app_key(note.app, note.desktop_entry)
             if key:
                 self.remember_app(key, note.icon if note.icon and "/" not in note.icon else note.desktop_entry)
-            if web and not web["notifications"]:
-                return self.not_shown(replaces_id)      # switched off in Web Apps while its window is open
+            if web and (not web["notifications"] or how == "drop"):
+                return self.not_shown(replaces_id)      # switched off in Web Apps, or a site that sends no end of them
             if key in self.off:
                 return self.not_shown(replaces_id)      # switched off in Settings
             what = self.store.add(note, replaces_id.get_uint32())
@@ -1715,8 +1725,8 @@ def _make_server(app):
             return note_id
 
         def web_app(self, note, sender):
-            """The web app whose window this browser's message comes from (its record), or None. Asked once for each
-            browser that comes on the bus, and only when there are web apps."""
+            """The web app (its record) this browser's message is for, by the site it names, or None. Whose browser it is
+            is asked once for each that comes on the bus, and only when there are web apps."""
             if not sender or not BROWSER.search(note.app + " " + note.desktop_entry) or not webapps.is_any():
                 return None
             if sender not in self.browsers:
@@ -1728,8 +1738,8 @@ def _make_server(app):
                     return None
                 if len(self.browsers) > 50:
                     self.browsers.clear()
-                self.browsers[sender] = webapps.of_pid(pid) or ""
-            return webapps.engine()[2].load(self.browsers[sender][len("kite-webapp-"):])
+                self.browsers[sender] = pid
+            return webapps.of_message(self.browsers[sender], site_of(note)[0])
 
         def emit_closed(self, note_id, reason):
             self.emit_dbus("NotificationClosed", GLib.Variant("(uu)", (note_id, reason)))
@@ -2061,6 +2071,7 @@ def _make_server(app):
             acted = key != "default" or has_default
             if acted:
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
+                self.show_web_app(note.desktop_entry, key)
             else:                               # as a click in the list: the app that sent it
                 rec = self.store.past_record(note_id)
                 if rec is not None:
@@ -2068,6 +2079,12 @@ def _make_server(app):
             if not note.resident or not acted:
                 self.close(note_id, DISMISSED)
             self.opened(note_id)                # it stays in the list (a history), read
+
+        @staticmethod
+        def show_web_app(entry, key):
+            """The browser has been told of a click on a web app's message; the app's window may be put away."""
+            if key == "default" and entry.startswith("kite-webapp-"):
+                webapps.clicked(entry[len("kite-webapp-"):])
 
         def invoke_past(self, note_id, key):
             """An action of a notification that is only in the history now
@@ -2085,6 +2102,7 @@ def _make_server(app):
             started = key == "default" and (key not in keys or finished(rec)) and self.start_app(rec)
             if key in keys and not started:
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
+                self.show_web_app(rec.get("desktop_entry") or "", key)
             if key in keys or started:
                 self.opened(note_id)
             else:

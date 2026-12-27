@@ -54,7 +54,7 @@ def window_rects(views, outputs=None, skip_app_ids=OWN_APP_IDS):
     for v in views or []:
         if not isinstance(v, dict) or v.get("app-id") in skip_app_ids:
             continue
-        if v.get("layer") not in (None, "workspace") or not v.get("mapped", True) or v.get("minimized"):
+        if v.get("layer") not in (None, "workspace") or not v.get("mapped", True) or v.get("minimized") or v.get("away"):
             continue
         if v.get("role") not in (None, "toplevel"):
             continue

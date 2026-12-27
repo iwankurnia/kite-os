@@ -51,13 +51,20 @@ int main()
     }
 
     using kite_web_icon::names;
-    using kite_web_icon::launcher;
-    expect(launcher("brave-chat.example.org__-kite-webapp-chat3f2a"), "kite-webapp-chat3f2a", "a web app's window");
-    expect(launcher("brave-chat.example.org__room_7-x-kite-webapp-chat3f2a"), "kite-webapp-chat3f2a", "begun at another page");
-    expect(launcher("brave-kite-webapp-evil.example__-kite-webapp-chat3f2a"), "kite-webapp-chat3f2a", "a site with our word in its name");
-    expect(launcher("brave-a.org__-kite-webapp-../../x"), "", "no path");
-    expect(launcher("brave-browser"), "", "the browser itself");
-    expect(launcher("brave-a.org__-Default"), "", "Brave's own web app");
+    const std::vector<std::string> classes = {"brave-a.example.org__-Default", "brave-a.example.org__room-Default",
+        "brave-a.example.org__-kite-work1a2b", "brave-a.example.org__-kite-webapp-chat3f2a", "brave-b.example.org__x-y-Profile_1"};
+    auto whose = [&] (const std::string& app_id) { return std::to_string(kite_web_icon::whose(app_id, classes)); };
+    expect(whose("brave-a.example.org__-Default"), "0", "a web app's window");
+    expect(whose("brave-a.example.org__room_7-Default"), "1", "the longest path");
+    expect(whose("brave-a.example.org__roommate-Default"), "0", "a longer word is another path");
+    expect(whose("brave-a.example.org__room-kite-work1a2b"), "2", "the same site in another profile");
+    expect(whose("brave-a.example.org__room-kite-webapp-chat3f2a"), "3", "in one from 2026.12.24");
+    expect(whose("brave-a.example.org__-kite-webapp-other1"), "-1", "in nobody's");
+    expect(whose("brave-b.example.org__x-y_z-Profile_1"), "4", "a path with a hyphen");
+    expect(whose("brave-b.example.org__login-Profile_1"), "4", "another page of the only app of that host");
+    expect(whose("brave-kite-webapp-evil.example__-Default"), "-1", "a site with our word in its name");
+    expect(whose("brave-browser"), "-1", "the browser itself");
+    expect(whose("brave-abcdefghijklmnopabcdefghijklmnop-Default"), "-1", "Brave's own web app");
     using kite_web_icon::slug;
     const std::string wa = "hnpfjngllnobngcgfapefoaidbinmjnm";
 

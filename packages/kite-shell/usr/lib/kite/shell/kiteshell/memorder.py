@@ -58,7 +58,7 @@ def in_sight(views, outputs):
     for view in windows(views):
         out, geo = view.get("output-id"), view.get("geometry") or {}
         x, w = geo.get("x", 0), geo.get("width", 0)
-        if view.get("minimized") or x + w <= 0 or x >= widths.get(out, x + 1) or out in behind:
+        if view.get("minimized") or view.get("away") or x + w <= 0 or x >= widths.get(out, x + 1) or out in behind:
             continue
         seen.add(view.get("id"))
         if view.get("fullscreen") or view.get("tiled-edges") == ALL_EDGES:

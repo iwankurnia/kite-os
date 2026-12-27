@@ -1,0 +1,171 @@
+Description: Windows on no screen: in no taskbar, and who closes them is asked first
+ kite-away keeps web apps in the background: windows that are open, and on no
+ screen. The list for taskbars (wlr-foreign-toplevel) leaves out windows
+ without one; they do not keep the screen on; window-rules/list-views says
+ "away" and, for the screen, -1 as it was meant to (it said 4294967295).
+ Before a window is told to close, whoever asks for it (its title bar, the
+ taskbar, Alt+F4), plug-ins may do something else with it. What kite-away needs
+ of Wayfire is marked on the core, so that it offers nothing in a session that
+ was begun with an older one.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2026-12-27
+
+--- a/plugins/ipc-rules/ipc-rules-common.hpp
++++ b/plugins/ipc-rules/ipc-rules-common.hpp
+@@ -185,7 +185,7 @@ static inline nlohmann::json view_to_json(wayfire_view view)
+     description["geometry"] =
+         wf::ipc::geometry_to_json(toplevel ? toplevel->get_pending_geometry() : view->get_bounding_box());
+     description["bbox"] = wf::ipc::geometry_to_json(view->get_bounding_box());
+-    description["output-id"]   = view->get_output() ? view->get_output()->get_id() : -1;
++    description["output-id"]   = view->get_output() ? (int)view->get_output()->get_id() : -1;
+     description["output-name"] = output ? output->to_string() : "null";
+     description["last-focus-timestamp"] = wf::get_focus_timestamp(view);
+     description["role"]   = role_to_string(view->role);
+@@ -195,8 +195,9 @@ static inline nlohmann::json view_to_json(wayfire_view view)
+     description["fullscreen"]  = toplevel ? toplevel->pending_fullscreen() : false;
+     description["minimized"]   = toplevel ? toplevel->minimized : false;
+     description["activated"]   = toplevel ? toplevel->activated : false;
++    description["away"]      = toplevel && view->is_mapped() && !output; // open and on no screen (kite-away)
+     description["sticky"]     = toplevel ? toplevel->sticky : false;
+-    description["wset-index"] = toplevel && toplevel->get_wset() ? toplevel->get_wset()->get_index() : -1;
++    description["wset-index"] = toplevel && toplevel->get_wset() ? (int64_t)toplevel->get_wset()->get_index() : -1;
+     description["min-size"]   = wf::ipc::dimensions_to_json(
+         toplevel ? toplevel->toplevel()->get_min_size() : wf::dimensions_t{0, 0});
+     description["max-size"] = wf::ipc::dimensions_to_json(
+--- a/plugins/protocols/foreign-toplevel.cpp
++++ b/plugins/protocols/foreign-toplevel.cpp
+@@ -253,6 +253,7 @@ class wayfire_foreign_toplevel_protocol_impl : public wf::plugin_interface_t
+         toplevel_manager = wlr_foreign_toplevel_manager_v1_create(wf::get_core().display);
+         wf::get_core().connect(&on_view_mapped);
+         wf::get_core().connect(&on_view_unmapped);
++        wf::get_core().connect(&on_view_set_output);
+     }
+ 
+     void fini() override
+@@ -266,12 +267,31 @@ class wayfire_foreign_toplevel_protocol_impl : public wf::plugin_interface_t
+   private:
+     wf::signal::connection_t<wf::view_mapped_signal> on_view_mapped = [=] (wf::view_mapped_signal *ev)
+     {
+-        if (auto toplevel = wf::toplevel_cast(ev->view))
++        show(wf::toplevel_cast(ev->view));
++    };
++
++    /** A window that is on no screen (kite-away keeps it) is in nobody's list: neither in the taskbar's, nor in
++     *  that of windows to cast. */
++    void show(wayfire_toplevel_view toplevel)
++    {
++        if (toplevel && toplevel->is_mapped() && toplevel->get_output() && !handle_for_view.count(toplevel))
+         {
+             auto handle = wlr_foreign_toplevel_handle_v1_create(toplevel_manager);
+             handle_for_view[toplevel] =
+                 std::make_unique<wayfire_foreign_toplevel>(toplevel, handle, &handle_for_view);
+         }
++    }
++
++    wf::signal::connection_t<wf::view_set_output_signal> on_view_set_output = [=] (wf::view_set_output_signal *ev)
++    {
++        auto toplevel = wf::toplevel_cast(ev->view);
++        if (toplevel && !toplevel->get_output())
++        {
++            handle_for_view.erase(toplevel);
++        } else
++        {
++            show(toplevel);
++        }
+     };
+ 
+     wf::signal::connection_t<wf::view_unmapped_signal> on_view_unmapped = [=] (wf::view_unmapped_signal *ev)
+--- a/src/core/core.cpp
++++ b/src/core/core.cpp
+@@ -67,7 +67,7 @@ struct wf_pointer_constraint
+ };
+ 
+ // A program that keeps the screen on for one of its surfaces. As the protocol has it, that counts while the surface can
+-// be seen: not for a window that is minimised, closed, or on another workspace. A surface of no window counts always.
++// be seen: not for a window that is minimised, closed, away, or on another workspace. A surface of no window counts always.
+ struct wlr_idle_inhibitor_t
+ {
+     wlr_idle_inhibitor_v1 *inhibitor;
+@@ -105,7 +105,7 @@ struct wlr_idle_inhibitor_t
+     static bool can_be_seen(wayfire_toplevel_view view)
+     {
+         auto wset = view->get_wset();
+-        return view->is_mapped() && !view->minimized &&
++        return view->is_mapped() && !view->minimized && view->get_output() &&
+                (!wset || !wset->get_attached_output() || wset->view_visible_on(view, wset->get_current_workspace()));
+     }
+ 
+@@ -142,6 +142,8 @@ void wf::compositor_core_impl_t::init()
+     this->scene_root = std::make_shared<scene::root_node_t>();
+     this->tx_manager = std::make_unique<txn::transaction_manager_t>();
+     this->default_wm = std::make_unique<wf::window_manager_t>();
++    // For KiteOS's kite-away: taskbars and close requests know of windows without a screen.
++    this->store_data(std::make_unique<wf::custom_data_t>(), "kite-away/core");
+ 
+     wlr_renderer_init_wl_display(renderer, display);
+ 
+--- a/src/view/view-impl.cpp
++++ b/src/view/view-impl.cpp
+@@ -145,6 +145,27 @@ void wf::view_implementation::emit_toplevel_state_change_signals(wayfire_topleve
+     }
+ }
+ 
++namespace kite
++{
++namespace away
++{
++// As in KiteOS's plug-ins (kite-away-mark.hpp): signals are found by the names of their types.
++struct close_request_signal
++{
++    wayfire_view view;
++    bool carried_out = false;
++};
++}
++}
++
++bool wf::close_carried_out(wayfire_view view)
++{
++    kite::away::close_request_signal ev;
++    ev.view = view;
++    wf::get_core().emit(&ev);
++    return ev.carried_out;
++}
++
+ void wf::init_desktop_apis()
+ {
+     init_xdg_shell();
+--- a/src/view/view-impl.hpp
++++ b/src/view/view-impl.hpp
+@@ -85,6 +85,9 @@ int xwayland_get_pid();
+  */
+ bool xwayland_is_running();
+ 
++/** Somebody asks VIEW to close: has a plug-in done with it what it wanted? (kite-away puts some away instead.) */
++bool close_carried_out(wayfire_view view);
++
+ void init_desktop_apis();
+ void fini_desktop_apis();
+ void init_xdg_decoration_handlers();
+--- a/src/view/xdg-shell/xdg-toplevel-view.cpp
++++ b/src/view/xdg-shell/xdg-toplevel-view.cpp
+@@ -116,7 +116,7 @@ void wf::xdg_toplevel_view_base_t::handle_app_id_changed(std::string new_app_id)
+ 
+ void wf::xdg_toplevel_view_base_t::close()
+ {
+-    if (xdg_toplevel)
++    if (xdg_toplevel && !wf::close_carried_out(self()))
+     {
+         wlr_xdg_toplevel_send_close(xdg_toplevel);
+         view_interface_t::close();
+--- a/src/view/xwayland/xwayland-view-base.cpp
++++ b/src/view/xwayland/xwayland-view-base.cpp
+@@ -114,7 +114,7 @@ void wf::xwayland_view_base_t::ping()
+ 
+ void wf::xwayland_view_base_t::close()
+ {
+-    if (xw && xwayland_is_running())
++    if (xw && xwayland_is_running() && !wf::close_carried_out(dynamic_cast<wf::view_interface_t*>(this)))
+     {
+         wlr_xwayland_surface_close(xw);
+     }

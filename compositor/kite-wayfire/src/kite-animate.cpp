@@ -43,6 +43,7 @@
 #include <wayfire/util/log.hpp>
 #include <wayfire/view-transform.hpp>
 #include <wayfire/view.hpp>
+#include <wayfire/workspace-set.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -55,6 +56,7 @@
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
 #endif
 
+#include "kite-away-mark.hpp"
 #include "kite-beat.hpp"
 #include "kite-easing.hpp"
 
@@ -319,6 +321,13 @@ class window_animation_t : public wf::custom_data_t
             return;
         }
 
+        if ((kind == kind_t::SHOW) && view->has_data(kite::away::WAKING))
+        {
+            // Nobody saw it, so it did not draw: not before it has (nothing is
+            // shown yet, a movement begins at no opacity).
+            began = beats.of(output).frame();
+        }
+
         const double t = std::clamp((beats.of(output).frame() - began) / length, 0.0, 1.0);
         apply(mix(from, to, windows_decelerate(t)));
         if (t >= 1.0)
@@ -427,6 +436,121 @@ pose_t hidden_pose(double scale)
 {
     return {scale, 0.0, 0.0, 0.0};
 }
+
+// The picture of a window that kite-away takes off the screen: it closes, as
+// far as one can see. The window itself is gone from the scene at once, so this
+// has nothing to do with it any more.
+class ghost_t : public wf::scene::node_t
+{
+  public:
+    ghost_t(wayfire_view view, beats_t& beats, double scale, int duration_ms, std::function<void()> when_done) :
+        node_t(false), beats(beats), end(hidden_pose(scale)), length(std::max(1, duration_ms)),
+        output(view->get_output()), done(std::move(when_done))
+    {
+        view->take_snapshot(picture);
+        box = view->get_surface_root_node()->get_bounding_box();
+    }
+
+    void start(wf::scene::floating_inner_ptr parent)
+    {
+        wf::scene::add_front(parent, shared_from_this());
+        began = beats.time.now();
+        beats.of(output).begin("close");
+        output->render->add_effect(&step, wf::OUTPUT_EFFECT_PRE);
+        output->render->schedule_redraw();
+    }
+
+    void stop()
+    {
+        if (output)
+        {
+            output->render->rem_effect(&step);
+            beats.of(output).end();
+            output = nullptr;
+            wf::scene::remove_child(shared_from_this());
+        }
+    }
+
+    ~ghost_t() override
+    {
+        OpenGL::render_begin();
+        picture.release();
+        OpenGL::render_end();
+    }
+
+    ghost_t(const ghost_t&) = delete;
+    ghost_t& operator =(const ghost_t&) = delete;
+
+    wf::output_t *get_output() const
+    {
+        return output;
+    }
+
+    bool finished = false;
+
+    wf::geometry_t get_bounding_box() override
+    {
+        return box;
+    }
+
+    std::string stringify() const override
+    {
+        return "kite-animate ghost";
+    }
+
+    void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
+        wf::scene::damage_callback push_damage, wf::output_t *shown_on) override
+    {
+        instances.push_back(std::make_unique<instance_t>(this, push_damage, shown_on));
+    }
+
+  private:
+    beats_t& beats;
+    const pose_t end;
+    const int length;
+    wf::output_t *output;
+    std::function<void()> done;
+    wf::render_target_t picture;
+    wf::geometry_t box;
+    pose_t pose;
+    double began = 0;
+
+    wf::effect_hook_t step = [this] ()
+    {
+        const double t = std::clamp((beats.of(output).frame() - began) / length, 0.0, 1.0);
+        pose = mix(pose_t{}, end, windows_decelerate(t));
+        wf::scene::damage_node(shared_from_this(), box);
+        if ((t >= 1.0) && !finished)
+        {
+            finished = true;
+            done(); // (on the next idle: not from inside the hook)
+        }
+    };
+
+    class instance_t : public wf::scene::simple_render_instance_t<ghost_t>
+    {
+      public:
+        using simple_render_instance_t::simple_render_instance_t;
+
+        void render(const wf::render_target_t& target, const wf::region_t& region) override
+        {
+            const auto& b = self->box;
+            const auto& p = self->pose;
+            const wlr_fbox at{b.x + b.width * (1 - p.scale) / 2, b.y + b.height * (1 - p.scale) / 2,
+                b.width * p.scale, b.height * p.scale};
+            const gl_geometry g{(float)at.x, (float)at.y, (float)(at.x + at.width), (float)(at.y + at.height)};
+            OpenGL::render_begin(target);
+            for (const auto& rect : region)
+            {
+                target.logic_scissor(wlr_box_from_pixman_box(rect));
+                OpenGL::render_transformed_texture(wf::texture_t{self->picture.tex}, g, {},
+                    target.get_orthographic_projection(), glm::vec4(1.0f, 1.0f, 1.0f, (float)p.alpha));
+            }
+
+            OpenGL::render_end();
+        }
+    };
+};
 }
 
 class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tracker_mixin_t<>
@@ -445,6 +569,25 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
     wf::wl_idle_call reaper;
     beats_t beats;
 
+    std::vector<std::shared_ptr<ghost_t>> ghosts;
+    wf::wl_idle_call sweeper;
+
+    /** Those on OUTPUT, or all that have finished. */
+    void drop_ghosts(wf::output_t *output, bool all = false)
+    {
+        for (auto it = ghosts.begin(); it != ghosts.end();)
+        {
+            if (all || (output ? ((*it)->get_output() == output) : (*it)->finished))
+            {
+                (*it)->stop();
+                it = ghosts.erase(it);
+            } else
+            {
+                ++it;
+            }
+        }
+    }
+
 #ifdef KITE_HAVE_IPC
     wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc;
     wf::ipc::method_callback on_frames = [this] (nlohmann::json data)
@@ -461,12 +604,16 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
         ipc->register_method("kite-animate/frames", on_frames);
 #endif
         init_output_tracking();
+        wf::get_core().connect(&on_back);
+        wf::get_core().connect(&on_going);
     }
 
     void fini() override
     {
         fini_output_tracking();
         drop_all(nullptr);
+        drop_ghosts(nullptr, true);
+        sweeper.disconnect();
         reaper.disconnect();
         finished_views.clear();
 #ifdef KITE_HAVE_IPC
@@ -484,6 +631,7 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
     void handle_output_removed(wf::output_t *output) override
     {
         drop_all(output);
+        drop_ghosts(output);
         beats.forget(output);
     }
 
@@ -590,8 +738,17 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
     {
         if (!enabled || (duration_ms <= 0) || !view->get_output())
         {
+            if ((kind != kind_t::SHOW) || !view->get_output() ||
+                !(view->has_data(kite::away::TOLD) || view->has_data(kite::away::WAKING)))
+            {
+                drop(view);
+                return;
+            }
+
+            // No movement, but nothing of it either until it has drawn anew.
             drop(view);
-            return;
+            duration_ms = 1;
+            from = hidden_pose(1.0);
         }
 
         if (reduce_motion)
@@ -663,6 +820,31 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
           case role_t::NONE:
             break;
         }
+    };
+
+    /** kite-away brings one back: it opens, as far as one can see. */
+    wf::signal::connection_t<kite::away::back_signal> on_back = [this] (kite::away::back_signal *ev)
+    {
+        animate(ev->view, kind_t::SHOW, hidden_pose(clamped_start_scale()), pose_t{}, open_duration);
+    };
+
+    /** kite-away takes one off the screen. */
+    wf::signal::connection_t<kite::away::going_signal> on_going = [this] (kite::away::going_signal *ev)
+    {
+        auto view    = ev->view;
+        auto *output = view->get_output();
+        const bool was_moving = animation_of(view) != nullptr;
+        drop(view);
+        if (was_moving || !enabled || (close_duration <= 0) || view->minimized || !view->get_wset() ||
+            !view->get_wset()->view_visible_on(view, view->get_wset()->get_current_workspace()))
+        {
+            return;
+        }
+
+        auto ghost = std::make_shared<ghost_t>(view, beats, reduce_motion ? 1.0 : clamped_start_scale(),
+            close_duration, [this] () { sweeper.run_once([this] () { drop_ghosts(nullptr); }); });
+        ghost->start(output->wset()->get_node());
+        ghosts.push_back(ghost);
     };
 
     wf::signal::connection_t<wf::view_pre_unmap_signal> on_view_pre_unmap =

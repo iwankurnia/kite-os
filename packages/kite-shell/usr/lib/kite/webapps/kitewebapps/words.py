@@ -5,16 +5,15 @@ BACKGROUND = ((store.OFF, "Off"), (store.TIMES, "Now and then"), (store.ALWAYS, 
 
 EXPLAINED = {
     store.OFF: "Closed is closed: messages come only while its window is open.",
-    store.TIMES: "KiteOS opens the site for a moment without a window, so that it can tell you what is new. Messages come a "
+    store.TIMES: "KiteOS opens it for a moment where you do not see it, so that it can tell you what is new. Messages come a "
                  "little later.",
-    store.ALWAYS: "Messages come at once. The site stays open without a window while you are signed in, which takes about "
-                  "300 MB of memory and a little power all the time.",
+    store.ALWAYS: "Messages come at once, and it opens at once. When you close its window it goes on where you do not see it, "
+                  "which takes memory and a little power all the time.",
 }
 
-OFTEN = "KiteOS opens the site for a moment without a window, so that it can tell you what is new."
-# (measured: WhatsApp 6.8 s of processor a check, connected 2 to 4 s in five minutes; Telegram 2.7, connected 4 to 9)
+OFTEN = "KiteOS opens it for a moment where you do not see it, so that it can tell you what is new."
 CONNECT_INSTEAD = ("%s takes %s for each check. To stay connected takes about as much power as looking so often, and its messages "
-                   "come at once. It keeps about 400 to 600 MB of memory for that.")
+                   "come at once. It keeps its memory for that.")
 CHATTY = 40                     # s: what takes so long has a chat's open connection
 
 
@@ -28,10 +27,10 @@ def explained(app, usual, takes, mains, battery):
     MAINS and BATTERY: how long it really is between two looks at APP."""
     if app["background"] != store.TIMES:
         return EXPLAINED[app["background"]]
-    step, usual = rules.interval(app), usual or rules.USUAL
+    step, usual = rules.interval(app), rules.expected(app, usual)
     part = usual / max(step, battery)
     text = [OFTEN, "That takes little power, and messages come a little later." if part <= .05 else
-            "One check takes %s, so a browser runs %s of the time for it." % (about(usual), "about a %s" % (
+            "One check takes %s, so it runs %s of the time." % (about(usual), "about a %s" % (
                 "tenth" if part < .15 else "sixth" if part < .22 else "quarter"))]
     if battery > step * 1.2:
         real = "every %d minutes on battery" % round(battery / 60)
@@ -63,6 +62,7 @@ REASON = {
     rules.SIGN_IN: "The network wants you to sign in first.", rules.METERED: "Paused: this connection is paid by use.",
     rules.KEYRING: "Paused until your passwords are unlocked. Open the app once.",
     rules.SAVER: "Paused in Battery saver.", rules.NO_BROWSER: "Paused: there is no browser for it.",
+    rules.NEW_SESSION: "KiteOS was updated. This works again after you have signed out and in.",
 }
 
 
@@ -107,19 +107,13 @@ def seconds(took):
     return " ".join(([minutes(whole)] if whole else []) + (["%d second%s" % (rest, "" if rest == 1 else "s")] if rest else []))
 
 
-def size(n):
-    return "%.1f MB" % (n / 1e6) if n >= 100_000 else "%d KB" % max(1, round(n / 1000))
-
-
 def last_check(state, clock):
-    """"Last check 14:02, 25 seconds, 1.2 MB": the state's line; CLOCK(unix time) writes the time."""
+    """"Last check 14:02, 25 seconds": the state's line; CLOCK(unix time) writes the time."""
     if not state["when"]:
         return "Not checked yet"
     if not state["result"]:                     # nothing was checked: its window was closed then
         return "Open until %s" % clock(state["when"])
     line = "Last check %s, %s" % (clock(state["when"]), seconds(state["took"]))
-    if state["bytes"]:
-        line += ", " + size(state["bytes"])
     if state["messages"]:
         line += ", %d message%s" % (state["messages"], "" if state["messages"] == 1 else "s")
     ends = {rules.UNREACHABLE: "the site could not be reached", rules.SIGNED_OUT: "it asked for your sign-in",
@@ -131,12 +125,94 @@ def connected(state, clock):
     """The same for an app that stays connected."""
     if state["running"] != "stay":
         return "Not connected now"
-    if not state["result"]:
-        return "Connecting…"
-    if state["result"] == rules.OFFLINE:
-        return "Waiting for your connection to come back"
     if state["result"] == rules.UNREACHABLE:
-        return "The site does not answer since %s. KiteOS keeps trying." % clock(state["when"])
+        return "The site does not answer since %s. KiteOS tries again when your connection changes." % clock(state["when"])
     if state["result"] == rules.SIGNED_OUT:
         return "Waiting for your sign-in: open the app"
     return "Connected since %s" % clock(state["when"] or state["started"])
+
+
+# ------------------------------------------------------------ profiles --
+DEFAULT_SAID = "Your Brave. Signed in there is signed in here."
+FURTHER_SAID = "A Brave of its own, for a second account. What is signed in there counts for all its apps, and only there."
+NEW_SAID = "A Brave of its own, for a second account. All apps in it share one sign-in. The first one takes more memory, each further one little."
+COOKIES = "Clearing Brave's cookies signs you out here as well, also when Brave clears them by itself each time it is closed."
+
+
+ALONE_SAID = "A Brave of its own, as each web app had at first. Choose Default to share your Brave's sign-ins and memory."
+
+
+def said_of(profile_id, app=None):
+    """What a profile is; of the page of APP, which may be alone in one that 2026.12.24 made for it."""
+    if profile_id == store.DEFAULT:
+        return DEFAULT_SAID
+    one = store.profile(profile_id) if app is not None else None
+    return ALONE_SAID if one and one["old"] and [a["id"] for a in store.in_profile(profile_id)] == [app["id"]] else FURTHER_SAID
+
+
+def taken(other, profile_id):
+    """An app of the same address is in that profile."""
+    return "“%s” has this address in the profile “%s” already. For a second account choose another profile." % (
+        other["name"], store.profile_name(profile_id))
+
+
+def move(app, to, new=False):
+    """(title, text, button) of the question before APP goes to the profile TO (NEW: the name of one that is not made
+    yet)."""
+    was = store.profile_name(app["profile"])
+    there = "You sign in once more." if new else \
+        "You are signed in when you are signed in there in Brave, else you sign in once more." if to == store.DEFAULT else \
+        "You are signed in when another app has signed in to the same site there, else you sign in once more."
+    return ("Move “%s” to “%s”?" % (app["name"], to if new else store.profile_name(to)),
+            "%s What the site has stored in “%s” stays there, so you can move it back." % (there, was), "Move")
+
+
+def allow(app):
+    """(title, text), once, when an app is opened for the first time: Brave asks, and only Brave knows the answer."""
+    return "Messages from %s" % app["name"], ("When Brave asks whether it may show notifications, choose Allow. Without that "
+                                              "its messages do not come.")
+
+
+# ------------------------------------------- how long a check may last --
+SOONER = "This is judged from outside and can be wrong. If checks have missed messages, switch it off or give them longer."
+OUT_OF_RANGE = "It can be from 15 seconds to 30 minutes."
+
+
+def own_time(text):
+    """What a person writes for a time ("45 s", "2 min", "1:30", "4 minutes"): seconds; ValueError with words when it is
+    none, or too short or long. A bare number means minutes up to 30, else seconds."""
+    import re
+    text = " ".join(str(text or "").lower().replace(",", ".").split())
+    found = re.fullmatch(r"(\d{1,6}(?:\.\d{1,3})?) ?(s|sec|secs|seconds?|m|min|mins|minutes?)?", text, re.ASCII)
+    clock = re.fullmatch(r"(\d{1,2}):([0-5]\d)", text, re.ASCII)
+    if clock:
+        got = int(clock.group(1)) * 60 + int(clock.group(2))
+    elif found:
+        number, unit = float(found.group(1)), found.group(2) or ""
+        got = round(number * 60 if unit.startswith("m") or not unit and number <= 30 else number)
+    else:
+        raise ValueError("Write a time like 45 seconds, 2 minutes or 1:30.")
+    if not store.SHORTEST <= got <= store.LONGEST:
+        raise ValueError(OUT_OF_RANGE)
+    return got
+
+
+# --------------------------------------------- when a browser has gone --
+def brought_back(profile_id, opened, connected):
+    """(title, text) after a browser that crashed was started again. OPENED, CONNECTED: the names of the apps."""
+    who = "Brave" if profile_id == store.DEFAULT else "The profile “%s”" % store.profile_name(profile_id)
+    text = []
+    if opened:
+        text.append("%s %s open again." % (names(opened), "is" if len(opened) == 1 else "are"))
+    if connected:
+        text.append("%s %s connected again." % (names(connected), "is" if len(connected) == 1 else "are"))
+    return "%s stopped and was started again" % who, " ".join(text)
+
+
+def given_up(profile_id):
+    who = "Brave" if profile_id == store.DEFAULT else "The profile “%s”" % store.profile_name(profile_id)
+    return "%s keeps stopping" % who, "KiteOS has started it again twice and leaves it now. Open your web apps from Start."
+
+
+def names(some):
+    return some[0] if len(some) == 1 else "%s and %s" % (", ".join(some[:-1]), some[-1])

@@ -579,6 +579,7 @@ class kite_hang_t : public wf::plugin_interface_t
         core.connect(&on_mapped);
         core.connect(&on_unmapped);
         core.connect(&on_focus);
+        core.connect(&on_set_output);
         core.connect(&on_button);
         core.connect(&on_touch_down);
         core.connect(&on_touch_motion);
@@ -758,7 +759,7 @@ class kite_hang_t : public wf::plugin_interface_t
         if (out.ask_close)
         {
             auto asked = wf::ipc::find_view_by_id(out.ask_close);
-            if (asked && veils.count(asked->get_id()))
+            if (asked && asked->get_output() && veils.count(asked->get_id()))
             {
                 send("close-asked", asked, "close");
             }
@@ -771,7 +772,9 @@ class kite_hang_t : public wf::plugin_interface_t
         for (auto& view : wf::get_core().get_all_views())
         {
             auto tv = wf::toplevel_cast(view);
-            if (!tv || !view->is_mapped() || veils.count(view->get_id()) ||
+            // (One that kite-away keeps away: nobody sees it, and nobody is asked about it. When it is back it gets
+            // the keyboard, and on_focus() below marks it then.)
+            if (!tv || !view->is_mapped() || !view->get_output() || veils.count(view->get_id()) ||
                 (client_of(view).key != client))
             {
                 continue;
@@ -1046,13 +1049,29 @@ class kite_hang_t : public wf::plugin_interface_t
         }
     };
 
+    /** Put away (kite-away) while it was marked: no question about it, no veil. */
+    wf::signal::connection_t<wf::view_set_output_signal> on_set_output = [this] (wf::view_set_output_signal *ev)
+    {
+        if (ev->view && !ev->view->get_output())
+        {
+            unmark(ev->view->get_id(), "gone");
+        }
+    };
+
     wf::signal::connection_t<wf::keyboard_focus_changed_signal> on_focus =
         [this] (wf::keyboard_focus_changed_signal *ev)
     {
         auto view = wf::toplevel_cast(wf::node_to_view(ev->new_focus));
         if (view && !is_hung(view))
         {
-            try_ping(view, client_of(view), trigger_t::focus);
+            const auto ref = client_of(view);
+            if (ref.key && state.is_hung(ref.key))
+            {
+                mark_client(ref.key); // it was away when its program stopped
+                return;
+            }
+
+            try_ping(view, ref, trigger_t::focus);
         }
     };
 

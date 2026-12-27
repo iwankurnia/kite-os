@@ -113,6 +113,8 @@ def answer(path, query, site):
         return 302, {"Location": "file:///etc/passwd"}, b""
     if path == "/to-script":
         return 301, {"Location": "javascript:alert(1)"}, b""
+    if path == "/lead-on":                  # to another host, as the sign-in of many
+        return 302, {"Location": "http://127.0.0.1:%d/login" % site.port}, b""
     if path == "/refresh":
         return 200, html, '<meta http-equiv="refresh" content="0; url=/refresh2"><title>Moment</title>'
     if path == "/refresh2":
@@ -144,6 +146,12 @@ def answer(path, query, site):
         return 200, html, "<title>Deep" + "<a " * 200_000
     if path == "/inside":
         return 200, html, "<title>Out there</title><link rel=icon href='http://127.0.0.1:%d/router-secret.png' sizes=512x512>" % site.port
+    if path == "/untitled":
+        return 200, html, "<p>Hello</p>"
+    if path == "/watch":                    # says whether it believes to be seen, from its first line on
+        return 200, html, ("<title>Watch</title><script>const t = performance.now(), say = (w) => fetch('/log?sees=' + w + '-' + document.visibilityState + '-' +"
+                           "(document.hasFocus() ? 'focus' : 'blur') + '-' + Math.round(performance.now() - t)); say('start');"
+                           "document.addEventListener('visibilitychange', () => say('change')); setTimeout(() => say('later'), 5000);</script>")
     if path == "/deep.json":
         return 200, {}, b"[" * 200_000
     if path == "/deep":
