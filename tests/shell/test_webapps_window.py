@@ -273,18 +273,52 @@ def test_before_it_is_looked_at_unseen_somebody_says_that_it_may_send(window):
     win = window()
     win.show_app("chat1")
     page = win.page
-    assert "unseen" not in shown(page)                                  # (nothing is, while it is off)
+    assert "forever" not in shown(page)                                 # (nothing is, while it is off)
     page.set(background="times")
     turn()
-    assert words.FIRST_OPEN % "Chat" in shown(page) and words.THEN_SAY % "Chat" not in shown(page)
+    assert words.FIRST_OPEN % "Chat" in shown(page) and words.THEN_SAY not in shown(page)
     assert "Waiting until you have said" in shown(page) and not page.now.get_sensitive()
     store.note("chat1", opened=True)
-    assert turn(5, lambda: words.THEN_SAY % "Chat" in shown(page))
+    assert turn(5, lambda: words.THEN_SAY in shown(page))
     page.allowed()
     turn()
-    assert store.may_send(store.load("chat1")) and "unseen" not in shown(page).replace("you do not see it", "") and page.now.get_sensitive()
+    assert store.may_send(store.load("chat1")) and "forever" not in shown(page) and page.now.get_sensitive()
     store.note("chat1", asks=5)
     assert turn(5, lambda: "It has a question for you" in shown(page)) and not page.now.get_sensitive()
+
+
+def test_the_list_says_who_waits_and_leads_there(window):
+    from kitewebapps import brave
+    record(store, background="always", allowed="")
+    record(store, "mail1", name="Mail", url="https://mail.example.org/", background="times")
+    record(store, "off01", name="Off", url="https://off.example.org/", allowed="")
+    win = window()
+    assert shown(win).count(words.WAITS) == 1 and "Stays connected" not in shown(win) and "Looks for messages every" in shown(win)
+    win.show_app("chat1")
+    turn()
+    assert win.get_focus() in win.page.buttons_of(win.page.first)
+    store.note("chat1", opened=True)
+    win.show_app("chat1")
+    turn()
+    assert win.get_focus() in win.page.buttons_of(win.page.said_so)
+    win.show_list()
+    store.note("mail1", asks=5)
+    assert turn(5, lambda: "It has a question for you" in shown(win))
+    # in a further profile nobody is asked
+    one = store.new_profile("Work")
+    record(store, "work1", name="Chat (Work)", profile=one["id"], allowed="")
+    win.show_app("work1")
+    win.page.set(background="times")
+    turn()
+    assert store.may_send(store.load("work1")) and "forever" not in shown(win.page) and not brave.main_of(store.profile_dir(one["id"]))
+
+
+def test_what_is_kept_connected_says_why(window):
+    record(store, background="always")
+    store.note("chat1", running="stay", result="ok", kept=True)
+    win = window()
+    win.show_app("chat1")
+    assert words.KEPT in shown(win.page) and words.SILENT in shown(win.page)
 
 
 def test_of_another_person_it_waits_and_says_so(window, monkeypatch):

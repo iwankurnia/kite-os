@@ -23,6 +23,7 @@ class World:
         self.orders, self.told, self.titles, self.watched = [], [], False, 0
         self.orderly, self.hand, self.age, self.goes, self.focus = True, "", 99999, False, (1, "Terminal", "kite-terminal")
         self.brave, self.others, self.a_check, self.opened = True, set(), False, set()
+        self.behind, self.people = "", False    # what was in front before a window came; several persons in Brave
         self.pages, self.asks_first, self.scans = {}, set(), 0          # pid -> s of processor; windows that ask before they go
         self.net, self.is_saving, self.has_browser = (True, False, False), False, True
         self.battery = False
@@ -69,6 +70,12 @@ class World:
 
     def checking(self):
         return self.a_check
+
+    def several(self):
+        return self.people
+
+    def in_front_before(self, _number):
+        return self.behind
 
     def asked_for(self, ident):
         found = ident in self.opened
@@ -136,7 +143,7 @@ class World:
         """A window comes; its number."""
         self.number += 1
         view = {"id": self.number, "app_id": app_id or store.window_class(store.load(ident)), "title": title, "pid": pid, "away": away,
-                "geometry": {"x": 10, "y": 20, "width": 800, "height": 600}, "output": 1, "tiled": False, "minimized": False, "asks": False}
+                "geometry": {"x": 10, "y": 20, "width": 800, "height": 600}, "output": 1, "tiled": False, "minimized": False, "asks": False, "permission": False}
         self.views[self.number] = view
         self.keeper.mapped(dict(view))
         if away:
@@ -158,8 +165,8 @@ class World:
         else:
             self.close(number)
 
-    def asks(self, number, on=True):
-        self.views[number]["asks"] = on
+    def asks(self, number, on=True, permission=False):
+        self.views[number].update(asks=on, permission=permission)
         self.aways()
 
     def rename(self, number, title):
@@ -657,6 +664,17 @@ def test_a_page_that_could_not_be_loaded_is_opened_anew_when_the_network_is_back
     assert len(world.views) == 1 and world.names() == []                # one that was loaded sees for itself
 
 
+def test_a_list_that_comes_late_brings_no_window_back(world):
+    """What is away is told on another line than what has closed; either may be first."""
+    k, number = two(world)
+    late = [dict(world.views[number])]
+    world.close(number)
+    k.changed_away(late)
+    assert k.views == {}
+    world.go(webapps.LOST + webapps.BACK_OFF[0] + webapps.BETWEEN)
+    assert world.names() == [("stay", "chat1")]
+
+
 def test_more_unread_in_the_title_is_told_when_no_message_says_it(world):
     k, number = two(world)
     world.rename(number, "(3) Chat")
@@ -750,7 +768,7 @@ def test_a_connection_to_the_compositor_that_was_cut(world):
     k.read()
     world.keeper = keeping
     other = {"id": 999, "app_id": "brave-two.example.org__-Default", "title": "Two", "pid": 500, "geometry": None, "output": 1, "tiled": False,
-             "minimized": False, "asks": False}
+             "minimized": False, "asks": False, "permission": False}
     k.seen([other], [], list(world.keep))
     assert k.view_of("chat1") is None and k.view_of("chat2")["id"] == 999
     world.go(webapps.LOST + webapps.BACK_OFF[0] + webapps.BETWEEN)
@@ -869,6 +887,21 @@ def test_a_question_during_a_check(world):
     assert k.asking == set() and len(world.started) == 2
 
 
+def test_a_permission_that_is_asked_for_again_is_explained(world):
+    _k, number = two(world)
+    world.asks(number, permission=True)
+    (_ident, title, text, _), = world.told
+    assert title == "Chat asks for a permission" and "ended with its window" in text and "Remember my decision” choose “forever”, then “Allow”" in text
+
+
+def test_a_message_that_is_surely_its_own_says_that_it_may_send(world):
+    """Nobody has to come back to the page to say so."""
+    k = keeper(world, {"id": "chat1", "background": "times", "allowed": ""})
+    world.map("chat1")
+    k.heard("chat1", ("", "Ann", "Hi"))
+    assert store.may_send(store.load("chat1"))
+
+
 @pytest.mark.parametrize("before", [False, True])
 def test_a_browsers_message_that_was_clicked_brings_the_window_that_asks(world, monkeypatch, before):
     k, number = two(world)
@@ -892,7 +925,7 @@ def test_a_page_whose_process_has_gone_is_opened_anew(world):
     world.go(webapps.BETWEEN)
     world.end("chat1", took=0)
     world.pages = {7: 3.9, 8: 0.2, 9: 0.03}
-    world.go(webapps.PAGE)
+    world.go(webapps.PAGE[1])
     assert 8 in world.followed and 7 not in world.followed and 9 not in world.followed
     for turn, pid in enumerate((8, 9, 10)):
         assert store.state("chat1")["running"] == "stay"
@@ -905,9 +938,45 @@ def test_a_page_whose_process_has_gone_is_opened_anew(world):
         world.pages = {7: 3.9, pid + 1: 0.03}
         world.end("chat1", took=0)
         world.pages = {7: 3.9, pid + 1: 0.2}
-        world.go(webapps.PAGE)
+        world.go(webapps.PAGE[1])
     assert world.names() == []
     world.go(webapps.ENDED + webapps.BETWEEN)
+    assert world.names() == [("stay", "chat1")]
+
+
+def test_what_a_page_does_before_its_first_picture_counts(world):
+    """At that moment it has done most of its work; the empty process beside it is still being made."""
+    k = keeper(world, {"id": "chat1", "background": "always"})
+    world.go(webapps.BETWEEN)
+    world.pages = {8: 0.01, 9: 0.01}
+    k.is_being_made({"id": world.number + 1, "app_id": "brave-chat.example.org__-Default"})
+    world.pages = {8: 0.09, 9: 0.02}
+    world.end("chat1", took=0)
+    world.pages = {8: 0.1, 9: 0.05}
+    world.go(webapps.PAGE[1])
+    assert 8 in world.followed and 9 not in world.followed
+
+
+def test_a_page_that_dies_at_once_and_a_tab_that_comes_at_once(world):
+    keeper(world, {"id": "chat1", "background": "always"})
+    world.go(webapps.BETWEEN)
+    world.pages = {7: 3.0, 8: 0.03}
+    world.end("chat1", took=0)
+    world.pages = {7: 3.0, 8: 0.2, 9: 0.03}
+    world.go(webapps.PAGE[0])
+    world.pages = {7: 3.0, 8: 0.25, 9: 2.0}                             # somebody opens a tab, and it works more
+    world.go(webapps.PAGE[1] - webapps.PAGE[0])
+    assert 8 in world.followed and 9 not in world.followed
+    world.close(next(iter(world.views)))
+    world.go(webapps.LOST + webapps.BACK_OFF[0] + webapps.BETWEEN)
+    world.pages = {7: 3.0, 8: 0.03}
+    world.end("chat1", took=0)
+    world.pages = {7: 3.0, 8: 0.2, 9: 0.03}
+    world.go(webapps.PAGE[0])
+    world.pages = {7: 3.0, 9: 0.03}                                     # it has gone before anybody knew it
+    world.go(webapps.PAGE[1] - webapps.PAGE[0] + webapps.NEW)
+    assert world.views == {} and store.state("chat1")["result"] == rules.BROKEN
+    world.go(webapps.BETWEEN)
     assert world.names() == [("stay", "chat1")]
 
 
@@ -967,18 +1036,41 @@ def test_cancelled_it_is_an_ordinary_connection_again(world):
     """"Leave app?", Cancel, and closed later: the next reason to end it counts as the first did."""
     k, number = two(world)
     world.asks_first.add(number)
-    world.net = (True, False, True)                                     # a paid connection
-    k.changed()
+    store.change("chat1", url="https://chat.example.org/other")
+    k.read()
     world.go(webapps.ANSWER)
     assert world.shown(False) == ["chat.example.org"]
     world.asks_first.clear()
-    world.net = (True, False, False)
-    k.changed()
+    world.keep.add(world.views[number]["app_id"])
     world.by_person(number)
-    assert world.shown(True) == ["chat.example.org"]
-    world.net = (True, False, True)
-    k.changed()
+    store.change("chat1", url="https://chat.example.org/third")
+    k.read()
     assert world.views == {}
+
+
+def test_what_somebody_has_used_is_not_paused_and_never_jumps_up(world):
+    """It may have something typed in it, and would ask before it goes. One that nobody has touched is closed."""
+    record(store, "chat2", background="always", saver="off", url="https://two.example.org/", created=NOON)
+    k, number = two(world, saver="off")
+    world.go(webapps.BETWEEN)
+    world.end("chat2", took=0)
+    world.asks_first.add(number)
+    world.order("kite-away/bring", view_id=number)
+    world.go(webapps.NEW)
+    world.by_person(number)
+    world.is_saving = True
+    k.changed()
+    world.go(600)
+    assert world.shown(True) == ["chat.example.org"] and world.shown(False) == [] and store.state("chat1")["kept"]
+    world.is_saving = False
+    k.changed()
+    world.go(webapps.BETWEEN)
+    assert not store.state("chat1")["kept"] and world.names() == [("stay", "chat2")]
+    world.end("chat2", took=0)
+    store.change("chat1", background="off")                             # what a person switches off goes, and asks
+    k.read()
+    world.go(webapps.ANSWER)
+    assert world.shown(False) == ["chat.example.org"]
 
 
 def test_a_window_that_is_away_for_nobody_is_closed(world):
@@ -1024,6 +1116,27 @@ def test_an_app_of_another_person_is_left_alone(world):
     world.others = set()
     world.go(3000)
     assert ("check", "chat1") in [s[1:] for s in world.started]
+
+
+def test_who_has_just_come_is_known_a_little_later(world):
+    """Brave writes down who is in use some seconds after their window has come."""
+    world.people = True
+    k = keeper(world, {"id": "chat1", "background": "times"})
+    world.go(890)
+    world.map("chat1", app_id="brave-browser")
+    world.go(webapps.NEWCOMER - 1)
+    assert world.started == []
+    world.go(1 + webapps.SOON)
+    assert world.names() == [("check", "chat1")]
+    world.end("chat1")
+    app = store.load("chat1")
+    assert k.why_not(app) is None
+    world.map("chat1", app_id="brave-browser")
+    assert k.why_not(app) == rules.PERSON and k.why_not(dict(app, profile="work1", allowed="work1")) is None
+    world.go(webapps.NEWCOMER)
+    world.people = False
+    world.map("chat1", app_id="brave-browser")                          # one person only: nothing to wait for
+    assert k.why_not(app) is None
 
 
 # ---- its browser goes
@@ -1135,11 +1248,17 @@ def test_while_the_browser_is_being_updated_it_waits(world):
 def test_a_browser_that_starts_itself_again_shows_nobody_the_connected_ones(world):
     """"Relaunch" after an update opens the windows it had, the apps' among them."""
     three(world)
-    world.crash(orderly=True)
+    world.orderly = True
+    for number in list(world.views):
+        world.close(number)
+    world.followed.pop(500)()                                           # and the new one is there half a second later
     chat, mail = world.map("chat1", pid=600), world.map("mail1", pid=600)
     assert world.shown(True) == ["chat.example.org"] and world.shown(False) == ["mail.example.org"]
     world.go(webapps.EXIT + webapps.BETWEEN)
     assert {chat, mail} <= set(world.views)
+    world.go(webapps.AGAIN)
+    world.map("chat1", pid=600)                                         # (a pop-out of its page, a minute later, is seen)
+    assert world.shown(False) == ["chat.example.org", "mail.example.org"]
     # but one that a person has asked for is theirs
     world.crash(600, orderly=True)
     world.opened.add("chat1")
@@ -1147,9 +1266,21 @@ def test_a_browser_that_starts_itself_again_shows_nobody_the_connected_ones(worl
     assert world.shown(False) == ["chat.example.org"]
 
 
-@pytest.mark.parametrize("idents", [("chat1", "mail1", "work1"), ("mail1",)])
-def test_restore_after_a_crash_opens_nothing_twice(world, idents):
-    three(world)
+def test_a_put_away_window_is_put_away_once(world):
+    """After a crash the connected app came back expected, unseen: what comes next is not the browser's doing."""
+    k = three(world)
+    world.crash()
+    world.go(webapps.CRASH + webapps.BETWEEN)
+    for ident in ("mail1", "work1"):
+        world.end(ident, took=0)
+    k.away_now = {world.number + 1}                                     # (which of the two lines is first, nobody knows)
+    world.end("chat1", took=0)
+    pop_out = world.map("chat1")
+    assert not world.views[pop_out]["away"]
+
+
+def after_a_crash(world):
+    k = three(world)
     world.crash()
     world.go(webapps.CRASH)
     for ident in ("mail1", "work1"):
@@ -1157,23 +1288,42 @@ def test_restore_after_a_crash_opens_nothing_twice(world, idents):
     world.go(webapps.BETWEEN)
     world.end("chat1", took=0)
     world.go(30)
-    first = set(world.views)
-    pop_out = world.map("mail1", title="mail.example.org/call")         # no window of Brave's own yet: nobody can have pressed Restore
-    world.go(10)
-    assert pop_out in world.views
-    first.add(pop_out)
-    world.map("mail1", app_id="brave-browser")
-    pop_out = world.map("mail1", title="A call")
-    world.go(10)
-    first.add(pop_out)
+    return set(world.views)
+
+
+@pytest.mark.parametrize("idents", [("chat1", "mail1", "work1"), ("mail1",)])
+def test_restore_after_a_crash_opens_nothing_twice(world, idents):
+    first = after_a_crash(world)
+    first.add(world.map("mail1", app_id="brave-browser"))
+    world.behind = "brave-browser" if len(idents) == 1 else ""          # its question is there, and was pressed
     for ident in idents:                                                # "Restore": all of them once more, at one moment
-        world.map(ident, title=store.load(ident)["url"].split("://")[1])
+        world.map(ident)
     world.go(5)
-    assert {n for n, v in world.views.items() if v["app_id"] != "brave-browser"} == first
+    assert set(world.views) == first
+    world.map("mail1")                                                  # it can be pressed once only
     world.go(60)
-    pop_out = world.map("mail1", title="mail.example.org/call")         # it can be pressed once only
+    assert len(world.views) == len(first) + 1
+
+
+def test_a_call_in_a_window_of_its_own_is_never_closed(world):
+    """A page's pop-outs have the app's id, and are called by their address while they load."""
+    after_a_crash(world)
+    for title in ("mail.example.org/call", "Call"):
+        count = len(world.views)
+        world.behind = "brave-mail.example.org__-Default"               # it was pressed in the app
+        world.map("mail1", title=title)
+        world.go(60)
+        assert len(world.views) == count + 1
+    count = len(world.views)
+    world.map("mail1", app_id="brave-browser")
+    world.map("mail1")                                                  # with a window of Brave's own somewhere
     world.go(60)
-    assert pop_out in world.views
+    assert len(world.views) == count + 2
+    world.go(webapps.CRASHED)                                           # and the crash is over some time
+    world.behind = "brave-browser"
+    world.map("mail1")
+    world.go(60)
+    assert len(world.views) == count + 3
 
 
 def test_minimised_it_comes_back_minimised(world):
@@ -1292,6 +1442,23 @@ def test_a_click_with_brave_open_is_left_to_brave_first(world, monkeypatch):
     click(monkeypatch, k)                                               # and when nothing comes, the app does
     world.go(2)
     assert world.shown(True) == []
+
+
+def test_a_click_brings_no_other_app_that_has_a_question(world, monkeypatch):
+    record(store, "team1", background="always", url="https://team.example.org/", created=NOON)
+    k, number = two(world)
+    world.go(webapps.BETWEEN)
+    world.end("team1", took=0)
+    team = next(n for n in world.views if n != number)
+    world.map("chat1", app_id="brave-browser")
+    world.asks(team)
+    click(monkeypatch, k)
+    world.go(2)
+    assert world.shown(True) == ["team.example.org"]
+    world.asks(team, on=False)
+    click(monkeypatch, k)
+    world.asks(team)                                                    # nor one that asks just now
+    assert world.shown(True) == ["team.example.org"]
 
 
 def test_a_click_when_its_window_has_gone(world, monkeypatch):

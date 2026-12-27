@@ -76,6 +76,20 @@ def make_app():
         image.set_pixel_size(size)
         return image
 
+    def waits_for(app):
+        """What the person has to do before the app is looked into again, or ""."""
+        if app["background"] == store.OFF:
+            return ""
+        return words.WAITS if not store.may_send(app) else words.REASON[rules.ASKS] if store.state(app["id"])["asks"] else ""
+
+    def marked(image):
+        """An app's picture with the mark of one that waits for somebody, as on the taskbar."""
+        over, dot = Gtk.Overlay(), Gtk.Box(halign=Gtk.Align.END, valign=Gtk.Align.START)
+        kiteui.add_class(dot, "kite-webapp-waits")
+        over.add(image)
+        over.add_overlay(dot)
+        return over
+
     def drawn_by_kiteos(url):
         """The name of KiteOS's own drawing of a well-known service, when the icon theme in use has one."""
         name = lookup.drawn(url)
@@ -450,7 +464,7 @@ def make_app():
         def refresh(self):
             apps = store.every_app()
             missing = brave.find() is None
-            now = [(a["id"], a["name"], a["icon"], a["url"], a["background"], a["every"], a["profile"]) for a in apps] + [missing] + [
+            now = [(a["id"], a["name"], a["icon"], a["url"], a["background"], a["every"], a["profile"], waits_for(a)) for a in apps] + [missing] + [
                 p["name"] for p in store.profiles()]
             if now == self.seen:
                 return
@@ -477,7 +491,8 @@ def make_app():
                     b = button("Open", lambda a=app: self.window.open_app(a), compact=True)
                     b.set_sensitive(not missing)
                     b.get_accessible().set_name("Open %s" % app["name"])
-                    row = kiteui.Row(app["name"], self.line(app), icon=picture_of(app, 32), control=b,
+                    waits = waits_for(app)
+                    row = kiteui.Row(app["name"], waits or self.line(app), icon=marked(picture_of(app, 32)) if waits else picture_of(app, 32), control=b,
                                      on_activate=lambda i=app["id"]: self.window.show_app(i))
                     row.get_accessible().set_name("%s, settings" % app["name"])
                     self.rows[app["id"]] = card.add_row(row)
@@ -789,7 +804,7 @@ def make_app():
             choice.pack_start(self.better, False, False, 0)
             # nothing is opened unseen before a person has said that the site may send messages
             self.first = kiteui.banner(words.FIRST_OPEN % app["name"], button=button("Open", lambda: window.open_app(self.app), compact=True))
-            self.said_so = kiteui.banner(words.THEN_SAY % app["name"], button=button("Yes, it does", self.allowed, compact=True))
+            self.said_so = kiteui.banner(words.THEN_SAY, button=button("Yes", self.allowed, compact=True))
             for step in (self.first, self.said_so):
                 step.show_all()
                 step.set_no_show_all(True)
@@ -816,7 +831,7 @@ def make_app():
 
             # -- notifications, look, data
             tell = kiteui.Card()
-            tell.add_row(kiteui.Row("Show its notifications", "Off: it shows none, open or closed.", control=switch(
+            tell.add_row(kiteui.Row("Show its notifications", words.SILENT, control=switch(
                 app["notifications"], lambda v: self.set(notifications=v))))
             look = kiteui.Card()
             self.named = kiteui.Row("Name", app["name"], control=button("Change…", self.rename, compact=True))
@@ -869,6 +884,18 @@ def make_app():
             walk(widget)
             return found
 
+        @staticmethod
+        def buttons_of(widget):
+            found = []
+
+            def walk(w):
+                if isinstance(w, Gtk.Button):
+                    found.append(w)
+                elif isinstance(w, Gtk.Container):
+                    w.forall(walk)
+            walk(widget)
+            return found
+
         def connect_instead(self):
             self.background.set_active_id(store.ALWAYS)
             self.set(background=store.ALWAYS)
@@ -880,7 +907,11 @@ def make_app():
             return [("rare", "Half as often"), ("off", "Not at all")]
 
         def begin(self):
-            (self.open if self.open.get_sensitive() else self.background.group.get_children()[0]).grab_focus()
+            step = self.said_so if self.said_so.get_visible() else self.first if self.first.get_visible() else None
+            if step is not None:                # what the list has sent somebody here for
+                next(w for w in self.buttons_of(step)).grab_focus()
+            else:
+                (self.open if self.open.get_sensitive() else self.background.group.get_children()[0]).grab_focus()
             if not self.app["looked_up"]:
                 proxy, ident = kiteproxy.env(), self.app["id"]
                 kiteui.run_async(lambda: made.look_again(ident, proxy))      # its file tells when something was found
@@ -892,6 +923,9 @@ def make_app():
             if "background" in what:
                 what["saver"] = ""              # (what was chosen for the other way means something else for this one)
             app = store.change(self.app["id"], **what)
+            if app is not None and "background" in what and app["profile"] != store.DEFAULT:
+                brave.permit(app["profile"])
+                app = store.load(app["id"])
             if app is None:
                 self.window.show_list()
                 return
@@ -959,7 +993,10 @@ def make_app():
                         if here:
                             self.profile.set_sensitive(True)
                         if code == 0:           # (also when somebody has left this page meanwhile)
-                            store.change(app["id"], profile=self.profile.get(), **more)
+                            to = self.profile.get()
+                            store.change(app["id"], profile=to, **more)
+                            if to != store.DEFAULT:
+                                brave.prepare(to)       # (nobody is asked for permissions there)
                             if here:
                                 self.refresh()
                             return
@@ -1017,7 +1054,7 @@ def make_app():
             if why is not None and not busy:
                 self.last.set_subtitle(words.REASON[why])
             elif mode == store.ALWAYS:
-                self.last.set_subtitle("The app is open" if who == "open" else words.connected(state, clock))
+                self.last.set_subtitle("The app is open" if who == "open" else words.KEPT if state["kept"] else words.connected(state, clock))
             elif busy:
                 self.last.set_subtitle("Looking now…")
             elif self.said:

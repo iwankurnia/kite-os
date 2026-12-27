@@ -201,6 +201,37 @@ def test_removing_leaves_nothing_but_the_sign_in(tmp_path):
     assert not any(one["id"] in p for p in [os.path.join(d, n) for d, _s, f in os.walk(tmp_path) for n in f])
 
 
+def rules_of(ident):
+    with open(os.path.join(store.profile_dir(ident), store.profile_folder(ident), "Preferences")) as f:
+        return json.load(f)["profile"]["content_settings"]["exceptions"]["notifications"]
+
+
+def test_in_a_further_profile_nobody_is_asked(monkeypatch):
+    """Its folder is KiteOS's own. What a person has chosen in Brave stays, and nothing is written while it runs."""
+    one = store.new_profile("Work")
+    app = made.add("https://chat.example.org/", name="Chat", profile=one["id"])
+    assert store.may_send(app) and rules_of(one["id"]) == {"https://chat.example.org:443,*": {"setting": 1}}
+    monkeypatch.setattr(brave, "main_of", lambda _folder: 77)
+    mail = made.add("https://mail.example.org/", name="Mail", profile=one["id"])
+    assert not store.may_send(mail) and len(rules_of(one["id"])) == 1       # asked as anywhere, until Brave starts again
+    monkeypatch.setattr(brave, "main_of", lambda _folder: 0)
+    path = os.path.join(store.profile_dir(one["id"]), store.profile_folder(one["id"]), "Preferences")
+    with open(path) as f:
+        have = json.load(f)
+    have["profile"]["content_settings"]["exceptions"]["notifications"]["https://mail.example.org:443,*"] = {"setting": 2}
+    have["zoom"] = 5
+    store.write(path, json.dumps(have))
+    brave.prepare(one["id"])
+    assert rules_of(one["id"])["https://mail.example.org:443,*"] == {"setting": 2} and store.may_send(store.load(mail["id"]))
+    with open(path) as f:
+        assert json.load(f)["zoom"] == 5
+    store.forget_profile(one["id"])                                         # cleared: the permissions went too
+    brave.prepare(one["id"])
+    assert rules_of(one["id"]) == {"https://chat.example.org:443,*": {"setting": 1}, "https://mail.example.org:443,*": {"setting": 1}}
+    default = made.add("https://chat.example.org/", name="Chat")
+    assert not store.may_send(default)                                      # in the person's own Brave they are asked
+
+
 def test_what_cannot_be_deleted_is_said(tmp_path, monkeypatch):
     one = store.new_profile("Work")
     theirs = tmp_path / "theirs"
@@ -284,6 +315,10 @@ def test_which_process_has_the_page():
     assert brave.page_of(before, {1: 44.0, 2: 0.3, 3: 2.0, 4: 0.03}) == 2
     assert brave.page_of({}, {5: 0.04, 6: 0.9}) == 6 and brave.page_of({}, {}) == 0
     assert brave.page_of({1: 40.0}, {1: 41.0}) == 1                     # it shares the one of its site
+    first = {1: 44.0, 2: 0.3, 3: 2.0, 4: 0.03}
+    assert brave.page_after(before, first, {**first, 4: 5.0}) == (2, False)           # a tab that somebody opened since
+    assert brave.page_after(before, first, {1: 44.0, 3: 2.0, 4: 0.03}) == (0, True)
+    assert brave.page_after(before, {1: 40.0, 2: 0.06, 3: 2.0}, {1: 40.0, 2: 0.9, 3: 2.0, 5: 3.0}) == (2, False)    # a slow start
 
 
 def test_a_further_profile_is_a_brave_of_its_own_and_only_the_owner_can_look():
@@ -299,7 +334,7 @@ def test_a_further_profile_is_a_brave_of_its_own_and_only_the_owner_can_look():
     store.write(path, json.dumps({"browser": {"zoom": 2}}))
     brave.prepare(one["id"])
     with open(path) as f:
-        assert json.load(f) == {"browser": {"zoom": 2}}         # set once, when it was new: then it is the person's
+        assert json.load(f)["browser"] == {"zoom": 2}           # set once, when it was new: then it is the person's
 
 
 def test_a_lock_of_a_computer_with_another_name_does_not_stop_it():

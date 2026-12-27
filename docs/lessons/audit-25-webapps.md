@@ -87,3 +87,79 @@ Decisions on 1, 3, 4, 5, 6, 7, 8, 11, 12 and 14 are the coordinator's. Each mend
 **Found on the way:** a window that somebody had moved came back after a crash where it had first opened, when the browser's end was heard before its windows' (now and then on a busy computer): the shell waits a second for them now. A page's second question ("Save as") came up on the screen when its window had closed two tenths of a second earlier: a check waits two seconds after the first.
 
 **Runs:** tests/webapps/run with Brave 159.1.101.68 and the plug-ins 0.5.49: all of it. After the new rule for messages: all but one line, which the test itself had got wrong; that part twice more, mended. 36 mutations of the mends: 35 caught at once, the last after one more test.
+
+# Second look (28 December 2026, by the auditor, at 7a23f4ee with the plug-ins 0.5.49)
+
+The same scenes again with the real Brave, and new ones ([e30] to [e56], same folder). **Not yet: five of the new ones (22 to 26) want mending first.**
+
+| # | | Seen now |
+|---|---|---|
+| 1 | holds for the embargo | the check ends at the question, no second one: `ignore_count` 1. **But see 22** |
+| 2 | holds | page's process killed 12 s after the window came: made anew, messages again. In the first 8 s it does not: 28 |
+| 3 | holds | refused, `last_used` stays, the link opens with the right person. In the first seconds after a change of person it still flips (33) |
+| 4, 5 | hold | a tab's message with no app window is Brave's, also when the app is silent; clicked, no second window |
+| 6 | holds | brought back with its question. See 30 |
+| 7 | **"Relaunch" does not hold, "Restore" does** | see 24. Restore: nothing twice |
+| 8 | holds | late window away, no focus. **But see 26** |
+| 9 | holds | moved with Brave open: there in 12 s |
+| 10 | holds | 40.4 s beside ten titles a second |
+| 11 | not cured, bearable | said honestly at "Now and then", but five lines long: "Each check is in Brave's history, and “Reopen closed tab” may open the app. Stay connected does without." says it |
+| 12 | holds | not moved, said; moved also after Back |
+| 13, 14, 20 | by reading | |
+| 15, 16, 17, 18, 19 | hold | |
+| 21 | by the builder's tests | |
+| tests | hold | all six that had survived are caught now |
+
+## New
+| | What happens | How it was seen | Cause | Mend |
+|---|---|---|---|---|
+| **22, critical** | **"Choose Allow" is not enough.** Brave's question has a line "Remember my decision", and it stands at **"until I close this site"**. Half a minute after the window has closed the permission is gone. So "Now and then" never gets a message, and "Stay connected" loses it at each sign-in, crash or end of Brave: the app "has a question for you" each time | [e40], [e41]: Allow as offered, "Yes, it does"; `permission_lifetime.expirations` in Preferences; window closed, 35 s later no permission, the question again. Brave ended and there again: `default`, "Ask has a question for you". With "forever" it lasts | words.py `allow`, `FIRST_OPEN` | Say it, in the page and in the notification: "When Brave asks, choose **forever** under “Remember my decision”, then Allow." In a further profile KiteOS can write the permission itself when "Yes" is pressed (its own folder, Brave not running), as 2026.12.24 did. When an app that had been allowed asks again, say why: "Its permission has ended. Choose forever this time" |
+| **23, high** | **A check ends the person's Brave, with all its tabs, when Brave stands still for 20 s.** Every second start of Chromium kills a browser that does not answer; a person who sees nothing move does not start it again, KiteOS does, unseen. On 4 GB that swaps, or just after waking, that is when it would happen | [e54]: Brave stopped, a check begun: 20 s later Brave is gone | away.py `Window.open`/`start`: the start waits for ever. (2026.12.24 had a Brave of its own for it) | When that Brave runs already, the start is over in a moment: after 10 s end it (SIGTERM to its group), then "it did not work". Look at the group, as the start script and the scope stand before it. The same for `stay`. (Not tried) |
+| **24, high** | **The first "Relaunch" brings the connected apps' windows up, and they stay.** The next ones within a minute do not | [e50] once, [e51]: first of four; new windows 0.4 to 0.5 s after the old Brave had gone | K `mapped`: since the mend for places `died()` runs 1 s (`NEW`) after the end; `was_away` is set there, too late, and is then left over for the next time | Note who was away at once, when the descriptor says that the browser has ended; only the rest may wait. The pretended World wants a new browser half a second later |
+| **25, high** | **After a crash the first pop-out of an app is closed after a second:** a call in Teams, a message being written, a sign-in window. Any time later that day, with one ordinary Brave window open | [e33]: crash, 30 s, `window.open(…, 'popup')` of a page that takes 2.5 s: gone; the second one stays. Before a crash: stays. (Not with a port in the address: `first` has none, so the tests with localhost cannot see it) | K `double`: a single window "called by its address" is taken for one of Restore's; every new window is called so while its page loads, and `crashed` has no end | Only when several apps' windows come at once, or when an ordinary Brave window (its question) was in front and not the app's own; and `crashed` ends after ten minutes. One app twice does less harm than a call that closes |
+| **26, high** | **Opened, and nothing happens.** After a check that gave up, a click on the app does nothing, nor the second and third; after 20 s it works | [e55]: Brave late, check over, its window come and closed; three clicks in 24 s: no window | away.py `_open_seen`: the note "unseen" stays when `open()` fails or is stopped, and counts for ten minutes if Brave runs | Clear the note in a `finally`; if somebody's click relies on it, look after 3 s and start it all the same |
+| 27, medium | **Sentences.** (a) "Off: it shows none, open or closed." With a Brave window open they are shown, as Brave's: the owner's whole day. (b) "WhatsApp may send messages now?" – "Yes, it does" do not fit: "Did you choose Allow?" – "Yes". (c) The list says "Stays connected" while it waits for that, and nothing calls one back to the page after allowing | [e40], pictures | U, words.py | (a) "Off: none are shown. While a Brave window is open, they may still come in Brave's name." (c) List: "Waits for you". A message that is surely the app's proves the permission: note it as allowed then, and nobody has to come back |
+| 28, low | A tab opened in the first 8 s of a connected window is taken for its page when it works more: closed, the app is made anew for nothing [e30]. A page that dies in these 8 s is never missed: "Connected since" [e4] | | brave.py `page_of` | Look twice (3 and 8 s), take the one that is the same; none alive that worked: broken |
+| 29, low | While Teams has a question, a click on WhatsApp's message brings Teams too [e52] | | K `browser_clicked` | In `clicked` only the app's own window |
+| 30, low | The charger is pulled, or the connection is a paid one: a connected app with something typed in it jumps to the front with "Leave app?" [e56] | | K `end` for `paused` | For these two reasons let it be when it asks |
+| 31, low | The connection in use is marked as paid: noticed only when something else changes (10 s: not) [e43] | | quick.py `Status` has no `notify::metered` | Add it |
+| 32, low | "… is in front of you now": the message itself covers it (picture) | | U `move` | "Its window asks something. Answer it there …" |
+| 33, low | Another person of Brave's opened less than some 10 s ago: `Local State` does not know it yet, a check still makes the app's person the one in use [e20] | | brave.py `person_in_use` | None known but time: no check in the first half minute after an ordinary window has come |
+
+## What held
+- **The day, Brave open all the time:** WhatsApp and Teams in Default, a second WhatsApp in "Work". Right names each time, two accounts told apart; the silent one in "Work" silent. A click brings the app's window: away, open behind another, minimised. Over a full screen window nothing comes up. A question: told once, orange button, a click on it opens the app with the question there.
+- **The shell ended by force:** all windows known again, messages go on. A crash 15 s later: back after some 30 s.
+- **A page that alerts every second:** one notification, also after it was answered and closed.
+- **Battery saver:** gone and back in 5 s. A pretended sleep and the lock: the same window, its timers go on.
+- **Cookies cleared on exit:** true as the page says it, signed out once Brave has ended, not before. **Policies:** KiteOS's own file was in force in all runs; it switches "Continue running background apps" off, so Brave ends with its last window.
+- **Keyboard only, high contrast:** the new steps are reached in order and pressed; edges, ring and words clear.
+- **Upgrade from 2026.12.24** with the final code: as in the first round, allowed without a word. **With the compositor of before:** nothing opened unseen, the page and "Check now" say why, windows open, close and come back after a crash.
+- **"Leave app?"** holds up no sign-out: the shell closes nothing when it ends (by reading).
+
+## Not proved
+Real accounts; a Brave that stands still by itself; what real sites ask, and when; the paid connection beyond 31.
+
+# What was done after the second look (28 December 2026)
+
+"Real": a scene in tests/webapps/run, with Brave 159 and the plug-ins 0.5.49.
+
+| | Done |
+|---|---|
+| **7, 24** | Who was away is written down at the moment the browser ends, not a second later, and is forgotten when it has been used. Real: "Relaunch" twice, away each time |
+| **22** | The page, the notification at the first opening and the one when it asks again say it in the order it is met: “Remember my decision”, “forever”, “Allow”. In further profiles KiteOS writes the permission itself while their Brave does not run; one that a person has set there stays. Asks an allowed app's site again, it is said why. Real: "forever" pressed in Brave's own question, 35 s without a window, still allowed; in a further profile `granted` without a question |
+| **23** | Before a start: is the Brave that runs stopped, or known to the compositor as not responding, it is not asked. A start that has not handed over after 10 s is ended with its group (its script and itself), unless it has become the browser itself meanwhile. For checks, connections and clicks; a person hears "Brave does not answer". Real, with a stopped Brave: our start gone after 10 s, his Brave there after 24 s, and with its window when it went on |
+| **25** | A single window is Restore's only when one of Brave's own was in front before it; the rule ends after ten minutes and after its first use. Real: the first pop-out after a crash stays |
+| **26** | The note goes when the check gives up, however that ends. A click that relies on a window which is just coming looks for 3 s and then starts another; whatever comes after a click is expected no more, so it is seen. Real: the first click |
+| 27 | (a) "Off: none are shown. While a window of Brave's own is open, they may still come in Brave's name." (b) "Did you choose “forever” and “Allow”?" [Yes]; a message that is surely the app's answers it too. (c) "Waits for you: open it once" in the list, a mark on its picture, and a click leads to the button |
+| 28 | Two looks, at 3 and at 8 s: what had worked at the first is the page; is it gone at the second, the window is made anew |
+| 29 | Only the window of the app whose message it was. A message that stayed Brave's: any that asks |
+| 30 | See WEBAPPS-SHARED, "What somebody has used is not paused". What is typed cannot be seen from outside, so it goes by "somebody has had this window". That keeps some apps connected in Battery saver that need not be. Real |
+| 31 | `notify::metered` |
+| 32 | "Its window asks something. Answer it there, close the window, then try again." |
+| 33 | No check in the first 30 s after a window of a Brave with several people. "Check now" does not wait for that |
+| 11 | "Each check is in Brave's history, and “Reopen closed tab” may open the app. Stay connected does without." |
+
+**Found on the way:** what is away is told on a line of its own, and could come after the news that the window had closed: the shell then believed in a window that was gone, said "Connected", and did not open it again (seen when Battery saver ended). A closed window's number is not taken back any more. And of a fresh Brave's first two processes the wrong one could be taken for the page, as that has done most of its work before its first picture: the processes are noted when the window says whose it is, some tenths of a second before. A further profile that was cleared has its permissions written again.
+
+**Runs (28 December, d64b2b42):** the whole of tests/webapps/run with Brave 159.1.101.68 and the plug-ins 0.5.49: 83 of 83, nothing changed after it but these lines. Notify, Web Apps, taskbar, checkin and quick settings' tests: 499. 23 mutations of the mends: 22 caught at once, the last after its test was made sharper. The whole suite was not run.
+Learnt for such runs: a desk that nobody touches locks its own screen after ten minutes and then takes no keys; one command inside a desk has ten minutes; Brave asks questions of its own after crashes, and with two tabs.

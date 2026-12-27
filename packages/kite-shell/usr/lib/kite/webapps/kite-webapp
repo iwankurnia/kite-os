@@ -29,10 +29,16 @@ def open_window(app, url=None):
         url = None
     if not store.state(app["id"])["opened"]:
         store.note(app["id"], opened=True)
-        if app["notifications"]:
+        if app["notifications"] and not store.may_send(app):
             from kitewebapps import send, words
             send.notify(app, *words.allow(app), answer=True)
-    away.open_seen(app, url)
+    try:
+        away.open_seen(app, url)
+    except away.Gone as e:
+        from kitewebapps import send, words
+        print("kite-webapp: %s" % e, file=sys.stderr)
+        send.notify(app, *words.stands_still(app), answer=True)
+        return 4
     if not app["looked_up"]:                    # added while its site could not be read: once more
         from kitewebapps import made
         sys.path.append(os.path.join(os.path.dirname(HERE), "ui"))

@@ -14,6 +14,8 @@ The owner after one evening with it: "each app should sharing runtime and sessio
 - **Clearing the browser's cookies signs out every app in Default.** Say it where the profile is chosen.
 - Messages belong to an app by the session they come from and the site's address; two apps of one host by the longest path.
 - **Never let a site ask something where nobody sees it.** Browsers count an unanswered permission question as a no and stop asking. On the phone the browser is ours: show such a question as a notification of the app, or hold it until the app is opened. First permission, then background.
+- **A permission has a length.** Brave offers "until I close this site" first: gone with the window. Give an app's site its notifications for good, or say so where one is asked.
+- **Never start a second engine on a profile whose engine stands still:** Chromium's takes the first for dead after 20 s and ends it.
 - **The page's process can end alone** (the kernel takes it first when memory is short). WebKit says so (`web-process-terminated`): load the page again, twice in ten minutes at most, and say "connected" only while it lives.
 - **A message belongs to an app only when that is certain.** WebKit gives `show-notification` with the view it came from: there it always is. The desktop has only the site's address: a message is called the app's when that is likely, but kept back (a silent app, too many) only when it is sure.
 - A window that is asked to close may stay with "Leave this page?" on it: look after some seconds, and show it.

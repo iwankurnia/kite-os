@@ -46,12 +46,14 @@ CRASH, EXIT = 2, 20             # s before what was there comes back: after a cr
 FRESH = 60                      # s: a browser whose program is younger is just being updated
 SETTLE = 5                      # s after a title has changed: some blink
 OUT = 15                        # s a page has to want a sign-in before it is said
+NEWCOMER = 30                   # s
 SAID = 15                       # s: a message that came so shortly before says what the number in the title says
 NEW = 1                         # s: a window that is put away so soon was opened that way, not closed by a person
 ASKED = 3                       # s after somebody has clicked a message of the browser: its window may ask to be seen
-PAGE = 8                        # s after a window has come: which process has its page is seen by what has worked since
+PAGE = 3, 8                     # s after a window has come: which process has its page is seen by what has worked since
 ANSWER = 3                      # s after a window was closed: is it still there, it asks whether to leave the page
 STRAY = 6                       # s: a window that is away for nobody (a check that was killed, a window that came late)
+CRASHED = 600                   # s after a crash in which somebody may press "Restore"
 AGAIN = 60                      # s after a browser has gone: windows that a new one opens by itself are the old ones
 TOGETHER = 3                    # s: "Restore" opens the windows of all apps at once
 CLICK = 1200                    # ms the browser gets to do something with a click on a message
@@ -270,7 +272,7 @@ class Real:
         from . import wf
         self.keeper = keeper
         able = wf.methods() >= {"kite-away/list", "kite-away/watch"}
-        self.watches = [wf.Watch(self.event, ["view-mapped", "view-unmapped"], again=self.look)]
+        self.watches = [wf.Watch(self.event, ["view-app-id-changed", "view-mapped", "view-unmapped"], again=self.look)]
         if able:
             self.watches.append(wf.Watch(self.event, method="kite-away/watch", again=self.look))
         self.able = able
@@ -297,14 +299,14 @@ class Real:
         return {"id": v.get("id"), "app_id": v.get("app_id") or v.get("app-id") or "", "title": v.get("title") or "",
                 "pid": v.get("pid") or 0, "geometry": v.get("geometry"), "output": v.get("output-id"),
                 "tiled": bool(v.get("tiled-edges")) or bool(v.get("fullscreen")), "minimized": bool(v.get("minimized")),
-                "asks": bool(v.get("asks") or v.get("popup"))}
+                "asks": bool(v.get("asks") or v.get("popup")), "permission": bool(v.get("popup")) and not v.get("asks")}
 
     def event(self, event):
         kind, v = event.get("event"), event.get("view") or {}
         if kind == "kite-away/changed":
             self.keeper.changed_away([self.view(a) for a in event.get("away") or []])
         elif v.get("role") == "toplevel" or kind != "view-mapped":
-            {"view-mapped": self.keeper.mapped, "view-unmapped": self.keeper.unmapped,
+            {"view-app-id-changed": self.keeper.is_being_made, "view-mapped": self.keeper.mapped, "view-unmapped": self.keeper.unmapped,
              "view-title-changed": self.keeper.titled}.get(kind, lambda _v: None)(self.view(v))
 
     def hear_titles(self, on):
@@ -314,6 +316,15 @@ class Real:
         elif not on and self.titles is not None:
             self.titles.close()
             self.titles = None
+
+    def in_front_before(self, number):
+        """The app id of the window that had the keyboard before the window NUMBER came, or ""."""
+        from . import wf
+        try:
+            others = [v for v in wf.views() if v["id"] != number]
+        except (wf.Error, AttributeError, KeyError, TypeError):
+            return ""
+        return (others[0].get("app-id") or "") if others else ""
 
     def order(self, method, **data):
         from . import wf
@@ -399,6 +410,10 @@ class Real:
     def is_brave(self):
         from kitewebapps import brave
         return brave.prefix() == "brave"
+
+    def several(self):
+        from kitewebapps import brave
+        return brave.several()
 
     def in_use(self, app):
         from kitewebapps import brave
@@ -493,6 +508,9 @@ class Keeper:
         self.ended = False
         self.views = {}                 # id -> a window of an app: Real.view()'s, with "ident", "away", "profile"
         self.recent = []                # [(when, view)]: that have just gone
+        self.coming = {}                # id of a window that is being made -> the processes at that moment
+        self.gone_ids = set()           # numbers of windows that have closed: what is away is told on a line of its own, and
+        #                                 may come later than that. No number comes twice
         self.away_now = set()           # the ids of all windows that are away
         self.kept = set()               # the app ids whose windows go away when they are closed
         self.browsers = set()           # the pids that are followed
@@ -502,9 +520,11 @@ class Keeper:
         self.timers = set()
         self.heard_at, self.messages = {}, {}
         self.asking = set()             # ids of apps whose page has a question
+        self.clicked_for = None
         self.clicked_at = -999          # when a message of the browser's own was clicked
         self.was_away = {}              # id -> until when a window of it that comes by itself is one that was away
         self.crashed = {}               # profile -> its browser crashed: "Restore" may open the windows once more
+        self.newcomer = -999            # when the last of them came, in a Brave with several people
         self.ordinary = set()           # the pids of browsers that have shown a window of their own
         self.remade = {}                # id -> rules.Comebacks, of pages that ended
         self.able = self.world.watch(self)
@@ -565,7 +585,7 @@ class Keeper:
         return self.rules.reason(app, self.rules.Now(
             window=view is not None and not view["away"], online=online, portal=portal, metered=metered,
             saving=self.world.saving(), browser=self.world.browser(), able=self.able, is_brave=self.world.is_brave(),
-            person=self.world.in_use(app), asks=app["id"] in self.asking))
+            person=self.world.in_use(app) and (app["profile"] != self.store.DEFAULT or self.world.steady() - self.newcomer >= NEWCOMER), asks=app["id"] in self.asking))
 
     # ---- the windows ----
     def view_of(self, ident):
@@ -588,29 +608,43 @@ class Keeper:
         if any(v["away"] and v["ident"] not in self.connections for v in self.views.values()):
             self.after(STRAY, self.strays)
 
+    def is_being_made(self, view):
+        """A window has said whose it is; its first picture takes a while. Its page has done nothing yet, so this is the time
+        to see which processes there are, to know its own later."""
+        app = self.store.find(view["app_id"], known())
+        if app is not None and view["id"] not in self.views and not self.ended:
+            self.coming = {view["id"]: self.world.renderers(app["profile"])}
+
     def mapped(self, view, news=True):
         """A window has come. (Not NEWS: it was there before this shell.)"""
         app = self.store.find(view["app_id"], known())
-        if app is None and view["pid"] in self.browsers and news:
+        if app is None and view["app_id"].startswith("brave-browser"):
             self.ordinary.add(view["pid"])
+            if news and self.world.several():   # (whose it is, Brave writes down some seconds later)
+                self.newcomer = self.world.steady()
+                self.after(NEWCOMER, self.free)
         if app is None or view["id"] in self.views or self.ended:
             return
         ident, now = app["id"], self.world.steady()
         self.views[view["id"]] = view = dict(view, ident=ident, away=view["id"] in self.away_now, profile=app["profile"], since=now,
-                                             news=news, asked=False, first=view["title"], page=0, before=None)
+                                             news=news, asked=False, behind="", used=False, page=0, before=None)
         if view["pid"] and view["pid"] not in self.browsers and self.world.follow(
-                view["pid"], lambda p=view["pid"]: self.after(NEW, lambda: self.died(p))):      # (what its windows were last, comes a moment later)
+                view["pid"], lambda p=view["pid"]: self.has_ended(p)):
             self.browsers.add(view["pid"])
         self.messages[ident] = self.rules.Messages(now, self.store.state(ident)["greeted"])
         if news:
             view["asked"] = self.world.asked_for(ident)
+            if view["away"] or view["asked"]:
+                self.was_away.pop(ident, None)
             if not view["away"] and self.was_away.get(ident, 0) > now and not view["asked"]:
                 del self.was_away[ident]        # the browser has opened again what it had: nobody has asked to see it
                 self.world.order("kite-away/put", view_id=view["id"])
                 self.after(STRAY, self.strays)
-            self.after(1, lambda: self.double(view["id"]))
-            view["before"] = self.world.renderers(app["profile"])
-            self.after(PAGE, lambda: self.find_page(view["id"]))
+            if self.crashed.get(app["profile"]):
+                view["behind"] = self.world.in_front_before(view["id"])
+                self.after(1, lambda: self.double(view["id"]))
+            view["before"] = self.coming.pop(view["id"], None) or self.world.renderers(app["profile"])
+            self.after(PAGE[0], lambda: self.look_at_pages(view["id"]))
         place = self.places.pop(ident, None)
         if place and not view["away"]:
             if not place["tiled"] and place["geometry"]:
@@ -631,6 +665,8 @@ class Keeper:
     def seen_by_somebody(self, number):
         """A window that can be seen: its question is where a person can answer it."""
         view = self.views.get(number)
+        if view is not None and not view["away"]:
+            view["used"] = True
         if view is not None and not view["away"] and view["ident"] in self.asking:
             self.store.note(view["ident"], asks=0)
             self.look_at_questions()
@@ -638,30 +674,41 @@ class Keeper:
 
     def double(self, number):
         """After a crash the browser asks in its first own window whether to restore what it had. The apps' windows are
-        there already then, and come once more, all at one moment, called by their address as nothing is loaded yet. The
-        older one of each stays. (What a page opens by itself has the app's id too: it comes alone, later or before.)"""
+        there already then, and come once more, all at one moment: the older one of each stays. A page's pop-outs (a call, a
+        message being written) have the app's id too, and nobody may close them: a single window is Restore's only when it
+        came while a window of the browser's own was in front, as its question is."""
         view = self.views.get(number)
-        if view is None or not self.crashed.get(view["profile"]) or view["pid"] not in self.ordinary:
+        if view is None or view["pid"] not in self.ordinary or not self.crashed.get(view["profile"]) or \
+                self.world.steady() - self.crashed[view["profile"]] > CRASHED:
             return
 
         def is_double(v):
             return v["news"] and not v["asked"] and v["pid"] == view["pid"] and abs(v["since"] - view["since"]) < TOGETHER and any(
                 o["ident"] == v["ident"] and o["app_id"] == v["app_id"] and o["since"] < v["since"] - TOGETHER for o in self.views.values())
         found = [v for v in self.views.values() if is_double(v)]
-        if len({v["ident"] for v in found}) > 1 or found == [view] and view["first"].startswith(self.every[view["ident"]]["url"].split("/")[2]):
-            self.crashed[view["profile"]] = False
+        if len({v["ident"] for v in found}) > 1 or found == [view] and view["behind"].startswith("brave-browser"):
+            self.crashed[view["profile"]] = 0
             for v in found:
                 self.close_view(v["id"])
 
     # ---- the process of its page ----
-    def find_page(self, number):
+    def look_at_pages(self, number):
+        view = self.views.get(number)
+        if view is not None and view["before"] is not None:
+            first = self.world.renderers(view["profile"])
+            self.after(PAGE[1] - PAGE[0], lambda: self.find_page(number, first))
+
+    def find_page(self, number, first):
         from kitewebapps import brave
         view = self.views.get(number)
         if view is None or view["before"] is None:
             return
-        pid = brave.page_of(view["before"], self.world.renderers(view["profile"]))
+        pid, gone = brave.page_after(view["before"], first, self.world.renderers(view["profile"]))
         view["before"] = None
-        if pid and self.world.follow(pid, lambda: self.page_gone(number, pid)):
+        if gone:
+            view["page"] = -1
+            self.page_gone(number, -1)
+        elif pid and self.world.follow(pid, lambda: self.page_gone(number, pid)):
             view["page"] = pid
 
     def page_gone(self, number, pid):
@@ -708,6 +755,7 @@ class Keeper:
         was = self.views.pop(view["id"], None)
         if was is None:
             return
+        self.gone_ids.add(view["id"])
         if view.get("geometry") and view.get("output") is not None:
             was.update(geometry=view["geometry"], output=view["output"], tiled=view["tiled"])
         self.recent.append((now, was))
@@ -720,11 +768,12 @@ class Keeper:
 
     def changed_away(self, away):
         """The compositor says which windows are away now."""
+        away = [v for v in away if v["id"] not in self.gone_ids]
         self.away_now = {v["id"] for v in away}
         for view in away:
             if view["id"] not in self.views:
                 self.mapped(view)
-        self.questions({v["id"] for v in away if v["asks"]})
+        self.questions({v["id"]: v["permission"] for v in away if v["asks"]})
         for number, view in list(self.views.items()):
             is_away = number in self.away_now
             if is_away == view["away"]:
@@ -744,26 +793,27 @@ class Keeper:
             self.connect()
             self.settle(view["ident"])
 
-    def browser_clicked(self):
-        self.clicked_at = self.world.steady()
-        waiting = [n for n, v in self.views.items() if v["away"] and v["asks"]]
+    def browser_clicked(self, ident=None):
+        """A message was clicked, of the app IDENT (None: of nobody known): its page may ask for its window now."""
+        self.clicked_at, self.clicked_for = self.world.steady(), ident
+        waiting = [n for n, v in self.views.items() if v["away"] and v["asks"] and ident in (None, v["ident"])]
         if len(waiting) == 1:                   # it had asked before, and does not say so twice
             self.world.order("kite-away/bring", view_id=waiting[0])
 
     def questions(self, asking):
-        """ASKING: the windows that are away and wait for an answer. Of a connected app it is told, once; a check sees it
+        """ASKING: the windows that are away and wait for an answer, and whether to Brave's own question. Of a connected app it is told, once; a check sees it
         itself, and ends."""
         for number, view in list(self.views.items()):
             asks, view["asks"] = view["asks"], number in asking
             if not view["asks"] or asks:
                 continue
-            if self.world.steady() - self.clicked_at < ASKED:
+            if self.world.steady() - self.clicked_at < ASKED and self.clicked_for in (None, view["ident"]):
                 self.world.order("kite-away/bring", view_id=number)     # its message was clicked: here it is
             elif view["ident"] in self.connections and view["ident"] not in self.asking:
                 from kitewebapps import words
                 self.store.note(view["ident"], asks=self.world.now())
                 self.look_at_questions()
-                self.world.tell(self.every[view["ident"]], *words.asking(self.every[view["ident"]]))
+                self.world.tell(self.every[view["ident"]], *words.asking(self.every[view["ident"]], asking[number]))
 
     def titled(self, view):
         have = self.views.get(view["id"])
@@ -812,7 +862,7 @@ class Keeper:
             self.show(view)                     # nobody else can have sent it: at once
             return
         front = self.world.front()
-        self.browser_clicked()
+        self.browser_clicked(ident)
 
         def then():
             now, there = self.world.front(), self.view_of(ident)
@@ -856,6 +906,8 @@ class Keeper:
         state = self.store.state(ident)
         if not state["proved"]:
             self.store.note(ident, proved=True)
+        if not self.store.may_send(self.every[ident]):      # it does: nobody has to come back to say so
+            self.store.change(ident, allowed=self.store.where(self.every[ident]))
         self.count(ident)
         take = self.messages.setdefault(ident, self.rules.Messages(now - self.rules.Messages.GREETING - 1))
         what = take.take(words, now)
@@ -866,6 +918,15 @@ class Keeper:
         return "drop" if what == "drop" else "show"         # (nothing is kept quiet that a person waits for)
 
     # ---- the browser has gone ----
+    def has_ended(self, pid):
+        """The browser PID has ended this moment. One that starts itself again ("Relaunch") shows its windows within half a
+        second: which of them were away has to be known then. What they were last comes from the compositor a moment later."""
+        now = self.world.steady()
+        self.was_away = {i: t for i, t in self.was_away.items() if t > now}
+        self.was_away.update({v["ident"]: now + AGAIN for v in list(self.views.values()) + [v for t, v in self.recent if now - t < LOST + NEW]
+                              if v["pid"] == pid and v["away"]})
+        self.after(NEW, lambda: self.died(pid))
+
     def died(self, pid):
         """The browser with the pid PID has ended, with all its windows."""
         self.browsers.discard(pid)
@@ -875,15 +936,15 @@ class Keeper:
         lost = [v for v in self.views.values() if v["pid"] == pid] + [v for t, v in self.recent if v["pid"] == pid and now - t < LOST + NEW]
         self.recent = [(t, v) for t, v in self.recent if v["pid"] != pid]
         for view in lost:
+            self.gone_ids.add(view["id"])
             if self.views.pop(view["id"], None) is not None and not view["away"]:
                 self.left(view)
         if not lost:
             return
         profile, by_hand = lost[0]["profile"], self.world.by_hand(pid)
         crashed = not by_hand and not self.world.in_order(profile, pid)
-        self.crashed[profile] = crashed
+        self.crashed[profile] = now if crashed else 0
         self.ordinary.discard(pid)
-        self.was_away.update({v["ident"]: now + AGAIN for v in lost if v["away"]})
         opened = list({v["ident"]: v for v in lost if not v["away"] and v["ident"] in self.every}.values())
         connected = [a["id"] for a in self.of(self.store.ALWAYS) if a["profile"] == profile and a["id"] in self.connections]
         for ident in {v["ident"] for v in lost}:
@@ -1123,7 +1184,11 @@ class Keeper:
                     link.record = link.known = self.matters(app)
                     link.since = self.world.steady()
                     self.settle(app["id"])
-                if why in paused:
+                # (one that somebody has used may have something typed in it: it would ask before it goes, and come up)
+                kept = why in (self.rules.METERED, self.rules.SAVER) and view["away"] and view["used"]
+                if kept != self.store.state(app["id"])["kept"]:
+                    self.store.note(app["id"], kept=kept)
+                if why in paused and not kept:
                     self.end(app["id"])
                 continue
             if why is None and not link.timer and not link.starting and wanted is None:

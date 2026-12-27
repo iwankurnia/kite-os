@@ -79,7 +79,11 @@ def add(url, name="", kind="letter", source=None, colour="", scope="", looked_up
                created=int(store.now()), looked_up=looked_up, **more)
     if store.web_address(url) is None:
         raise ValueError("no address")
-    return dress(app, kind, source)
+    app = dress(app, kind, source)
+    if app["profile"] != store.DEFAULT:
+        from . import brave
+        brave.prepare(app["profile"])           # (a further profile's folder is KiteOS's own: its site may send at once)
+    return store.load(app["id"])
 
 
 def rename(app, name):

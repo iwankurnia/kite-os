@@ -21,6 +21,9 @@ VIEWS, FOCUS, SHUT, EVENTS = "window-rules/list-views", "window-rules/focus-view
 COMES = 25                      # s until Brave must have shown the window
 EXPECTED = 600                  # s that it stays expected: one that comes late must not come up over somebody's work
 ALL_OF_IT = 2.0                 # s from a page's question to the closing of its window
+HANDS_OVER = 10                 # s a start may take to give its window to the Brave that runs. After 20 s Chromium takes that one
+                                # for dead and ends it, with every tab somebody has in it
+SOON = 3                        # s that somebody's click relies on a window that was being opened for a check
 OPENING = 20                    # s in which a second start of the same app is the first one's impatience
 SHELL = os.environ.get("KITE_SHELL_DIR") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "shell")
@@ -35,7 +38,7 @@ class Stopped(Exception):
 
 
 class Asks(Exception):
-    """The page has a question that nobody sees."""
+    """The page has a question that nobody sees. Its argument: may it be about a permission (Brave's own pop-up)?"""
 
 
 # --------------------------------------------------------- the windows --
@@ -165,27 +168,40 @@ def open_seen(app, url=None):
     os.makedirs(store.run_dir(), mode=0o700, exist_ok=True)
     with open(os.path.join(store.run_dir(), "opening.lock"), "w") as turn:
         fcntl.flock(turn, fcntl.LOCK_EX)
-        _open_seen(app, url)
+        relies = _open_seen(app, url)
+    end = time.monotonic() + SOON
+    while relies and where(app) is None:
+        if time.monotonic() > end:              # it does not come: another one, then
+            is_opening(app["id"], "person")
+            start(app, url)
+            return
+        time.sleep(0.1)
+    if relies:
+        bring(app)
 
 
 def _open_seen(app, url):
+    """True when it relies on a window that is just being opened, unseen, for a check."""
     ident = app["id"]
     if url is None:
         if bring(app):
-            return
-        who, since = opening(ident)
-        if who == "person" and since < OPENING:
-            return                              # (clicked twice)
-        if who == "unseen" and since < EXPECTED and brave.processes(app["profile"]):
-            try:                                # the one that comes for a check is theirs now
-                call(EXPECT, app_id=store.window_class(app), seconds=0)
-            except Gone:
-                pass
-            is_opening(ident, "person")
-            bring(app)                          # (it may have come this very moment)
-            return
+            return False
+    who, since = opening(ident)
+    if url is None and who == "person" and since < OPENING:
+        return False                            # (clicked twice)
+    try:                                        # whatever comes now is theirs, and not to be put away
+        call(EXPECT, app_id=store.window_class(app), seconds=0)
+    except Gone:
+        pass
     is_opening(ident, "person")
-    start(app, url)
+    if url is None and who == "unseen":
+        return True
+    try:
+        start(app, url)
+    except Gone:
+        is_opening(ident, "")
+        raise
+    return False
 
 
 def start(app, url=None, *more):
@@ -193,7 +209,56 @@ def start(app, url=None, *more):
     profile of ours), not as the one app, which is only the first in it: no limits, no lower priority."""
     app = with_person(app)
     brave.prepare(app["profile"])
-    return run(brave.window_command(brave.find(), app, url) + list(more), app["profile"])
+    running = _main(app["profile"])
+    if running and not answers(running):
+        raise Gone("Brave does not answer")
+    child = run(brave.window_command(brave.find(), app, url) + list(more), app["profile"])
+    if running:
+        _hand_over(child, app["profile"])
+    return child
+
+
+def _main(profile):
+    return next((pid for pid, main in brave.processes(profile).items() if main), 0)
+
+
+def answers(pid):
+    """Does the browser PID do anything at all? No: it was stopped, or the compositor has seen that it does not react."""
+    try:
+        with open(os.path.join(brave.PROC, str(pid), "stat")) as f:
+            if f.read().rsplit(")", 1)[1].split()[0] in "Tt":
+                return False
+        return not any(v.get("pid") == pid for v in call("kite-hang/state").get("views") or [])
+    except (Gone, OSError, IndexError, AttributeError):
+        return True                             # (not known)
+
+
+def _hand_over(child, profile):
+    """CHILD, a start of ours, gives its window to the Brave that runs, and is over in a moment. When it is not, that Brave
+    stands still. Then the start is ended, only what we have started, long before it ends the person's Brave."""
+    end = time.monotonic() + HANDS_OVER
+    while time.monotonic() < end:
+        try:
+            child.wait(0.2)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        main = _main(profile)
+        try:
+            if main and os.getpgid(main) == child.pid:
+                return                          # the other one had just ended, and this is the browser now
+        except OSError:
+            pass                                # (it ends this moment)
+    try:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            os.killpg(child.pid, sig)           # (its start script, and itself)
+            try:
+                child.wait(1)
+            except subprocess.TimeoutExpired:
+                pass
+    except OSError:
+        pass
+    raise Gone("Brave does not answer")
 
 
 def with_person(app):
@@ -276,14 +341,14 @@ def slowness():
 class Window:
     """One window of APP that nobody sees."""
 
-    KNOWN = 6                   # s after which it is known which process has the page
+    LOOKS = 3, 8                # s after which it is looked which process has the page
 
     def __init__(self, app, clock=time.monotonic):
         self.app, self.clock, self.view, self.stopping = app, clock, None, False
         self.known = store.index(store.every_app())
         # Those with a page. Brave keeps an empty one ready, takes it for the next page and makes a new one.
         self.before = {p for p in brave.processes(app["profile"]) if processor([p]) >= brave.YOUNG}
-        self.pages, self.page = brave.renderers(app["profile"]), 0
+        self.pages, self.first, self.page, self.settled = brave.renderers(app["profile"]), None, 0, False
         self.wake_r, self.wake_w = os.pipe()
         self.events = Events()
 
@@ -307,22 +372,31 @@ class Window:
         if self.look() is None:
             call(EXPECT, app_id=store.window_class(self.app), seconds=EXPECTED)
             is_opening(self.app["id"], "unseen")
-            child = start(self.app)
-            end = self.clock() + COMES
-            while self.look() is None:
-                child.poll()
-                if self.clock() >= end:
-                    raise Gone("no window came")
-                self.wait(min(1.0, end - self.clock()))
-            is_opening(self.app["id"], "")
+            try:
+                child = start(self.app)
+                end = self.clock() + COMES
+                while self.look() is None:
+                    child.poll()
+                    if self.clock() >= end:
+                        raise Gone("no window came")
+                    self.wait(min(1.0, end - self.clock()))
+            finally:                            # (nobody's click may rely on a window that does not come any more)
+                if opening(self.app["id"])[0] == "unseen":
+                    is_opening(self.app["id"], "")
         self.came = self.clock()
         return self.view["away"]
 
     def lives(self):
         """Is the process of its page there? A window stays when only that has ended, when memory ran short for example,
         and looks as before."""
-        if not self.page and self.clock() - self.came >= self.KNOWN:
-            self.page = brave.page_of(self.pages, brave.renderers(self.app["profile"]))
+        since = self.clock() - self.came
+        if self.first is None and since >= self.LOOKS[0]:
+            self.first = brave.renderers(self.app["profile"])
+        elif not self.settled and since >= self.LOOKS[1]:
+            self.settled = True
+            self.page, gone = brave.page_after(self.pages, self.first, brave.renderers(self.app["profile"]))
+            if gone:
+                return False
         return not self.page or os.path.exists(os.path.join(brave.PROC, str(self.page), "stat"))
 
     def used(self):
@@ -390,7 +464,7 @@ def look(app, here):
         if not view["away"]:                    # somebody has opened it: from now on it is theirs
             return rules.OPENED, "", 0
         if view.get("asks") or view.get("popup"):
-            raise Asks
+            raise Asks(bool(view.get("popup")) and not view.get("asks"))
         # (whatever woke it: one tick of the processor in a tenth of a second would look like work)
         if here.clock() - measured >= quiet.EVERY:
             measured = here.clock()
@@ -412,7 +486,7 @@ def check(app, window=Window):
     """One look at APP, from its start to its end; the state is written. Its result."""
     ident, started = app["id"], store.now()
     store.note(ident, running="check", started=started)
-    result, title, messages, here = rules.BROKEN, "", 0, None
+    result, title, messages, here, permission = rules.BROKEN, "", 0, None, False
     ends = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
 
     def early(*_):
@@ -427,8 +501,8 @@ def check(app, window=Window):
         result, title, messages = look(app, here)
     except Stopped:
         result = rules.OPENED
-    except Asks:
-        result = rules.ASKS
+    except Asks as e:
+        result, permission = rules.ASKS, e.args[0]
         time.sleep(ALL_OF_IT)                   # (a second one may be on its way, and would come up when its window has gone)
     except (Gone, OSError) as e:
         print("kite-webapp: %s: %s" % (ident, e), flush=True)
@@ -441,11 +515,11 @@ def check(app, window=Window):
         _listen(ident, False)
         for sig, before in ends.items():
             signal.signal(sig, before)
-    ended(app, result, title, messages, started)
+    ended(app, result, title, messages, started, permission)
     return result
 
 
-def ended(app, result, title, messages, started):
+def ended(app, result, title, messages, started, permission=False):
     """Write a check down, and say what is to be said: how many are unread, when no message said it, and once when it
     has failed three times in a row."""
     ident = app["id"]
@@ -475,7 +549,7 @@ def ended(app, result, title, messages, started):
     store.note(ident, **state)
     if tell or result == rules.ASKS:
         from . import words
-        send.notify(app, *(words.asking(app) if result == rules.ASKS else words.failing(app, result)))
+        send.notify(app, *(words.asking(app, permission) if result == rules.ASKS else words.failing(app, result)))
 
 
 def tell_count(app, state, count):

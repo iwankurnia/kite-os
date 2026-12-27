@@ -150,6 +150,15 @@ def answer(path, query, site):
         return 200, html, "<title>Ask</title><script>setTimeout(() => navigator.geolocation.getCurrentPosition(() => 0, () => 0), 4000)</script>"
     if path == "/alert":
         return 200, html, "<title>Alert</title><script>setTimeout(() => alert('Hello'), 4000)</script>"
+    if path == "/permission":
+        return 200, html, ("<title>Permission</title><script>fetch('/log?before=' + Notification.permission); setTimeout(() => { fetch('/log?asked=1');"
+                           "Notification.requestPermission().then((a) => fetch('/log?answer=' + a)); }, 1500)</script>")
+    if path == "/pop":
+        return 200, html, ("<title>Pop</title><body style='height:90vh' onclick=\"window.open('/slow-page?' + Date.now(), '_blank', "
+                           "'popup,width=500,height=400')\">")
+    if path == "/draft":
+        return 200, html, ("<title>Draft</title><textarea style='width:90%;height:300px' autofocus></textarea><script>"
+                           "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x'; })</script>")
     if path == "/untitled":
         return 200, html, "<p>Hello</p>"
     if path == "/watch":                    # says whether it believes to be seen, from its first line on
