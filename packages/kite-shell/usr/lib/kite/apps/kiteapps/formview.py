@@ -21,6 +21,7 @@ REACH = 14                          # pixels around it that take a finger or the
 NEAR = 6                            # pixels beside a small field that still mean it
 STEP, BIG = 2.0, 1.06               # an arrow key moves a mark by so many points, or makes it so much larger
 CONTROL_MOST = 60000                # letters a control is given (0.2 s; an entry takes 65,535 and cuts the rest off)
+BATCH = 1000                        # lines of a list that are made at a time
 PIECE = 20000                       # letters of a longer text that are shown at a time
 SIGN_WIDTH = 160.0                  # points: a signature that has no box to fit
 
@@ -45,9 +46,7 @@ class Choices(Gtk.TreeView):
 
     def __init__(self, options, chosen, several, wrap):
         super().__init__(headers_visible=False, enable_search=False)
-        store = Gtk.ListStore(str)
-        for option in options:
-            store.append((" ".join(option.split("\n"))[:400] or " ",))
+        self.options, self.busy, store = options, False, Gtk.ListStore(str)
         words = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
         column = Gtk.TreeViewColumn("", words, text=0)
         longest = max(options, key=len, default="")[:400]
@@ -60,7 +59,10 @@ class Choices(Gtk.TreeView):
         if column.get_sizing() == Gtk.TreeViewColumnSizing.FIXED:
             self.set_fixed_height_mode(True)
         self.set_model(store)
-        self.several, self.busy, self.changed = several, False, None
+        self._more(BATCH)
+        self.work = GLib.idle_add(self._rest, priority=GLib.PRIORITY_LOW) if len(options) > BATCH else 0
+        self.connect("destroy", self._gone)
+        self.several, self.changed = several, None
         self.choice = self.get_selection()
         self.choice.set_mode(Gtk.SelectionMode.MULTIPLE if several else Gtk.SelectionMode.SINGLE if not wrap else Gtk.SelectionMode.BROWSE)
         self.show_chosen(chosen)
@@ -68,20 +70,39 @@ class Choices(Gtk.TreeView):
         self.connect("button-press-event", self._press)
         self.connect("key-press-event", self._key)
 
+    def _more(self, upto):
+        """The lines up to number UPTO at least."""
+        store = self.get_model()
+        for option in self.options[len(store):upto]:
+            store.append((" ".join(option.split("\n"))[:400] or " ",))
+
+    def _rest(self):
+        """The other lines, a batch at a time while nothing else is to be done."""
+        self._more(len(self.get_model()) + BATCH)
+        self.work = self.work if len(self.get_model()) < len(self.options) else 0
+        return self.work != 0
+
+    def _gone(self, _view):
+        if self.work:
+            GLib.source_remove(self.work)
+            self.work = 0
+
     def chosen(self):
         return tuple(path.get_indices()[0] for path in self.choice.get_selected_rows()[1])
 
     def show_chosen(self, chosen):
         busy, self.busy = self.busy, True
         self.choice.unselect_all()
+        self._more(max(chosen, default=-1) + 1)
         for n in chosen:
             self.choice.select_path(Gtk.TreePath(n))
         self.busy = busy
 
     def go(self, n, choose=True):
         """The keyboard to line N; CHOOSE: that is a choice, too."""
-        if not 0 <= n < len(self.get_model()):
+        if not 0 <= n < len(self.options):
             return
+        self._more(n + 1)
         kept, self.busy = self.chosen(), not choose or self.busy
         self.set_cursor(Gtk.TreePath(n), None, False)
         if not choose:
@@ -112,7 +133,7 @@ class Choices(Gtk.TreeView):
         if not self.several or event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
             return False
         path = self.get_cursor()[0]
-        now, last = path.get_indices()[0] if path else 0, len(self.get_model()) - 1
+        now, last = path.get_indices()[0] if path else 0, len(self.options) - 1
         if event.keyval in (Gdk.KEY_space, Gdk.KEY_KP_Space, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             self.turn(now)
             return True

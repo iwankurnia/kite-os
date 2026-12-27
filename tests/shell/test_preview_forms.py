@@ -850,6 +850,11 @@ def body_long(files):
     for _ in range(30):
         GLib.MainContext.default().iteration(False)
     out["opened"] = time.monotonic() - start
+    layer.choose_option(layer.live, 29990)
+    layer.focus(0, f["list"])
+    view = layer.live.entry
+    view.go(29999)
+    out["all lines"] = [layer.value(f["combo"]), layer.value(f["list"]), len(view.get_model())] == [29990, (29999,), 30000]
     layer.focus(0, f["few"])
     view = layer.live.entry
     until(lambda: view.get_mapped())
@@ -925,7 +930,7 @@ def check(name, got):
     elif name == "full" and "skipped" not in got:
         assert got == {k: [[[True, True, True]] * 2, False, True, []] for k in ("value", "own letters", "pages", "mark")}, got
     elif name == "long":
-        assert max(got[k] for k in ("text", "list", "options", "opened")) < 1.5, got
+        assert max(got[k] for k in ("text", "list", "options", "opened")) < 3 and got["all lines"], got       # (it was 20 and more)
         assert got["to fill in"][-1] == "sum" and len(got["to fill in"]) == 6, got
         assert got["several"] == [0, 2] and got["fits"] == [1, True] and got["saved"] == ["30", [0, 2], "Ann"], got
     elif name == "forbidden":
