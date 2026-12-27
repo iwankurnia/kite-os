@@ -5605,7 +5605,7 @@ the auditors' reports: the ends of **docs/lessons/audit-safety.md** and **docs/l
 
 ## Everything that was still open, two audits, and Recent (2026-12-27, for KiteOS 2026.12.22 and 2026.12.23)
 
-@STATE@ kite-shell 2.1.92, kite-system 1.5.26, kite-storage 1.3.22, kite-wayfire 0.9.0-5+kite4, kite-wayfire-plugins 0.5.44, kite-machines 1.1.3, kite-notes 1.1.8, kite-phone 1.3.29, kite-firewall 1.0.4. **2026.12.22** was 2026.12.21 and the first half of Recent (kite-shell 2.1.91).
+**Released, Latest** (tag on 8039e45d; run 52046337021, its packages job repeated once as GitHub refused a download for some seconds; before it the whole build with an encrypted install, run 52037251595). kite-shell 2.1.92, kite-system 1.5.26, kite-storage 1.3.22, kite-wayfire 0.9.0-5+kite4, kite-wayfire-plugins 0.5.44, kite-machines 1.1.3, kite-notes 1.1.8, kite-phone 1.3.29, kite-firewall 1.0.4. **2026.12.22** was 2026.12.21 and the first half of Recent (kite-shell 2.1.91).
 
 Owner: "Do still open one, audit and fix ALL the finding.... the release them. I WANT EVERYTHING FIXED"; "can we make it 2 release, one including the recent apps, one the full release"; "in release 23 please look start menu recent closely", "try open it from pinned apps".
 The list with what was done: **docs/NEXT-2026-12-27.md**; how, per area: **docs/lessons/all-{compositor,language,storage,apps}.md**; the auditors' reports with their second looks: **docs/lessons/audit-22-{safety,use}.md**. Only what the next session needs is here.
