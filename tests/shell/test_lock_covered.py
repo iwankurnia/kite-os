@@ -213,3 +213,43 @@ def test_a_lock_screen_that_is_gone_for_good_is_noticed(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_SESSION_ID", "3")
     covered.note_locked(False)
     assert not covered.left_locked()
+
+
+# -------------------------------------------- a compositor without time --
+def patience(answers, begin=100.0):
+    """When the screen counts as covered, seconds after "locked", with a compositor that is busy as ANSWERS(t) says."""
+    p, now = covered.Patience(begin), begin + covered.LIMIT
+    for _ in range(200):
+        again = p.wait(now, lambda: answers(now - begin))
+        if not again:
+            return now - begin
+        now += again
+    raise AssertionError("for ever")
+
+
+def test_a_screen_that_is_off_is_not_waited_for():
+    assert patience(lambda _t: False) == covered.LIMIT
+
+
+def test_a_compositor_without_time_is_waited_for_and_then_draws():
+    """2026.12.26: the computer went to sleep with the desktop on its screen."""
+    at = patience(lambda t: t < 8)
+    assert 8 + covered.Patience.AFTER <= at + 0.31 and at < 8 + covered.Patience.AFTER + 0.7
+
+
+def test_but_not_for_ever():
+    assert patience(lambda _t: True) <= covered.Patience.MOST + 0.31
+
+
+def test_only_no_answer_counts_as_no_time(monkeypatch):
+    from kiteshell import wf
+
+    def answers(error):
+        def call(*_a, **_k):
+            if error:
+                raise error
+            return {}
+        monkeypatch.setattr(wf, "call", call)
+        return covered.compositor_busy()
+    assert answers(wf.Busy("no time")) is True
+    assert answers(wf.Error("no such method")) is False and answers(None) is False

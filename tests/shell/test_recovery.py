@@ -831,8 +831,88 @@ def test_lock_watcher_never_gives_up_and_counts_afresh(lock):
     step = lock.next_step(lock.REFUSED, False, True, 0.1, 20)
     assert step[0] == "again" and step[1] == lock.REFUSED_MAX
     assert lock.next_step(lock.UNLOCKED, True, True, 5, 3) == ("done", lock.UNLOCKED)
-    assert lock.next_step(1, False, False, 0.2, 0) == ("done", lock.CANNOT)   # never covered the screen
     assert not hasattr(lock, "RESTARTS")
+
+
+def test_a_lock_screen_that_ends_before_it_has_locked_is_tried_again(lock):
+    """2026.12.26: the screen stayed open when the first one had an accident in its first second."""
+    waits, restarts = [], 0
+    while True:
+        step = lock.next_step(-9, False, False, 0.4, restarts)
+        if step[0] == "done":
+            break
+        waits.append(step[1])
+        restarts = step[2]
+    assert step == ("done", lock.CANNOT)                    # and not for ever
+    assert waits == list(lock.FIRST) and waits[0] <= 0.1
+    for code in (lock.CANNOT, lock.REFUSED, lock.TERMINATED):   # it cannot be had, somebody has it, told to stop
+        assert lock.next_step(code, False, False, 0.2, 0) == ("done", lock.CANNOT)
+
+
+EARLY_SCREEN = r'''
+import os, sys, time
+notify = int(sys.argv[1])
+state = os.environ["FAKE_DIR"]
+runs = os.path.join(state, "runs")
+said = open(runs).read() if os.path.exists(runs) else ""
+how = os.environ["HOW"].split()[len(said.split())]
+open(runs, "w").write(said + ("plain " if os.environ.get("KITE_LOCK_PLAIN") else "full "))
+if how == "dies":
+    os.kill(os.getpid(), 9)
+if how == "hangs":
+    time.sleep(60)
+if how == "refused":
+    sys.exit(4)
+if how == "held":                   # the compositor has locked; it ends before it is drawn
+    os.write(notify, b"held\n")
+    sys.exit(1)
+os.write(notify, b"held\n")
+os.write(notify, b"locked\n")
+sys.exit(0)
+'''
+
+
+@pytest.mark.parametrize("how, runs, told", [
+    ("dies locks", "full full", b"locked"),
+    ("hangs dies locks", "full full plain", b"locked"),                     # (the third without pictures)
+    ("dies dies dies dies dies", "full full plain plain plain", b"failed"),
+    ("held dies dies dies dies dies dies locks", "full full plain plain plain plain plain plain", b"locked"),   # locked: for ever
+    ("refused", "full", b"refused"),
+])
+def test_lock_watcher_before_the_screen_is_locked(lock, tmp_path, monkeypatch, how, runs, told):
+    fake = tmp_path / "screen.py"
+    fake.write_text(EARLY_SCREEN)
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path))
+    monkeypatch.setenv("HOW", how)
+    monkeypatch.setattr(lock, "BACKOFF", (0.05, 0.05))
+    monkeypatch.setattr(lock, "FIRST", (0.01, 0.01, 0.01, 0.01))
+    monkeypatch.setattr(lock, "FIRST_WAIT", 1.0)
+    caller_read, caller_write = os.pipe()
+    saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        lock.watch(caller_write, screen_cmd=[sys.executable, str(fake)], hang_check=FakeKeys())
+    finally:
+        for s, handler in saved.items():
+            signal.signal(s, handler)
+    assert (tmp_path / "runs").read_text().split() == runs.split()
+    assert os.read(caller_read, 64) == told + b"\n"
+    os.close(caller_read)
+
+
+def test_a_second_kite_lock_waits_for_the_first(lock, tmp_path, monkeypatch):
+    """The first may be at its third lock screen: a second watcher beside it would only be refused."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    states = iter([None, False, None, True])
+    monkeypatch.setattr(lock, "lock_state", lambda: next(states))
+    monkeypatch.setattr(lock.subprocess, "Popen", lambda *_a, **_k: pytest.fail("a second watcher"))
+    fd = lock.hold_watch_lock()
+    try:
+        assert lock.watched() and lock.call() == 0
+    finally:
+        os.close(fd)
+    assert not lock.watched()
+    monkeypatch.setattr(lock, "lock_state", lambda: None)
+    assert lock.join(time.monotonic() + 5) is False         # nobody is at it: lock it oneself
 
 
 FAKE_SCREEN = r'''

@@ -288,6 +288,7 @@ class Daemon:
         self.lock_pid = None
         self.delay_backstop = 0
         self.sleep_gen = 0
+        self.asleep_open = False        # it sleeps, or is about to, and the lock screen is not there
         self.lock_waiters = []
         self.pending_watch = None
         self.stopping = False
@@ -550,8 +551,17 @@ class Daemon:
         again on waking: the release is tied to this sleep and this fd."""
         self.sleep_gen += 1
         gen, fd = self.sleep_gen, self.delay_fd
+        self.asleep_open = True
+
+        def finished(ok):
+            log("lock screen %s before sleep" % ("drawn" if ok else "not drawn"))
+            if ok and self.sleep_gen == gen:
+                self.asleep_open = False
+            if fd >= 0:
+                self.release_delay(gen, fd)
+
         if fd < 0:
-            self.lock("before sleep")
+            self.spawn_lock(finished, at_once=True)
             return
         try:
             usec = self.system.call_sync(LOGIND[0], LOGIND[1], "org.freedesktop.DBus.Properties", "Get",
@@ -561,10 +571,6 @@ class Daemon:
         except (GLib.Error, TypeError, ValueError):
             usec = None
         limit = backstop_ms(usec)
-
-        def finished(ok):
-            log("lock screen %s before sleep" % ("drawn" if ok else "not drawn"))
-            self.release_delay(gen, fd)
 
         def backstop():
             self.delay_backstop = 0
@@ -668,6 +674,10 @@ class Daemon:
     def do_resumed(self):
         self.release_delay()
         self.take_delay()
+        # It went to sleep before it was locked (no time, no memory): whoever opens it must not find it open.
+        if self.asleep_open:
+            self.asleep_open = False
+            self.lock("woken, and it was not locked before")
 
     def do_sleep(self):
         self.try_sleep()

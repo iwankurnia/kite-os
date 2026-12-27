@@ -745,3 +745,19 @@ def test_the_lock_screen_holds_fades_and_only_then_says_it_covers():
     assert "self.spawn_lock(finished, at_once=True)" in before
     leaving = text[text.index("held = cover.hold(limit=1500)"):]
     assert leaving.index("unlock_and_destroy()") < leaving.index("display.sync()") < leaving.index("cover.release(")
+
+
+def test_a_compositor_without_time_has_not_taken_the_cover_away(monkeypatch):
+    """2026.12.26: the lock screen said it could be seen while the desktop's picture was still over it."""
+    from kiteshell import cover, wf
+
+    def says(answer):
+        def call(*_a, **_k):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(wf, "call", call)
+        return cover.gone()
+    assert says(wf.Busy("no time")) is False
+    assert says(wf.Error("no such method")) is True
+    assert says({"active": False}) is True and says({"active": True}) is False

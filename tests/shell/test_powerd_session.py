@@ -194,6 +194,33 @@ def test_logind_lock_starts_the_lock_screen(session):
     assert wait(lambda: "lock" in session.ours())
 
 
+def test_a_computer_that_slept_unlocked_is_locked_on_waking(session):
+    """2026.12.26: the lock screen had an accident before sleep, and the computer woke up open."""
+    assert wait(lambda: session.held("sleep"))
+
+    def locks():
+        return [line for line in session.ours() if line in ("lock", "locked", "failed")]
+    lock = os.path.join(os.path.dirname(session.env["KITE_LOCK"]), "kite-lock")
+    with open(lock, encoding="utf-8") as f:
+        works = f.read()
+    with open(lock, "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\necho failed >> "%s"\nexit 1\n' % session.calls)
+    session.test("EmitPrepare", GLib.Variant("(b)", (True,)))
+    assert wait(lambda: locks() == ["failed"])
+    with open(lock, "w", encoding="utf-8") as f:
+        f.write(works)
+    session.test("EmitPrepare", GLib.Variant("(b)", (False,)))
+    assert wait(lambda: locks() == ["failed", "lock", "locked"])
+    # and once it was locked before sleep, waking does nothing more
+    assert wait(lambda: session.held("sleep"))
+    session.test("EmitPrepare", GLib.Variant("(b)", (True,)))
+    assert wait(lambda: len(locks()) == 5)
+    time.sleep(0.3)
+    session.test("EmitPrepare", GLib.Variant("(b)", (False,)))
+    time.sleep(0.7)
+    assert len(locks()) == 5
+
+
 def test_holds_are_logind_inhibitors_but_never_a_strong_sleep_block(session):
     app = connect(session.session_address)
     session.power("KeepScreenOn", GLib.Variant("(ss)", ("org.kiteos.Video", "Playing a video")), conn=app)

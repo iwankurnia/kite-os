@@ -62,9 +62,15 @@ def release(delay=0, fade=FADE):
 
 
 def gone():
-    """Whether nothing is over the screen any more (True without the plug-in, too)."""
-    state = ask("state")
-    return state is None or not state.get("active")
+    """Whether nothing is over the screen any more (True without the plug-in, too). A compositor that has no time to
+    say so has not taken it away either."""
+    try:
+        state = wf.call("kite-cover/state", timeout=0.5)
+    except wf.Busy:
+        return False
+    except wf.Error:
+        return True
+    return not (isinstance(state, dict) and state.get("active"))
 
 
 # ------------------------------------------------------------ signing in --
