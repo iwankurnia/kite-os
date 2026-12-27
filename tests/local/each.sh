@@ -6,8 +6,8 @@ if bash /tmp/lint.sh > /tmp/lint.log 2>&1; then echo "OK   lint and package buil
 # three at a time: most of them wait for something
 one() {
     t=$1
-    tests/test-$t.sh > /tmp/$t.log 2>&1 && echo "OK   $t: $(grep -E 'passed' /tmp/$t.log | tail -1)" ||
-        { echo "FAIL $t: $(grep -E 'passed|failed' /tmp/$t.log | tail -1)"; grep -E "FAIL|^E  |^FAILED|Error" /tmp/$t.log | head -20; }
+    tests/test-"$t".sh > /tmp/"$t".log 2>&1 && echo "OK   $t: $(grep -E 'passed' /tmp/"$t".log | tail -1)" ||
+        { echo "FAIL $t: $(grep -E 'passed|failed' /tmp/"$t".log | tail -1)"; grep -E "FAIL|^E  |^FAILED|Error" /tmp/"$t".log | head -20; }
 }
 export -f one
 printf '%s\n' system update hardware storage bios graphics howdy password-guard flavour firewall notes machines git-credentials installer \
