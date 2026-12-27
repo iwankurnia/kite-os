@@ -1,6 +1,6 @@
 #!/bin/bash
 # take.sh NAME WAY: films an installed KiteOS from outside: its start, a sign-in and the way out.
-# WAY: poweroff | reboot | signout (Start's buttons) | greeter-poweroff (the login page) | lock-poweroff (locked).
+# WAY: delay-poweroff | frozen-poweroff | poweroff | reboot | signout (Start's buttons) | greeter-poweroff (the login page) | lock-poweroff (locked).
 # BASE: the disk (qcow2; only read) of a KiteOS with the user tester / kitepass1 and passwordless sudo, as
 # ci-vm-test.sh leaves it, without "console=ttyS0" on the kernel line (it shows systemd's text on the screen).
 # Needs /dev/kvm. In FILM/NAME (default /film/out): the pictures, film.tsv, marks, journal.txt; then read.py and sheet.py.
@@ -24,7 +24,13 @@ else
         poweroff|reboot|signout) WORD="Shut down"; [ "$WAY" = reboot ] && WORD=Restart; [ "$WAY" = signout ] && WORD="Sign out"
             k click v ${START:-540 748} >/dev/null 2>&1; sleep 2; k shot v "$O/x-start.png" >/dev/null; k clicktext v "$WORD" 3 >/dev/null 2>&1 || { k click v ${POWER:-942 692} >/dev/null; sleep 1.5; k shot v "$O/x-power.png" >/dev/null; mark "$WAY pressed"; k clicktext v "$WORD" 8 --last >/dev/null; } ;;
     esac
-    if [ "$WAY" = lock-poweroff ]; then
+    if [ "$WAY" = delay-poweroff ] || [ "$WAY" = frozen-poweroff ]; then
+        # somebody else holds the shutdown up for as long as logind allows; the shell stands still
+        { timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; sleep 2; ./kitevm.py sh v "true" 5 >/dev/null 2>&1; }
+        if [ "$WAY" = delay-poweroff ]; then k sh v "sudo systemd-run systemd-inhibit --what=shutdown --mode=delay sleep 200" 8 >/dev/null 2>&1
+        else k sh v "sudo pkill -STOP -f /usr/lib/kite/shell/kite-shell\$; pgrep -af shell/kite-shell" 8 > "$O/frozen.txt" 2>&1; fi
+        sleep 1; mark "poweroff asked"; k sh v "sudo systemctl poweroff" 4 >/dev/null 2>&1
+    elif [ "$WAY" = lock-poweroff ]; then
         k keys v meta_l-l >/dev/null; sleep 4; k shot v "$O/x-lock.png" >/dev/null
         { timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; sleep 2; ./kitevm.py sh v "true" 5 >/dev/null 2>&1; }; mark "poweroff asked, locked"; k sh v "sudo systemctl poweroff" 4 >/dev/null 2>&1
     else mark "$WAY asked"; fi
