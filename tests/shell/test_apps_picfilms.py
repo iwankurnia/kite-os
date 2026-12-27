@@ -2,6 +2,7 @@
 playbin and films made in picfilms.py."""
 import gc
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -58,6 +59,13 @@ def films(tmp_path_factory):
         for n, code in enumerate(("eng", "ger"))])
     out["words.mkv"] = make.mkv(folder + "/words.mkv", new, small, [
         {"codec": "S_TEXT/UTF8", "language": code, "packets": [(at, 2, b"<i>%d</i>" % (at + 100 * n)) for at in whens]} for n, code in enumerate(("eng", "ger"))])
+    for name, codec, start in (("web.webm", "D_WEBVTT/SUBTITLES", b"name\nline:90%\n"), ("web.mkv", "S_TEXT/WEBVTT", b"")):     # by ffmpeg and by mkvmerge
+        out[name] = make.mkv(folder + "/" + name, new, small, [
+            {"codec": codec, "language": code, "private": "" if start else "WEBVTT", "packets": [
+                (at, 2, start + b"<v Somebody>%d</v>" % (at + 100 * n)) for at in whens]} for n, code in enumerate(("eng", "ger"))])
+    out["dvb.mkv"] = make.mkv(folder + "/dvb.mkv", new, small, [
+        {"codec": "S_DVBSUB", "language": code, "packets": [
+            (at, 2, make.dvb_set(at + 100 * n, 0, 12, 8, BOX, {1: (235, 128, 128, 0)}, seconds=2)[2:-1]) for at in whens]} for n, code in enumerate(("eng", "ger"))])
     head = ("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     out["styles.mkv"] = make.mkv(folder + "/styles.mkv", new, small, [
@@ -96,6 +104,7 @@ class Player:
     def _element(self, _bin, _sub, element):
         self.tracks.watch(element)
         substream.announce(element, self.path)
+        substream.name_tracks(element, self.path)
 
     def wait(self, kind=Gst.MessageType.ASYNC_DONE):
         message = self.playbin.get_bus().timed_pop_filtered(20 * S, kind | Gst.MessageType.ERROR)
@@ -139,6 +148,7 @@ def here(stream, seconds):
 
 
 KINDS = [("pgs.mkv", ["en", "de"], 0), ("dvd.mkv", ["en", "de"], 0), ("words.mkv", ["en", "de"], 0), ("styles.mkv", ["en", "de"], 0),
+         ("web.webm", ["en", "de"], 0), ("web.mkv", ["en", "de"], 0), ("dvb.mkv", ["en", "de"], 0),
          ("pgs.m2ts", ["en"], 0),
          ("dvb.ts", ["en"], 0), ("disc.vob", ["en", "nl", "de", "fr"], 0.5), ("bare.vob", [None], 0.5)]
 
@@ -146,14 +156,14 @@ KINDS = [("pgs.mkv", ["en", "de"], 0), ("dvd.mkv", ["en", "de"], 0), ("words.mkv
 @pytest.mark.parametrize("name, languages, late", KINDS)
 def test_each_kind_of_film(films, name, languages, late):
     """The languages, what is on, in the middle after a jump, and another track. LATE: these films begin at half a second."""
-    say = {"words.mkv": lambda n: "<i>%d</i>" % n, "styles.mkv": str}.get(name, lambda n: n)
+    say = {"words.mkv": lambda n: "<i>%d</i>" % n, "styles.mkv": str, "web.webm": str, "web.mkv": str}.get(name, lambda n: n)
     player = Player(films[name])
     try:
         assert until(lambda: player.languages() == languages), player.languages()       # (they come with the first pieces)
         if name in ("pgs.m2ts", "dvb.ts"):              # their clock begins with the first picture
             late = 0
         stream = player.choose(0)
-        assert stream.pictures == (name not in ("words.mkv", "styles.mkv"))
+        assert stream.pictures == (name not in ("words.mkv", "styles.mkv", "web.webm", "web.mkv"))
         if name != "bare.vob":
             assert until(lambda: here(stream, 3 + late) == say(2)) and here(stream, 1) is None and here(stream, 5 + late) is None
         for n in [0] + [len(languages) - 1] * (len(languages) > 1):
@@ -196,6 +206,32 @@ def test_looking_back_leaves_nothing_behind(films, name):
                 assert substream.before(films[name], stream, 8.5) is not None
             counts.append(len(os.listdir("/proc/self/fd")))
         assert counts[2] <= counts[0] + 1, counts
+    finally:
+        player.close()
+
+
+def test_a_look_back_ends_when_nobody_wants_it(films):
+    """Only the last of several quick jumps reads the seconds before it."""
+    player = Player(films["words.mkv"])
+    try:
+        asked = []
+        assert substream.before(films["words.mkv"], player.choose(0).id, 8.5, lambda: asked.append(1) or True) is None and len(asked) == 1
+        assert substream.before(films["words.mkv"], player.choose(0).id, 8.5, lambda: False) is not None
+    finally:
+        player.close()
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg here")
+@pytest.mark.parametrize("ending", ("webm", "mkv"))
+def test_web_subtitles_by_ffmpeg(tmp_path, ending):
+    (tmp_path / "a.vtt").write_text("WEBVTT\n\n00:02.000 --> 00:05.000\nsaid\n\n00:06.000 --> 00:09.000\nand said again\n")
+    path = str(tmp_path / ("a." + ending))
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x96:r=10:d=12", "-i", str(tmp_path / "a.vtt"),
+                    "-c:v", "libvpx", "-g", "10", "-c:s", "webvtt", path], check=True, timeout=60)
+    player = Player(path)
+    try:
+        stream = player.choose(0)
+        assert until(lambda: here(stream, 3) == "said" and here(stream, 7) == "and said again")
     finally:
         player.close()
 

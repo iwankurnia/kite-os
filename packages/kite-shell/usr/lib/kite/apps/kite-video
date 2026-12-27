@@ -42,6 +42,7 @@ SECOND = 1000000000
 HIDE_AFTER_MS = 2500                 # controls and pointer go when the pointer is still this long
 PICTURE_CHECK_MS = 2000
 LINE_LOOK_MS = 250                   # after a jump: before the line that is on there is looked for
+JUMPING_MS = 700                     # jumps so soon after one another are one search; as long after the last of them
 TICK_MS = 250                        # seek bar while it is on screen and playing (no timer otherwise)
 DECODER_THREADS = max(1, min(4, os.cpu_count() or 1))
 FLAGS = 1 | 2 | 16 | 512             # playbin: video, audio, soft volume, deinterlace (subtitles: kiteapps/substream.py)
@@ -163,6 +164,7 @@ def make_app():
             self.volume = videodata.clamp_volume(self.store.get("volume", 1.0))
             self.missing = []
             self.tick_id = self.hide_id = self.sub_id = self.chip_id = self.watch_id = 0
+            self.sub_jumped = -JUMPING_MS  # when the last jump was, ms
             self.sub_look_id = 0           # a look for the line that is on after a jump
             self.sub_words = None          # the picsub.Words that are on
             self.sub_px = 0
@@ -411,6 +413,7 @@ def make_app():
             self.tracks.watch(element)
             if self.path:
                 substream.announce(element, self.path)          # a .vob
+                substream.name_tracks(element, self.path)       # a .mkv, .webm
             if factory is not None and factory.get_name().startswith("avdec_") and                     element.find_property("max-threads") is not None:
                 element.set_property("max-threads", DECODER_THREADS)
 
@@ -762,10 +765,12 @@ def make_app():
 
         def _line_here_later(self):
             """After a jump: the subtitle that is on there, when the film does not send it (substream.before).
-            Once the jumping has stopped for a moment."""
+            Once the jumping has stopped for a moment, longer after several: only the last one reads."""
             if self.sub_look_id:
                 GLib.source_remove(self.sub_look_id)
-            self.sub_look_id = GLib.timeout_add(LINE_LOOK_MS, self._line_here)
+            now = GLib.get_monotonic_time() // 1000
+            again, self.sub_jumped = now - self.sub_jumped < JUMPING_MS, now
+            self.sub_look_id = GLib.timeout_add(JUMPING_MS if again else LINE_LOOK_MS, self._line_here)
 
         def _line_here(self):
             self.sub_look_id = 0
@@ -777,7 +782,7 @@ def make_app():
                 known = stream.pictures and stream.timeline.knows(int(at * SECOND))
 
             def look():
-                found = substream.before(path, stream.id, at)
+                found = substream.before(path, stream.id, at, lambda: stream.turn != turn)
                 if found is not None:
                     stream.learn(found[0], found[1], turn)
             if not known:

@@ -4,6 +4,7 @@
     plain(text)                 (the words without orders in braces, whether they belong to the top)
     Lines()                     .feed(data, pts, duration): one line a packet, with Pango's markup if it is any
     Styled(head)                the same for .ass and .ssa; .file(text) reads a whole file
+    Web(headed)                 the same for WebVTT, inside a film and as a file
 
 .ass and .ssa can place, turn and animate every letter, and draw. Here they are read to be able to follow the film:
 what is said stands whole at the foot, signs (what has a place of its own) at the top, out of its way, and drawings are left out.
@@ -133,13 +134,58 @@ class Lines:
         if pts is None or not text:
             return []
         text, top = plain(text) if "{\\" in text else (text, False)
+        text = text.replace("\\h", " ")                          # (a space of .ass, left there by ffmpeg)
         return [Step(pts, Words(text[:LONGEST], top), pts + (duration or NEVER_SAID))] if text else []
 
     def learn(self, _older):
         return []
 
 
+class Web(Lines):
+    """WebVTT. HEADED: a cue has its name and its place in two lines before its words (D_WEBVTT, as ffmpeg writes it);
+    otherwise (S_TEXT/WEBVTT, as mkvmerge does) the words are all there is."""
+
+    def __init__(self, headed=False):
+        self.headed = headed
+
+    @staticmethod
+    def _words(text, place):
+        def tag(found):
+            close, name = found.group(1), found.group(2)
+            return "<%s%s>" % (close, name) if name in ("i", "b", "u") else ""
+        text = re.sub(r"<(/?)([a-z0-9:]*)[^<>\n]*>", tag, text)           # who speaks, classes, times: not shown
+        for name, sign in (("\\h", " "), ("&nbsp;", " "), ("&lrm;", ""), ("&rlm;", "")):
+            text = text.replace(name, sign)
+        line = re.search(r"(?:^|\s)line:(-?\d{1,4})(?:\.\d*)?(%?)", place)
+        top = line is not None and (int(line.group(1)) < 50 if line.group(2) else int(line.group(1)) in range(8))
+        text = text.strip()[:LONGEST]
+        return Words(text, top) if text else None
+
+    def feed(self, data, pts, duration=None):
+        text, place = data[:4 * LONGEST].decode("utf-8", "replace").replace("\r\n", "\n").strip("\0"), ""
+        if self.headed:
+            _name, place, text = (text.split("\n", 2) + ["", ""])[:3]
+        words = self._words(text, place) if pts is not None else None
+        return [Step(pts, words, pts + (duration or NEVER_SAID))] if words else []
+
+    def file(self, text):
+        steps = []
+        for block in re.split(r"\n{2,}", text.replace("\r\n", "\n").replace("\r", "\n")):
+            lines = block.strip("\n").split("\n")
+            at = next((n for n, line in enumerate(lines[:2]) if "-->" in line), None)
+            if at is None:                                          # the head, a remark, styles
+                continue
+            start, _arrow, rest = lines[at].partition("-->")
+            end, _space, place = rest.strip().partition(" ")
+            start, end = _when(start), _when(end)
+            words = self._words("\n".join(lines[at + 1:]), place)
+            if words and start is not None and end is not None and end > start:
+                steps.append(Step(start, words, end))
+        return steps
+
+
 def _when(value):
+    value = "0:" + value.strip() if value.count(":") == 1 else value        # (WebVTT leaves the hours out)
     m = re.fullmatch(r"\s*(\d{1,3}):(\d{1,2}):(\d{1,2})(?:[.:,](\d{1,3}))?\s*", value, re.ASCII)
     return None if m is None else round((int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + float("0." + (m.group(4) or "0"))) * SECOND)
 

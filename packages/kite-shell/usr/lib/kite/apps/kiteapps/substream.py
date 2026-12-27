@@ -3,7 +3,8 @@
     Tracks(changed)             .watch(element) every element playbin makes; .of(pad) the Stream of one subtitle track
     Stream                      reads its track as it arrives, some seconds ahead of its time and on the film's own thread;
                                 .timeline says what is on (kiteapps/picsub.py: words and pictures)
-    before(path, id, seconds)   what is on after a jump into the middle of it: the seconds before it, read once
+    name_tracks(demuxer, path)  a .mkv or .webm: the kinds of subtitles its demuxer does not know
+    before(path, id, seconds, stop)     what is on after a jump into the middle of it: the seconds before it, read once
     WordsFile(path, changed)    a .srt, .ass, .vtt ... beside the film, read once
     announce(demuxer, path)     a .vob: its streams and their languages, before the demuxer stops looking for them
 
@@ -50,6 +51,8 @@ def name_of(caps):
 def decoder_for(caps, path=None):
     """What reads a stream with these CAPS, or None. PATH: the film, for the colours beside a DVD's .VOB."""
     kind = name_of(caps)
+    if kind == "text/x-raw" and caps.get_structure(0).has_field("webvtt"):
+        return subwords.Web(caps.get_structure(0).get_string("webvtt") == "headed")
     if kind == "text/x-raw":
         return subwords.Lines()
     if kind in STYLED:
@@ -252,9 +255,71 @@ def same(one, other):
     return bool(one and other) and one[64:] == other[64:]
 
 
-def before(path, stream, seconds, back=BACK):
+def codecs(path):
+    """{the track's number: what Matroska calls the way it is written} of a .mkv or .webm."""
+    def number(data, at, whole):
+        """(an EBML number, where it ends); WHOLE: with its mark, as the names of elements are."""
+        length = 9 - data[at].bit_length()
+        if length > 8 or at + length > len(data):
+            raise ValueError("no such number")
+        value = int.from_bytes(data[at:at + length], "big")
+        return value if whole else value & (1 << 7 * length) - 1, at + length
+
+    def children(data):
+        at = 0
+        while at < len(data):
+            name, at = number(data, at, True)
+            size, at = number(data, at, False)
+            yield name, data[at:at + size]
+            at += size
+    found, at = {}, 0
+    try:
+        with open(path, "rb") as f:
+            for _ in range(64):                                 # the tracks stand near the beginning
+                f.seek(at)
+                head = f.read(16)
+                name, begin = number(head, 0, True)
+                size, begin = number(head, begin, False)
+                if name == 0x1f43b675:                          # the film itself
+                    break
+                if name == 0x1654ae6b:
+                    f.seek(at + begin)
+                    for entry, body in children(f.read(min(size, 4 << 20))):
+                        about = dict(children(body)) if entry == 0xae else {}
+                        if 0xd7 in about and 0x86 in about:
+                            found[int.from_bytes(about[0xd7], "big")] = about[0x86].rstrip(b"\0").decode("latin-1")
+                    break
+                at += begin + (0 if name == 0x18538067 else size)
+    except (OSError, ValueError, IndexError):
+        pass
+    return found
+
+
+def name_tracks(demuxer, path):
+    """GStreamer's demuxer for Matroska calls WebVTT "unknown", and playbin lets such tracks fall. They get the name of plain
+    words before playbin sees them, television's pictures (DVB) their own. -> the number of the handler, or None."""
+    factory = demuxer.get_factory()
+    if factory is None or factory.get_name() != "matroskademux":
+        return None
+    known = []
+
+    def added(_demuxer, pad):
+        if name_of(pad.get_current_caps()) != "application/x-subtitle-unknown":
+            return
+        if not known:
+            known.append(codecs(path))
+        found = re.search(r"/0*(\d+):\d+$", pad.get_stream_id() or "")
+        codec = known[0].get(int(found.group(1)), "") if found else ""
+        name = {"D_WEBVTT/SUBTITLES": "text/x-raw,format=pango-markup,webvtt=headed", "S_TEXT/WEBVTT": "text/x-raw,format=pango-markup,webvtt=plain",
+                "D_WEBVTT/CAPTIONS": "text/x-raw,format=pango-markup,webvtt=headed", "S_DVBSUB": "subpicture/x-dvb"}.get(codec)
+        if name:
+            pad.push_event(Gst.Event.new_caps(Gst.Caps.from_string(name)))
+    return demuxer.connect("pad-added", added)
+
+
+def before(path, stream, seconds, stop=None, back=BACK):
     """([the steps before SECONDS that can matter], the decoder that has read them), or None. Slow. STREAM: the
-    stream's name (Stream.id). Here a second demuxer, without any decoder, reads as fast as the disk gives it and is
+    stream's name (Stream.id). STOP(): asked meanwhile, true when nobody wants it any more. Here a second demuxer, without any decoder, reads as fast as the disk gives it and is
     gone again (about 10 MB of a full HD film): demuxers send a subtitle only when they pass its beginning."""
     Gst.init(None)
     pipeline = Gst.Pipeline()
@@ -300,11 +365,13 @@ def before(path, stream, seconds, back=BACK):
                 pad.add_probe(Gst.PadProbeType.BUFFER | EVENTS, passed)
         pad.link(sink.get_static_pad("sink"))
 
-    handlers = [demux.connect("pad-added", track), announce(demux, path)]
+    handlers = [name_tracks(demux, path), demux.connect("pad-added", track), announce(demux, path)]
     bus, ends = pipeline.get_bus(), time.monotonic() + PATIENCE
     try:
         pipeline.set_state(Gst.State.PAUSED)
         while time.monotonic() < ends:
+            if stop is not None and stop():
+                return None
             message = bus.timed_pop_filtered(20 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
             if message is not None and message.type == Gst.MessageType.ERROR:
                 return None
@@ -316,7 +383,9 @@ def before(path, stream, seconds, back=BACK):
                              max(0, at - int(back * Gst.SECOND)), Gst.SeekType.SET, at + Gst.MSECOND):
             return None
         pipeline.set_state(Gst.State.PLAYING)
-        bus.timed_pop_filtered(int(max(0.1, ends - time.monotonic()) * Gst.SECOND), Gst.MessageType.ERROR | Gst.MessageType.EOS)
+        while time.monotonic() < ends and bus.timed_pop_filtered(20 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS) is None:
+            if stop is not None and stop():
+                return None
     finally:
         pipeline.set_state(Gst.State.NULL)
         for handler in handlers:
@@ -367,6 +436,8 @@ class WordsFile:
             text = subwords.decoded(f.read(picfile.TEXT))
         if ending(self.path) in (".ass", ".ssa"):
             return subwords.Styled().file(text)[:LINES]
+        if ending(self.path) == ".vtt":
+            return subwords.Web().file(text)[:LINES]
         if not text.strip("\0 \r\n\t"):
             return []
         file, source, sink = (Gst.ElementFactory.make(name) for name in ("giostreamsrc", "decodebin", "appsink"))

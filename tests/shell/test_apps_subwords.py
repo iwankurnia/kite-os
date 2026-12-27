@@ -91,6 +91,45 @@ def test_orders_in_other_files():
     assert subwords.Lines().feed(b"nil\0 and \x01 bell", S, S)[0].picture.text == "nil and  bell"
 
 
+WEB = """WEBVTT - a film
+Language: en
+
+STYLE
+::cue(.loud) { color: red }
+
+NOTE
+a remark --> of
+two lines
+
+intro
+00:02.000 --> 00:05.000 line:0 position:50% align:center
+<v Roger Bingham>We are in <c.loud.x>New York</c> City
+
+00:00:06.000 --> 00:00:09.000
+- <i.foreign>Tom &amp; Jerry</i>
+- <00:00:07.000>second&nbsp;line
+
+3
+00:00:11.000 --> 00:00:14.000 line:85%,end
+<lang en><b>low</b></lang>
+
+00:00:16.000 --> 00:00:18.000 line:10%
+high
+"""
+
+
+def test_web_subtitles():
+    for text in (WEB, WEB.replace("\n", "\r\n")):
+        steps = subwords.Web().file(text)
+        assert [on(steps, t)[0] for t in (3, 8, 12, 17)] == [
+            ((), ("We are in New York City",)), (("- <i>Tom &amp; Jerry</i>\n- second line",), ()), (("<b>low</b>",), ()), ((), ("high",))]
+        assert len(steps) == 4
+    words = subwords.Web(headed=True).feed(b"intro\nline:0 align:start\n<v A>one\ntwo", S, S)[0].picture      # as ffmpeg has it
+    assert (words.low, words.high) == ((), ("one\ntwo",))
+    assert subwords.Web(headed=True).feed(b"\n\nwords", S, S)[0].picture.text == "words" and subwords.Web(True).feed(b"\n\n", S) == []
+    assert subwords.Web().feed(b"a line\nof two", S, S)[0].picture.text == "a line\nof two"
+
+
 def test_damaged_styles_never_raise():
     whole = HEAD + line(r"{\an8\pos(3,4)\p1}m 0 0{\p0}x", style="Sign") + line("a, b")
     dice = random.Random(2)
@@ -100,6 +139,7 @@ def test_damaged_styles_never_raise():
             text[dice.randrange(len(text))] = dice.choice("{}\\,:()0123456789\n[]pan\0\ud7a3")
         subwords.Styled().file("".join(text))
         subwords.Styled("".join(text)).feed("".join(text[-80:]).encode(), S, S)
+        subwords.Web().file("".join(text) + WEB[dice.randrange(200):])
 
 
 # -------------------------------------------------------------- letters --

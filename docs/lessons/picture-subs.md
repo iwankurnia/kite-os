@@ -36,4 +36,4 @@ the window held up 33 ms at most. Unpacking: 10 ms for two lines of full HD, 0.4
 
 ## Left
 - Not tried: a real Blu-ray or DVD copy, the Chromebook, Orca's voice.
-- Not done: menus and discs (not asked for), colours that change within a line (CHG_COLCON, karaoke), DVB letters by number and its newest packing, XSUB (.avi), DVB in .mkv (GStreamer does not know it).
+- Not done: menus and discs (not asked for), colours that change within a line (CHG_COLCON, karaoke), DVB letters by number and its newest packing, XSUB (.avi).
