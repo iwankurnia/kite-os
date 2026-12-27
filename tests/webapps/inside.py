@@ -101,6 +101,7 @@ def allow(folder, name):
     have = store.read_json(path)
     have.setdefault("profile", {}).setdefault("content_settings", {}).setdefault("exceptions", {})["notifications"] = {
         "http://localhost:%d,*" % PORT: {"setting": 1}}
+    have.setdefault("brave", {})["enable_window_closing_confirm"] = False      # ("Close all tabs?", which has nothing to do with this)
     store.write(path, json.dumps(have))
 
 
