@@ -268,6 +268,17 @@ def test_moving_to_another_profile_says_what_happens(window):
     assert turn(15, lambda: store.load("mail1")["profile"] == "default") and store.load("mail1")["brave"] == "Default"
 
 
+def test_an_app_of_2026_12_24_is_offered_default(window):
+    store.save_profile({"id": "chat1", "name": "Chat", "old": True, "created": 1})
+    record(store, profile="chat1")
+    win = window()
+    win.show_app("chat1")
+    assert words.ALONE_SAID in shown(win.page)
+    record(store, "mail1", url="https://mail.example.org/", profile="chat1")
+    win.page.refresh()
+    assert words.FURTHER_SAID in shown(win.page)
+
+
 def test_the_page_of_the_profiles(window, monkeypatch):
     one, two = store.new_profile("Work"), store.new_profile("Family")
     record(store)

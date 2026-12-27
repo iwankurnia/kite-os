@@ -139,8 +139,15 @@ NEW_SAID = "A Brave of its own, for a second account. All apps in it share one s
 COOKIES = "Clearing Brave's cookies signs you out here as well, also when Brave clears them by itself each time it is closed."
 
 
-def said_of(profile_id):
-    return DEFAULT_SAID if profile_id == store.DEFAULT else FURTHER_SAID
+ALONE_SAID = "A Brave of its own, as each web app had at first. Choose Default to share your Brave's sign-ins and memory."
+
+
+def said_of(profile_id, app=None):
+    """What a profile is; of the page of APP, which may be alone in one that 2026.12.24 made for it."""
+    if profile_id == store.DEFAULT:
+        return DEFAULT_SAID
+    one = store.profile(profile_id) if app is not None else None
+    return ALONE_SAID if one and one["old"] and [a["id"] for a in store.in_profile(profile_id)] == [app["id"]] else FURTHER_SAID
 
 
 def taken(other, profile_id):

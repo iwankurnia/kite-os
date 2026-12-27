@@ -114,6 +114,12 @@ def make_app():
         combo.connect("changed", lambda c: c.get_active_id() is not None and changed(values[c.get_active_id()]))
         return combo
 
+    def narrow(combo):
+        """COMBO's words are cut where there is no room for the longest of them (a profile's name)."""
+        for cell in combo.get_cells():
+            cell.set_property("ellipsize", 3)
+        return combo
+
     def background_choice(active, changed):
         """Off, Now and then, Stay connected; a drop-down in a narrow window."""
         items = list(words.BACKGROUND)
@@ -145,7 +151,7 @@ def make_app():
         def __init__(self, window, active, changed):
             super().__init__(orientation=Gtk.Orientation.VERTICAL)
             self.window, self.changed, self.busy, self.new = window, changed, False, None
-            self.combo = Gtk.ComboBoxText()
+            self.combo = narrow(Gtk.ComboBoxText())
             kiteui.add_class(self.combo, "kite-drop")
             self.combo.get_accessible().set_name("Profile")
             self.combo.connect("changed", self.on_changed)
@@ -782,7 +788,7 @@ def make_app():
             self.last = kiteui.Row("Messages", " ", control=self.now)
             self.every = kiteui.Row("Look for messages every", control=drop(
                 [(m, words.every(m)) for m in store.EVERY], app["every"], lambda v: self.set(every=v)))
-            self.lasts = Gtk.ComboBoxText()
+            self.lasts = narrow(Gtk.ComboBoxText())
             kiteui.add_class(self.lasts, "kite-drop")
             self.lasts.connect("changed", self.on_lasts)
             self.longest = kiteui.Row("Close it after", "However busy the site is", control=self.lasts)
@@ -961,7 +967,7 @@ def make_app():
                 self.fill_lasts()
             if not self.moving and self.profile.active != "new" and self.profile.active != app["profile"]:
                 self.profile.set(app["profile"])
-            self.signed.set_subtitle(words.said_of(app["profile"]))
+            self.signed.set_subtitle(words.said_of(app["profile"], app))
             self.cookies.set_visible(app["profile"] == store.DEFAULT)
             self.title.set_text(app["name"])
             self.host.set_text(lookup.host_name(app["url"]))
@@ -1164,12 +1170,12 @@ def make_app():
                            False, False, 0)
             buttons = kiteui.Wrap(spacing=8, line_spacing=8)
             buttons.set_margin_top(6)
-            offered = [("Open in Brave", lambda: self.window.start("brave", ident), False)]
+            offered = [("Open in Brave", lambda: self.window.start("brave", ident))]
             if one is not None:
-                offered += [("Rename…", lambda: self.rename(one), False), ("Clear…", lambda: self.clear(one), False),
-                            ("Remove…", lambda: self.remove(one), True)]
-            for text, action, bad in offered:
-                b = button(text, action, compact=True, destructive=bad)
+                offered += [("Rename…", lambda: self.rename(one)), ("Clear…", lambda: self.clear(one)),
+                            ("Remove…", lambda: self.remove(one))]
+            for text, action in offered:
+                b = button(text, action, compact=True)
                 b.get_accessible().set_name("%s: %s" % (text.rstrip("…"), name))
                 b.set_sensitive(text != "Open in Brave" or brave.find() is not None)
                 buttons.add(b)

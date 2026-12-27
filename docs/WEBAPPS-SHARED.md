@@ -16,7 +16,8 @@ So a web app is a window of a Brave: of the person's own, or of a further one th
 - **How a Brave went can be told by its lock.** Ended by its menu or with its last window it takes `SingletonLock` away; killed, crashed or ended by SIGTERM (out of memory) it leaves that link behind, naming its pid. Windows and process go within 30 to 70 ms of each other, in either order: too close to judge by.
 - After a crash Brave asks its questions ("quit unexpectedly", tabs to restore) in its own first ordinary window. An app window that came back before does not take them away; the tabs of the session before are kept as well.
 - Its settings pages cannot be opened from a command line (chrome://settings/... is ignored). So the page says where to look: the site in an ordinary window, the sign at the left of its address.
-- An untitled page's title is `HOST_/PATH`; Brave's own page for a site that cannot be reached is called just `HOST`.
+- An untitled page is called by its address (`HOST/PATH`), Brave's own page for a site that cannot be reached by the host alone.
+- A page's question ("Save as" of a download it began by itself) is away with its window, and would come up on the screen when only the window is closed: it is closed first.
 
 ## As it is built
 
@@ -56,7 +57,33 @@ So a web app is a window of a Brave: of the person's own, or of a further one th
 | `kiteshell/webapps.py` | the one waker; watches windows and browsers (events of the compositor, one descriptor for each browser, no polling) |
 
 ## Costs
-@@COSTS@@
+Real Brave 159 on a desk, small pages, memory as PSS (what each shares is counted once):
+
+| | memory |
+| --- | --- |
+| Brave with one ordinary window | 375 MB |
+| the first, second, third app in Default | + 27, + 8, + 16 MB: 426 MB in all |
+| the first app in a further profile, beside that | + 158 MB |
+| each further app in it | + 13 to 14 MB |
+| for comparison, 2026.12.24: three connected apps, each with its own | 500 to 550 MB, beside Brave |
+
+Real sites take more, each its own page's memory: that part is the same in any profile.
+
+| | processor |
+| --- | --- |
+| three connected apps, away, each asking its server every second | 0.6 s a minute (1 % of a core); the shell and the compositor nothing that can be measured |
+| a check when Brave does not run | 2 to 3 s for Brave's start and the page, then next to nothing until it is closed |
+| a check when it runs | only the page's own |
+| the program of a check (`kite-webapp`) | one Python process for its time |
+| without a web app | one file monitor; with one, two quiet connections to the compositor; titles of windows are listened to while an app is connected |
+
+Seconds, on this laptop: the first window with Brave not running 1.3 to 2.4, with it 0.6 to 1; one that was away 0.1 to 0.5; back after a crash 3.6 to 5.
+
+## Not tried, and open
+- With somebody signed in, on real sites: how long a chat needs until it has brought what is new. 40 s at least are given.
+- Real hardware, a real sleep, a real update of Brave while apps are open (the minute's wait is tested with a pretended clock only).
+- Brave from Chromium 160 on hides the page of a window that is away: its timers slow down after a minute. What that does to checks and connections has to be looked at then.
+- After a crash with a maximised window: Brave itself remembers that it was one; KiteOS puts back the place of ordinary windows only.
 
 ## Between the two halves (compositor plug-in `kite-away`, shell and Web Apps)
 IPC methods, all on app ids and view ids as in window-rules/list-views:
