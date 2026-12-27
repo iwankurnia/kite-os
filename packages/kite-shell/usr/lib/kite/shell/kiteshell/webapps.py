@@ -42,7 +42,7 @@ SIGNED_IN = 25                  # s after the sign-in before the first: the desk
 BACK_OFF = (10, 60, 600, 1800)  # s before a connection that broke is tried again
 ENDED = 1800                    # s: a person ended it: not back at once
 LOST = 2                        # s after its window has gone: has the whole browser?
-CRASH, EXIT = 3, 20             # s before what was there comes back: after a crash; the connected ones, after an end in order
+CRASH, EXIT = 2, 20             # s before what was there comes back: after a crash; the connected ones, after an end in order
 FRESH = 60                      # s: a browser whose program is younger is just being updated
 SETTLE = 5                      # s after a title has changed: some blink
 OUT = 15                        # s a page has to want a sign-in before it is said
@@ -436,13 +436,14 @@ class Real:
 class Connection:
     """One app that stays connected: its window is there, away or open."""
 
-    __slots__ = ("starting", "since", "broke", "timer", "record", "known", "ours", "count", "result", "settling", "out")
+    __slots__ = ("starting", "since", "broke", "timer", "record", "known", "ours", "count", "result", "settling", "out", "closed")
 
     def __init__(self):
         self.starting, self.since, self.broke, self.timer, self.record = 0, 0, 0, 0, None
         self.known = None               # with which settings it was last connected, or was to be
         self.ours = False               # its window goes because we asked it to
         self.count, self.result, self.settling = None, None, 0
+        self.closed = -999              # when we closed its window (steady)
         self.out = None                 # since when its page wants a sign-in (steady)
 
 
@@ -572,7 +573,8 @@ class Keeper:
         ident, now = app["id"], self.world.steady()
         self.views[view["id"]] = view = dict(view, ident=ident, away=view["id"] in self.away_now, profile=app["profile"], since=now,
                                              news=news, asked=False, first=view["title"], page=0, before=None)
-        if view["pid"] and view["pid"] not in self.browsers and self.world.follow(view["pid"], lambda p=view["pid"]: self.died(p)):
+        if view["pid"] and view["pid"] not in self.browsers and self.world.follow(
+                view["pid"], lambda p=view["pid"]: self.after(NEW, lambda: self.died(p))):      # (what its windows were last, comes a moment later)
             self.browsers.add(view["pid"])
         self.messages[ident] = self.rules.Messages(now, self.store.state(ident)["greeted"])
         if news:
@@ -677,7 +679,7 @@ class Keeper:
 
     def unmapped(self, view):
         now = self.world.steady()
-        self.recent = [(t, v) for t, v in self.recent if now - t < LOST]
+        self.recent = [(t, v) for t, v in self.recent if now - t < LOST + NEW]
         was = self.views.pop(view["id"], None)
         if was is None:
             return
@@ -824,7 +826,7 @@ class Keeper:
         if self.ended:
             return
         now = self.world.steady()
-        lost = [v for v in self.views.values() if v["pid"] == pid] + [v for t, v in self.recent if v["pid"] == pid and now - t < LOST]
+        lost = [v for v in self.views.values() if v["pid"] == pid] + [v for t, v in self.recent if v["pid"] == pid and now - t < LOST + NEW]
         self.recent = [(t, v) for t, v in self.recent if v["pid"] != pid]
         for view in lost:
             if self.views.pop(view["id"], None) is not None and not view["away"]:
@@ -842,7 +844,9 @@ class Keeper:
             self.said_where(ident)
         if not crashed:                         # a person has ended it: only the connections come back, not at once
             for ident in connected:
-                self.wait(ident, ENDED if by_hand == "ended" else EXIT)
+                if now - self.connections[ident].closed > LOST + 1:
+                    self.wait(ident, ENDED if by_hand == "ended" else EXIT)
+            self.connect()                      # (and with the last window we closed ourselves it ended too: at once)
             return
         if not opened and not connected:
             return
@@ -1208,7 +1212,7 @@ class Keeper:
         """Its window goes, when nobody sees it; not a person's doing."""
         view, link = self.view_of(ident), self.connections[ident]
         if view is not None and view["away"] and not link.ours:
-            link.ours = True
+            link.ours, link.closed = True, self.world.steady()
             self.close_away(ident)
 
     def calm(self, link):

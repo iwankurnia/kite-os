@@ -312,10 +312,11 @@ try:
     page = max(pages_of, key=pages_of.get)
     os.kill(page, signal.SIGKILL)               # what goes first when memory runs short
     started = time.monotonic()
-    say(until(lambda: (is_away("chat1") or {"id": first})["id"] != first, 30) and main(work) == before,
+    say(until(lambda: (is_away("chat1") or {"id": first})["id"] != first, 30),
         "the process of its page killed: the window is made anew (%.1f s)" % (time.monotonic() - started))
     write("After that")
     say(until(lambda: told("After that"), 15), "and messages come again")
+    before = main(work)
     os.kill(before, signal.SIGKILL)
     started = time.monotonic()
     say(until(lambda: is_away("chat1") and main(work) != before, 40), "after a crash it is back, away (%.1f s)" % (time.monotonic() - started))

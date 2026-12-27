@@ -177,6 +177,7 @@ class World:
         if not first:
             for n in mine:
                 self.close(n)
+        self.go(webapps.NEW)
 
     def shown(self, away):
         return sorted(v["app_id"].split("_")[0][6:] for v in self.views.values() if v["away"] is away)
@@ -909,6 +910,18 @@ def test_a_page_whose_process_has_gone_is_opened_anew(world):
     assert world.names() == [("stay", "chat1")]
 
 
+def test_the_browser_that_ends_with_the_window_we_closed_is_no_end(world):
+    k, number = two(world)
+    k.views[number]["page"] = 8
+    k.page_gone(number, 8)
+    world.go(webapps.NEW)
+    assert world.views == {}
+    world.followed.pop(500)()                                           # it was its last window
+    world.go(webapps.NEW)
+    world.go(webapps.BETWEEN)
+    assert world.names() == [("stay", "chat1")]
+
+
 def test_a_page_that_goes_while_somebody_has_it_is_seen_to_when_they_close_it(world):
     """It may have led on to another site, which has a process of its own: nothing is taken from anybody's hands."""
     k, number = two(world)
@@ -1008,6 +1021,8 @@ def three(world, **more):
 @pytest.mark.parametrize("first", [True, False])
 def test_after_a_crash_everything_is_back_where_it_was(world, first):
     three(world)
+    for view in world.views.values():                                   # moved since it came: only its end says where to
+        view["geometry"] = {"x": 300, "y": 40, "width": 500, "height": 400}
     world.crash(first=first)
     assert world.views == {}
     world.go(webapps.CRASH - 1)
@@ -1017,7 +1032,7 @@ def test_after_a_crash_everything_is_back_where_it_was(world, first):
     world.orders.clear()
     for ident in ("mail1", "work1"):
         world.end(ident, took=0)
-    place = {"x": 10, "y": 20, "width": 800, "height": 600}
+    place = {"x": 300, "y": 40, "width": 500, "height": 400}
     assert [d["geometry"] for m, d in world.orders if m == "configure-view"] == [place, place]
     world.go(webapps.BETWEEN)
     world.end("chat1", took=0)
