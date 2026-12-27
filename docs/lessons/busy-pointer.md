@@ -57,8 +57,8 @@ brought).
 
 | | Small | Mend |
 |---|---|---|
-| 1 | An app that is in front already and is opened once more without a click (by another program) makes no request for the focus: the ring stays until its process has ended and 1.5 s more | When the process of a start ends and a window of the app is in front, end it at once |
-| 2 | A program that only goes to the tray, opened by hand, turns it for the full ten seconds. None is on this laptop; tried with a stand-in | Five seconds would do as well: the slowest here took 4.6 |
+| 1 (mended, 0.5.51: `ended()` looks at the window in front) | An app that is in front already and is opened once more without a click (by another program) makes no request for the focus: the ring stays until its process has ended and 1.5 s more | When the process of a start ends and a window of the app is in front, end it at once |
+| 2 (mended, 0.5.51: five seconds in all once it has an icon, `kite-busy/tray`) | A program that only goes to the tray, opened by hand, turns it for the full ten seconds. None is on this laptop; tried with a stand-in | Five seconds would do as well: the slowest here took 4.6 |
 | 3 | `StartupNotify=false` in a launcher is not looked at. Right so: Visual Studio Code says it, and does open a window | None |
 
 Not proved: real cursor planes, two real screens of different scale, a real game or video call, Quick settings' tiles one by one, drag and drop of a program's data.

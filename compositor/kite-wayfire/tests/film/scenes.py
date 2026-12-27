@@ -899,6 +899,10 @@ def crowd(s):
             s.ok(f"seed {seed}: it stands", asked.returncode == 0, words)
             if asked.returncode:
                 raise EOFError("the compositor has gone")
+            end = time.monotonic() + 11             # ten seconds after the last X11 program Xwayland ends; the next seed wants it again
+            while time.monotonic() < end:
+                s.c.sync()
+                time.sleep(0.2)
     finally:
         s.ipc = F.Ipc(s.path)
         s.ipc.each = s.c.sync
