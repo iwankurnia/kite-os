@@ -1426,6 +1426,7 @@ def make_app():
             same = tuple(self.area.get_size_request()) == (total_w, int(y))
             self.area.set_size_request(total_w, int(y))
             self.area.get_parent().queue_resize()       # (a control over a page goes with it)
+            self.layer.scaled()
             if same and self.anchor is not None:
                 # no new size, so no new allocation to wait for: go there now
                 # (a place left waiting would be jumped to on some later resize)

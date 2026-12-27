@@ -408,6 +408,11 @@ def body_fill(files):
     _app, win, layer = opened(files["form"])
     out = {"first": [key(win, "Tab"), layer.live.field.name], "role": layer.live.entry.get_accessible().get_name()}
     entry = layer.live.entry
+    small = entry.get_style_context().get_property("font-size", 0)
+    win.pdf_view.set_mode(None, 3.0)
+    now = time.monotonic()
+    until(lambda: entry.get_style_context().get_property("font-size", 0) > 30 or time.monotonic() - now > 3)     # with the next frame
+    out["zoomed"] = [entry.get_style_context().get_property("font-size", 0), small < 30]
     for text in ("A", "An", "Ann", "Ann ", "Ann E", "Ann Ex"):
         entry.set_text(text)
     out["typed"] = list(win.pdf_values().values())
@@ -546,6 +551,7 @@ def check(name, got):
     print(name, got)
     if name == "fill":
         assert got["first"] == [True, "name"] and got["role"] == "Your full name", got
+        assert got["zoomed"] == [36.0, True], got                       # 12 points at 3 pixels each
         assert got["typed"] == ["Ann Ex"] and got["a word back"] == "Ann " and got["empty again"] == ["", False] and got["redone"] == "Ann Ex", got
         assert got["order"] == ["name", "email", "code", "remarks", "secret", "auto", "news", "terms", "colour", "country", "city",
                                 "languages", "signature"] and got["left"], got

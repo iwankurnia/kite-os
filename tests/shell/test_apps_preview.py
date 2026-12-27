@@ -510,6 +510,17 @@ def test_history():
 
 
 # ------------------------------------------------------------ PDF pages --
+def test_a_word_is_one_step():
+    h = pv.History("x")
+    h.push("y")
+    for state in ("x", "z", "zz"):                          # letters of the same word, also back at what it was
+        h.amend(state)
+    assert h.undo() == "x" and not h.can_undo and h.redo() == "zz"
+    h.undo()
+    h.amend("w")
+    assert not h.can_redo
+
+
 def test_page_list():
     p = pv.pages_identity(4)
     assert pv.pages_unchanged(p, 4)

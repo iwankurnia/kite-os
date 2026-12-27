@@ -236,22 +236,34 @@ class Layer:
             return x, y, w, h
         live.widget.kite_at = at
         self.live, live.rect = live, rect
+        self.scaled()
         self.over.add_overlay(live.widget)
         live.widget.show_all()
         self.reveal(live.pos, rect())
         live.entry.grab_focus()
 
-    def _look(self, widget, size, family="sans-serif", colour=(0, 0, 0)):
+    def _look(self, widget, points, family="sans-serif", colour=(0, 0, 0)):
         """Letters as large as the page's, in its colours: a page is white in dark mode too."""
+        if sum(colour) > 2.1:                       # (light words are for the dark ground that their field has)
+            colour = (0, 0, 0)
         css = Gtk.CssProvider()
-        css.load_from_data(("* { font-family: %s; font-size: %dpx; color: rgb(%d,%d,%d); caret-color: black; } "
-                            "row:selected label { color: white; }" % (
-            family, max(9, round(size)), *(round(c * 255) for c in colour))).encode())
+        widget.kite_look = (css, points, family, colour)
         todo = [widget]
         while todo:
             w = todo.pop()
             w.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
             todo += w.get_children() if isinstance(w, Gtk.Container) else []
+
+    def scaled(self):
+        """The page has another size, or a control was just made: its letters go with it."""
+        look = getattr(self.live.widget, "kite_look", None) if self.live is not None else None
+        if look is None:
+            return
+        css, points, family, colour = look
+        css.load_from_data(("* { font-family: %s; font-size: %dpx; color: rgb(%d,%d,%d); caret-color: black; transition: none; } "
+                            "row:selected label { color: white; }" % (
+                                family, max(9, round(points * self.view.page_scale(self.live.pos))),
+                                *(round(c * 255) for c in colour))).encode())
 
     def _name(self, widget, field, role=None):
         accessible = widget.get_accessible()
@@ -287,11 +299,11 @@ class Layer:
         elif live.field.kind == "combo" and not live.field.editable:
             live.open()
 
-    def _letters(self, pos, field):
-        """The size of a field's letters on the screen."""
+    @staticmethod
+    def _letters(field):
+        """The size of a field's letters in points."""
         h = min(field.area[2:]) if field.turn % 180 or field.area[2] < field.area[3] and not field.multiline else field.area[3]
-        size = field.size or (12.0 if field.multiline else min(h * 0.7, 16.0))
-        return size * self.view.page_scale(pos)
+        return field.size or (12.0 if field.multiline else min(h * 0.7, 16.0))
 
     def _line(self, pos, field, value=None):
         entry = Gtk.Entry(has_frame=False, visibility=not field.password, max_length=min(field.maxlen, 65535))
@@ -302,7 +314,7 @@ class Layer:
         entry.set_text(pdfform.shown(field, value))
         if field.hint:
             entry.set_placeholder_text(field.hint)
-        self._look(entry, self._letters(pos, field), field.family, field.colour)
+        self._look(entry, self._letters(field), field.family, field.colour)
         self._name(entry, field, Atk.Role.PASSWORD_TEXT if field.password else None)
         live = Live(pos, entry, entry, value, field)
         live.before = entry.get_text()
@@ -347,7 +359,7 @@ class Layer:
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=10)
         kiteui.add_class(scroller, "kite-form-live")
         scroller.add(view)
-        self._look(scroller, self._letters(pos, field), field.family, field.colour)
+        self._look(scroller, self._letters(field), field.family, field.colour)
         self._name(view, field)
         live = Live(pos, scroller, view, value, field)
         live.set = lambda v: self._set_lines(view, v)
@@ -402,7 +414,7 @@ class Layer:
             row.pack_end(Gtk.Image.new_from_icon_name("pan-down-symbolic", Gtk.IconSize.MENU), False, False, 0)
             entry.add(row)
             live = Live(pos, entry, entry, value, field)
-            self._look(entry, self._letters(pos, field), field.family, field.colour)
+            self._look(entry, self._letters(field), field.family, field.colour)
             self._name(entry, field, Atk.Role.COMBO_BOX)
 
             def show(v):
@@ -481,7 +493,7 @@ class Layer:
         kiteui.add_class(scroller, "kite-form-live", "kite-form-list")
         scroller.add(box)
         scroller.show_all()
-        self._look(scroller, self._letters(pos, field), field.family, field.colour)
+        self._look(scroller, self._letters(field), field.family, field.colour)
         self._name(box, field)
         value = self.value(field)
 
@@ -805,7 +817,7 @@ class Layer:
         view = self._text_view(text, lambda words: self._typed(words, put))
         kiteui.add_class(view, "kite-form-live", "kite-form-words")
         view.get_accessible().set_name("Words on the page")
-        self._look(view, size * self.view.page_scale(pos), pdfform.TEXT_FONT, pv.hex_to_rgb(colour))
+        self._look(view, size, pdfform.TEXT_FONT, pv.hex_to_rgb(colour))
         live = Live(pos, view, view, text)
         live.mark = n
         live.set = lambda words: self._set_lines(view, words)

@@ -916,8 +916,6 @@ class History:
         """STATE in place of the state now: more of the same step (the next letter of a word)."""
         self.state = state
         self._future = []
-        if self._past and self._past[-1] == state:           # back to where it began: no step at all
-            self._past.pop()
 
     def push(self, state):
         if state == self.state:
