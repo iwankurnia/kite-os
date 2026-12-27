@@ -190,6 +190,9 @@ class Maker(Gtk.Dialog):
         self.set_default_response(Gtk.ResponseType.OK)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.pack_start(kiteui.label("New signature", "kite-dialog-title"), False, False, 0)
+        note = kiteui.label(WHAT, "kite-muted", wrap=True)
+        note.set_max_width_chars(54)
+        box.pack_start(note, False, False, 0)
         ways = [("draw", "Draw")] + ([("type", "Type")] if signatures.have_hand_font() else []) + [("picture", "Picture")]
         self.ways = kiteui.pill_group(ways, on_change=self._way)
         self.ways.set_halign(Gtk.Align.START)
@@ -242,9 +245,6 @@ class Maker(Gtk.Dialog):
         self.keep.add(words)
         self.keep.set_active(True)
         box.pack_start(self.keep, False, False, 0)
-        note = kiteui.label(WHAT, "kite-muted", wrap=True)
-        note.set_max_width_chars(54)
-        box.pack_start(note, False, False, 0)
         area = self.get_content_area()
         area.set_border_width(20)
         # in a small window it scrolls rather than run past the screen's edge

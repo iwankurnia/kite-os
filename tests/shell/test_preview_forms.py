@@ -1,7 +1,8 @@
 """Forms and signatures in Preview (27 December 2026): reading a PDF's fields, filling them in, saving them so that other
 programs see the same, and the marks and signatures that are put on a page. The PDFs are written by formpdf.py. The
-windows run in a compositor without a screen, as in test_print.py; in a desk:
-tests/desk/desk sh NAME 'python3 /tests/shell/test_preview_forms.py all'."""
+windows run in a compositor without a screen, as in test_print.py. In a desk, with no Preview open:
+    tests/desk/desk up NAME --bind $PWD/tests:/tests --bind $PWD/packages:/packages
+    tests/desk/desk sh NAME 'PYTHONPATH=/usr/lib/kite/apps:/usr/lib/kite/ui python3 /tests/shell/test_preview_forms.py fill'"""
 import json
 import os
 import shutil
@@ -15,7 +16,7 @@ import formpdf  # noqa: E402
 import test_print  # noqa: E402
 from test_print import poppler, program, pytest, until  # noqa: E402
 
-from kiteapps import pdfform, preview as pv, signatures  # noqa: E402
+from kiteapps import pdffile, pdfform, preview as pv, signatures  # noqa: E402
 
 DATE = "D:20261227120000Z"
 WORDS = {"name": "Żółć 日本 €–’", "email": "ann@example.com", "code": "日本AB", "auto": "مرحبا بالعالم", "city": "Łódź", "country": 2,
@@ -81,7 +82,7 @@ def filled(path, out, words, marks=()):
         shown.append(picture(d, n, draw))
     d.save("file://" + out + ".1")
     sizes = {n: tuple(d.get_page(n).get_size()) for n in range(d.get_n_pages())}
-    pv.update_pdf(out + ".1", pdfform.changes(pv.pdf_objects(out + ".1"), marks, sizes, DATE, form, values), out)
+    pdffile.update(out + ".1", pdfform.changes(pdffile.objects(out + ".1"), marks, sizes, DATE, form, values), out)
     return form, values, shown
 
 
@@ -122,7 +123,7 @@ def test_the_order_of_tab_by_rows(tmp_path):
 def test_a_pdf_without_a_form_costs_nothing(tmp_path, monkeypatch):
     path = str(tmp_path / "a.pdf")
     test_print.make_pdf(path, [test_print.A4] * 3)
-    monkeypatch.setattr(pv, "pdf_objects", lambda *_a, **_k: pytest.fail("the file was taken apart"))
+    monkeypatch.setattr(pdffile, "objects", lambda *_a, **_k: pytest.fail("the file was taken apart"))
     assert pdfform.read(doc(path), path) is None
 
 
@@ -131,7 +132,7 @@ def test_a_damaged_form_ends_nothing(tmp_path, kind):
     path = write(tmp_path, "a.pdf", formpdf.damaged(kind))
     form = pdfform.read(doc(path), path)
     assert form is None or form.fields() == [] or form.groups
-    info = pv.pdf_objects(path)
+    info = pdffile.objects(path)
     pdfform.widgets(info)
     pdfform.changes(info, [(0, ("sign", "#1C1C1C", ((10, 10, 100, 40),), "", (INK, 0)))], {0: (595, 842)}, DATE, form, {})
 
@@ -156,7 +157,7 @@ def test_adobes_own_kind_of_form(tmp_path):
     path, out = write(tmp_path, "b.pdf", f.done()), str(tmp_path / "c.pdf")
     form, values, _shown = filled(path, out, {"email": "new"})
     assert form.xfa == "too" and pdfform.needs_changes(form, values)
-    assert "/XFA" not in pdfform.the_form(pv.pdf_objects(out)["qpdf"][1])[2]
+    assert "/XFA" not in pdfform.the_form(pdffile.objects(out)["qpdf"][1])[2]
 
 
 def test_what_whoever_made_it_allows(tmp_path):
@@ -210,7 +211,7 @@ def test_odd_forms(tmp_path):
     for n in names:
         assert {x.value for x in got.fields() if x.name.split(".")[-1] == n} == {words[n]}, n               # "same" both times
     assert unlike(shown[0], picture(doc(out))) < 1200
-    objects = pv.pdf_objects(out)["qpdf"][1]
+    objects = pdffile.objects(out)["qpdf"][1]
     assert not any("/RV" in (o.get("value") or {}) for o in objects.values() if isinstance(o.get("value"), dict))
     d = doc(out)
     on = {x.id: d.get_form_field(x.id).button_get_state() for x in got.fields() if x.kind in ("check", "radio")}
@@ -256,14 +257,112 @@ def test_marks_on_a_page_that_is_turned_in_the_file(tmp_path):
         size = tuple(d.get_page(0).get_size())
         found = d.get_page(0).find_text("form")[0]
         rect = pv.pdf_to_view(found.x1, found.y1, found.x2, found.y2, size[1], 1.0)
-        info = pv.pdf_objects(path)
-        pv.update_pdf(path, pdfform.changes(info, [(0, ("highlight", "#FFE066", (rect,), ""))], {0: size}, DATE), out)
+        info = pdffile.objects(path)
+        pdffile.update(path, pdfform.changes(info, [(0, ("highlight", "#FFE066", (rect,), ""))], {0: size}, DATE), out)
         surface = picture(doc(out), scale=1)
         data, dots = bytes(surface.get_data()), []
         for y in range(int(rect[1]) + 1, int(rect[1] + rect[3]) - 1):
             row = data[y * surface.get_stride():]
             dots += [row[x * 4 + 2] > 200 and row[x * 4] < 150 for x in range(int(rect[0]) + 1, int(rect[0] + rect[2]) - 1)]
         assert sum(dots) > len(dots) * 0.4, (turn, sum(dots), len(dots))     # yellow between its letters
+
+
+def test_the_value_is_the_fields(tmp_path):
+    """Whoever reads the form from the top finds what was filled in, not the old value: also where a field is shown
+    twice, and of two options that are kept under one word the one that was chosen."""
+    path, out = write(tmp_path, "a.pdf", formpdf.nested().done()), str(tmp_path / "b.pdf")
+    filled(path, out, {"both": "new"})
+    objects = pdffile.objects(out)["qpdf"][1]
+    top = next(o["value"] for o in objects.values() if isinstance(o.get("value"), dict) and o["value"].get("/T") == "u:both")
+    assert top["/V"] == "u:new" and not any("/V" in objects["obj:" + k]["value"] for k in top["/Kids"])
+    assert [f.value for f in pdfform.read(doc(out), out).groups["text:both"]] == ["new", "new"]
+    f = formpdf.Form()
+    f.choice((100, 700, 300, 720), "town", [("X", "First"), ("X", "Second")])
+    path = write(tmp_path, "c.pdf", f.done())
+    filled(path, out, {"town": 1})
+    assert fields(pdfform.read(doc(out), out))["town"].value == 1
+
+
+def test_a_visible_box_larger_than_the_page(tmp_path):
+    f = formpdf.Form()
+    path = write(tmp_path, "a.pdf", f.done().replace(b"/Rotate 0 /", b"/CropBox [-50 -50 700 900] /"))
+    d, out = doc(path), str(tmp_path / "b.pdf")
+    size = tuple(d.get_page(0).get_size())
+    pdffile.update(path, pdfform.changes(pdffile.objects(path), [(0, ("sign", "#1C1C1C", ((200, 300, 100, 40),), "", (INK, 0)))],
+                                         {0: size}, DATE), out)
+    seen = picture(d, 0, lambda cr: pdfform.draw_mark(cr, ("sign", "#1C1C1C", ((200, 300, 100, 40),), "", (INK, 0))))
+    assert unlike(seen, picture(doc(out))) < 60
+
+
+def test_a_small_file_does_not_take_the_memory(tmp_path):
+    f = formpdf.ordinary()
+    for _ in range(3000):
+        f.stream(b"[" + b"0 " * 3000 + b"]", pack=True)
+    name = f.add("<< /Type /ObjStm /N 1 /First 4 /Length 0 >>\nstream\n\nendstream")
+    assert name
+    path = write(tmp_path, "a.pdf", f.done())
+    with pytest.raises(pdffile.TooMuch):
+        pdffile.qpdf(["--json=2", "--json-stream-data=inline", "--decode-level=none", bomb(tmp_path)])
+    assert pdfform.read(doc(path), path).groups
+
+
+def bomb(folder):
+    """A few KB that become millions of objects: a packed list of zeros, 60 times."""
+    import zlib
+    f = formpdf.Form()
+    one = b"[" + b"0 " * 400000 + b"]"
+    for n in range(60):
+        head = b"%d 0 " % (900 + n)
+        body = zlib.compress(head + one, 9)
+        f.add(b"<< /Type /ObjStm /N 1 /First %d /Filter /FlateDecode /Length %d >>\nstream\n" % (len(head), len(body)) + body + b"\nendstream")
+    data = f.done()
+    holders = [n for n, o in enumerate(f.objects, 1) if b"/ObjStm" in o]
+    places = [data.index(b"\n%d 0 obj" % n) + 1 for n in range(1, len(f.objects) + 1)]
+    rows = b"\0" * 7 + b"".join(b"\1" + p.to_bytes(4, "big") + b"\0\0" for p in places)
+    first = len(f.objects) + 1
+    at = data.index(b"xref\n0")
+    rows += b"\1" + at.to_bytes(4, "big") + b"\0\0"
+    more = b"".join(b"\2" + h.to_bytes(4, "big") + b"\0\0" for h in holders)
+    table = rows + more
+    out = data[:at] + b"%d 0 obj\n<< /Type /XRef /W [1 4 2] /Size 960 /Index [0 %d 900 60] /Root %d 0 R /Length %d >>\nstream\n" % (
+        first, first + 1, f.catalog, len(table)) + table + b"\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n" % at
+    return write(folder, "bomb.pdf", out)
+
+
+def test_what_a_crash_left_is_taken_away(tmp_path):
+    from kiteapps import common
+    me = "%d-%s" % (os.getpid(), common.began(os.getpid()))
+    names = {".kite-save-%s-abcdefgh.pdf" % me: True, ".kite-save-1-99999999999-abcdefgh.pdf": False, ".kite-save-4194300-5-abcd_f1h.pdf": False,
+             ".kite-preview-abcdefgh.pdf": True, "kite-save-1-1-abcdefgh.pdf": True, ".kite-save-notours.pdf.txt": True, ".kite-save-1-1-abcdefgh.pdf.d": True}
+    for n in names:
+        (tmp_path / n).write_text("x")
+    (tmp_path / ".kite-save-1-2-abcdefgh").mkdir()
+    (tmp_path / ".kite-preview-oldoldol.pdf").write_text("x")
+    os.utime(tmp_path / ".kite-preview-oldoldol.pdf", (1, 1))               # from before the computer was started
+    os.symlink("/etc/passwd", tmp_path / ".kite-save-1-3-abcdefgh")
+    pdffile.sweep(str(tmp_path))
+    assert {n: (tmp_path / n).exists() for n in names} == names
+    assert not (tmp_path / ".kite-preview-oldoldol.pdf").exists() and (tmp_path / ".kite-save-1-2-abcdefgh").is_dir()
+    assert os.path.islink(tmp_path / ".kite-save-1-3-abcdefgh")
+
+
+def test_a_password_with_a_line_break_goes_nowhere(tmp_path):
+    path = write(tmp_path, "a.pdf", formpdf.Form().done())
+    for do in (lambda: pdffile.objects(path, "x\n--json-key=encrypt"), lambda: pdffile.lock(path, path, "x\n/etc/passwd", path)):
+        with pytest.raises(RuntimeError):
+            do()
+
+
+@pytest.mark.parametrize("cut", ["empty", "end", "hole"])
+def test_what_is_not_whole_replaces_nothing(tmp_path, cut):
+    data = formpdf.ordinary(pages=2).done()
+    path = write(tmp_path, "a.pdf", data)
+    pdffile.whole(path, 2)
+    with pytest.raises(RuntimeError):
+        pdffile.whole(path, 3)
+    write(tmp_path, "a.pdf", {"empty": b"", "end": data[:-300], "hole": data[:3000] + data[3200:]}[cut])
+    with pytest.raises((RuntimeError, OSError)):
+        pdffile.whole(path, 2)
 
 
 # ----------------------------------------------------- digital signatures --
@@ -281,16 +380,37 @@ def test_who_signed_and_whether_it_was_changed(tmp_path):
     pdfform.put(d, form, {fields(form)["email"].group: "x"})
     d.save("file://" + out)
     assert pdfform.check_signatures(out) == [("Ann Example", "added")]
-    hidden = write(tmp_path, "f.pdf", data.replace(b"/Contents <30", b"/Contents (3", 1))      # it leaves out more than itself
+    hidden = write(tmp_path, "f.pdf", formpdf.signed(gap=5))      # it leaves out more than itself
     assert pdfform.check_signatures(hidden)[0][1] == "unknown"
     broken = write(tmp_path, "d.pdf", data.replace(b"/Contents <3", b"/Contents <0"))
     assert pdfform.check_signatures(broken)[0][1] == "unknown"
     assert not pdfform.read(doc(write(tmp_path, "e.pdf", formpdf.ordinary().done())), str(tmp_path / "e.pdf")).signed
     words = pdfform.signed_words
-    assert words([]) is None and words([("", "unknown")]).startswith("Signed. ")
-    assert words([("A", "same"), ("B", "same")]).startswith("Signed by A and B, and not changed since")
-    assert "changed since" in words([("A", "changed")]) and "added since" in words([("A", "added")])
+    assert words([]) is None and words([("", "unknown")]).startswith("Signed by somebody. Preview cannot tell")
+    assert "changed since" in words([("A", "changed")]) and "may not be what was signed" in words([("A", "added")])
+    assert words([("A", "unknown")]).startswith("Signed by A. Preview cannot tell whether it was changed afterwards.")
+    # nothing but the last signature can speak for the whole file
+    said = words([("Your Bank", "added"), ("Notary", "same")])
+    assert said.startswith("Signed by Notary, and not changed since. Signed by Your Bank. Something was changed or added afterwards")
 
+
+def test_a_second_signature_does_not_speak_for_the_first(tmp_path):
+    """Another look for the page that the first one signed, and any certificate on top."""
+    pytest.importorskip("cryptography")
+    path = write(tmp_path, "a.pdf", formpdf.signed_twice("Your Bank", "YOU OWE ME", "Notary"))
+    assert "YOU OWE ME" in test_print.read(path)[0][2]
+    assert pdfform.check_signatures(path) == [("Your Bank", "added"), ("Notary", "same")]
+
+
+def test_a_signature_nobody_sees(tmp_path):
+    """As most programs sign: the field has no size; or it is on no page at all."""
+    pytest.importorskip("cryptography")
+    for how in ("small", "nowhere"):
+        path = write(tmp_path, how + ".pdf", formpdf.signed(how=how))
+        form = pdfform.read(doc(path), path)
+        assert form is not None and form.signed, how
+        assert pdfform.signed_words(pdfform.check_signatures(path)).startswith("Signed"), how
+    assert pdfform.check_signatures(str(tmp_path / "small.pdf")) == [("Ann Example", "same")]
 
 def test_a_file_whose_table_is_wrong(tmp_path):
     """Poppler and qpdf find their way in it all the same, and what is saved is sound."""
@@ -374,12 +494,12 @@ def test_a_drawn_signature_stays_lines(tmp_path):
     assert art[0] == "ink" and art[1] == (76.0, 36.0) and [len(s) for s in art[2]] == [2, 1]
     assert signatures.from_strokes([]) is None and signatures.from_strokes([[]]) is None
     path, out = write(tmp_path, "a.pdf", formpdf.Form().done()), str(tmp_path / "b.pdf")
-    pv.update_pdf(path, pdfform.changes(pv.pdf_objects(path), [(0, ("sign", "#1C1C1C", ((10, 10, 76, 36),), "", (art, 0)))],
+    pdffile.update(path, pdfform.changes(pdffile.objects(path), [(0, ("sign", "#1C1C1C", ((10, 10, 76, 36),), "", (art, 0)))],
                                         {0: (595, 842)}, DATE), out)
-    kinds = [o["stream"]["dict"].get("/Subtype") for o in pv.pdf_objects(out)["qpdf"][1].values() if "stream" in o]
+    kinds = [o["stream"]["dict"].get("/Subtype") for o in pdffile.objects(out)["qpdf"][1].values() if "stream" in o]
     assert "/Form" in kinds and "/Image" not in kinds
     path = write(tmp_path, "c.pdf", formpdf.ordinary().done())          # in the box to sign in: the next one who opens it sees that
-    pv.update_pdf(path, pdfform.changes(pv.pdf_objects(path), [(0, ("sign", "#1C1C1C", ((330, 410, 76, 36),), "", (art, 0)))],
+    pdffile.update(path, pdfform.changes(pdffile.objects(path), [(0, ("sign", "#1C1C1C", ((330, 410, 76, 36),), "", (art, 0)))],
                                         {0: (595, 842)}, DATE), out)
     assert [fields(pdfform.read(doc(p), p))["signature"].covered for p in (path, out)] == [False, True]
     if signatures.have_hand_font():
@@ -395,11 +515,16 @@ def key(win, name, state=0):
     return win.on_key(win, event.key)
 
 
+APP = []
+
+
 def opened(path):
-    app = program("kite-preview").make_app()
-    app.register(None)
+    if not APP:
+        APP.append(program("kite-preview").make_app())
+        APP[0].register(None)
+    app = APP[0]
     win = app.new_window([path])
-    until(lambda: win.kind == "pdf" and win.pdf_view.layout)
+    until(lambda: win.kind == "pdf" and win.pdf_view.layout and win.sources[0]["reading"] is False)
     return app, win, win.pdf_view.layer
 
 
@@ -453,7 +578,9 @@ def body_fill(files):
     until(lambda: win.writing is None)
     out["saved again"] = [fields(pdfform.read(doc(files["form"]), files["form"]))["email"].value, abs(os.path.getsize(files["form"]) - size) < 600]
     win.insert_files([files["more"]], 1)
+    until(lambda: len(win.sources) == 2)
     win.save()
+    until(lambda: not win.dirty())
     until(lambda: win.writing is None)
     os.unlink(files["more"])                                # it is not needed any more
     win.rotate_pages(90, [1])
@@ -535,6 +662,199 @@ def body_signed(files):
     return out
 
 
+def order(path):
+    return [p[2].split("page ")[1].strip()[:1] for p in test_print.read(path)]
+
+
+def read_in(win):
+    until(lambda: not any(s["reading"] for s in win.sources))
+
+
+def body_files(files):
+    """What happens to the file while it is open: renamed, deleted, replaced, written into, exported onto itself."""
+    import kiteui
+    said, asked = [], []
+    kiteui.message = lambda _w, title, *_a, **_k: said.append(title)
+    folder, out = os.path.dirname(files["three"]), {}
+
+    def at(name, data=None):
+        path = os.path.join(folder, name)
+        shutil.copyfile(files["three"], path) if data is None else write(folder, name, data)
+        return path
+
+    def saved(win, **more):
+        win.save(**more)
+        until(lambda: win.writing is None)
+        return win.dirty()
+
+    def shown(path):
+        _app, win, layer = opened(path)
+        read_in(win)
+        win.ask_over = lambda what: asked.append(what) or win.answer
+        win.answer = "cancel"
+        return win, layer
+
+    # renamed: it is saved under its new name; deleted: asked, and nothing is lost
+    a = at("a.pdf")
+    win, layer = shown(a)
+    layer.fill(fields(layer.form(0))["name"], "Ann")
+    os.rename(a, os.path.join(folder, "b.pdf"))
+    out["renamed"] = [saved(win), os.path.exists(a), fields(pdfform.read(doc(win.path), win.path))["name"].value, os.path.basename(win.path)]
+    os.unlink(win.path)
+    layer.fill(fields(layer.form(0))["name"], "Bob")
+    out["deleted"] = [saved(win), asked.pop()]
+    win.export(files["out"], "pdf", 90)
+    until(lambda: win.writing is None)
+    out["exported"] = fields(pdfform.read(doc(files["out"]), files["out"]))["name"].value
+    printed = []
+    win.print_document(export=files["out"], ended=printed.append)
+    until(lambda: printed)
+    out["printed"] = printed[0] is None
+    win.ask_save = lambda: asked.append("save") or "cancel"
+    out["a copy has it"] = [win.dirty(), win.guard(lambda: None), list(asked)]
+    # exported onto itself: a Save, and the next one does not do it all again
+    a = at("c.pdf")
+    win, layer = shown(a)
+    win.move_pages([2], 0)
+    win.export(a, "pdf", 90)
+    until(lambda: win.writing is None)
+    first = order(a)
+    layer.fill(fields(layer.form(0))["name"], "Ann")
+    saved(win)
+    out["onto itself"] = [first, order(a), win.dirty()]
+    # another program put a new file there, after our Save too
+    del asked[:]
+    with open(at("new.pdf"), "ab") as f:
+        f.write(b"\n")
+    os.replace(os.path.join(folder, "new.pdf"), a)
+    layer.fill(fields(layer.form(0))["name"], "Eve")
+    out["another's"] = [saved(win), list(asked), os.path.getsize(a) == os.path.getsize(files["three"]) + 1]
+    win.answer = "over"
+    out["over it"] = [saved(win), order(a)]
+    # another program writes into the very file: what we have is still what was opened
+    a = at("d.pdf")
+    win, layer = shown(a)
+    layer.fill(fields(layer.form(0))["name"], "Ann")
+    until(lambda: win.sources[0]["held"].kept)
+    with open(a, "r+b") as f:
+        f.truncate()
+        f.write(b"%PDF-1.4 nothing")
+    win.answer = "over"
+    out["written into"] = [saved(win), order(a), said]
+    # before anything was done here: it is opened again
+    a = at("e.pdf")
+    win, layer = shown(a)
+    with open(a, "wb") as f, open(files["form"], "rb") as g:
+        f.write(g.read())
+    layer.fill(fields(layer.form(0))["name"], "Ann")
+    until(lambda: win.sources[0]["count"] == 1)
+    out["opened again"] = win.dirty()
+    # a name with a line break in it is no argument for qpdf
+    os.makedirs(os.path.join(folder, "x\n--json-key=encrypt"))
+    a = os.path.join(folder, "x\n--json-key=encrypt", "y.pdf")
+    shutil.copyfile(files["locked"], a)
+    kiteui.ask_text = lambda *_a, **_k: "geheim"
+    win, layer = shown(a)
+    layer.fill(fields(layer.form(0))["code"], "12")
+    out["odd name"] = [fields(layer.form(0))["code"].comb, saved(win), sorted(os.listdir(os.path.dirname(a)))]
+    out["left behind"] = [n for n in os.listdir(folder) if n.startswith(".kite")]
+    return out
+
+
+def body_full(files):
+    """A disk without room (Docker's /dev/shm): the file stays, and it is said."""
+    import kiteui
+    said = []
+    kiteui.message = lambda _w, _title, text=None, **_k: said.append(text)
+    folder, out = "/dev/shm/forms-%d" % os.getpid(), {}
+    if not os.path.isdir("/dev/shm") or os.statvfs("/dev/shm").f_blocks * os.statvfs("/dev/shm").f_frsize > 200 << 20:
+        return {"skipped": True}
+    os.makedirs(folder)
+    try:
+        for name, do in (("value", lambda win, layer: layer.fill(fields(layer.form(0))["name"], "Ann")),
+                         ("own letters", lambda win, layer: layer.fill(fields(layer.form(0))["name"], "日本")),
+                         ("pages", lambda win, layer: win.delete_pages([1])),
+                         ("mark", lambda win, layer: layer.place_signature(INK, "#1C1C1C", 0))):
+            path = os.path.join(folder, name + ".pdf")
+            shutil.copyfile(files["three"], path)
+            _app, win, layer = opened(path)
+            read_in(win)
+            do(win, layer)
+            until(lambda: win.sources[0]["held"].kept)
+            with open(files["three"], "rb") as f:
+                before = f.read()
+            results = []
+            for room in (0, 4096):
+                with open(folder + "/full", "wb", buffering=0) as f:
+                    try:
+                        while True:
+                            f.write(bytes(65536))
+                    except OSError:
+                        pass
+                    f.truncate(os.path.getsize(folder + "/full") - room)
+                win.save()
+                until(lambda: win.writing is None)
+                with open(path, "rb") as f:
+                    results.append([f.read() == before, win.dirty(), "no room" in (said.pop() or "")])
+                os.unlink(folder + "/full")
+            win.save()
+            until(lambda: win.writing is None)
+            out[name] = [results, win.dirty(), sound(path)[0], sorted(n for n in os.listdir(folder) if n.startswith("."))]
+            win.destroy()
+    finally:
+        shutil.rmtree(folder)
+    return out
+
+
+def body_long(files):
+    """Very long texts and lists do not stop the window; an arrow in a list of several throws nothing away."""
+    from gi.repository import GLib
+    _app, win, layer = opened(files["long"])
+    read_in(win)
+    f, out = fields(layer.form(0)), {}
+
+    def took(name):
+        start = time.monotonic()
+        layer.focus(0, f[name])
+        for _ in range(30):
+            GLib.MainContext.default().iteration(False)
+        return time.monotonic() - start
+    out["text"], out["list"], out["options"] = took("text"), took("list"), took("combo")
+    start = time.monotonic()
+    layer.live.open()
+    for _ in range(30):
+        GLib.MainContext.default().iteration(False)
+    out["opened"] = time.monotonic() - start
+    layer.focus(0, f["few"])
+    view = layer.live.entry
+    until(lambda: view.get_mapped())
+    from gi.repository import Gdk
+
+    def press(name):
+        event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        event.key.keyval = getattr(Gdk, "KEY_" + name)
+        view._key(view, event.key)
+    for name in ("space", "Down", "Down", "space", "Down"):
+        press(name)
+    out["several"] = layer.value(f["few"])
+    said = []
+    win.say = lambda text, stay=False: said.append(text)
+    layer.focus(0, f["short"])
+    layer.live.entry.set_text("Ann Maria Example-Longname of the very long house")
+    layer.leave()
+    layer.focus(0, f["short"])
+    layer.live.entry.set_text("Ann")
+    layer.leave()
+    out["fits"] = [len(said), "Not all of it" in said[0]]
+    layer.focus(0, f["sum"])
+    layer.live.entry.set_text("30")
+    win.save()
+    until(lambda: win.writing is None)
+    got = fields(pdfform.read(doc(files["long"]), files["long"]))
+    out["saved"] = [got["sum"].value, got["few"].value, got["short"].value]
+    return out
+
+
 def body_forbidden(files):
     _app, win, layer = opened(files["none"])
     said = []
@@ -568,6 +888,18 @@ def check(name, got):
     elif name == "signed":
         assert got["said"].startswith("Signed by Ann Example, and not changed") and got["warned"] and got["cancel"] == [True, True, True], got
         assert got["asked"] == 2 and got["saved"] == [False, False], got
+    elif name == "files":
+        assert got["renamed"] == [False, False, "Ann", "b.pdf"] and got["deleted"] == [True, "gone"] and got["exported"] == "Bob", got
+        assert got["printed"] and got["a copy has it"] == [True, True, []], got
+        assert got["onto itself"] == [["3", "1", "2"], ["3", "1", "2"], False], got
+        assert got["another's"] == [True, ["other"], True] and got["over it"] == [False, ["3", "1", "2"]], got
+        assert got["written into"] == [False, ["1", "2", "3"], []] and got["opened again"] is False, got
+        assert got["odd name"] == [True, False, ["y.pdf"]] and got["left behind"] == [], got
+    elif name == "full" and "skipped" not in got:
+        assert got == {k: [[[True, True, True]] * 2, False, True, []] for k in ("value", "own letters", "pages", "mark")}, got
+    elif name == "long":
+        assert max(got[k] for k in ("text", "list", "options", "opened")) < 1.5, got
+        assert got["several"] == [0, 2] and got["fits"] == [1, True] and got["saved"] == ["30", [0, 2], "Ann"], got
     elif name == "forbidden":
         assert "does not allow" in got["notice"] and got["said"] == 3 and got["live"] and not got["dirty"] and not got["button"], got
 
@@ -577,13 +909,14 @@ def made(folder):
     form = formpdf.ordinary().done()
     files = {"form": write(folder, "form.pdf", form), "signed": write(folder, "signed.pdf", formpdf.signed()),
              "locked": os.path.join(folder, "locked.pdf"), "none": os.path.join(folder, "none.pdf"), "out": os.path.join(folder, "out.pdf"),
-             "more": write(folder, "more.pdf", form)}
+             "more": write(folder, "more.pdf", form), "three": write(folder, "three.pdf", formpdf.ordinary(pages=3).done()),
+             "long": write(folder, "long.pdf", formpdf.long().done())}
     subprocess.run(["qpdf", "--encrypt", "geheim", "own", "256", "--", files["form"], files["locked"]], check=True)
     subprocess.run(["qpdf", "--encrypt", "", "own", "256", "--form=n", "--annotate=n", "--", files["form"], files["none"]], check=True)
     return files
 
 
-@pytest.mark.parametrize("name", ["fill", "marks", "signed", "forbidden"])
+@pytest.mark.parametrize("name", ["fill", "marks", "signed", "files", "full", "long", "forbidden"])
 def test_in_the_window(tmp_path, name):
     pytest.importorskip("cryptography")
     files = made(str(tmp_path / "files"))
@@ -592,7 +925,7 @@ def test_in_the_window(tmp_path, name):
 
 if __name__ == "__main__":
     if sys.argv[1] == "all":
-        for name in sys.argv[2:] or ("fill", "marks", "signed", "forbidden"):
+        for name in sys.argv[2:] or ("fill", "marks", "signed", "files", "full", "long", "forbidden"):
             folder = "/tmp/forms-%s-%d" % (name, time.time())
             check(name, globals()["body_" + name](made(folder)))
             shutil.rmtree(folder)

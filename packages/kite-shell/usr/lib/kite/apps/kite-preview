@@ -18,14 +18,13 @@ while their window is shown. When the last window closes the program ends.
 See docs/PREVIEW.md.
 """
 import collections
-import json
+import errno
 import math
 import os
 import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import warnings
@@ -34,7 +33,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
-from kiteapps import common, imglist, keepinfo, pdfform, preview as pv  # noqa: E402
+from kiteapps import common, imglist, keepinfo, pdffile, pdfform, preview as pv  # noqa: E402
 from kitefiles import names, thumbs  # noqa: E402
 
 APP_ID = "org.kiteos.Preview"
@@ -133,6 +132,8 @@ def make_app():
         return Gio.File.new_for_path(path).get_uri()
 
     def gerror(e):
+        if getattr(e, "errno", None) == errno.ENOSPC:
+            return pdffile.NO_ROOM
         return getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)
 
     # ---------------------------------------------------------- pictures --
@@ -385,24 +386,21 @@ def make_app():
             keepinfo.save(out, tmp, pv.format_info(fmt)[3], keys, values, original, touched)
         common.write_over(path, write)
 
-    def read_pdf(path, password, src=0):
-        """The PDF at PATH as a window keeps it (its source number SRC), its form read too."""
-        doc = Poppler.Document.new_from_file(file_uri(path), password)
+    def read_pdf(path, password):
+        """The PDF at PATH as a window keeps it: held as it is now, whatever becomes of its name. Its form comes later
+        (read_form): the pages are not to wait for it."""
+        held = pdffile.Held(path)
+        pdffile.sweep(os.path.dirname(os.path.realpath(path)))
+        doc = Poppler.Document.new_from_file(file_uri(held.path), password)
         count = doc.get_n_pages()
-        return {"path": path, "password": password, "doc": doc, "count": count,
+        return {"path": held.path, "held": held, "password": password, "doc": doc, "count": count,
                 "sizes": [tuple(doc.get_page(i).get_size()) for i in range(count)],
-                "form": pdfform.read(doc, path, password, src), "may": pdfform.permissions(doc)}
+                "form": None, "reading": pdfform.has_form(doc), "may": pdfform.permissions(doc)}
 
-    class Held:
-        """A PDF as it was when it was opened, also once Save has put another file in its place: what was done to it can
-        still be undone, a signature moved, and the next Save starts from it again. The file goes with the last user."""
-
-        def __init__(self, path):
-            self.fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
-            self.path = "/proc/%d/fd/%d" % (os.getpid(), self.fd)       # (qpdf opens it too)
-
-        def __del__(self):
-            os.close(self.fd)
+    def read_form(source, src):
+        """The form of SOURCE, number SRC in its window (on a thread, with a document of its own)."""
+        doc = Poppler.Document.new_from_file(file_uri(source["path"]), source["password"])
+        return pdfform.read(doc, source["path"], source["password"], src)
 
     def draw_page(cr, source, doc, idx, values, printing=False):
         """Page IDX of DOC (SOURCE's file, with VALUES put into its form) and the values Preview draws itself."""
@@ -535,68 +533,60 @@ def make_app():
 
         def _annotate(self, n, out):
             """Write source N to OUT with this window's annotations for it, as
-            real PDF annotations (other PDF readers show them too), by qpdf's
-            JSON update; everything else in the file stays as it was."""
+            real PDF annotations (other PDF readers show them too), and the values
+            Poppler cannot write, by qpdf's JSON update; everything else in the file stays as it was."""
             path = self.source_path(n)
             marks = [(idx, a) for s, idx, a in self.pdf_annots() if s == n]
             sizes = {idx: self.pdf_size(n, idx) for idx, _a in marks}
-            pv.update_pdf(path, pdfform.changes(pv.pdf_objects(path), marks, sizes, pv.pdf_date(time.time()),
-                                                self.sources[n]["form"], self.values_of(n)), out)
+            form, values = self.sources[n]["form"], self.values_of(n)
+            values = values if pdfform.needs_changes(form, values) else {}
+            info = pdffile.objects(path, seconds=600) if values else pdffile.page_objects(path, sizes)
+            pdffile.update(path, pdfform.changes(info, marks, sizes, pv.pdf_date(time.time()), form, values), out)
 
         def _more_than_poppler(self, n):
             """Whether source N needs _annotate: it has marks, or values that Poppler cannot write."""
             return any(s == n for s, _i, _a in self.pdf_annots()) or \
                 pdfform.needs_changes(self.sources[n]["form"], self.values_of(n))
 
-        def _fill(self, folder):
-            """Copies in FOLDER of the files whose forms were filled in: Poppler adds the values at the end of the
-            file, and leaves all that was in it as it is."""
+        def _fill(self):
+            """Copies of the files whose forms were filled in: Poppler adds the values at the end of the file, and leaves
+            all that was in it as it is."""
             for n, s in enumerate(self.sources):
-                if not self.values_of(n):
-                    continue
-                doc = Poppler.Document.new_from_file(file_uri(self.source_path(n)), None if n in self.unlocked else s["password"])
-                pdfform.put(doc, s["form"], self.values_of(n))
-                fd, name = tempfile.mkstemp(prefix=".kite-preview-", suffix=".pdf", dir=folder)
-                os.close(fd)
-                self.filled[n] = name
-                doc.save(file_uri(name))
-
-        def _unfill(self):
-            for name in self.filled.values():
-                try:
-                    os.unlink(name)
-                except OSError:
-                    pass
-            self.filled = {}
+                if self.values_of(n):
+                    doc = Poppler.Document.new_from_file(file_uri(self.source_path(n)), None if n in self.unlocked else s["password"])
+                    pdfform.put(doc, s["form"], self.values_of(n))
+                    copy = pdffile.Nameless(private=n in self.unlocked)
+                    doc.save(file_uri(copy.path))
+                    pdffile.whole(copy.path, s["count"], None if n in self.unlocked else s["password"])
+                    self.filled[n] = copy
 
         def source_path(self, n):
             """Source N's file; its copy with the form filled in, or its unlocked working copy while a protected
             PDF is written."""
-            return self.filled.get(n) or self.unlocked.get(n) or self.sources[n]["path"]
+            copy = self.filled.get(n) or self.unlocked.get(n)
+            return copy.path if copy else self.sources[n]["path"]
 
         def _write_locked(self, target):
-            """A PDF with a password keeps it: worked on as an unlocked copy
-            in memory (the runtime folder is tmpfs), then protected as it was.
-            When that fails nothing is written: drawing the pages again would
-            leave a readable file in its place."""
+            """A PDF with a password keeps it: worked on as an unlocked copy in memory, then protected as it was. When
+            that fails nothing is written: drawing the pages again would leave a readable file in its place."""
             original, password = self.sources[0]["path"], self.sources[0]["password"]
-            private = tempfile.mkdtemp(prefix="kite-preview-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
             try:
-                unlocked, whole = os.path.join(private, "in.pdf"), os.path.join(private, "out.pdf")
-                pv.unlock_pdf(original, password, unlocked)
-                self.unlocked = {0: unlocked}
-                self._fill(private)
-                if len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"]):
-                    if self._more_than_poppler(0):
-                        self._annotate(0, whole)
-                    else:
-                        whole = self.source_path(0)
-                else:
-                    self._write_qpdf(whole)
-                common.write_over(target, lambda tmp: pv.lock_pdf(whole, original, password, tmp))
+                self.unlocked = {0: pdffile.Nameless(private=True)}
+                pdffile.unlock(original, password, self.unlocked[0].path)
+                self._fill()
+                made, locked = pdffile.Nameless(private=True), pdffile.Nameless(private=True)
+                self._make(made.path)
+                pdffile.lock(made.path, original, password, locked.path)
+                self._replace(target, lambda tmp: pdffile.put(locked.path, tmp))
             finally:
                 self.unlocked, self.filled = {}, {}
-                shutil.rmtree(private, ignore_errors=True)
+
+        def _replace(self, target, write):
+            """WRITE(tmp), and once it is seen to be a whole PDF, in TARGET's place."""
+            def checked(tmp):
+                write(tmp)
+                pdffile.whole(tmp, len(self.pdf_pages()), self.sources[0]["password"])
+            common.write_over(target, checked)
 
         def write_pdf(self, target):
             """Write the PDF as arranged, with its new annotations, to TARGET.
@@ -604,72 +594,72 @@ def make_app():
             they are (links and form fields survive). Without it: notes alone
             through Poppler when the pages are unchanged; otherwise the pages
             are drawn again into a new PDF (cairo), markup drawn in."""
+            pdffile.sweep(os.path.dirname(os.path.realpath(target)))
+            for s in self.sources:
+                s["held"].keep()
+                if s["held"].touched():
+                    raise RuntimeError("Another program changed this PDF while it was open here, and what you did no longer "
+                                       "fits it. Open it again. (What you see can be printed.)")
             if self.sources[0]["password"]:
                 if not have_qpdf:
                     raise RuntimeError("A PDF with a password can only be saved with the package qpdf.")
                 self._write_locked(target)
                 return
             try:
-                self._fill(os.path.dirname(os.path.realpath(target)))
+                self._fill()
                 self._write(target)
             finally:
-                self._unfill()
+                self.filled = {}
+
+        def _plain(self):
+            """Whether the pages are still the opened file's own."""
+            return len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"])
+
+        def _make(self, out):
+            """The PDF as arranged, at OUT, through qpdf."""
+            if not self._plain():
+                self._put_together(out)
+            elif self._more_than_poppler(0):
+                self._annotate(0, out)
+            elif self.filled and not self.sources[0]["form"].signed:
+                # anew: what was cleared from a field is in front of what Poppler added, for whoever looks for it
+                pdffile.qpdf([self.source_path(0), out])
+            else:
+                pdffile.put(self.source_path(0), out)
 
         def _write(self, target):
-            plain = len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"])
+            plain = self._plain()
             if have_qpdf or plain and not self._more_than_poppler(0):
                 try:
-                    if plain:
-                        if self._more_than_poppler(0):
-                            common.write_over(target, lambda tmp: self._annotate(0, tmp))
-                        else:
-                            common.write_over(target, lambda tmp: shutil.copyfile(self.source_path(0), tmp))
-                    else:
-                        self._write_qpdf(target)
+                    self._replace(target, self._make if have_qpdf else lambda tmp: pdffile.put(self.source_path(0), tmp))
                     return
                 except (RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError, OSError) as e:
                     if isinstance(e, OSError) and e.errno:      # no room, not allowed: not the PDF's fault
                         raise
-                    if any(s["form"] for s in self.sources):    # drawn again, its form would be gone
-                        raise RuntimeError("Something in this PDF is damaged, and saving it would lose its form. Print it "
-                                           "to a file instead to keep what you see.") from e
+                    if any(s["form"] or s["reading"] for s in self.sources):    # drawn again, its form would be gone
+                        raise RuntimeError("This PDF could not be put together again, and drawing its pages anew would lose its "
+                                           "form. The file is as it was. Print it to a file to keep what you see.") from e
                     print("kite-preview: qpdf failed (%s); drawing the pages" % e, file=sys.stderr)
             if plain and all(a[0] == "note" for _s, _i, a in self.pdf_annots()):
                 try:
                     doc = self._fresh_docs()[0]
                     self._add_notes(doc, 0)
-                    common.write_over(target, lambda tmp: doc.save(file_uri(tmp)))
+                    self._replace(target, lambda tmp: doc.save(file_uri(tmp)))
                     return
                 except (RuntimeError, TypeError, AttributeError, GLib.Error) as e:
                     print("kite-preview: notes through Poppler failed (%s); drawing the pages" % e,
                           file=sys.stderr)
             self._write_cairo(target)
 
-        def _write_qpdf(self, target):
-            temps, paths = [], []
-            try:
-                folder = os.path.dirname(os.path.abspath(target))
-                for n, s in enumerate(self.sources):
-                    if self._more_than_poppler(n):
-                        fd, tmp = tempfile.mkstemp(prefix=".kite-preview-", suffix=".pdf", dir=folder)
-                        os.close(fd)
-                        temps.append(tmp)
-                        self._annotate(n, tmp)
-                        paths.append(tmp)
-                    else:
-                        paths.append(self.source_path(n))
-
-                def write(tmp):
-                    run = subprocess.run(pv.qpdf_args(self.pdf_pages(), paths, tmp), capture_output=True, text=True)
-                    if run.returncode not in (0, 3):          # 3: written, with warnings
-                        raise RuntimeError(run.stderr.strip() or "qpdf failed")
-                common.write_over(target, write)
-            finally:
-                for tmp in temps:
-                    try:
-                        os.unlink(tmp)
-                    except OSError:
-                        pass
+        def _put_together(self, out):
+            """The pages of all files in the order they have now."""
+            made = {}
+            for n in range(len(self.sources)):
+                if self._more_than_poppler(n):
+                    made[n] = pdffile.Nameless(private=n in self.unlocked)
+                    self._annotate(n, made[n].path)
+            paths = [made[n].path if n in made else self.source_path(n) for n in range(len(self.sources))]
+            pdffile.qpdf(pv.qpdf_args(self.pdf_pages(), paths, out)[1:])
 
         def _write_cairo(self, target):
             docs = self._fresh_docs()
@@ -696,7 +686,7 @@ def make_app():
                     cr.restore()
                     cr.show_page()
                 surf.finish()
-            common.write_over(target, write)
+            self._replace(target, write)
 
     # --------------------------------------------------- the worker thread --
     class Renderer:
@@ -2265,6 +2255,7 @@ def make_app():
             self.writing = None             # while a file is written: what waits for its end
             self.writing_state = None
             self.gone = False
+            self.when_read, self.watched, self.pdf_exported = [], False, None
             self.notices, self.break_it = {}, False     # what the line under the bars says; a signed PDF may be saved over
             self.pdf_hist = pv.History(((), (), {}))         # pages, annotations, the forms' values
             self.text_cache = {}
@@ -2548,7 +2539,7 @@ def make_app():
             self.notice_button.connect("clicked", lambda *_: self.export_dialog())
             self.notice_button.set_no_show_all(True)
             self.notice_words.set_width_chars(20)               # (else it asks for the height of one word a line)
-            bar.pack_start(kiteui.Reflow(self.notice_words, self.notice_button), True, True, 0)
+            bar.pack_start(kiteui.Reflow(self.notice_words, self.notice_button, lead_room=360), True, True, 0)
             close = kiteui.round_button("window-close-symbolic", "Close")
             close.connect("clicked", lambda *_: self.notice_rev.set_reveal_child(False))
             bar.pack_end(close, False, False, 0)
@@ -2960,7 +2951,7 @@ def make_app():
             if self.writing is not None:
                 self.writing.append(lambda: self.guard(then))
                 return False
-            if not self.dirty():
+            if not self.dirty() or self.kind == "pdf" and self.pdf_hist.state == self.pdf_exported:      # (a copy has it all)
                 then()
                 return True
             answer = self.ask_save()
@@ -3002,7 +2993,7 @@ def make_app():
             self.text_selection = None
             self.search_hits, self.search_index = [], -1
             self.pdf_view.layer.clear()
-            self.break_it = False
+            self.break_it, self.when_read = False, []
             for key in list(self.notices):
                 self.notice(key, None)
             self.set_tool(None)
@@ -3503,8 +3494,10 @@ def make_app():
                 self.kind = "pdf"
                 self.files, self.index, self.path = [path], 0, path
                 self.sources = [dict(result, gen=self._new_gen())]
+                self.watched = False
                 self.text_cache = {}
                 self.pdf_hist.reset((pv.pages_identity(result["count"]), (), {}))
+                self.pdf_exported = None
                 self.sidebar.set_reorderable(True)
                 self.refill_pages()
                 self.stack.set_visible_child_name("pdf")
@@ -3513,7 +3506,7 @@ def make_app():
                 self.pdf_view.get_vadjustment().set_value(0)
                 self.update_ui()
                 self.refresh_inspector()
-                self.about_the_form()
+                self.read_forms()
 
             def failed(e):
                 if token != self.token + 1:
@@ -3550,6 +3543,35 @@ def make_app():
             return self.sources[src]["sizes"][idx]
 
         # -- the form, and signing --
+        def read_forms(self, then=None):
+            """Read the forms that are not known yet, one after the other; THEN() after the last."""
+            if then is not None:
+                self.when_read.append(then)
+            n = next((n for n, s in enumerate(self.sources) if s["reading"] is True), None)
+            if n is None:
+                if not any(s["reading"] for s in self.sources):
+                    waiting, self.when_read = self.when_read, []
+                    for do in waiting:
+                        do()
+                return
+            source, token = self.sources[n], self.token
+            source["reading"] = "now"
+
+            def done(form):
+                source["reading"] = False
+                if token != self.token or self.gone:
+                    return
+                source["form"] = form
+                self.pdf_view.area.queue_draw()
+                if n == 0:
+                    self.about_the_form()
+                self.read_forms()
+
+            def failed(e):
+                print("kite-preview: the form: %s" % e, file=sys.stderr)
+                done(None)
+            kiteui.run_async(lambda: read_form(source, n), done, failed)
+
         def about_the_form(self):
             """What somebody who opens a PDF has to know of its form and its signatures, said once."""
             source = self.sources[0]
@@ -3563,7 +3585,7 @@ def make_app():
                 self.notice("form", "This PDF has a form, but whoever made it does not allow filling it in.")
             elif form.calculates:
                 self.notice("form", "In other programs this form works something out by itself, such as a sum. Preview does "
-                            "not: type that in yourself, and check it.")
+                            "not: type that in yourself, and check it each time something else changes.")
             if self.pdf_view.layer.stops() and source["may"]["fill"] and not form.signed:
                 self.say("This PDF has a form: click a field, or press Tab")
             if form.signed:
@@ -3636,6 +3658,16 @@ def make_app():
 
         def push_pdf(self, pages=None, annots=None, keep=True, values=None, amend=False):
             """A change of the PDF. AMEND: more of the step before (the next letter of a word)."""
+            if not self.watched:
+                self.watched = True
+                if self.sources[0]["held"].touched():
+                    self.say("Another program changed this PDF: it is opened again")
+                    self.open_pdf(self.path, self.sources[0]["password"])
+                    return
+            for s in self.sources:
+                if not s.get("keeping"):
+                    s["keeping"] = True
+                    kiteui.run_async(s["held"].keep)
             old_pages, old_annots, old_values = self.pdf_hist.state
             new_pages = tuple(pages) if pages is not None else old_pages
             (self.pdf_hist.amend if amend else self.pdf_hist.push)(
@@ -3790,24 +3822,35 @@ def make_app():
             if self.kind != "pdf":
                 self.open_paths(paths)
                 return
-            pages = self.pdf_pages()
-            added = 0
-            for path in paths:
-                if pv.kind_of(path) != "pdf":
-                    self.say("Only PDF pages can be added")
-                    continue
-                try:
-                    source = read_pdf(os.path.abspath(path), None, len(self.sources))
-                except GLib.Error as e:
-                    kiteui.message(self, "Cannot add “%s”" % names.base(path), e.message, error=True)
-                    continue
-                count = source["count"]
-                self.sources.append(dict(source, gen=self._new_gen()))
-                pages = pv.pages_insert(pages, at + added, len(self.sources) - 1, count)
-                added += count
-            if added:
-                self.push_pdf(pages=pages)
-                self.say("Added %d page%s" % (added, "" if added == 1 else "s"))
+            token = self.token
+
+            def work():
+                got = []
+                for path in paths:
+                    try:
+                        got.append((path, read_pdf(os.path.abspath(path), None) if pv.kind_of(path) == "pdf" else None, None))
+                    except (GLib.Error, OSError) as e:
+                        got.append((path, None, e))
+                return got
+
+            def done(got):
+                if token != self.token or self.gone:
+                    return
+                pages, added = self.pdf_pages(), 0
+                for path, source, e in got:
+                    if e is not None:
+                        kiteui.message(self, "Cannot add “%s”" % names.base(path), gerror(e), error=True)
+                    elif source is None:
+                        self.say("Only PDF pages can be added")
+                    else:
+                        self.sources.append(dict(source, gen=self._new_gen()))
+                        pages = pv.pages_insert(pages, min(at, len(pages)) + added, len(self.sources) - 1, source["count"])
+                        added += source["count"]
+                if added:
+                    self.push_pdf(pages=pages)
+                    self.say("Added %d page%s" % (added, "" if added == 1 else "s"))
+                    self.read_forms()
+            kiteui.run_async(work, done)
 
         # -- text: selection, copying, marking up --
         def page_text(self, src, idx):
@@ -4145,13 +4188,17 @@ def make_app():
                     app.release()
             kiteui.run_async(work, lambda result: end(done, result), lambda e: end(failed, e))
 
-        def save(self, then=None):
-            """Save in place, then THEN() (at once when there is nothing to write)."""
+        def save(self, then=None, over=False):
+            """Save in place, then THEN() (at once when there is nothing to write). OVER: whatever is in its place now
+            may go, that was asked already."""
             if self.writing is not None:
                 if then is not None or self.hist().state != self.writing_state:       # (Ctrl+S twice: once is enough)
-                    self.writing.append(lambda: self.save(then))
+                    self.writing.append(lambda: self.save(then, over))
                 return
-            if self.kind is None or not self.dirty():
+            if self.kind == "pdf" and any(s["reading"] for s in self.sources):
+                self.read_forms(lambda: self.save(then, over))      # whether it is signed is not known yet
+                return
+            if self.kind is None or not self.dirty() and not over:
                 if then is not None:
                     then()
                 return
@@ -4167,6 +4214,16 @@ def make_app():
                 if answer != "break":
                     return
                 self.break_it = True
+            if self.kind == "pdf" and not over:
+                what, where = self.sources[0]["held"].whereabouts(self.path)
+                if what == "moved":                             # renamed, or put into another folder: it is saved there
+                    self.path, self.files = where, [where]
+                elif what != "same":
+                    answer = self.ask_over(what)
+                    if answer == "copy":
+                        self.export_dialog(then)
+                    if answer != "over":
+                        return
             path, kind, state = self.path, self.kind, self.hist().state
             self.writing_state = state
             if kind == "image":
@@ -4175,18 +4232,11 @@ def make_app():
                 def work():
                     write_picture(make(), path, pv.format_of_path(path), quality, path, touched)
             else:
-                try:
-                    for s in self.sources:                  # (those whose pages were added may be gone by the next Save)
-                        if "held" not in s:
-                            held = Held(s["path"])
-                            s.update(held=held, path=held.path)
-                except OSError as e:
-                    kiteui.message(self, "Could not save “%s”" % names.base(path), gerror(e), error=True)
-                    return
-                writer = self.pdf_writer()
+                writer, held = self.pdf_writer(), self.sources[0]["held"]
 
                 def work():
                     writer.write_pdf(path)
+                    held.written(path)
 
             token = self.token
 
@@ -4209,8 +4259,30 @@ def make_app():
 
             def failed(e):
                 self.update_ui()
+                if isinstance(e, OSError) and not os.access(os.path.dirname(os.path.realpath(path)), os.W_OK):
+                    if kiteui.confirm(self, "Could not save “%s”" % names.base(path), "Nothing can be written to its folder. "
+                                      "Save a copy in another one?", ok="Save a copy…"):
+                        self.export_dialog(then)
+                    return
                 kiteui.message(self, "Could not save “%s”" % names.base(path), gerror(e), error=True)
             self.write_file(work, done, failed)
+
+        def ask_over(self, what):
+            """The file is not the one that was opened any more."""
+            name = names.base(self.path)
+            dialog = Gtk.MessageDialog(
+                transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                text="“%s” is not there any more" % name if what == "gone" else "“%s” was changed by another program" % name,
+                secondary_text="It was deleted or moved to another disk. What you did here is not lost." if what == "gone" else
+                "That happened after it was opened here. If you save over it, the other program’s changes are lost.")
+            dialog.add_button("Save it here again" if what == "gone" else "Save over it", 1)
+            dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            kiteui.add_class(dialog.add_button("Save a copy…", Gtk.ResponseType.OK), "suggested-action")
+            dialog.set_default_response(Gtk.ResponseType.OK)
+            kiteui.dialog_look(dialog)
+            answer = dialog.run()
+            dialog.destroy()
+            return {Gtk.ResponseType.OK: "copy", 1: "over"}.get(answer, "cancel")
 
         def ask_break(self):
             """A PDF somebody signed is about to be written over."""
@@ -4307,6 +4379,10 @@ def make_app():
 
         def export(self, target, fmt, quality, then=None):
             whole = self.kind == "pdf" and fmt == "pdf"
+            if whole and os.path.realpath(target) == os.path.realpath(self.path):
+                self.save(then, over=True)          # onto itself: that is Save (and Replace was asked)
+                return
+            state = self.hist().state
             original, touched = (self.path, pv.touched(self.img_hist.state[0])) if self.kind == "image" else (None, False)
             if self.kind == "image":
                 make = self.picture_maker()
@@ -4324,6 +4400,8 @@ def make_app():
 
             def done(_result):
                 self.say("Exported “%s”" % names.base(target))
+                if whole:
+                    self.pdf_exported = state
                 if then is not None:
                     then()
             self.write_file(work, done, lambda e: kiteui.message(self, "Could not export", gerror(e), error=True))
@@ -4342,6 +4420,8 @@ def make_app():
             pages, annots = self.pdf_pages(), self.pdf_annots()
             writer = self.pdf_writer()
             sizes = [pv.rotated_size(*self.pdf_size(src, idx), rot) for src, idx, rot in pages]
+            for s in self.sources:
+                s["held"].keep()
             docs = {}                   # the drawing thread's own: Poppler is not to be used by two at a time
 
             def draw(cr, n, _chosen):
@@ -4680,7 +4760,7 @@ def make_app():
             self.toast.set_text(text)
             self.toast.show()
             if not stay:
-                self.toast_source = GLib.timeout_add(2200, self._hide_toast)      # once, then nothing runs
+                self.toast_source = GLib.timeout_add(max(2200, 55 * len(text)), self._hide_toast)      # once, then nothing runs
 
         def unsay(self):
             if self.toast_source:

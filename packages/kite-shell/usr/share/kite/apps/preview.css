@@ -151,9 +151,11 @@ textview.kite-form-words { box-shadow: 0 0 0 1px #1a5fd0; padding: 0; background
 entry.kite-form-live image, button.kite-form-live image { color: #333333; padding: 0; margin: 0; }
 button.kite-form-button.kite-form-live, button.kite-form-button.kite-form-live:hover,
 button.kite-form-button.kite-form-live:checked { background-color: transparent; }
-.kite-form-list list, .kite-form-list row { background-color: transparent; min-height: 0; padding: 0 2px; }
-.kite-form-list row:selected, .kite-form-list row:selected label { background-color: #1a5fd0; color: #ffffff; }
-.kite-form-options row { padding: 6px 10px; border-radius: 4px; }
+.kite-form-list treeview.view { background-color: transparent; min-height: 0; }
+.kite-form-list treeview.view:selected { background-color: #1a5fd0; color: #ffffff; }
+treeview.kite-form-options.view { background-color: transparent; padding: 5px 8px; }
+treeview.kite-form-options.view:hover { background-color: @kite_fill_hover; }
+treeview.kite-form-options.view:selected { background-color: @kite_accent_soft; color: @theme_fg_color; }
 
 /* Signatures: they lie on paper, white in every mode. */
 .kite-sign-paper { border: 1px solid @kite_line; border-radius: 6px; background-color: #ffffff; padding: 2px; }

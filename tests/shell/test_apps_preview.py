@@ -10,7 +10,7 @@ import sys
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 PKG = os.path.join(ROOT, "packages", "kite-shell")
 sys.path.insert(0, os.path.join(PKG, "usr", "lib", "kite", "apps"))
-from kiteapps import preview as pv  # noqa: E402
+from kiteapps import pdffile, preview as pv  # noqa: E402
 
 
 # ---------------------------------------------------------------- kinds --
@@ -758,11 +758,11 @@ def test_a_protected_pdf_keeps_its_password(tmp_path):
     def opens(path, password):
         return subprocess.run(["qpdf", "--password=" + password, "--check", path], capture_output=True).returncode == 0
     copy, out = str(tmp_path / "copy.pdf"), str(tmp_path / "out.pdf")
-    pv.unlock_pdf(locked, word, copy)
+    pdffile.unlock(locked, word, copy)
     assert opens(copy, "")
-    pv.lock_pdf(copy, locked, word, out)
+    pdffile.lock(copy, locked, word, out)
     assert not opens(out, "") and opens(out, word) and opens(out, "boss")
     how = subprocess.run(["qpdf", "--password=" + word, "--show-encryption", out], capture_output=True, text=True).stdout
     assert "modify anything: not allowed" in how and "AESv3" in how
     with pytest.raises(RuntimeError):
-        pv.unlock_pdf(locked, "wrong", copy)
+        pdffile.unlock(locked, "wrong", copy)

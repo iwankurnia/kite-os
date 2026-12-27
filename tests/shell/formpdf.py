@@ -209,23 +209,73 @@ def signer(name):
         .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=3650)).sign(key, hashes.SHA256())
 
 
-def signed(name="Ann Example"):
-    """An ordinary form that bears a digital signature (of a certificate nobody knows)."""
+def _seal(data, name, room=16000, gap=0):
+    """DATA with its hole for a signature filled in by NAME. GAP: so many bytes more than its own value are left out."""
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.serialization import pkcs7
-    f, room = ordinary(), 16000
-    v = f.add("<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /M (D:20260301120000Z) "
-              "/ByteRange [0 0000000001 0000000002 0000000003] /Contents <%s> >>" % ("0" * room))
-    n = next(i for i, o in enumerate(f.objects) if b"/FT /Sig" in o)
-    f.objects[n] = f.objects[n].replace(b"/FT /Sig", b"/FT /Sig /V %d 0 R" % v)
-    data = f.done()
-    a = data.index(b"/Contents <" + b"0" * 20) + len(b"/Contents ")
+    a = data.rindex(b"/Contents <" + b"0" * 20) + len(b"/Contents ")
     b = a + room + 2
-    data = data.replace(b"[0 0000000001 0000000002 0000000003]", b"[0 %010d %010d %010d]" % (a, b, len(data) - b))
+    data = data.replace(b"[0 0000000001 0000000002 0000000003]", b"[0 %010d %010d %010d]" % (a - gap, b, len(data) - b))
     key, cert = signer(name)
-    der = pkcs7.PKCS7SignatureBuilder().set_data(data[:a] + data[b:]).add_signer(cert, key, hashes.SHA256()).sign(
+    der = pkcs7.PKCS7SignatureBuilder().set_data(data[:a - gap] + data[b:]).add_signer(cert, key, hashes.SHA256()).sign(
         serialization.Encoding.DER, [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary])
     return data[:a + 1] + der.hex().encode().ljust(room, b"0") + data[b - 1:]
+
+
+SEAL = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /M (D:20260301120000Z) " \
+       "/ByteRange [0 0000000001 0000000002 0000000003] /Contents <%s> >>" % ("0" * 16000)
+
+
+def signed(name="Ann Example", how=None, gap=0):
+    """An ordinary form that bears a digital signature (of a certificate nobody knows). HOW: "small", in a field without
+    a size and nothing else to fill in, or "nowhere", in a field that is on no page."""
+    if how:
+        f = Form(words="A contract")
+        v = f.add(SEAL)
+        if how == "small":
+            f.field((0, 0, 0, 0), "/FT /Sig /T (s) /V %d 0 R" % v)
+        else:
+            f.fields.append(f.add("<< /FT /Sig /T (s) /V %d 0 R >>" % v))
+        return _seal(f.done(), name)
+    f = ordinary()
+    v = f.add(SEAL)
+    n = next(i for i, o in enumerate(f.objects) if b"/FT /Sig" in o)
+    f.objects[n] = f.objects[n].replace(b"/FT /Sig", b"/FT /Sig /V %d 0 R" % v)
+    return _seal(f.done(), name, gap=gap)
+
+
+def signed_twice(first, words, second):
+    """Signed by FIRST, then the page got another content (WORDS), then SECOND signed it all."""
+    f = ordinary()
+    v = f.add(SEAL)
+    empty = f.field((60, 60, 160, 90), "/FT /Sig /T (again)")
+    n = next(i for i, o in enumerate(f.objects) if b"/FT /Sig" in o and i != empty - 1)
+    f.objects[n] = f.objects[n].replace(b"/FT /Sig", b"/FT /Sig /V %d 0 R" % v)
+    data = _seal(f.done(), first)
+    shown = next(i for i, o in enumerate(f.objects, 1) if b"/Helv 14 Tf" in o)
+    text = b"BT /Helv 14 Tf 40 700 Td (%s) Tj ET" % words.encode()
+    count = len(f.objects)
+    new = {shown: b"<< /Length %d >>\nstream\n" % len(text) + text + b"\nendstream", count + 1: SEAL.encode(),
+           empty: f.objects[empty - 1].replace(b"/FT /Sig", b"/FT /Sig /V %d 0 R" % (count + 1))}
+    before, table = data.rindex(b"xref\n0"), b"xref\n"
+    for n in sorted(new):
+        table += b"%d 1\n%010d 00000 n \n" % (n, len(data))
+        data += b"%d 0 obj\n" % n + new[n] + b"\nendobj\n"
+    start = len(data)
+    data += table + b"trailer\n<< /Size %d /Root %d 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n" % (count + 2, f.catalog, before, start)
+    return _seal(data, second)
+
+
+def long():
+    """Texts and lists nobody has at home, a field that is too narrow, a sum."""
+    f = Form(words="Long")
+    f.text((60, 740, 300, 760), "text", "word " * 400000)
+    f.choice((60, 700, 200, 720), "combo", ["option %d" % n for n in range(30000)], flags=1 << 17)
+    f.choice((60, 600, 200, 690), "list", ["line %d" % n for n in range(30000)], flags=0)
+    f.choice((60, 500, 200, 590), "few", ["Dutch", "English", "French", "German"], flags=1 << 21)
+    f.text((60, 460, 120, 480), "short")
+    f.text((60, 420, 120, 440), "sum", "10", entries="/Ff 1 /AA << /C << /S /JavaScript /JS (x) >> >>")
+    return f
 
 
 FILES = {"ordinary": ordinary, "nested": nested, "many": many, "odd": odd,

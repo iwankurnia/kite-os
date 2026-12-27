@@ -6,14 +6,11 @@ turns, deletions and inserted pages, PDF coordinates, search order, and a
 small EXIF reader for the Inspector. tests/shell/test_apps_preview.py tests
 all of it.
 """
-import json
 import math
 import mimetypes
 import os
 import struct
-import subprocess
 import sys
-import tempfile
 import time
 
 from . import common, imglist
@@ -1088,49 +1085,6 @@ def qpdf_args(pages, paths, out):
     return args
 
 
-def _qpdf(args, asked=False):
-    """Run qpdf with ARGS; what it says. ASKED: they go in on its standard input ("@-", one a line), as a password on
-    the command line could be read by every program running."""
-    run = subprocess.run(["qpdf", "@-"] if asked else ["qpdf"] + args, input="\n".join(args) + "\n" if asked else "",
-                         capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if run.returncode not in (0, 3):                  # 3: written, with warnings
-        raise RuntimeError(run.stderr.strip() or "qpdf failed")
-    return run.stdout
-
-
-def _qpdf_locked(args):
-    return _qpdf(args, True)
-
-
-def pdf_objects(path, password=None, more=()):
-    """What is in the PDF at PATH, as qpdf's --json=2 puts it: its "pages" and its objects ("qpdf")."""
-    args = ["--json=2", "--json-key=pages", "--json-key=qpdf", *more, path]
-    return json.loads(_qpdf(["--password=" + password] + args, True) if password else _qpdf(args))
-
-
-def update_pdf(path, changes, out):
-    """Write the PDF at PATH to OUT with CHANGES (qpdf's JSON); everything else in it stays as it was."""
-    fd, name = tempfile.mkstemp(prefix="kite-preview-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(changes, f)
-        _qpdf([path, "--update-from-json=" + name, out])
-    finally:
-        os.unlink(name)
-
-
-def unlock_pdf(path, password, out):
-    """Write the PDF at PATH to OUT without its password (for a private
-    working copy: qpdf then adds to it as to any other)."""
-    _qpdf_locked(["--password=" + password, "--decrypt", path, out])
-
-
-def lock_pdf(plain, original, password, out):
-    """Write PLAIN to OUT, protected as ORIGINAL is (opened with PASSWORD):
-    the same passwords, encryption and permissions."""
-    _qpdf_locked([plain, "--copy-encryption=" + original, "--encryption-file-password=" + password, out])
-
-
 # --------------------------------------------------------- PDF geometry --
 # Poppler's rectangles for search hits and annotations are in PDF space:
 # points, origin at the bottom left. The screen has its origin at the top.
@@ -1184,14 +1138,15 @@ def page_inherits(objects, page_ref, key):
 
 
 def page_box_origin(objects, page_ref):
-    """The lower-left corner of the page's visible box (CropBox, else
-    MediaBox): Poppler's coordinates start there, the file's at 0, 0."""
+    """The lower-left corner of what is seen of the page: the CropBox, no larger than the MediaBox. Poppler's
+    coordinates start there, the file's at 0, 0."""
+    corners = []
     for key in ("/CropBox", "/MediaBox"):
         box = page_inherits(objects, page_ref, key)
-        if isinstance(box, list) and len(box) == 4:
-            nums = [float(resolve(objects, v)) for v in box]
-            return min(nums[0], nums[2]), min(nums[1], nums[3])
-    return 0.0, 0.0
+        nums = [resolve(objects, v) for v in box] if isinstance(box, list) and len(box) == 4 else []
+        if nums and all(isinstance(v, (int, float)) for v in nums):
+            corners.append((float(min(nums[0], nums[2])), float(min(nums[1], nums[3]))))
+    return (max(c[0] for c in corners), max(c[1] for c in corners)) if corners else (0.0, 0.0)
 
 
 def page_turn(objects, page_ref):

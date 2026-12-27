@@ -13,15 +13,15 @@ import io
 import math
 import os
 import re
-import tempfile
 
-from . import preview as pv
+from . import pdffile, preview as pv
 
 READ_ONLY, REQUIRED = 1, 1 << 1
 MULTILINE, PASSWORD, NO_SPELL, COMB, RICH = 1 << 12, 1 << 13, 1 << 22, 1 << 24, 1 << 25
 KEEP_ONE, RADIO, PUSH, TOGETHER = 1 << 14, 1 << 15, 1 << 16, 1 << 25
 COMBO, EDITABLE, SEVERAL = 1 << 17, 1 << 18, 1 << 21
 UNSEEN = 1 | 2 | 32                 # an annotation's flags: invisible, hidden, no view
+LONG = 10000                        # letters of one value that are laid out here; more would stop the window
 PAD = 2.0                           # points between a field's edge and its words
 
 
@@ -43,11 +43,16 @@ class Field:
         self.width = 1.0
         self.hint = ""                      # "dd/mm/yyyy"
         self.signed = False                 # digitally
+        self.simple = False                 # its form is one of which only Poppler knows (Form.simple)
+        self.apart = False                  # its value is another object's, of which this is one place on a page
+        self.twice = False                  # two of its options are kept under the same word
+        self.worked_out = False             # other programs work it out by a script: whoever fills it in here has to
         self.covered = False                # a picture of a signature lies in it already
 
     def words(self):
         """What it is called, for a tooltip and a screen reader."""
         name = self.label or re.sub(r"\[\d+\]", "", self.name.split(".")[-1]).replace("_", " ").strip() or "Field"
+        name = name[:300] + "…" if len(name) > 300 else name
         return name + (" (%s)" % self.hint if self.hint and self.hint.lower() not in name.lower() else "")
 
 
@@ -59,6 +64,7 @@ class Form:
         self.calculates = False             # it relies on JavaScript for sums
         self.xfa = None                     # "only": nothing but Adobe's XFA; "too": beside an ordinary form
         self.signed = False                 # it bears a digital signature
+        self.simple = False                 # only what Poppler knows of it is known
 
     def fields(self):
         return [f for n in sorted(self.pages) for f in self.pages[n]]
@@ -199,6 +205,7 @@ def _more(field, objects, ref, form):
     d = _dict(objects, ref)
     flags = int(_number(_inherits(objects, ref, "/Ff")))
     field.group = terminal(objects, ref)
+    field.apart = field.group != ref
     field.readonly = bool(flags & READ_ONLY) or field.readonly
     field.required = bool(flags & REQUIRED)
     field.comb = field.kind == "text" and bool(flags & COMB) and field.maxlen > 0 and not flags & (MULTILINE | PASSWORD)
@@ -222,6 +229,11 @@ def _more(field, objects, ref, form):
         for o in _list(objects, _inherits(objects, ref, "/Opt")):
             o = pv.resolve(objects, o)
             field.exports.append(words_of(pv.resolve(objects, o[0]) if isinstance(o, list) and o else o))
+        field.twice = len(set(field.exports)) < len(field.exports)
+        chosen = _list(objects, _inherits(objects, ref, "/I"))
+        if field.twice and field.kind == "combo" and len(chosen) == 1 and isinstance(chosen[0], int) and isinstance(field.value, int) and \
+                0 <= chosen[0] < len(field.exports) == len(field.options) and field.exports[chosen[0]] == field.exports[field.value]:
+            field.value = chosen[0]
     actions = _inherits(objects, ref, "/AA")
     if isinstance(actions, dict):
         made = _script(objects, actions.get("/F")) + _script(objects, actions.get("/K"))
@@ -231,21 +243,38 @@ def _more(field, objects, ref, form):
     return False
 
 
-def _covered(objects, page_ref, box):
-    """Whether a stamp or a drawing stands in the BOX of a field to sign in."""
+def _worked_out(field):
+    """A total is read-only in the file, as a script fills it in. None runs here: the person has to be able to."""
+    field.worked_out, field.readonly = True, False
+
+
+def _drawn_on(objects, page_ref):
+    """The middles of the stamps and drawings on a page, in the file's coordinates."""
+    out = []
     for ref in _list(objects, _dict(objects, page_ref).get("/Annots")):
         d = _dict(objects, ref)
-        rect = [_number(v) for v in _list(objects, d.get("/Rect"))]
-        if d.get("/Subtype") in ("/Stamp", "/Ink") and len(rect) == len(box) == 4 and \
-                min(box[0::2]) <= sum(rect[0::2]) / 2 <= max(box[0::2]) and min(box[1::2]) <= sum(rect[1::2]) / 2 <= max(box[1::2]):
-            return True
-    return False
+        if d.get("/Subtype") in ("/Stamp", "/Ink"):
+            rect = [_number(v) for v in _list(objects, d.get("/Rect"))]
+            out += [(sum(rect[0::2]) / 2, sum(rect[1::2]) / 2)] if len(rect) == 4 else []
+    return out
+
+
+def _covered(places, box):
+    """Whether one of _drawn_on()'s PLACES is in the BOX of a field to sign in."""
+    box = [_number(v) for v in box]
+    return len(box) == 4 and any(min(box[0::2]) <= x <= max(box[0::2]) and min(box[1::2]) <= y <= max(box[1::2]) for x, y in places)
+
+
+def _signature_values(objects):
+    """What digital signatures there are in the file, wherever they hang: many are on no page, or have no size."""
+    return [d for o in objects.values() for d in [o.get("value")]
+            if isinstance(d, dict) and "/ByteRange" in d and "/Contents" in d]
 
 
 def has_form(doc):
     """Whether it is worth asking further. (1,000 pages without a form: 2 ms.)"""
     count = doc.get_n_pages()
-    if any(doc.get_page(n).get_form_field_mapping() for n in range(count)):
+    if doc.get_n_signatures() or any(doc.get_page(n).get_form_field_mapping() for n in range(count)):
         return True
     # a form of Adobe's own kind only: one page that says, in some language, to use Adobe Reader
     words = doc.get_page(0).get_text() or "" if count == 1 else ""
@@ -258,10 +287,13 @@ def read(doc, path, password=None, src=0):
     if not has_form(doc):
         return None
     try:
-        info = pv.pdf_objects(path, password)
+        info = pdffile.objects(path, password)
     except (RuntimeError, OSError, ValueError):
-        info = None                                 # qpdf cannot read it: what Poppler says has to do
+        info = None                                 # qpdf cannot read it, or it is too much: what Poppler says has to do
     form, objects, refs, acro = Form(src), {}, {}, {}
+    form.simple = info is None
+    # what cannot be looked at is taken for signed: a question too many, not a signature broken without a word
+    form.signed = bool(_signature_values(info["qpdf"][1])) if info else doc.get_n_signatures() > 0
     if info:
         objects, refs = info["qpdf"][1], widgets(info)
         acro = the_form(objects)[2]
@@ -271,6 +303,7 @@ def read(doc, path, password=None, src=0):
         size, found = page.get_size(), []
         page_ref = info["pages"][n]["object"] if info and n < len(info["pages"]) else None
         turn = pv.page_turn(objects, page_ref) if page_ref else 0
+        places = None
         w, h = pv.rotated_size(size[0], size[1], turn)              # Poppler's places are of the page before its turn
         for m in page.get_form_field_mapping():
             f, a, kind = m.field, m.area, m.field.get_field_type()
@@ -307,13 +340,16 @@ def read(doc, path, password=None, src=0):
             d = {}
             if refs.get(field.id):
                 d = _dict(objects, refs[field.id])
-                form.calculates |= _more(field, objects, refs[field.id], acro)
+                if _more(field, objects, refs[field.id], acro) or terminal(objects, refs[field.id]) in _list(objects, acro.get("/CO")):
+                    form.calculates = True
+                    _worked_out(field)
                 if what == "sign":
-                    field.covered = _covered(objects, page_ref, _list(objects, d.get("/Rect")))
+                    places = _drawn_on(objects, page_ref) if places is None else places
+                    field.covered = _covered(places, _list(objects, d.get("/Rect")))
                     field.signed = "/Contents" in _dict(objects, _inherits(objects, refs[field.id], "/V"))
-                    form.signed |= field.signed
             elif field.name and what in ("check", "radio"):
                 field.group = what + ":" + field.name       # (Poppler tells of a group's buttons only their name)
+            field.simple = form.simple
             field.turn = (turn - field.turn) % 360
             if what == "text" and field.name or what in ("combo", "list") and field.name:
                 field.group = what + ":" + field.name       # the same name twice is one field, whatever the file says
@@ -334,7 +370,7 @@ def read(doc, path, password=None, src=0):
     form.calculates |= bool(_list(objects, acro.get("/CO")))
     if "/XFA" in acro:
         form.xfa = "too" if form.groups else "only"
-    return form if form.groups or form.xfa else None
+    return form if form.groups or form.xfa or form.signed else None
 
 
 def permissions(doc):
@@ -347,19 +383,24 @@ def permissions(doc):
 
 # ----------------------------------------------------- digital signatures --
 def check_signatures(path, password=None):
-    """[(name, state)] of the digital signatures in a PDF, the last one last: "same", "added" (the signed part is as it
-    was, something came after it), "changed" or "unknown". Nothing is asked of the internet, and whose certificate it
-    is, is not looked at: the name is what the certificate says."""
+    """[(name, state)] of the digital signatures in a PDF, the last one last. What is proved, and nothing else:
+    "same"      it fits, and it covers the file to its end
+    "changed"   it does not fit what it covers
+    "added"     it fits, and something came after it: anything, also another look for a page that was signed
+    "unknown"   all else
+    Nothing is asked of the internet, and whose certificate it is, is not looked at: the name is what that says."""
     from gi.repository import Gio, GLib, Poppler
     doc = Poppler.Document.new_from_file(Gio.File.new_for_path(path).get_uri(), password)
-    ends, seen, size = {}, set(), None
+    ends, empty, known, size, count = {}, set(), set(), None, None
     try:
-        info = pv.pdf_objects(path, password)
+        info = pdffile.objects(path, password)
         objects = info["qpdf"][1]
+        count = len(_signature_values(objects))
         for ident, ref in widgets(info).items():
             value = _dict(objects, _inherits(objects, ref, "/V"))
             span = _list(objects, value.get("/ByteRange"))
-            seen |= {ident} if value else set()
+            known.add(ident)
+            empty |= set() if value else {ident}
             if len(span) == 4 and _only_itself_left_out(path, span):
                 ends[ident] = span[2] + span[3]
         with open(path, "rb") as f:
@@ -371,47 +412,57 @@ def check_signatures(path, password=None):
         pass
     out, S = [], Poppler.SignatureStatus
     for field in doc.get_signature_fields():
-        if seen and field.get_id() not in seen:
-            continue                                        # an empty box to sign in
+        if field.get_id() in empty:
+            continue                                        # a box to sign in
         try:
             got = field.signature_validate_sync(Poppler.SignatureValidationFlags(0), None)
             status, name = got.get_signature_status(), (got.get_signer_name() or "").strip()
         except (GLib.Error, TypeError):
             status, name = None, ""
         end = ends.get(field.get_id())
+        if field.get_id() not in known and status == S.NOT_VERIFIED and not name:
+            continue                                        # on no page, and nothing in it
         state = "changed" if status == S.DIGEST_MISMATCH else "unknown" if status != S.VALID or size is None or end is None \
             else "same" if end >= size else "added"
         out.append((name, state, end or 0))
     out.sort(key=lambda s: s[2])
-    # what came after a signature is another signature's, when the last one covers the whole file
-    if out and out[-1][1] == "same":
-        out = [(name, "same" if state == "added" else state, end) for name, state, end in out]
-    return [(name, state) for name, state, _end in out]
+    out = [(name, state) for name, state, _end in out]
+    return out + [("", "unknown")] * (not out and bool(count))
 
 
 def _only_itself_left_out(path, span):
     """Whether all that a signature does not speak for, from the file's beginning to the end of what it covers, is its
     own value. A file can be made to hide something there, and the signature still fits."""
+    if span[0] != 0 or not all(isinstance(v, int) for v in span):
+        return False
     with open(path, "rb") as f:
         f.seek(span[1])
         gap = f.read(max(0, min(span[2] - span[1], 4 << 20)))
-    return span[0] == 0 and re.fullmatch(rb"<[0-9A-Fa-f\s]*>", gap) is not None
+    return re.fullmatch(rb"<[0-9A-Fa-f\s]*>", gap) is not None
+
+
+def _names(names):
+    names = [n or "somebody" for n in names]
+    return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
 
 
 def signed_words(found):
-    """The sentence for check_signatures()."""
+    """What is said about check_signatures()' answer."""
     if not found:
         return None
-    names = [n for n, _s in found if n]
-    by = "Signed" + (" by " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]) if names else "")
-    states = {s for _n, s in found}
-    if "changed" in states:
-        return by + ", but changed since: it is no longer what was signed."
-    if "unknown" in states:
-        return by + ". Preview cannot check whether it was changed since."
-    if "added" in states:
-        return by + ". Something was added since; what was signed is still as it was."
-    return by + ", and not changed since. Preview does not check whether the name is true."
+    by = {state: [n for n, s in found if s == state] for state in ("changed", "unknown", "added", "same")}
+    out = []
+    if by["changed"]:
+        out.append("Signed by %s, but changed since: it is no longer what was signed." % _names(by["changed"]))
+    if by["unknown"]:
+        out.append("Signed by %s. Preview cannot tell whether it was changed afterwards." % _names(by["unknown"]))
+    if by["same"]:
+        out.append("Signed by %s, and not changed since." % _names(by["same"]))
+    if by["added"]:
+        out.append("Signed by %s. Something was changed or added afterwards: what you see may not be what was signed." % _names(by["added"]))
+    if any(n for n, _s in found):
+        out.append("Preview does not check whether the name is true." if len(found) == 1 else "Preview does not check whether the names are true.")
+    return " ".join(out)
 
 
 def in_order(fields, tabs):
@@ -448,7 +499,7 @@ def plain(text):
 
 def ours(field, value):
     """Whether Preview draws this value itself."""
-    return field.kind in ("text", "combo") and not plain(shown(field, value))
+    return field.kind in ("text", "combo") and not field.simple and not plain(shown(field, value))
 
 
 def put(doc, form, values):
@@ -533,7 +584,7 @@ def upright(cr, rect, turn):
 
 def draw_value(cr, field, value, rect=None, turn=None):
     """The field with VALUE in it as Preview draws it: its background, its frame and the words."""
-    text = shown(field, value)
+    text = shown(field, value)[:LONG]
     cr.save()
     w, h = upright(cr, rect or field.area, field.turn if turn is None else turn)
     if field.fill:
@@ -659,13 +710,10 @@ def drawings(draws, next_id):
         cr.restore()
         cr.show_page()
     surface.finish()
-    fd, name = tempfile.mkstemp(prefix="kite-preview-", suffix=".pdf", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(buffer.getvalue())
-        info = pv.pdf_objects(name, more=("--json-stream-data=inline", "--decode-level=none"))
-    finally:
-        os.unlink(name)
+    made = pdffile.Nameless(private=True)
+    with open(made.path, "wb") as f:
+        f.write(buffer.getvalue())
+    info = pdffile.objects(made.path, more=("--json-stream-data=inline", "--decode-level=none"))
     objects, names, todo = info["qpdf"][1], {}, []
     pages = [objects["obj:" + p["object"]]["value"] for p in info["pages"]]
     for page in pages:
@@ -716,17 +764,18 @@ def changes(info, marks, sizes, date, form=None, values=None):
             top = terminal(objects, refs[f.id])
             if f.rich:                                      # its old words, written a second way, would be shown
                 change(top, RV=None, Ff=int(_number(_inherits(objects, top, "/Ff"))) & ~RICH)
+            if f.kind not in ("text", "combo", "list") or not (ours(f, value) or f.apart or f.twice):
+                continue
+            # the value belongs to the field: Poppler puts it into the place on the page only, and whoever reads the form
+            # from the top would get the old one
+            change(top, **_kept(f, value))
+            if refs[f.id] != top:
+                change(refs[f.id], V=None, I=None)
             if not ours(f, value):
                 continue
-            if f.kind == "combo" and isinstance(value, int):
-                change(top, V="u:" + (f.exports[value] if value < len(f.exports) else f.options[value]), I=[value])
-            else:
-                change(top, V="u:" + value, I=None)
             w, h = f.area[2:] if f.turn % 180 == 0 else (f.area[3], f.area[2])
             own = int(_number(_dict(objects, _dict(objects, now(refs[f.id])).get("/MK")).get("/R"))) // 90 * 90 % 360
             draws.append((w, h, lambda cr, f=f, v=value, w=w, h=h: draw_value(cr, f, v, (0, 0, w, h), 0), own))
-            if refs[f.id] != top:                           # Poppler put its empty value into each widget too
-                change(refs[f.id], V=None)
             users.append(lambda ref, widget=refs[f.id]: change(widget, AP={"/N": ref}))
     if values and "/XFA" in the_form(objects)[2]:           # Adobe's second copy of the form, with the old values
         root, ref, acro = the_form(objects)
@@ -763,7 +812,31 @@ def changes(info, marks, sizes, date, form=None, values=None):
     return {"qpdf": [dict(head, maxobjectid=last), changed]}
 
 
+def _kept(field, value):
+    """/V and /I for a value; None: the key goes."""
+    if field.kind == "text" or isinstance(value, str):
+        return {"V": "u:" + value, "I": None}
+    chosen = [] if value is None else [value] if isinstance(value, int) else list(value)
+    words = ["u:" + (field.exports[n] if n < len(field.exports) else field.options[n]) for n in chosen]
+    return {"V": None if not words else words[0] if len(words) == 1 else words, "I": chosen or None}
+
+
+def fits(field, value):
+    """Whether all of a value is seen in its field, and so on paper. (What is typed scrolls: nobody would notice.)"""
+    import cairo
+    text = shown(field, value)
+    if field.kind not in ("text", "combo") or field.comb or not text or len(text) > LONG:
+        return field.comb or len(text) <= LONG
+    cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
+    family = field.family if ours(field, value) else {"serif": "Times", "monospace": "Courier"}.get(field.family, "Helvetica")
+    w, h = field.area[2:] if field.turn % 180 == 0 else (field.area[3], field.area[2])
+    pad = 2 * (PAD + (field.width if field.line else 0))
+    lw, lh = _extent(_layout(cr, "*" * len(text) if field.password else text, field.size or 4.0, family,
+                             max(1, w - pad) if field.multiline else None))
+    return lh <= h * 1.04 if field.multiline else lw <= (w - pad) * 1.02
+
+
 def needs_changes(form, values):
     """Whether VALUES ask for more than Poppler's own saving."""
     return bool(values) and (form.xfa is not None or any(
-        f.rich or ours(f, value) for group, value in values.items() for f in form.groups.get(group, ())))
+        f.rich or ours(f, value) or f.kind in ("text", "combo", "list") and (f.apart or f.twice) for group, value in values.items() for f in form.groups.get(group, ())))
