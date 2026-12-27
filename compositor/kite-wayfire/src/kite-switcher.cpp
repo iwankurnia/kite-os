@@ -167,6 +167,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         }
 
         on_unmapped.disconnect();
+        on_away.disconnect();
         drop_card();
         state = CLOSED;
         collect();
@@ -188,6 +189,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
         }
 
         wf::get_core().connect(&on_unmapped);
+        wf::get_core().connect(&on_away);
         pen.listen();
         state = PENDING;
         // Shown only if still open after the delay: a quick tap just switches.
@@ -359,8 +361,22 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
 
     wf::signal::connection_t<wf::view_unmapped_signal> on_unmapped = [this] (wf::view_unmapped_signal *ev)
     {
+        lose(ev->view);
+    };
+
+    /** Put away (kite-away): open, and as good as closed here. */
+    wf::signal::connection_t<wf::view_set_output_signal> on_away = [this] (wf::view_set_output_signal *ev)
+    {
+        if (wf::toplevel_cast(ev->view) && !ev->view->get_output())
+        {
+            lose(ev->view);
+        }
+    };
+
+    void lose(wayfire_view gone)
+    {
         auto it = std::find_if(items.begin(), items.end(),
-            [&] (auto& item) { return item->preview->view.get() == ev->view.get(); });
+            [&] (auto& item) { return item->preview->view.get() == gone.get(); });
         if (it == items.end())
         {
             return;
@@ -389,7 +405,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
 
         layout();
         damage_all();
-    };
+    }
 
     // ---------------------------------------------------------- the card --
 
@@ -550,6 +566,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
 
         output->deactivate_plugin(&grab_interface);
         on_unmapped.disconnect();
+        on_away.disconnect();
         if (node && (state == OPEN))
         {
             // Fade out; the pictures stay still meanwhile.
@@ -561,6 +578,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
             }
 
             wf::get_core().connect(&on_unmapped);
+            wf::get_core().connect(&on_away);
             fade.set(0.0, FADE_MS);
             start_fade_hook();
         } else
@@ -585,6 +603,7 @@ class switcher_output_t : public wf::keyboard_interaction_t, public wf::pointer_
                     if (state == CLOSING)
                     {
                         on_unmapped.disconnect();
+                        on_away.disconnect();
                         drop_card();
                     }
                 });

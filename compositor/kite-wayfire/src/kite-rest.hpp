@@ -8,7 +8,7 @@
 // Told are the windows that are minimised or away, REST_MS after they went, so
 // that a window minimised and brought back at once hears nothing at all. When
 // one comes back it is told before anything of it is drawn, and it is WAKING
-// (kite-away-mark.hpp) until it has drawn anew (fresh_t, 200 ms at the most):
+// (kite-away-mark.hpp) until it has drawn anew (fresh_t, 100 ms at the most):
 // kite-animate holds the first step of its movement, which shows nothing,
 // until then. So the first picture one sees is a new one. A window's picture in
 // Task view and in the previews stays its last one meanwhile, as in Windows.

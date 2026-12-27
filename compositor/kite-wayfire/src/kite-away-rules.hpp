@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -85,7 +87,7 @@ class fresh_t
     int pictures = 0;
 
   public:
-    static constexpr double AT_MOST = 200; // it does not answer, or slowly
+    static constexpr double AT_MOST = 100; // it does not answer, or slowly
     static constexpr double NOTHING = 60;  // it has answered, and draws nothing: what it had is right
     static constexpr double QUIET   = 40;  // no more pictures: the last one was the new one
     static constexpr double GAP     = 8;   // a picture that was not ready and waiting
@@ -132,6 +134,53 @@ class fresh_t
 
   private:
     const double end;
+};
+
+/** Which window is an app's own, and which one a page of it has opened
+ *  (window.open(): a call, a message being written, a sign-in). A browser
+ *  gives both the same app id. The app's own is there first: the one that was
+ *  expected, or named, or else the one that came while there was none. */
+class own_t
+{
+    std::map<std::string, uint32_t> ids;
+
+  public:
+    void is(const std::string& app_id, uint32_t id)
+    {
+        ids[app_id] = id;
+    }
+
+    /** A window with ID; THERE(id): whether a window is there still. */
+    template<class F>
+    void comes(const std::string& app_id, uint32_t id, F&& there)
+    {
+        auto it = ids.find(app_id);
+        if ((it == ids.end()) || !there(it->second))
+        {
+            ids[app_id] = id;
+        }
+    }
+
+    void ends(uint32_t id)
+    {
+        for (auto it = ids.begin(); it != ids.end();)
+        {
+            it = (it->second == id) ? ids.erase(it) : std::next(it);
+        }
+    }
+
+    bool owns(const std::string& app_id, uint32_t id) const
+    {
+        auto it = ids.find(app_id);
+        return (it != ids.end()) && (it->second == id);
+    }
+
+    /** 0: none now. */
+    uint32_t of(const std::string& app_id) const
+    {
+        auto it = ids.find(app_id);
+        return it == ids.end() ? 0 : it->second;
+    }
 };
 
 /** What a request to close a window comes to. */

@@ -4,7 +4,10 @@ Description: Windows on no screen: in no taskbar, and who closes them is asked f
  without one; they do not keep the screen on; window-rules/list-views says
  "away" and, for the screen, -1 as it was meant to (it said 4294967295).
  Before a window is told to close, whoever asks for it (its title bar, the
- taskbar, Alt+F4), plug-ins may do something else with it. What kite-away needs
+ taskbar, Alt+F4), plug-ins may do something else with it. Such a window goes
+ into the full screen and out of it without coming onto one (Wayfire brought it
+ there, or ended the session looking for it), tells the core when its parent
+ changes, and is heard when it asks for attention. What kite-away needs
  of Wayfire is marked on the core, so that it offers nothing in a session that
  was begun with an older one.
 Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
@@ -76,6 +79,38 @@ Last-Update: 2026-12-27
      };
  
      wf::signal::connection_t<wf::view_unmapped_signal> on_view_unmapped = [=] (wf::view_unmapped_signal *ev)
+--- a/plugins/protocols/xdg-activation.cpp
++++ b/plugins/protocols/xdg-activation.cpp
+@@ -9,6 +9,18 @@
+ #include <wayfire/window-manager.hpp>
+ #include "config.h"
+ 
++namespace kite
++{
++namespace away
++{
++// As in KiteOS's plug-ins (kite-away-mark.hpp): signals are found by the names of their types.
++struct attention_signal
++{
++    wayfire_view view;
++};
++}
++}
++
+ class wayfire_xdg_activation_protocol_impl : public wf::plugin_interface_t
+ {
+   public:
+@@ -50,6 +62,10 @@ class wayfire_xdg_activation_protocol_impl : public wf::plugin_interface_t
+         if (!event->token->seat)
+         {
+             LOGI("Denying focus request, seat wasn't supplied");
++            // Nobody has clicked for it: its program wants to be looked at (a page's alert()).
++            kite::away::attention_signal ev;
++            ev.view = view;
++            wf::get_core().emit(&ev);
+             return;
+         }
+ 
 --- a/src/core/core.cpp
 +++ b/src/core/core.cpp
 @@ -67,7 +67,7 @@ struct wf_pointer_constraint
@@ -105,6 +140,66 @@ Last-Update: 2026-12-27
  
      wlr_renderer_init_wl_display(renderer, display);
  
+--- a/src/core/window-manager.cpp
++++ b/src/core/window-manager.cpp
+@@ -48,6 +48,10 @@ void wf::window_manager_t::update_last_windowed_geometry(wayfire_toplevel_view v
+     if (view->get_output())
+     {
+         windowed->windowed_geometry_workarea = view->get_output()->workarea->get_workarea();
++    } else if (auto active = wf::get_core().seat->get_active_output())
++    {
++        // (away: it will be on this one, or on one that is not known yet)
++        windowed->windowed_geometry_workarea = active->workarea->get_workarea();
+     } else
+     {
+         windowed->windowed_geometry_workarea = {0, 0, -1, -1};
+@@ -192,6 +196,11 @@ void window_manager_t::minimize_request(wayfire_toplevel_view view, bool minimiz
+ static void move_to_workspace(wayfire_toplevel_view view, wf::point_t workspace)
+ {
+     auto output = view->get_output();
++    if (!output)
++    {
++        return; // it was mapped a moment ago, and taken off its screen at once
++    }
++
+     auto wm_geometry = view->get_pending_geometry();
+     auto delta    = workspace - output->wset()->get_current_workspace();
+     auto scr_size = output->get_screen_size();
+@@ -244,6 +253,24 @@ void window_manager_t::tile_request(wayfire_toplevel_view view,
+ void window_manager_t::fullscreen_request(wayfire_toplevel_view view,
+     wf::output_t *output, bool state, std::optional<wf::point_t> ws)
+ {
++    if (!view->get_output() && (view->parent || view->is_mapped()))
++    {
++        // On no screen (kite-away keeps it, or the window it is a dialog of), and this does not bring it onto one. Its
++        // program hears that it is so, and it fills a screen when it is on one again.
++        if (state)
++        {
++            update_last_windowed_geometry(view);
++        } else if (view->pending_fullscreen() && !view->pending_tiled_edges())
++        {
++            const auto windowed = get_last_windowed_geometry(view);
++            view->toplevel()->pending().geometry = windowed.value_or(view->get_pending_geometry());
++        }
++
++        view->toplevel()->pending().fullscreen = state;
++        wf::get_core().tx_manager->schedule_object(view->toplevel());
++        return;
++    }
++
+     // (a dialog fills the screen its window is on)
+     wf::output_t *wo = (view->parent && view->get_output()) ? view->get_output() :
+         output ?: (view->get_output() ?: wf::get_core().seat->get_active_output());
+--- a/src/view/toplevel-view.cpp
++++ b/src/view/toplevel-view.cpp
+@@ -134,6 +134,7 @@ void wf::toplevel_view_interface_t::set_toplevel_parent(wayfire_toplevel_view ne
+         view_parent_changed_signal ev;
+         ev.view = {this};
+         this->emit(&ev);
++        wf::get_core().emit(&ev); // (kite-away: a dialog that is none any more, of a window on no screen)
+     }
+ 
+     if (parent)
 --- a/src/view/view-impl.cpp
 +++ b/src/view/view-impl.cpp
 @@ -145,6 +145,27 @@ void wf::view_implementation::emit_toplevel_state_change_signals(wayfire_topleve
@@ -147,6 +242,17 @@ Last-Update: 2026-12-27
  void init_desktop_apis();
  void fini_desktop_apis();
  void init_xdg_decoration_handlers();
+--- a/src/view/view.cpp
++++ b/src/view/view.cpp
+@@ -102,7 +102,7 @@ void wf::view_interface_t::take_snapshot(wf::render_target_t& target)
+ {
+     auto root_node = get_surface_root_node();
+     const wf::geometry_t bbox = root_node->get_bounding_box();
+-    float scale = get_output()->handle->scale;
++    float scale = get_output() ? get_output()->handle->scale : 1.0f;
+ 
+     OpenGL::render_begin();
+     target.allocate(bbox.width * scale, bbox.height * scale);
 --- a/src/view/xdg-shell/xdg-toplevel-view.cpp
 +++ b/src/view/xdg-shell/xdg-toplevel-view.cpp
 @@ -116,7 +116,7 @@ void wf::xdg_toplevel_view_base_t::handle_app_id_changed(std::string new_app_id)

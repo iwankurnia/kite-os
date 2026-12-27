@@ -1237,9 +1237,10 @@ def test_a_deep_link_that_is_a_folder_now_shares_nothing(tmp_path, moved):
 
 
 def disturbed(tmp_path, monkeypatch, words):
-    """An rsync beside which WORDS (shell) happen when it has made its list."""
+    """An rsync beside which WORDS (shell) happen when it has made its list: the first file ("0") has begun to arrive."""
     fake = tmp_path / "rsync"
-    fake.write_text("#!/bin/sh\ncase \"$*\" in *progress2*) (%s) & ;; esac\nexec rsync \"$@\"\n" % words)
+    begun = "n=0; until find '%s' -name '.0.??????' | grep -q . || [ $n -gt 1500 ]; do sleep 0.02; n=$((n + 1)); done" % tmp_path
+    fake.write_text("#!/bin/sh\ncase \"$*\" in *progress2*) (%s; %s) & ;; esac\nexec rsync \"$@\"\n" % (begun, words))
     fake.chmod(0o755)
     monkeypatch.setenv("KITE_BACKUP_RSYNC", str(fake))
     monkeypatch.setenv("KITE_BACKUP_RSYNC_EXTRA", "--bwlimit=1000")
@@ -1253,7 +1254,7 @@ def test_files_that_vanish_are_counted_and_are_no_fault(tmp_path, monkeypatch):
     for n in ("é 1", "é 2", "é 3"):
         (home / "Videos" / n).write_text(n)
     disk = external(tmp_path, home, "Videos")
-    disturbed(tmp_path, monkeypatch, "sleep 0.6; rm '%s'/é*" % (disk / "kite/home/u/Videos"))
+    disturbed(tmp_path, monkeypatch, "rm '%s'/é*" % (disk / "kite/home/u/Videos"))
     backup(home, 18, mounts)
     state = E.read_state()
     assert state["vanished"] == 3 and state["problems"] == 0 and state["last_result"] == "ok"
@@ -1273,7 +1274,7 @@ def test_a_folder_that_was_renamed_under_the_backup_is_not_whole(tmp_path, monke
     (home / "Videos/0").write_bytes(b"x" * 1500000)
     (home / "Videos/a/film").write_text("film")
     v = external(tmp_path, home, "Videos") / "kite/home/u/Videos"
-    disturbed(tmp_path, monkeypatch, "sleep 0.6; mv '%s/a' '%s/b'" % (v, v))
+    disturbed(tmp_path, monkeypatch, "mv '%s/a' '%s/b'" % (v, v))
     backup(home, 18, mounts)
     assert E.read_state()["vanished"] == 1 and E.read_state()["whole"] == {}
 

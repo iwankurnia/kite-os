@@ -23,13 +23,14 @@ r = random.Random(seed)
 i = Ipc()
 watch = Ipc(); watch.ask("window-rules/events/watch")
 KEYS = "LEFTMETA LEFTALT TAB ESC ENTER LEFT RIGHT UP DOWN A B F4 F11 LEFTSHIFT LEFTCTRL SPACE D".split()
+plugins = i.ask("wayfire/get-config-option", option="core/plugins")["value"]
 held, extra, last, locks = set(), [], [], None
 end, n = time.time() + seconds, 0
 def views(): return [v for v in i.ask("window-rules/list-views") if v.get("app-id") != "nil"]
 vs = []
 while time.time() < end:
     n += 1
-    k = r.randrange(31)
+    k = r.randrange(38)
     if n % 7 == 0 or not vs: vs = views() or [{"id": 1}]
     v = r.choice(vs)["id"]
     if k < 5: q = ("stipc/move_cursor", dict(x=r.randrange(W), y=r.randrange(H)))
@@ -59,7 +60,17 @@ while time.time() < end:
     elif k == 27: q = ("stipc/tablet/" + r.choice(["tool_proximity", "tool_tip", "tool_button", "tool_axis"]), dict(x=r.randrange(W), y=r.randrange(H), proximity_in=r.random() < .6, state=r.random() < .5, button=331, pressure=.5))
     elif k == 28 and not r.randrange(3): q = ("kite-rotate/prepare", {})
     elif k == 29: q = ("kite-hang/ping", dict(view_id=v))
-    elif k == 30: q = ("kite-away/" + r.choice(["put", "put", "bring", "bring", "bring", "close"]), dict(view_id=v))
+    elif k >= 30:
+        app = next((x for x in vs if x["id"] == v), {}).get("app-id") or "x"
+        q = r.choice([("kite-away/" + r.choice(["put", "put", "put", "bring", "bring", "close"]), dict(view_id=v)),
+                      ("kite-away/" + r.choice(["put", "put", "bring"]), dict(view_id=v)),
+                      ("kite-away/expect", dict(app_id=app, seconds=r.choice([0, 1, 5]))),
+                      ("kite-away/keep", r.choice([dict(app_id=app, on=r.random() < .4), dict(view_id=v, on=r.random() < .4)])),
+                      ("wm-actions/set-fullscreen", dict(view_id=v, state=r.random() < .5)),
+                      ("window-rules/configure-view", dict(id=v, output_id=r.choice([1, 1, 2, 3]))),
+                      ("grid/" + r.choice(["slot_c", "slot_l", "restore"]), dict(view_id=v, output_id=1)),
+                      ("vswitch/set-workspace", {"x": r.randrange(3), "y": 0, "view-id": v, "output-id": 1})])
+        if not r.randrange(400): q = ("wayfire/set-config-options", {"core/plugins": plugins.replace(" kite-away", "") if r.random() < .5 else plugins})
     else: q = None
     if q:
         last = (last + [q])[-12:]
@@ -68,6 +79,7 @@ while time.time() < end:
             print("GONE", e, *last, sep="\n  "); sys.exit(1)
         if os.environ.get("CROWD_SAY") and "error" in a and "find" not in str(a): print(q, a)
     if r.random() < .5: time.sleep(r.random() * .02)
+i.ask("wayfire/set-config-options", **{"core/plugins": plugins})
 for k in held: i.ask("stipc/feed_key", key="KEY_" + k, state=False)
 for m, d in (("kite-power-key/screen-on", {}), ("kite-cover/release", {}), ("kite-overview/close", {}), ("kite-switcher/cancel", {}), ("kite-peek/hide", {}),
              ("kite-overview/desktops", {"names": [""]}), ("stipc/feed_button", {"combo": "BTN_LEFT", "mode": "release"}),

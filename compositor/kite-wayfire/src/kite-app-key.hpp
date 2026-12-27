@@ -13,9 +13,9 @@
 
 namespace kite
 {
-// Only when TARGET (or a dialog of it) really has the keyboard: a grab or the shell may have kept it, and a stray key
-// must reach nobody else. Whether it was sent.
-inline bool press_app_key(wayfire_toplevel_view target, uint32_t key)
+// Only when TARGET (or a dialog of it, unless ITSELF) really has the keyboard: a grab or the shell may have kept it, and
+// a stray key must reach nobody else. Whether it was sent.
+inline bool press_app_key(wayfire_toplevel_view target, uint32_t key, bool itself = false)
 {
     auto seat = wf::get_core().get_current_seat();
     if (!target || !seat || !seat->keyboard_state.focused_surface)
@@ -25,7 +25,7 @@ inline bool press_app_key(wayfire_toplevel_view target, uint32_t key)
 
     auto root = wlr_surface_get_root_surface(seat->keyboard_state.focused_surface);
     auto has  = wf::toplevel_cast(wf::wl_surface_to_wayfire_view(root ? root->resource : nullptr));
-    if (!has || (wf::find_topmost_parent(has) != wf::find_topmost_parent(target)))
+    if (!has || (itself ? (has != target) : (wf::find_topmost_parent(has) != wf::find_topmost_parent(target))))
     {
         return false;
     }
