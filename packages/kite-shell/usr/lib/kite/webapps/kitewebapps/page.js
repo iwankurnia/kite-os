@@ -146,20 +146,24 @@
       else { if (fewer < 0) since = now; fewer = n; }
     };
     const words = new MutationObserver(look);
-    const head = new MutationObserver(() => {
+    const find = () => {
       const t = document.querySelector("head > title");
       if (t === title) return;
       words.disconnect();
       title = t;
       if (t) words.observe(t, { childList: true, characterData: true, subtree: true });
       look();
-    });
-    const page = new MutationObserver(() => {
+    };
+    const head = new MutationObserver(find);
+    const begin = () => {
       if (!document.head) return;
       page.disconnect();
       head.observe(document.head, { childList: true });
-    });
+      find();                             // (its title may have come with it)
+    };
+    const page = new MutationObserver(begin);
     page.observe(document, { childList: true, subtree: true });
+    begin();
   }
 
   // A hidden page gets no animation frames at all, and some sites wait for one or two before they do anything: Telegram's

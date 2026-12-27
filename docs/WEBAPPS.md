@@ -58,7 +58,9 @@ An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kit
 
    | | processor | memory |
    | --- | --- | --- |
-   | one check (20 s at least) | 1.5 s in all: every 15 minutes that is 0.17 % of a core | up to 390 MB for these seconds |
+   | one check of a quiet page (20 s) | 1.2 to 1.5 s in all: every 15 minutes that is 0.15 % of a core | up to 390 MB for these seconds |
+   | one check of a real one (32 to 98 s) | WhatsApp 6.8 s, Telegram 2.7, Teams 7.2, BBC 6.5: every 15 minutes 0.3 to 0.8 % | 410 to 600 MB |
+   | WhatsApp or Telegram connected (nobody signed in) | 0.3 to 1.8 s a minute after the first: 0.4 to 3 % of a core | 390 to 570 MB |
    | connected, one app | 0.1 to 0.2 % of a core | 330 MB at first, 170 to 250 MB after some minutes |
    | connected, three apps | 0.5 % of a core together | 500 to 550 MB |
    | kite-webapp itself | nothing measurable | 22 MB |
@@ -70,7 +72,9 @@ An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kit
 ## Decided on the way
 
 - **Hidden for real:** the empty page Brave starts with stays in front. With it closed, the app's page counts as visible and in focus, and sites do not notify.
-- **Quiet** (`rules.Quiet`) does not count what only waits for news or keeps a connection alive: a question that hangs for 10 s, a small answer from an address asked three times already, small frames of the same size at the same pace. Everything else that arrives counts, the page and its scripts as long as a piece comes every 30 s. An open connection gets 30 s to say something, 60 s when it does. Measured: a news page 21 s, a chat 70 to 100 s and 1.3 to 3 s of processor (at every 15 minutes at most 0.3 % of a core).
+- **Quiet** (`rules.Quiet`) does not count what only waits for news or keeps a connection alive: a question that hangs for 10 s, a small answer from an address asked three times already, small frames of the same size at the same pace. Everything else that arrives counts, the page and its scripts as long as a piece comes every 30 s. An open connection gets 30 s to say something, 60 s when it does. Measured: a news page 21 to 32 s, a chat 70 to 100 s.
+- **Rounds rest:** after a round no browser runs for as long as it took, on battery three times as long (at most a quarter of the time), whatever has come due and whatever the network does. When the chosen times cannot be kept, the app's page says how often it really is (`rules.pace`, from what each app's checks take), says "little power" only below a twentieth of the time, and offers Stay connected to one that is asked often and takes long: that costs about as much then, not less (measured above), and messages come at once.
+- **"Wants you to sign in again"** once a day at most, only of an app that has told something or was found signed in, not in its first five minutes. Of a page that has only just come nothing is said before it was looked at (15 s): "Connecting…".
 - **Animation frames:** a hidden page gets none, and some sites begin only after one or two (Telegram's client "k" stood still). page.js gives the first 200 without drawing anything.
 - **"Connected"** is said of a site that has answered, not of an open browser: an error page, a 5xx, no network and a sign-in each have words of their own. "Nothing new" is said only of a site that has told something before.
 - **A bare number** ("(3)" in the title, the icon's badge) becomes one message, "3 unread", when it has grown and the site sends no message itself. What the window showed when it was closed is known already (the taskbar writes its last title down).

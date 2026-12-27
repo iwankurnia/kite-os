@@ -12,8 +12,9 @@ EXPLAINED = {
 }
 
 OFTEN = "KiteOS opens the site for a moment without a window, so that it can tell you what is new."
-CONNECT_INSTEAD = ("%s takes %s for each check. To stay connected takes less power than looking so often, and its messages come at "
-                   "once. It keeps about 400 to 600 MB of memory for that.")
+# (measured: WhatsApp 6.8 s of processor a check, connected 2 to 4 s in five minutes; Telegram 2.7, connected 4 to 9)
+CONNECT_INSTEAD = ("%s takes %s for each check. To stay connected takes about as much power as looking so often, and its messages "
+                   "come at once. It keeps about 400 to 600 MB of memory for that.")
 CHATTY = 40                     # s: what takes so long has a chat's open connection
 
 

@@ -179,6 +179,67 @@ def test_the_settings_follow_the_choice_and_the_last_check(window):
     assert "Not connected now" in shown(page)                                      # it was cut off: the file still says it runs
 
 
+def test_the_page_says_what_the_times_come_to(window):
+    """Four chats every five minutes: that cannot be kept, and a connection costs no more."""
+    for n in range(1, 5):
+        record(store, "chat%d" % n, name="Chat %d" % n, background="times", every=5)
+        store.note("chat%d" % n, usual=70, when=store.now(), took=70, result="ok")
+    win = window()
+    win.show_app("chat1")
+    page = win.page
+    turn(0.1)
+    assert "about every 19 minutes on battery" in shown(page) and "little power" not in shown(page)
+    assert page.better.get_visible() and "MB of memory" in shown(page)
+    page.connect_instead()
+    assert store.load("chat1")["background"] == "always" and not page.better.get_visible() and page.background.get_active_id() == "always"
+    win.show_app("chat2")
+    win.page.set(every=60)
+    assert "With these apps" not in shown(win.page) and not win.page.better.get_visible()
+
+
+def test_the_choices_are_large_enough_for_a_finger(window, site):
+    win = window()
+    win.show_add()
+    win.page.look_at(site.url("/room/7"))
+    assert turn(20, win.page.rest.get_visible)
+    turn(0.2)
+    assert all(b.get_allocated_height() >= 32 for b, _a in win.page.at)
+
+
+def test_a_choice_not_taken_has_an_edge_in_high_contrast(window, monkeypatch):
+    """gtk-apps.css, the style sheet of all GTK apps, draws it as a pale disc, and is above an app's own."""
+    from gi.repository import Gdk
+    window()
+    apps = Gtk.CssProvider()
+    apps.load_from_path(os.path.join(SHARE, "shell", "gtk-apps.css"))
+    screen, settings = Gdk.Screen.get_default(), Gtk.Settings.get_default()
+    import kiteui
+    if not os.path.isfile(kiteui.CONTRAST_CSS):         # (not installed here: it has not looked yet)
+        monkeypatch.setattr(kiteui, "CONTRAST_CSS", os.path.join(SHARE, "ui", "kite-ui-contrast.css"))
+        kiteui._follow_contrast(screen)
+    was = settings.get_property("gtk-theme-name")
+
+    def edge():
+        off = Gtk.OffscreenWindow()
+        first = Gtk.RadioButton()
+        off.add(Gtk.RadioButton.new_from_widget(first))
+        off.show_all()
+        turn(0.3)
+        picture = off.get_pixbuf()
+        off.destroy()
+        data = picture.get_pixels()
+        return min(sum(data[i:i + 3]) for i in range(0, len(data) - 3, picture.get_n_channels()))
+    Gtk.StyleContext.add_provider_for_screen(screen, apps, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+    try:
+        settings.set_property("gtk-theme-name", "HighContrast")
+        turn(0.2)
+        assert edge() < 200                     # nearly black somewhere
+    finally:
+        settings.set_property("gtk-theme-name", was)
+        Gtk.StyleContext.remove_provider_for_screen(screen, apps)
+        turn(0.1)
+
+
 def test_looking_is_no_news(window):
     """What the page reads to show its state must not wake it up again, for ever."""
     record(store, background="times")

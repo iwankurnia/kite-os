@@ -78,7 +78,7 @@ Tests that fail without the mend: tests/shell/test_webapps_{rules,background,kee
 
 Each compared with an ordinary window (picture under Xvfb): **the same page every time, never "browser not supported"**.
 
-| | What it shows | Loaded after | The check | Received | Processor | Memory at most | Result |
+| | What it shows | Loaded after | The check | Received | Processor (*) | Memory at most | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | web.whatsapp.com | "Scan to log in" | 1.6 s | 69 to 71 s | 7.9 MB | 2.2 to 3.0 s | 575 MB | no message |
 | web.telegram.org/a | "Log in to Telegram by QR Code" | 2.5 s | 98 to 101 s | 0.9 to 1.8 MB | 1.3 to 1.7 s | 340 to 430 MB | no message |
@@ -88,6 +88,7 @@ Each compared with an ordinary window (picture under Xvfb): **the same page ever
 | outlook.live.com | Microsoft's page about Outlook | 0.6 s | 41 s | 12.9 MB | 3.1 s | 400 MB | no message |
 | bbc.co.uk/news | the news | 2.3 s | 21 s | 3.5 MB | 2.6 s | 260 MB | no message |
 
+- (*) **Too low:** counted from the ended children only, and Brave does not hand on what its own helpers used. Read from /proc: WhatsApp 6.8 s, Telegram 2.7, Teams 7.2, BBC 6.5.
 - **Found: Telegram's second client (/k) stood still** without a window: no connection, an empty page. It waits for two animation frames, and a hidden page gets none. page.js gives the first 200 (70fad8ed). Which of the two clients one gets is Telegram's choice.
 - **Found: the first check right after the network came up said "unreachable" after 0.6 s.** It tries once more after 8 s now.
 - `navigator.webdriver` is true and there is no WebGL; none of these sites minded before the sign-in.
@@ -138,3 +139,19 @@ The same reproductions again: the real Brave on the desk, the Keeper's pretended
 - **Keyboard only:** from Start to a finished app and its settings, everything reached in order; Escape goes back; Enter on both questions means Cancel. **Finger:** rows, switch, drop-down, the three ways, scrolling. **High contrast:** readable, ring visible, but for 28.
 
 Still open: anything signed in, real sleep, the memory limit, how much a second and third WhatsApp check downloads (7.9 MB the first time; at that rate 760 MB a day).
+
+## Second look, mended (27 December 2026, by the builder)
+
+| # | | How |
+| --- | --- | --- |
+| 20, 21 | mended | a page that has only just come is not known: neither "connected" nor a sign-in is written before `look()` (`Page.sure`); one that loads itself again is taken for what it was. `rules.may_say_signed_out`: only after a message, a number or an earlier signed-in look, not in the first five minutes, once a day |
+| 22 | mended | page.js watches the title element and tells a number when it grows, and a smaller one when it has stood for a minute (seen at the next change of the title, no timer) |
+| 23 | mended | `on_icon`: then a window's title without a number says "not known" |
+| 24 | mended | `Keeper.rest`, `rules.pace`; twenty apps of 80 s: under 26 % of the time on battery, under 51 % on mains, turns even. The page's words: `words.explained`, `better_connected`. Measured: connected is not cheaper than every 5 minutes, but about the same; so the hint says that |
+| 25 | mended | 5xx, 408 and 429 only, and not when the page has told something |
+| 26 | mended | a name counts in a form of its own only, not in a search |
+| 27 | mended | unassigned characters and flag tags pass, noncharacters do not |
+| 28 | mended | rows of 36 px; check boxes and radio buttons have an edge in high contrast, in every KiteOS app (kiteui, above gtk-apps.css) |
+| 29 | mended | both signals are ignored from the first line of kite-webapp, and the shell sends none in a connection's first 2 s |
+
+Tests: tests/shell/test_webapps_{background,keeper,rules,store}.py, tests/webapps/run ("numbers and sign-ins while connected").
