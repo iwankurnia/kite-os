@@ -137,13 +137,13 @@ class Quiet:
     LEAST, IDLE_FOR = 40, 10                    # s
     EVERY, IDLE = 2.0, 0.02                     # s between two looks; the part of a processor below which it rests
 
-    def __init__(self, start, longest, sooner=True):
+    def __init__(self, start, longest, sooner=True, slowness=1.0):
         self.start, self.end, self.last, self.sooner = start, start + longest, start, sooner
-        self.used, self.seen = None, start
+        self.used, self.seen, self.idle = None, start, self.IDLE * slowness
 
     def look(self, used, when):
         """USED: seconds of processor its processes have used up to now; None when they cannot be told from others."""
-        if used is not None and self.used is not None and when > self.seen and (used - self.used) / (when - self.seen) > self.IDLE:
+        if used is not None and self.used is not None and when > self.seen and (used - self.used) / (when - self.seen) > self.idle:
             self.last = when
         self.used, self.seen = used, when
 

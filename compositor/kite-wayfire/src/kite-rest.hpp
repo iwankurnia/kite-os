@@ -8,7 +8,7 @@
 // Told are the windows that are minimised or away, REST_MS after they went, so
 // that a window minimised and brought back at once hears nothing at all. When
 // one comes back it is told before anything of it is drawn, and it is WAKING
-// (kite-away-mark.hpp) until it has drawn anew, WAKE_MS at the most:
+// (kite-away-mark.hpp) until it has drawn anew (fresh_t, 200 ms at the most):
 // kite-animate holds the first step of its movement, which shows nothing,
 // until then. So the first picture one sees is a new one. A window's picture in
 // Task view and in the previews stays its last one meanwhile, as in Windows.
@@ -26,7 +26,10 @@
 
 #include <wlr/types/wlr_xdg_shell.h>
 
+#include <cmath>
+#include <ctime>
 #include <memory>
+#include <vector>
 
 #include "kite-away-mark.hpp"
 #include "kite-away-rules.hpp"
@@ -47,12 +50,22 @@ class rests_t
     /** WAKING: until it has drawn anew. */
     struct waking_t : public wf::custom_data_t
     {
-        uint32_t serial = 0;
-        const void *shown = nullptr; // the picture it had
+        waking_t() : fresh(clock_ms())
+        {}
+
+        fresh_t fresh;
+        uint32_t serial = 0; // of the news that it is seen
         bool done = false;
         wf::wl_listener_wrapper on_commit, on_gone;
         wf::wl_timer<false> enough;
     };
+
+    static double clock_ms()
+    {
+        timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return now.tv_sec * 1000.0 + now.tv_nsec / 1e6;
+    }
 
     wf::wl_timer<false> soon;
     wf::wl_idle_call idle_awake;
@@ -147,21 +160,28 @@ class rests_t
 
         auto data = std::make_unique<waking_t>();
         data->serial = wlr_xdg_toplevel_set_suspended(top, false);
-        data->shown  = top->base->surface->buffer;
         const auto id = view->weak_from_this();
         data->on_commit.set_callback([this, id] (void*)
         {
             auto view  = id.lock();
             auto data  = view ? view->get_data<waking_t>(WAKING) : nullptr;
             auto again = view ? xdg(view.get()) : nullptr;
-            if (data && again && ((int32_t)(again->base->current.configure_serial - data->serial) >= 0) &&
-                (again->base->surface->buffer != data->shown))
+            if (!data || !again || data->done)
+            {
+                return;
+            }
+
+            const auto surface = again->base->surface;
+            const bool picture = surface->buffer && (surface->current.committed & WLR_SURFACE_STATE_BUFFER);
+            const bool heard   = (int32_t)(again->base->current.configure_serial - data->serial) >= 0;
+            if (data->fresh.handed_in(clock_ms(), heard, picture))
             {
                 awake(view.get());
-            } else if (data && again)
-            {
-                give_turn(again->base->surface);
+                return;
             }
+
+            watch_the_clock(view.get(), *data);
+            give_turn(surface); // the next one, at once
         });
         data->on_commit.connect(&top->base->surface->events.commit);
         data->on_gone.set_callback([this, id] (void*)
@@ -172,16 +192,57 @@ class rests_t
             }
         });
         data->on_gone.connect(&top->base->surface->events.destroy);
-        data->enough.set_timeout(WAKE_MS, [this, id]
+        watch_the_clock(view, *data);
+        view->store_data(std::move(data), WAKING);
+#ifdef KITE_REST_TRACE
+        static wf::wl_listener_wrapper spy;
+        spy.disconnect();
+        spy.set_callback([id] (void*) { trace(id.lock()); });
+        spy.connect(&top->base->surface->events.commit);
+        trace(id.lock());
+#endif
+        // It may wait for the turn to draw that it was never given.
+        give_turn(top->base->surface);
+    }
+
+#ifdef KITE_REST_TRACE
+    /** How old the picture is of a page that draws the time in 24 squares (for the desk). */
+    static void trace(std::shared_ptr<wf::view_interface_t> view)
+    {
+        auto s = view ? view->get_wlr_surface() : nullptr;
+        if (!s || !s->buffer || !s->buffer->texture)
+        {
+            return;
+        }
+
+        static std::vector<uint32_t> px(480);
+        const wlr_texture_read_pixels_options o{px.data(), 0x34325241 /* DRM_FORMAT_ARGB8888 */, 480 * 4, 0, 0, {0, 30, 480, 1}};
+        const bool ok = wlr_texture_read_pixels(s->buffer->texture, &o);
+        int64_t t = 0;
+        for (int i = 0; i < 24; i++)
+        {
+            t |= (int64_t)((px[i * 20 + 10] & 0xff) > 128) << i;
+        }
+
+        timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        const int64_t ms = now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        LOGE("trace ", ms, " age ", ok ? ((ms - t) % 16777216 + 16777216) % 16777216 : -1, " buffer ", s->buffer, " waking ",
+            view->has_data(WAKING), " serial ", wlr_xdg_surface_try_from_wlr_surface(s)->current.configure_serial);
+    }
+
+#endif
+    void watch_the_clock(wayfire_view view, waking_t& data)
+    {
+        const auto id = view->weak_from_this();
+        data.enough.disconnect();
+        data.enough.set_timeout(std::max(1, (int)std::ceil(data.fresh.deadline() - clock_ms())), [this, id]
         {
             if (auto view = id.lock())
             {
                 awake(view.get());
             }
         });
-        view->store_data(std::move(data), WAKING);
-        // It may wait for the turn to draw that it was never given.
-        give_turn(top->base->surface);
     }
 
     static void give_turn(wlr_surface *surface)

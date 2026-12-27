@@ -307,7 +307,7 @@ inline void draw_texture(const wf::simple_texture_t& tex, const wf::render_targe
     for (const auto& b : damage)
     {
         target.logic_scissor(wlr_box_from_pixman_box(b));
-        OpenGL::render_texture(wf::texture_t{tex.tex}, target, box, glm::vec4(alpha),
+        OpenGL::render_texture(wf::texture_t{tex.tex}, target, box, glm::vec4(1.0f, 1.0f, 1.0f, alpha),
             OpenGL::TEXTURE_TRANSFORM_INVERT_Y);
     }
 
@@ -763,7 +763,7 @@ class view_preview_t
         for (const auto& b : damage)
         {
             target.logic_scissor(wlr_box_from_pixman_box(b));
-            OpenGL::render_texture(wf::texture_t{fb.tex}, target, rect, glm::vec4(alpha));
+            OpenGL::render_texture(wf::texture_t{fb.tex}, target, rect, glm::vec4(1.0f, 1.0f, 1.0f, alpha));
         }
 
         OpenGL::render_end();

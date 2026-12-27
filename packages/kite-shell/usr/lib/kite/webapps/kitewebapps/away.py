@@ -176,13 +176,25 @@ def processor(pids):
     return total / os.sysconf("SC_CLK_TCK")
 
 
+def slowness():
+    """How much slower than the laptop this was made on this computer adds up, from 1 (as fast, or faster) to 5: what is
+    next to nothing there may be some percent of a Chromebook's processor. 8 ms, there."""
+    began, n = time.process_time(), 0
+    for i in range(100_000):
+        n += i
+    return min(5.0, max(1.0, (time.process_time() - began) / 0.010))
+
+
 class Window:
     """One window of APP that nobody sees."""
+
+    YOUNG = 0.5                 # s of processor: a process that has used less until now has no page yet
 
     def __init__(self, app, clock=time.monotonic):
         self.app, self.clock, self.view, self.stopping = app, clock, None, False
         self.known = store.index(store.every_app())
-        self.before = set(brave.processes(app["profile"]))
+        # Those with a page. Brave keeps an empty one ready, takes it for the next page and makes a new one.
+        self.before = {p for p in brave.processes(app["profile"]) if processor([p]) >= self.YOUNG}
         self.wake_r, self.wake_w = os.pipe()
         self.events = Events()
 
@@ -216,7 +228,7 @@ class Window:
 
     def used(self):
         """Seconds of processor of what began with the window: its page's processes, mostly. None when it shares those that
-        were there, which nobody can tell apart."""
+        were there, which nobody can tell apart. (Small helpers that were there count too: they do next to nothing.)"""
         new = [p for p in brave.processes(self.app["profile"]) if p not in self.before]
         return processor(new) if new else None
 
@@ -257,7 +269,7 @@ def look(app, here):
     ident = app["id"]
     if not here.open():
         return rules.OPENED, "", 0
-    quiet = rules.Quiet(here.clock(), app["close_after"], app["sooner"])        # the person's time counts from here
+    quiet = rules.Quiet(here.clock(), app["close_after"], app["sooner"], slowness())        # the person's time counts from here
     messages = 0
     while True:
         left = quiet.left(here.clock())

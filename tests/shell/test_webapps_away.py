@@ -98,7 +98,25 @@ def test_the_browser_that_runs_already_stays_as_it_was(world):
     soon(world.mapped)
     before = brave.processes(PROFILE["id"])
     assert len(before) == 2 and away.check(app_in()) == rules.OK
+    assert 1 <= store.state("chat1")["took"] < 3
     assert [v["app-id"] for v in world.views.values()] == ["brave-mail.example.org__-kite-work1a2b"] and brave.processes(PROFILE["id"]) == before
+
+
+def test_a_page_in_the_process_that_was_kept_ready_is_seen_to_work(world, monkeypatch):
+    """Brave has an empty process and gives it to the next page: the one that comes new is not the page's."""
+    monkeypatch.setenv("BUSY", "0")
+    away.start(app_in("mail1", url="https://mail.example.org/"))
+    soon(world.mapped)
+    spare = next(p for p, main in brave.processes(PROFILE["id"]).items() if not main)
+    used = iter(range(1, 999))
+    real = away.processor
+    monkeypatch.setattr(away, "processor", lambda pids: real(pids) if list(pids) != [] and spare not in pids else 0.1 * next(used) if len(pids) > 1 else 0.05)
+    app = dict(app_in(), close_after=3)
+    assert away.check(app) == rules.LIMIT                               # it goes on working, in the process that was there
+    monkeypatch.setattr(away, "processor", lambda pids: 9.0)            # one with a page that is busy: whose it is, nobody knows
+    here = away.Window(app)
+    assert here.used() is None
+    here.end()
 
 
 def test_unread_in_the_title_is_told_once_unless_a_message_said_it(world, monkeypatch):

@@ -1,0 +1,19 @@
+<!doctype html><title>How old is what one sees?</title>
+<!-- For -DKITE_REST_TRACE (src/kite-rest.hpp): the time in 24 squares of black and white, read back at each picture that a
+     window hands in when it comes back. In a browser's app window (brave - -app=http://localhost:8000/age.html), 1:1. -->
+<body style="margin:0;background:#3250c8"><canvas id="c" width="900" height="600"></canvas>
+<script>
+const c = document.getElementById("c").getContext("2d");
+function draw() {
+    c.fillStyle = "#3250c8";
+    c.fillRect(0, 0, 900, 600);
+    const now = Date.now() % 16777216;
+    for (let i = 0; i < 24; i++) {
+        c.fillStyle = (now >> i) & 1 ? "#fff" : "#000";
+        c.fillRect(i * 20, 20, 20, 20);
+    }
+    requestAnimationFrame(draw);
+}
+draw();
+document.addEventListener("visibilitychange", () => { document.title = document.visibilityState; });
+</script>

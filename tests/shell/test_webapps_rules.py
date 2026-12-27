@@ -78,6 +78,11 @@ def test_a_check_has_its_least_time_and_ends_when_nothing_works_any_more():
         if q.left(float(t)) == 0:
             break
     assert 66 <= t <= 70
+    for slowness, over in ((1.0, False), (4.0, True)):              # 5 % of a slow processor is little
+        q = R.Quiet(0.0, 180, slowness=slowness)
+        for t in range(0, 62, 2):
+            q.look(t * 0.05, float(t))
+        assert (q.left(60.0) == 0) is over
     q = R.Quiet(0.0, 180)                                           # its processes cannot be told from others
     q.look(None, 10.0)
     assert q.left(10.0) == R.Quiet.LEAST - 10 and q.left(40.0) == 0
