@@ -139,7 +139,7 @@ def test_a_brave_that_does_not_end_is_ended(brave, monkeypatch):
     monkeypatch.setattr(pipe.Browser, "close", lambda self, timeout=6: real(self, 0.3))
     check("/quiet")
     pid = brave()[-1]["pid"]
-    assert not os.path.exists("/proc/%d" % pid)
+    assert gone(pid)
 
 
 def test_the_pipe_reaches_nobody_else(brave):
@@ -345,6 +345,15 @@ def program(brave, tmp_path):
     bus.wait()
 
 
+def gone(pid):
+    """Ended: also when nobody has asked for its end yet (in GitHub's container the first process never does)."""
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except OSError:
+        return True
+
+
 def until(true, seconds=10):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -393,7 +402,7 @@ def test_a_background_that_does_not_let_go_is_made_to(program, brave):
     program("open", "chat1", wait=False)
     assert until(lambda: lock.holder("chat1") == "window", 15)
     hidden = [e["pid"] for e in brave() if e["what"] == "start" and e["headless"]][-1]
-    assert until(lambda: not os.path.exists("/proc/%d" % hidden))
+    assert until(lambda: gone(hidden))
 
 
 def test_a_message_at_another_sites_address_opens_the_app(program, brave):
