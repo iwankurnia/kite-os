@@ -41,6 +41,7 @@ jobs:
       # xorriso: a small ISO for the checksum list's tests (tests/test-bios.sh).
       # xvfb, cage, GStreamer, g++, locales-all and the rest of that line: 98 tests were passed over in silence without
       # them (27 December 2026), and hid a cast that went out without its picture. `-rs` in test-shell.sh says what still is.
+      # ffmpeg: makes the films of Video's tests.
       # libarchive-tools: bsdtar, without which the tests of Files' archives are passed over.
       - name: Install test tools
         run: |
@@ -55,7 +56,7 @@ jobs:
             libglib2.0-bin tracker-extract xorriso libarchive-tools \
             xvfb xauth cage dbus-daemon g++ pkg-config python3-apt qpdf locales-all xdg-desktop-portal gir1.2-appstream-1.0 python3-libvirt qemu-utils \
             gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg
       - uses: actions/checkout@v5
       - name: Tests
         run: |
