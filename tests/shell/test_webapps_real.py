@@ -82,7 +82,7 @@ def test_windows_come_to_the_keepers_ears(world):
         turn(lambda: ear.heard[-1] == ("away", [(number, False)]))
     world.tell("window-rules/events/watch", {"event": "view-title-changed", "view": dict(world.views[number], title="B")})
     turn(lambda: ("titled", "B") in ear.heard)
-    assert sorted(real.app_ids(1)) == ["brave-a.example__-Default", "x"] and real.app_ids(2) == []
+    assert sorted(real.windows_of(1)) == [("brave-a.example__-Default", "A"), ("x", "A")] and real.windows_of(2) == []
     world.close(number)
     turn(lambda: ("unmapped", number) in ear.heard)
 

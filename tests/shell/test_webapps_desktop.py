@@ -165,27 +165,49 @@ server.invoke(note.id, "default"); out["card"] = shown[1:]
     assert [t for t in out["list"][1] if t[0] == "ActionInvoked"] == [["ActionInvoked", 1, "mute"], ["ActionInvoked", 1, "default"]]
 
 
-def test_an_app_without_notifications_shows_none_and_a_browser_keeps_its_own(tmp_path):
+def test_what_a_browsers_messages_are_shown_as(tmp_path):
+    """An app's when it is likely; kept back only when it is sure."""
     if not shutil.which("dbus-run-session"):
         pytest.skip("no private bus")
     from test_notify_reply import run
     out = run("""
 from kiteshell import webapps
 webapps.is_any = lambda: True
-webapps.heard = lambda app, words: {"loud": "drop"}.get(words[1], "show")
+filtered = []
+webapps.heard = lambda app, words: filtered.append(words[1]) or {"loud": "drop"}.get(words[1], "show")
 clicked = []; webapps.clicked = clicked.append; webapps.browser_clicked = lambda: clicked.append("the browser's")
-silent = {"id": "chat1", "name": "Chat", "url": "https://chat.example.org/", "notifications": False}
-webapps.of_message = lambda pid, address: {"chat.example.org": silent, "mail.example.org": dict(silent, id="mail1", name="Mail", url="https://mail.example.org/", notifications=True)}.get(address)
-def brave(title, address):
+def app(name, **more): return dict({"id": name.lower() + "1", "name": name, "url": "https://%%s.example.org/" %% name.lower(), "notifications": True}, **more)
+chat, off, mail, never = app("Chat"), app("Off", notifications=False), app("Mail"), app("Never")
+server.off = {notify.notifyprefs.app_key("Never", "kite-webapp-never1")}
+whose = {}
+webapps.of_message = lambda pid, address, words: whose.get(words.split()[0])
+def brave(title, address, found):
+    whose[title] = found
     def sent(b, r): ids[title] = b.call_finish(r).unpack()[0]
     other.call(*ask, "Notify", GLib.Variant("(susssasa{sv}i)", ("Brave", 0, "", title, address + "\\n\\nHi", ["default", "Activate"],
                {"desktop-entry": GLib.Variant("s", "brave-browser")}, -1)), None, 0, 2000, None, sent)
     spin()
-for title, address in (("silent", "chat.example.org"), ("mail", "mail.example.org"), ("loud", "mail.example.org"), ("tab", "news.example.org")):
-    brave(title, address)
-out["list"] = [(r["app"], r["summary"], r["body"]) for r in server.history()]
+brave("sure", "chat.example.org", (chat, True, "Chat"))
+brave("likely", "chat.example.org", (chat, False, "Chat"))
+brave("tab", "news.example.org", None)
+brave("silent", "off.example.org", (off, True, "Off"))
+brave("silent-in-doubt", "off.example.org", (off, False, "Off"))
+brave("settings", "never.example.org", (never, True, "Never"))
+brave("settings-in-doubt", "never.example.org", (never, False, "Never"))
+brave("one-of-two", "mail.example.org", (mail, False, "mail.example.org"))
+brave("one-of-two-silent", "never.example.org", (never, False, "never.example.org"))
+brave("loud", "chat.example.org", (chat, True, "Chat"))
+out["list"] = [(r["app"], r["summary"], r["body"], r["desktop_entry"]) for r in server.history()][::-1]
+out["filtered"] = filtered
 notify.finished = lambda rec: False
-server.invoke_past(ids["tab"], "default"); server.invoke_past(ids["mail"], "default"); out["clicked"] = clicked
-""", tmp_path)
-    assert out["list"] == [["Brave", "tab", "news.example.org\n\nHi"], ["Mail", "mail", "Hi"]]
-    assert out["clicked"] == ["the browser's", "mail1"]
+for title in ("tab", "likely", "one-of-two", "silent-in-doubt"): server.invoke_past(ids[title], "default")
+out["clicked"] = clicked
+""" % (), tmp_path)
+    chat = "kite-webapp-chat1"
+    assert out["list"] == [["Chat", "sure", "Hi", chat], ["Chat", "likely", "Hi", chat], ["Brave", "tab", "news.example.org\n\nHi", "brave-browser"],
+                           ["Brave", "silent-in-doubt", "off.example.org\n\nHi", "brave-browser"],
+                           ["Brave", "settings-in-doubt", "never.example.org\n\nHi", "brave-browser"],
+                           ["mail.example.org", "one-of-two", "Hi", "kite-webapp-mail1"],
+                           ["never.example.org", "one-of-two-silent", "Hi", "kite-webapp-never1"]]
+    assert out["filtered"] == ["sure", "silent", "settings", "loud"]                    # nothing is quietened or dropped in doubt
+    assert out["clicked"] == ["the browser's", "chat1", "mail1", "the browser's"]

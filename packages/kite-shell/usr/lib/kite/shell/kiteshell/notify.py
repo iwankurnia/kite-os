@@ -400,9 +400,10 @@ def site_of(note):
     return (first, rest.strip()) if first and " " not in first and re.fullmatch(r"\S+[.:]\S+|localhost", first) else ("", note.body)
 
 
-def as_web_app(note, app):
-    """NOTE as the message of the web app APP ({"id", "name", "url"}): its browser sent it, and calls itself Brave."""
-    note.app, note.desktop_entry, note.icon = app["name"], "kite-webapp-" + app["id"], ""
+def as_web_app(note, app, name=""):
+    """NOTE as the message of the web app APP ({"id", "name", "url"}): its browser sent it, and calls itself Brave. NAME:
+    another one, the site's, when it is not known which of the site's apps it is from."""
+    note.app, note.desktop_entry, note.icon = name or app["name"], "kite-webapp-" + app["id"], ""
     site, rest = site_of(note)
     host, own = re.sub(r":\d+$", "", site.lower()), app["url"].split("/")[2].lower()
     if site and (site.lower() == own or host == re.sub(r":\d+$", "", own) or host.endswith("." + own) or own.endswith("." + host)):
@@ -1665,18 +1666,24 @@ def _make_server(app):
                         reply_hint=hint_text(hints, "x-kde-reply-placeholder-text"),
                         reply_send=hint_text(hints, "x-kde-reply-submit-button-text"),
                         address=hint_text(hints, ADDRESS_HINT))
-            web = self.web_app(note, sender)
+            web, sure, name = self.web_app(note, sender) or (None, True, "")
             how = "show"
             if web:
-                as_web_app(note, web)
-                how = webapps.heard(web, (note.tag, note.summary, note.body))
-                note.quiet = note.quiet or how == "quiet"
+                silent = name == web["name"] and (not web["notifications"] or
+                                                  notifyprefs.app_key(web["name"], "kite-webapp-" + web["id"]) in self.off)
+                if silent and not sure:         # nothing is kept back that may be a tab's: it stays the browser's
+                    web, sure = None, True
+                else:
+                    as_web_app(note, web, name)
+                    if sure:
+                        how = webapps.heard(web, (note.tag, note.summary, note.body))
+                        note.quiet = note.quiet or how == "quiet"
             key = notifyprefs.app_key(note.app, note.desktop_entry)
-            if key:
+            if key and (web is None or name == web["name"]):
                 self.remember_app(key, note.icon if note.icon and "/" not in note.icon else note.desktop_entry)
             if web and (not web["notifications"] or how == "drop"):
                 return self.not_shown(replaces_id)      # switched off in Web Apps, or a site that sends no end of them
-            if key in self.off:
+            if key in self.off and sure:
                 return self.not_shown(replaces_id)      # switched off in Settings
             what = self.store.add(note, replaces_id.get_uint32())
             self.end(note.id)                   # (changed by its sender while it was only in the list: it is up again)
@@ -1725,8 +1732,8 @@ def _make_server(app):
             return note_id
 
         def web_app(self, note, sender):
-            """The web app (its record) this browser's message is for, by the site it names, or None. Whose browser it is
-            is asked once for each that comes on the bus, and only when there are web apps."""
+            """(the web app this browser's message is for, by the site it names, is that sure, the name to give it), or
+            None. Whose browser it is is asked once for each that comes on the bus, and only when there are web apps."""
             if not sender or not BROWSER.search(note.app + " " + note.desktop_entry) or not webapps.is_any():
                 return None
             if sender not in self.browsers:
@@ -1739,7 +1746,7 @@ def _make_server(app):
                 if len(self.browsers) > 50:
                     self.browsers.clear()
                 self.browsers[sender] = pid
-            return webapps.of_message(self.browsers[sender], site_of(note)[0])
+            return webapps.of_message(self.browsers[sender], site_of(note)[0], note.summary + " " + plain_text(site_of(note)[1]))
 
         def emit_closed(self, note_id, reason):
             self.emit_dbus("NotificationClosed", GLib.Variant("(uu)", (note_id, reason)))
