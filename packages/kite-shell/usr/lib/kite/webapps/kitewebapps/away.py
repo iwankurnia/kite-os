@@ -191,11 +191,15 @@ def processor(pids):
 
 def slowness():
     """How much slower than the laptop this was made on this computer adds up, from 1 (as fast, or faster) to 5: what is
-    next to nothing there may be some percent of a Chromebook's processor. 8 ms, there."""
-    began, n = time.process_time(), 0
-    for i in range(100_000):
-        n += i
-    return min(5.0, max(1.0, (time.process_time() - began) / 0.010))
+    next to nothing there may be some percent of a Chromebook's processor. The best of some turns of 8 ms (there): one
+    that shares its core with somebody busy takes longer."""
+    best = 1.0
+    for _turn in range(6):
+        began, n = time.process_time(), 0
+        for i in range(100_000):
+            n += i
+        best = min(best, time.process_time() - began)
+    return min(5.0, max(1.0, best / 0.010))
 
 
 class Window:
