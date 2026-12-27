@@ -41,3 +41,24 @@ brought).
 ## For the main session
 - kite-wayfire (still +kite5, patch 40 is new) and kite-wayfire-plugins 0.5.50 go together; kite-shell needs that plug-in version. kite-storage has changed too (App Centre's Open).
 - No new dependency, process, service or setting.
+
+## Audit (28 December 2026, f1b25036, by somebody who had not built it)
+**It can be released.** Three small things, none that has to be mended first. A desk from the unpacked packages, films of my own, the address sanitiser.
+
+- **How many ordinary apps keep it for ten seconds: none.** All 32 that Start shows on the owner's laptop, opened one after the other as the shell does: 31 windows came, and the ring ended with each (0 to 4.6 s, DBeaver's splash screen the longest); ONLYOFFICE ended by itself there, and the ring after 1.7 s. None of them is begun by
+  the bus, so its process is always known. "Any new window of a program started after the click" is therefore not needed, and would end the ring for somebody else's window.
+- **The pointer afterwards** is the one from before: at 125 %, 200 %, on a turned screen, at sizes 48 and 96, with the ring still (same size and hot spot as turning), and when any of these changes while it turns; over a window's edge, ended in the middle of a resize or a move; into and out of a window with a pointer of its own; after
+  Task view, a dark screen, a screen that goes. A pen shows its dot, a finger nothing, before, during and after.
+- **Opened from Start with the keyboard:** an app that is open, in front or behind: no ring; Calculator: 0.03 s. Started without a click of the person's while it is in front already, a single-window app turns it for 1.5 to 2 s (see 1).
+- **What opens no window:** by reading, commands from Start's search, tiles, sign-in's autostart and checks of web apps do not come here, or have no launcher. A link, a text file, an app in the terminal: over with the window. A program that cannot be run, or that begins another and ends: 1.5 s.
+- **Lock** ends it and begins none (`busy_ends`; the desk locked itself once as well).
+- **Sanitiser:** crowd with seeds 91 to 95, 50 s each, hostile eight seeds, `busy_pointer`, `busy_ends` and mine: nothing.
+- **Idle:** 0.5 ms of processor and 0.7 wake-ups a second for the whole of Wayfire, 20 s.
+
+| | Small | Mend |
+|---|---|---|
+| 1 | An app that is in front already and is opened once more without a click (by another program) makes no request for the focus: the ring stays until its process has ended and 1.5 s more | When the process of a start ends and a window of the app is in front, end it at once |
+| 2 | A program that only goes to the tray, opened by hand, turns it for the full ten seconds. None is on this laptop; tried with a stand-in | Five seconds would do as well: the slowest here took 4.6 |
+| 3 | `StartupNotify=false` in a launcher is not looked at. Right so: Visual Studio Code says it, and does open a window | None |
+
+Not proved: real cursor planes, two real screens of different scale, a real game or video call, Quick settings' tiles one by one, drag and drop of a program's data.
