@@ -295,6 +295,20 @@ def test_a_value_goes_into_its_own_field(tmp_path, first):
     assert kept["u:first"] == "u:日本" and kept["u:second"] == "u:日" and not kept["u:none"], kept
 
 
+def test_one_place_on_two_pages(tmp_path):
+    f = formpdf.Form(pages=2)
+    f.text((100, 740, 300, 760), "own", page=1)
+    f.annots[1].insert(0, f.text((100, 700, 300, 720), "shared"))
+    path, out = write(tmp_path, "a.pdf", f.done()), str(tmp_path / "b.pdf")
+    form = pdfform.read(doc(path), path)
+    f = fields(form)
+    if not f["shared"].unsure:
+        filled(path, out, {"shared": "日本", "own": "日"})
+        got = {x.name: x.value for x in pdfform.read(doc(out), out).fields()}
+        assert got == {"shared": "日本", "own": "日"}
+    assert not f["own"].unsure
+
+
 def test_where_two_readings_differ_nothing_is_filled_in(tmp_path):
     f = formpdf.Form()
     f.text((100, 700, 300, 720), "a")

@@ -149,9 +149,12 @@ the option that begins with it. Undo goes back a word at a time, also after savi
 - **A field's value is written into the field** also where it is shown at several places (Poppler writes it into the places
   only, and a program that reads the form from the top gets the old one).
 - **What does not fit** is said when the field is left: it scrolls while it is typed, and is cut off on paper.
-- **Large files:** qpdf gets memory in proportion to the file (256 MB and 40 times its size, 2 GB at most) and a minute to
-  read a form; beyond that the form is read by what Poppler knows of it, and Save says so rather than leave something
-  out. The pages are shown before the form is read. A text of more than 60,000 letters is shown in a window of its own.
+- **Which field is which:** Poppler and qpdf read the same file and do not agree about all of it. A field is matched by its page,
+  place, full name and kind together, never by its number; where that does not lead to one, nothing can be filled in there.
+- **Large files:** to look at a form, qpdf gets memory in proportion to the file and the objects in it (2 GB at most) and a
+  minute; is that not enough, only what belongs to the form is read, and then what Poppler knows of it, with a line that says
+  "Preview knows only part of this form". To save, it gets half of the computer's memory, and once more without a limit;
+  a PDF without a form has none. The pages are shown before the form is read. A text of more than 60,000 letters is shown in a window of its own.
 - **Letters outside the usual Latin ones** Preview draws itself, on the screen, on paper and in the file (the field's
   appearance): Poppler writes Arabic letter by letter from the left, leaves out an emoji and embeds a whole font of 3 MB for
   one Japanese word. cairo makes a page of each with the letters it needs, and its objects are put into the PDF. The value
@@ -177,7 +180,8 @@ typed ones stay lines in the PDF. Arrows move the chosen one, Shift and arrows c
 **A PDF that bears a digital signature,** also one that nobody sees: a line says who signed it and what is proved, nothing
 else. "Not changed since" is said only of a signature that fits and covers the file to its end. Of one that something came after:
 "Something was changed or added afterwards: what you see may not be what was signed", also when a second signature covers
-that. When in doubt: "Preview cannot tell whether it was changed afterwards." Checked on this computer only, without the internet;
+that. Name, range and state are taken from the signature's own object: what it covers is cut out of the file by its own range,
+what it leaves out has to be its own value, and `openssl cms` (on every KiteOS) says whether they fit. When in doubt: "Preview cannot tell whether it was changed afterwards." Checked on this computer only, without the internet;
 whether the certificate is to be believed is not checked, and that is said. The first change warns, and Save asks: a copy, here
 anyway, or not.
 
@@ -200,11 +204,14 @@ anyway, or not.
   not doubled, closing waits for the file.
 - **A PDF is held from the moment it is opened** (`kiteapps/pdffile.py`, `Held`): Save, Export and Print start from what was
   opened, whatever happens to its name, so that changes can be undone and signatures moved after saving. A copy of it without
-  a name is made at the first change (up to 100 MB), for a program that writes into the very file.
+  a name is made at the first change (where there is plenty of room, when it is large), for a program that writes into the
+  very file. A new date alone is no change: size and contents are compared. A window that closes lets go of all of it.
   Renamed or moved: it is saved there. Deleted, or changed by another program: Save asks (a copy, over it, or not).
 - **What was written is looked at before it takes the old file's place:** neither qpdf nor Poppler says that a disk was full. It
   has to have an end, a table where the end says, and the right number of pages. Else the old file stays and the reason is
   said. (Pictures, Paint and Notes were tried on a full disk too: they get the error from what writes them.)
+- A PDF that promises more pages than it has is opened with those that are there, and says so; what is held is a copy with its
+  list of pages put right.
 - Working files have no name, or are in memory for a PDF with a password. What a crash leaves of the last step
   (`.kite-save-NUMBER-MOMENT-*`, the program's number and the moment it began) is removed when a PDF in that folder is
   opened or saved.

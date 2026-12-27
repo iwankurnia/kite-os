@@ -217,3 +217,19 @@ nameless copy of up to 100 MB stays on the disk (follows from it, not measured).
 - Preview without a form, 3 to 1,400 pages: nothing lost against before (links, marks, pages), bookmarks stay now after moving pages; small files as quick as before.
 
 Not looked at: gvfs, SMB and OneDrive's folder (whether their numbers for a file change by themselves, and Preview would then ask each time), real hardware, Acrobat.
+
+### What became of 27 to 34
+
+F = 8f48f483. Every mend was taken out once and its test failed.
+
+- **27.** Mended in F. `check_signatures` takes name, range and state from the signature's own object and nothing from a field: its /ByteRange cuts the bytes out, the gap has to be its own /Contents, `openssl cms -verify` says whether they fit, and with which certificate.
+  Forged in eleven ways (formpdf.FORGED: no kind, an odd kind, inherited, /Kids [], the same name, on no page, twice on a page, the bank's field led to another value, a value inside the field, the bank's value with a range over all, without a range), and a line break in the
+  certificate's name: never "Your Bank, and not changed since". openssl is on every KiteOS (kite-system needs ca-certificates, which needs it; kite-update uses it already).
+- **28.** Mended in F: `match()` by page, place, full name and kind together; where that leads to none or to several fields, nothing can be filled in there, and it is said. A value whose field is not found when saving ends the Save.
+- **29.** Mended in F: opening counts the objects too; saving gets half of the memory, 1 GB at the least, then says "This is a very large PDF. It takes longer to save…" and goes on without a limit; without a form there is none from the start.
+  2,100 pages with 60 links (2.2 MB): saved in 5 to 6 s without a form (before the branch 4 to 7), 16 s with one.
+- **30.** Mended in F: size and contents (whole up to 8 MB; else the beginning, the end and sixteen places); a copy of any size where there is twice its room and 500 MB.
+  A change in the middle of a file above 8 MB that keeps its size and misses all sixteen places is not seen.
+- **31.** Mended in F: beyond the limit only the form's objects are read (required, comb, scripts are known again), and a form of which only part is known says so.
+- **32.** Mended in F. **33.** Printing: mended in F (on its thread). Saving a large file **stays** slower than before: it is looked at before it replaces the old one, and written once more when a value was filled in.
+- **34.** Mended in F: opened with the pages that are there, and said; with a password it says in words why not.
