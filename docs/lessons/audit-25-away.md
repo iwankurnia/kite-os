@@ -48,3 +48,25 @@ So on a slow computer GTK windows use up the whole 200 ms, and are shown with th
 A drag of a program's own data (drag and drop) from a window that is put away; real kite-phone windows; two real screens; picture-in-picture, a call and a game in a minimised window (the builder's stand-ins only); screen reader and input methods with Back and Reload (by reading: the key goes past an input method's grab); GTK 4's and Chromium 160's first picture on a real slow chip.
 Whether Brave ever *starts* an app in full screen (1a) was not seen; 1b needs only a program that does it.
 Back and Reload have moved to the left since (39b63319): the places of the buttons have to be looked at again there, what they do does not.
+
+# What was done (plug-ins 0.5.48, kite-wayfire +kite5; tests/film/away.py unless said otherwise)
+The scenes were also run against 0.5.47 and +kite5 as they were audited: `on_a_screen_or_not` failed 20 checks and then ended the session, `pop_outs` 2 (all it could ask), `closed_in_a_card` 6. `page_buttons` cannot be compared: the buttons were at the
+other end of the bar.
+
+| | Done | Scene |
+|---|---|---|
+| 1 | Patch 39: `move_to_workspace()` returns without a screen; `fullscreen_request()` only notes it for a window that is on none. Gone through: every use of a window's output in Wayfire and in our plug-ins. One more was open: `take_snapshot()` (the plug-in view-shot, which KiteOS does not load). The rest asks first, or runs on a signal of the window's own screen | `on_a_screen_or_not`; `hostile`, `away_crowd` and `crowd` have windows that are away, full screen or maximised from the first commit, with dialogs, their programs in and out of the full screen, other screens, desktops and grid slots |
+| 2 | (a) and (b) as suggested. A window that leaves the full screen while it is away has its place from before when it is back | `on_a_screen_or_not`, 13 ways over IPC and all of the program's |
+| 3 | The app's own window is kept: the one that was expected, or named by `keep {"view_id"}`, or that came while there was none. App ids go on as the key, so the shell need not change | `pop_outs`, `away-rules.cpp` |
+| 4 | kite-peek and kite-switcher lose a window that has no screen any more as one that closes; kite-peek makes no tile for one. kite-hang had it; kite-overview looks at the screen's windows anew; kite-animate and the grid's movement end with the screen; nobody else waits for "unmapped" with a window in hand but kite-phone-frames, which is about its surface | `closed_in_a_card` |
+| 5 | Wayfire says on the core that a parent has changed; such a window is marked as away. `bring` and unloading take any window without a screen, and `bring` answers with an error if there is none afterwards. A dialog whose window *ends* is shown, as before | `on_a_screen_or_not` |
+| 6 | Nothing dependable exists (below) | |
+| 7 | The page's menus are closed, and the key goes when the page has the keyboard back (looked at every 20 ms, half a second at most) | `page_buttons` |
+| 8 | Greyed and without effect while a question is open over the page, whoever's it is | `page_buttons`, at 700 and 360 px |
+| 9 | **It does ask:** Brave asks for its window with a token that no click has made (xdg-activation), and Wayfire dropped that. Patch 39 passes it on, and `kite-away/list` says `asks` | `away`; Brave's `alert()` on the desk |
+| 10 | Compared first | `pop_outs` |
+| The wait | 100 ms at most | `away-rules.cpp` |
+
+**6, pages that take all keys.** Looked for: a key that Chromium takes before the page (in an app's window none was found: F5, Shift+F5, Ctrl+F5, Ctrl+R, Alt+Left and the browser keys all went to the page first, which kept them; tried with Brave 159), the mouse's Back button (a page can take it as well, there is none for Reload, and it would need the pointer inside the page), a request over D-Bus or on the command line (we know
+of none for a window that is open), the debugging pipe (refused on the person's own profile since Chromium 136). So a page that takes all keys keeps these two. "Its own" profiles have the pipe; that would be the shell's to use.
+

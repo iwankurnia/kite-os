@@ -80,6 +80,7 @@ struct away_t : public wf::custom_data_t
 {
     int64_t since = 0;
     bool placed   = false; // it had a place on a screen
+    bool asks     = false; // for somebody to look at it
     bool floating = false; // of its own: neither maximised nor full screen
     screens::spot_t spot;
     rect_t workarea;
@@ -418,6 +419,19 @@ class kite_away : public wf::plugin_interface_t
         }
     };
 
+    /** Its program wants somebody to look (not with its first frames). */
+    wf::signal::connection_t<attention_signal> on_attention = [this] (attention_signal *ev)
+    {
+        auto view   = wf::toplevel_cast(ev->view);
+        auto window = view ? wf::find_topmost_parent(view) : nullptr;
+        auto *data  = window ? data_of(window) : nullptr;
+        if (data && !data->asks && focus_brings_back(wf::get_current_time() - data->since))
+        {
+            data->asks = true;
+            tell();
+        }
+    };
+
     wf::signal::connection_t<close_request_signal> on_close = [this] (close_request_signal *ev)
     {
         auto view = wf::toplevel_cast(ev->view);
@@ -463,7 +477,8 @@ class kite_away : public wf::plugin_interface_t
                 }
 
                 auto dialogs = wf::toplevel_cast(view)->children;
-                const bool asks = std::any_of(dialogs.begin(), dialogs.end(), [] (auto& d) { return d->is_mapped(); });
+                const bool asks = data_of(view)->asks ||
+                    std::any_of(dialogs.begin(), dialogs.end(), [] (auto& d) { return d->is_mapped(); });
                 out["away"].push_back({{"id", view->get_id()}, {"app_id", view->get_app_id()},
                     {"title", view->get_title()}, {"pid", pid}, {"asks", asks},
                     {"own", own.owns(view->get_app_id(), view->get_id())}});
@@ -621,6 +636,7 @@ class kite_away : public wf::plugin_interface_t
         core.connect(&on_parent);
         core.connect(&on_focus);
         core.connect(&on_close);
+        core.connect(&on_attention);
         std::vector<wayfire_view> all = core.get_all_views();
         std::sort(all.begin(), all.end(), [] (auto& a, auto& b) { return a->get_id() < b->get_id(); });
         for (auto& any : all)

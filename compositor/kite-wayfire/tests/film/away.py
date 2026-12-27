@@ -211,10 +211,24 @@ def away(s):
     ask("window-rules/focus-view", id=chat.id)
     s.settle()
     s.ok("a request with its first frames does not bring it", gone() == ["chat"] and has() == "red!")
+
+    def attention():
+        """As Brave does for alert(): a token that nobody's click has made."""
+        s.c.activation.activate(s.c.token(chat.surface), chat.surface)
+        s.settle()
+        return ask("kite-away/list")["away"][0]["asks"]
+    s.ok("nor does it ask for anybody", not attention())
     time.sleep(3)
+    heard.all()
+    s.ok("later it does, and who watches is told", attention() and gone() == ["chat"] and has() == "red!" and heard.all()[-1]["away"][0]["asks"])
     ask("window-rules/focus-view", id=chat.id)
     s.settle()
-    s.ok("one later does", not gone() and has() == "chat")
+    s.ok("a later request brings it", not gone() and has() == "chat")
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    s.ok("somebody has looked: it asks no more", not ask("kite-away/list")["away"][0]["asks"])
+    ask("kite-away/bring", view_id=chat.id)
+    s.settle()
 
     # A menu open over it; full screen; maximised; another desktop
     menu = P.Popup(chat, (50, 50, 200, 200), rgb=(30, 90, 90))
