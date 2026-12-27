@@ -323,7 +323,7 @@ class Real:
         client = getattr(self.status, "client", None)
         if client is None:
             return True, False, False
-        lock, _rules, _store = engine()
+        engine()
         from kitewebapps import moment
         try:
             return moment.from_properties({"State": int(client.get_state()), "Connectivity": int(client.get_connectivity()),
