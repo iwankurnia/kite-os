@@ -53,7 +53,7 @@ PAGE = 8                        # s after a window has come: which process has i
 ANSWER = 3                      # s after a window was closed: is it still there, it asks whether to leave the page
 STRAY = 6                       # s: a window that is away for nobody (a check that was killed, a window that came late)
 AGAIN = 60                      # s after a browser has gone: windows that a new one opens by itself are the old ones
-TOGETHER = 4                    # s: "Restore" opens the browser's own windows and the apps' at once
+TOGETHER = 3                    # s: "Restore" opens the windows of all apps at once
 CLICK = 1200                    # ms the browser gets to do something with a click on a message
 STEADY = 600                    # s: one that stood so long had not broken at once
 LATE = 180                      # s: a check that is so late means the computer slept
@@ -479,7 +479,7 @@ class Keeper:
         self.clicked_at = -999          # when a message of the browser's own was clicked
         self.was_away = {}              # id -> until when a window of it that comes by itself is one that was away
         self.crashed = {}               # profile -> its browser crashed: "Restore" may open the windows once more
-        self.ordinary = {}              # pid -> when a window of the browser's own came last
+        self.ordinary = set()           # the pids of browsers that have shown a window of their own
         self.remade = {}                # id -> rules.Comebacks, of pages that ended
         self.able = self.world.watch(self)
 
@@ -566,14 +566,12 @@ class Keeper:
         """A window has come. (Not NEWS: it was there before this shell.)"""
         app = self.store.find(view["app_id"], known())
         if app is None and view["pid"] in self.browsers and news:
-            self.ordinary[view["pid"]] = self.world.steady()
-            for other in [v for v in self.views.values() if v["pid"] == view["pid"] and self.world.steady() - v["since"] < TOGETHER]:
-                self.after(1, lambda n=other["id"]: self.double(n))
+            self.ordinary.add(view["pid"])
         if app is None or view["id"] in self.views or self.ended:
             return
         ident, now = app["id"], self.world.steady()
         self.views[view["id"]] = view = dict(view, ident=ident, away=view["id"] in self.away_now, profile=app["profile"], since=now,
-                                             news=news, asked=False, page=0, before=None)
+                                             news=news, asked=False, first=view["title"], page=0, before=None)
         if view["pid"] and view["pid"] not in self.browsers and self.world.follow(view["pid"], lambda p=view["pid"]: self.died(p)):
             self.browsers.add(view["pid"])
         self.messages[ident] = self.rules.Messages(now, self.store.state(ident)["greeted"])
@@ -612,17 +610,21 @@ class Keeper:
             self.free()
 
     def double(self, number):
-        """After a crash the browser asks whether to restore what it had: the apps' windows are there already then, and
-        come once more, together with its own. The older one stays. (A page's pop-outs come alone.)"""
+        """After a crash the browser asks in its first own window whether to restore what it had. The apps' windows are
+        there already then, and come once more, all at one moment, called by their address as nothing is loaded yet. The
+        older one of each stays. (What a page opens by itself has the app's id too: it comes alone, later or before.)"""
         view = self.views.get(number)
-        if view is None or not view["news"] or view["asked"] or not self.crashed.get(view["profile"]):
+        if view is None or not self.crashed.get(view["profile"]) or view["pid"] not in self.ordinary:
             return
-        own = self.ordinary.get(view["pid"])
-        if own is None or abs(own - view["since"]) > TOGETHER:
-            return
-        if any(v["ident"] == view["ident"] and v["id"] != number and v["app_id"] == view["app_id"] and v["since"] < view["since"]
-               for v in self.views.values()):
-            self.close_view(number)
+
+        def is_double(v):
+            return v["news"] and not v["asked"] and v["pid"] == view["pid"] and abs(v["since"] - view["since"]) < TOGETHER and any(
+                o["ident"] == v["ident"] and o["app_id"] == v["app_id"] and o["since"] < v["since"] - TOGETHER for o in self.views.values())
+        found = [v for v in self.views.values() if is_double(v)]
+        if len({v["ident"] for v in found}) > 1 or found == [view] and view["first"].startswith(self.every[view["ident"]]["url"].split("/")[2]):
+            self.crashed[view["profile"]] = False
+            for v in found:
+                self.close_view(v["id"])
 
     # ---- the process of its page ----
     def find_page(self, number):
@@ -830,7 +832,7 @@ class Keeper:
         profile, by_hand = lost[0]["profile"], self.world.by_hand(pid)
         crashed = not by_hand and not self.world.in_order(profile, pid)
         self.crashed[profile] = crashed
-        self.ordinary.pop(pid, None)
+        self.ordinary.discard(pid)
         self.was_away.update({v["ident"]: now + AGAIN for v in lost if v["away"]})
         opened = list({v["ident"]: v for v in lost if not v["away"] and v["ident"] in self.every}.values())
         connected = [a["id"] for a in self.of(self.store.ALWAYS) if a["profile"] == profile and a["id"] in self.connections]

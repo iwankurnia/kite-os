@@ -146,6 +146,10 @@ def answer(path, query, site):
         return 200, html, "<title>Deep" + "<a " * 200_000
     if path == "/inside":
         return 200, html, "<title>Out there</title><link rel=icon href='http://127.0.0.1:%d/router-secret.png' sizes=512x512>" % site.port
+    if path == "/ask":
+        return 200, html, "<title>Ask</title><script>setTimeout(() => navigator.geolocation.getCurrentPosition(() => 0, () => 0), 4000)</script>"
+    if path == "/alert":
+        return 200, html, "<title>Alert</title><script>setTimeout(() => alert('Hello'), 4000)</script>"
     if path == "/untitled":
         return 200, html, "<p>Hello</p>"
     if path == "/watch":                    # says whether it believes to be seen, from its first line on

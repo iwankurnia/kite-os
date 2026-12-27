@@ -1113,7 +1113,8 @@ def test_a_browser_that_starts_itself_again_shows_nobody_the_connected_ones(worl
     assert world.shown(False) == ["chat.example.org"]
 
 
-def test_restore_after_a_crash_opens_nothing_twice(world):
+@pytest.mark.parametrize("idents", [("chat1", "mail1", "work1"), ("mail1",)])
+def test_restore_after_a_crash_opens_nothing_twice(world, idents):
     three(world)
     world.crash()
     world.go(webapps.CRASH)
@@ -1123,13 +1124,20 @@ def test_restore_after_a_crash_opens_nothing_twice(world):
     world.end("chat1", took=0)
     world.go(30)
     first = set(world.views)
-    world.map("mail1", app_id="brave-browser")                          # "Restore": Brave's windows, and the apps' once more
-    for ident in ("chat1", "mail1", "work1"):
-        world.map(ident)
+    pop_out = world.map("mail1", title="mail.example.org/call")         # no window of Brave's own yet: nobody can have pressed Restore
+    world.go(10)
+    assert pop_out in world.views
+    first.add(pop_out)
+    world.map("mail1", app_id="brave-browser")
+    pop_out = world.map("mail1", title="A call")
+    world.go(10)
+    first.add(pop_out)
+    for ident in idents:                                                # "Restore": all of them once more, at one moment
+        world.map(ident, title=store.load(ident)["url"].split("://")[1])
     world.go(5)
     assert {n for n, v in world.views.items() if v["app_id"] != "brave-browser"} == first
     world.go(60)
-    pop_out = world.map("mail1")                                        # (what a page opens by itself has the same app id)
+    pop_out = world.map("mail1", title="mail.example.org/call")         # it can be pressed once only
     world.go(60)
     assert pop_out in world.views
 
