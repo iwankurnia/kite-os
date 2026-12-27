@@ -10,5 +10,7 @@ one() {
         { echo "FAIL $t: $(grep -E 'passed|failed' /tmp/"$t".log | tail -1)"; grep -E "FAIL|^E  |^FAILED|Error" /tmp/"$t".log | head -20; }
 }
 export -f one
-printf '%s\n' system update hardware storage bios graphics howdy password-guard flavour firewall notes machines git-credentials installer \
-    installer-app setup | xargs -P 3 -I{} bash -c 'one {}'
+printf '%s\n' system update hardware bios graphics howdy flavour firewall notes machines git-credentials installer installer-app setup |
+    xargs -P 3 -I{} bash -c 'one {}'
+one storage             # these two make accounts and change who may sign in: alone
+one password-guard
