@@ -976,7 +976,9 @@ anyone who installs it. 1.x computers that had VLC keep it.
   4 threads (one per core held 465 MB at 1080p on a 22-thread CPU; 234 MB
   with 4). Subtitles: files beside the video with its name (`film.srt`,
   `film.en.srt`, `.ass`, `.ssa`, `.vtt`, `.sub`; the first is loaded),
-  embedded tracks, a file chosen from the menu, Off; drawn by the app over
+  `.idx` with `.sub`, `.sup`),
+  embedded tracks, a file chosen from the menu, Off; since 27 December 2026 also
+  pictures (Blu-ray PGS, DVD VobSub, DVB: docs/lessons/picture-subs.md); drawn by the app over
   the picture (white, outlined, sized by the window's height, lifted above
   the controls). Audio-track menu, seek bar, volume, full screen
   (double-click, F, F11, Esc), keys (Space, Left/Right 5 s, Ctrl 60 s,
@@ -1536,8 +1538,8 @@ made by hand uses `gh release create vX.Y.Z --latest ...` for 2.x and
 Centre only. Open: hardware decoding (VA-API), the GL picture path and CPU on
 the Chromebook and the Yoga are not measured (the rig has no GPU); the
 `gstreamer1.0-plugins-bad` size (+160 MB) is the owner's call; embedded
-picture subtitles (DVD/Blu-ray VobSub, PGS) are skipped, not shown (the
-video should still play: not checked, no sample file could be made in the rig).
+picture subtitles (DVD/Blu-ray VobSub, PGS) are skipped, not shown (done
+27 December 2026: docs/lessons/picture-subs.md).
 
 **2026-12-02, 23:40: owner's plan to finish.** When the icon agent is done
 (dark-mode icon boost on dark surfaces only — mixed: shell/title bars only —

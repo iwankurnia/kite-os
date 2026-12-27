@@ -66,7 +66,9 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   on purpose (150 ms or less).
 - **Videos** open in **Video**, **music** in **Music**, folders in **Files**,
   text in **Text Editor**, pictures in **Image Viewer**. Video finds a
-  subtitle file with the video's name beside it (`.srt`, `.ass`, `.vtt` ...),
+  subtitle file with the video's name beside it (`.srt`, `.ass`, `.vtt`,
+  `.sup`, `.idx` with its `.sub` ...), shows the subtitles of films made from
+  Blu-rays, DVDs and television too,
   lets you choose subtitles and the audio track, and starts where you left
   off. Space plays or pauses, Left/Right skip 5 s (Ctrl: 60 s), Up/Down
   change the volume, F or a double-click is full screen. VLC is in App
