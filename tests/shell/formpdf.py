@@ -266,6 +266,73 @@ def signed_twice(first, words, second):
     return _seal(data, second)
 
 
+FORGED = ("no kind", "odd kind", "inherited", "no kids", "same name", "nowhere", "twice", "replaced", "inside", "its range", "no range")
+
+
+def forged(how):
+    """Signed by "Your Bank"; then somebody gave the page another content, and signed the whole with a certificate of
+    their own, in a field that is made to be taken for the bank's."""
+    f = ordinary()
+    v = f.add(SEAL)
+    bank = next(i for i, o in enumerate(f.objects, 1) if b"/FT /Sig" in o)
+    f.objects[bank - 1] = f.objects[bank - 1].replace(b"/FT /Sig", b"/FT /Sig /V %d 0 R" % v)
+    data = _seal(f.done(), "Your Bank")
+    count = len(f.objects)
+    seal, mine, more = count + 1, count + 2, count + 3
+    shown = next(i for i, o in enumerate(f.objects, 1) if b"/Helv 14 Tf" in o)
+    text = b"BT /Helv 14 Tf 40 700 Td (YOU OWE ME) Tj ET"
+    place = b"<< /Type /Annot /Subtype /Widget /Rect [320 390 460 440] /F 4 /P %d 0 R " % f.pages[0]
+    kind = {"no kind": b"/T (signature) ", "odd kind": b"/FT /Zz /T (signature) ", "no kids": b"/FT /Sig /T (signature) /Kids [] ",
+            "inherited": b"/Parent %d 0 R " % more}.get(how, b"/FT /Sig /T (signature) " if how == "same name" else b"/FT /Sig /T (other) ")
+    own = b"/V %d 0 R" % seal if how != "inside" else b"/V " + SEAL.encode()
+    new = {shown: b"<< /Length %d >>\nstream\n" % len(text) + text + b"\nendstream", seal: SEAL.encode() if how != "inside" else b"null",
+           mine: place + kind + own + b" >>", more: b"<< /T (signature) /FT /Sig /Kids [%d 0 R] >>" % mine}
+    first = b"%d 0 R " % mine
+    page, cat = f.objects[f.pages[0] - 1], f.objects[f.catalog - 1]
+    if how != "nowhere":
+        page = page.replace(b"/Annots [", b"/Annots [" + first * (2 if how == "twice" else 1))
+    new[f.pages[0]] = page
+    new[f.catalog] = cat.replace(b"/Fields [", b"/Fields [" + (b"%d 0 R " % more if how == "inherited" else first))
+    if how == "replaced":                                       # the bank's own field leads to the new signature
+        new[bank] = f.objects[bank - 1].replace(b"/V %d 0 R" % v, b"/V %d 0 R" % seal)
+    old = data[data.index(b"/Contents <"):]
+    old = old[:old.index(b">") + 1]
+    if how in ("its range", "no range"):                        # the bank's value beside a range that covers all
+        new[v] = b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached %s " % (
+            b"/ByteRange [0 0000000004 0000000005 0000000006]" if how == "its range" else b"") + old + b" >>"
+    before, table = data.rindex(b"xref\n0"), b"xref\n"
+    for n in sorted(new):
+        table += b"%d 1\n%010d 00000 n \n" % (n, len(data))
+        data += b"%d 0 obj\n" % n + new[n] + b"\nendobj\n"
+    start = len(data)
+    data += table + b"trailer\n<< /Size %d /Root %d 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n" % (count + 4, f.catalog, before, start)
+    if how == "its range":
+        a = data.rindex(old) + len(b"/Contents ")
+        data = data.replace(b"[0 0000000004 0000000005 0000000006]", b"[0 %010d %010d %010d]" % (a, a + len(old) - 10, len(data) - a - len(old) + 10))
+    return _seal(data, "Whoever")
+
+
+def shifted(first):
+    """A form whose first place on the page is one that Poppler leaves out, or not: FIRST, its own keys."""
+    f = Form(words="Shifted")
+    f.field((100, 740, 300, 760), first + " /T (none)")
+    f.text((100, 700, 300, 720), "first", entries="/Ff 2")
+    f.text((100, 660, 300, 680), "second", "old", entries="/Ff %d /MaxLen 8" % (1 << 24))
+    return f
+
+
+def many_objects(pages, links, form=False):
+    """Many small objects in few bytes: a handbook."""
+    f = Form(pages=pages, words="Handbook")
+    for n in range(pages):
+        for k in range(links):
+            f.annots[n].append(f.add("<< /Type /Annot /Subtype /Link /Rect [%d %d 9 9] /Border [0 0 0] /A << /S /URI /URI (http://example.org/%d) >> >>" % (k, k, k)))
+    if form:
+        f.text((100, 700, 300, 720), "name", entries="/Ff 2 /TU (Your name)")
+        f.text((100, 660, 300, 680), "code", entries="/Ff %d /MaxLen 8" % (1 << 24))
+    return f
+
+
 def long():
     """Texts and lists nobody has at home, a field that is too narrow, a sum."""
     f = Form(words="Long")

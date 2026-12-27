@@ -152,3 +152,84 @@ A = 4a8af7dd, B = 23bd60e3, C = 77675c65, D = 931e4db6, E = e3f41bf4. Tests: tes
 - **19, 20.** Mended in A: pages first, then the form; inserting runs aside (test).
 - **21.** Mended in A: an exported state counts as kept. **22.** Mended in A: "Nothing can be written to its folder. Save a copy in another one?" (seen).
 - **23.** Mended in A and D (seen at 400 px). **24.** Mended in A and C (seen at 125 %). **25, 26.** Mended in A.
+
+## Second look (27 December 2026, cc2e3912)
+
+By the auditor of the first part, with the same reproductions run again and the mends attacked. No product code was changed. 102 tests of Preview and printing pass. "Before" is 8039e45d, on the same files.
+
+| Finding | Now |
+|---|---|
+| 1 | Holds: 0 and 4,096 bytes free, for a value, own letters, a mark, a page less: "no room", the original whole, still "Edited" |
+| 2 | Holds: deleted, renamed, moved to another folder, in the Trash, inserted file gone, a stick unmounted under it: saved, exported, printed |
+| 3 | Holds: onto itself is a Save, once; pages 3, 1, 2 stay 3, 1, 2; one signature |
+| 4 | Holds: asked each time, two windows too. Above 100 MB: see 30 |
+| 5, 6 | The sentences are right, **the way to them is not: see 27** |
+| 7 | Holds: on the page without a size, on no page, beside a form: said and asked |
+| 8 | Holds: the other file is untouched, comb is known; passwords with a space in front, @, =, letters with accents |
+| 9 | Holds without a digital signature; stays with one, and is described |
+| 10 | Holds: the file of 48 KB ends at 249 MB of qpdf. **But the limit hits honest files: see 29** |
+| 11 | Holds: 0.1 s with 2 MB of text and with 30,000 lines; 3,000 boxes to sign in 0.6 s |
+| 12 | Holds: killed five times, the original whole; one hidden file, and `sweep` takes it but not one of a program that runs, nor a person's own |
+| 13 | Holds in ordinary files. **Not with a widget that Poppler does not count (28), nor beyond the limit (31)** |
+| 14, 15, 16, 17, 18 | Hold (seen; no false alarm in fields that are just full) |
+| 19, 20 | Hold: 300 MB seen after 1.4 s; inserting holds the window 0.00 s |
+| 21, 22, 23, 24, 25, 26 | Hold. (21: changed again after the copy, it asks) |
+
+### New
+
+**27. (security) "Signed by Your Bank, and not changed since." can still be had for a page the bank never signed.**
+- Reproduce: the PDF of finding 5 (signed by the bank, page replaced). In the same addition put a widget **without /FT** in front of the bank's on the page and in /Fields, with /V = a signature of one's own over the whole file. Preview says exactly that sentence and
+  nothing of the other signature. The same with `/FT /Zz`; with `/Kids []` or without /Rect it adds a line about "Whoever".
+- Cause: `widgets()` (pdfform.py:137) counts places on its own and hopes that Poppler counts the same. Poppler leaves out what has no kind it knows. So `ends[ident]` (405) is another signature's end than the one whose name and state Poppler gives.
+- Mend: take name, range and state from one source. `pdfsig` (poppler-utils) prints all of them for each signature; the hole then has to be looked at with *its* range. Counting alike, or comparing names, can be led astray again. At the least: "same" only when there is one /ByteRange
+  in the whole file, also in dictionaries that are not objects of their own.
+
+**28. (wrong result) The same counting puts values into the wrong field.**
+- Reproduce: a form whose first widget has no /FT, an unknown one, or `/Kids []`. 日本 typed into "first" is saved as the value of the widget in front of it, and "first" is empty in the file. "Has to be filled in" and comb move by one field as well.
+- Mend: match by more than the number: the page's `get_form_field_mapping()` against the widgets by place (/Rect) and full name; where they do not agree, treat the form as `simple`.
+
+**29. (loses work, new) A small PDF with many objects cannot be saved or exported any more.**
+- Reproduce: 2,100 pages with 60 links each and packed objects, 2.1 MB, **without any form**: highlight, move a page: "This PDF takes more memory or time than Preview gives it." Before: saved in 4 to 7 s. With a form the same for a typed value. With 1,400 pages (1.4 MB) it goes.
+- Cause: `256 MB + 40 x size` (pdffile.py:201) is 337 MB here; qpdf did it within 600 MB (not within 400). A handbook of a program or a standard is such a file: the smaller it is packed, the less it gets.
+- Mend: when the person saves, the limit is there for the computer, not against the file: half of the memory there is, 1 GB at least. The narrow limit only for reading a form at opening.
+
+**30. (loses work, rare) Above 100 MB a new date is enough to lose everything.**
+- Reproduce: 117 MB, words put on it, then only its time changed (`touch`; a program that syncs does that): Ctrl+S asks "changed by another program", "Save over it" is refused with "what you did no longer fits it", and so is Export.
+- Mend: when size and content are the same (compare a checksum made at the first change, or first and last MB with the table), go on; and copy when there is room for it, however large.
+
+**31. (wrong result) Beyond 48 MB of qpdf's answer a form is read "simply", and nobody is told.** The file of 29 with a form: a field that has to be filled in is not marked, no comb, the total is read-only again and nothing says that it is not worked out. By the code finding 13 is back there too
+(`apart` is never set; not proved, as the save failed). Mend: a line "Preview knows only part of this form", and read only the form's objects (`--json-object`), as `page_objects` does for pages.
+
+**32. (annoying) A closed window keeps its PDFs open until the last window goes.** 20 windows opened and closed beside one that stays: 60 files open, 184 after 60 (before: 20 and 62). The limit is 1,024. It means that a stick stays "busy" after its PDF was closed (before too), and that the
+nameless copy of up to 100 MB stays on the disk (follows from it, not measured). Mend: `_closed()` (kite-preview:5046) empties `sources`, the history and the worker's documents.
+
+**33. (annoying) Slower with large files.** 92 MB without a form: saving 3.7 to 10 s (before 1.4 to 5.5), as it is written twice and looked at. Printing it untouched holds the window for up to 0.84 s (before 0.01): `keep()` on the main loop, kite-preview:4425. Mend: that one on a thread.
+
+**34. (was so before) A PDF that claims more pages than it has does not open:** "'NoneType' object has no attribute 'get_size'". /Count too large, or an entry of /Kids that is null or missing. Mend: leave out the pages Poppler does not give, or say it in words.
+
+### Attacked, and it held
+- Broken but readable PDFs open and save, marks, moved pages and values: no end, 3 KB of words or nulls after it, words before it, a wrong table, no `endobj`, wrong lengths, no /Type, no /Parent, /Count too small, a page twice, an odd version. Their links stay. The same for signed ones with a wrong
+  table or without an end.
+- 300 MB, 2,000 pages: opened in 1.4 s, its form after 2.8 s; value, own letters, mark, moved page saved in 19 to 31 s, the window held 0.12 s at most, 250 MB.
+- Renamed and the name taken by another file: asked. A link stays a link. A second name (hard link) keeps the old file.
+- 50 PDFs one after the other in one window: 21 files open.
+- The questions: "Save a copy..." is what Enter does, Escape does nothing; no answer loses anything without saying so.
+- Preview without a form, 3 to 1,400 pages: nothing lost against before (links, marks, pages), bookmarks stay now after moving pages; small files as quick as before.
+
+Not looked at: gvfs, SMB and OneDrive's folder (whether their numbers for a file change by themselves, and Preview would then ask each time), real hardware, Acrobat.
+
+### What became of 27 to 34
+
+F = 8f48f483. Every mend was taken out once and its test failed.
+
+- **27.** Mended in F. `check_signatures` takes name, range and state from the signature's own object and nothing from a field: its /ByteRange cuts the bytes out, the gap has to be its own /Contents, `openssl cms -verify` says whether they fit, and with which certificate.
+  Forged in eleven ways (formpdf.FORGED: no kind, an odd kind, inherited, /Kids [], the same name, on no page, twice on a page, the bank's field led to another value, a value inside the field, the bank's value with a range over all, without a range), and a line break in the
+  certificate's name: never "Your Bank, and not changed since". openssl is on every KiteOS (kite-system needs ca-certificates, which needs it; kite-update uses it already).
+- **28.** Mended in F: `match()` by page, place, full name and kind together; where that leads to none or to several fields, nothing can be filled in there, and it is said. A value whose field is not found when saving ends the Save.
+- **29.** Mended in F: opening counts the objects too; saving gets half of the memory, 1 GB at the least, then says "This is a very large PDF. It takes longer to save…" and goes on without a limit; without a form there is none from the start.
+  2,100 pages with 60 links (2.2 MB): saved in 5 to 6 s without a form (before the branch 4 to 7), 16 s with one.
+- **30.** Mended in F: size and contents (whole up to 8 MB; else the beginning, the end and sixteen places); a copy of any size where there is twice its room and 500 MB.
+  A change in the middle of a file above 8 MB that keeps its size and misses all sixteen places is not seen.
+- **31.** Mended in F: beyond the limit only the form's objects are read (required, comb, scripts are known again), and a form of which only part is known says so.
+- **32.** Mended in F. **33.** Printing: mended in F (on its thread). Saving a large file **stays** slower than before: it is looked at before it replaces the old one, and written once more when a value was filled in.
+- **34.** Mended in F: opened with the pages that are there, and said; with a password it says in words why not.

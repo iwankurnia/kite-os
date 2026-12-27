@@ -16,6 +16,10 @@ Filling in (all kinds of fields), words on a flat PDF, signing (drawn, typed, ph
 - **qpdf and Poppler end well with an empty file on a full disk.** Never rename what one of them wrote without looking at it. A shorter file shows in `startxref`: it points beside the table.
 - **qpdf that runs out of memory leaves objects out, calls it a warning and ends with 3**, "written". `bad_alloc` in what it says is a failure.
 - `qpdf @-` takes an argument a line: a file's name with a line break becomes two. `--password-file=-` takes the password alone; everything of the person's goes in as /proc/PID/fd/N.
+- **Never match two readers' lists by counting.** Poppler leaves out a widget without a kind, qpdf lists it: one field further on, a value went into the wrong field and a signature's range was another's. Poppler does not tell a signature's range, so it is not asked about signatures at all:
+  the signature's own object gives range and value, openssl the rest.
+- A memory limit that looks at a file's size hits the honest file that is packed well. What the person asked for has no limit in the end.
+- `prlimit --as=unlimited`, `--json-object=N,G` many times on one command, and qpdf refuses `--pages` when /Count is wrong ("after flattening pages tree"): the list has to be mended by JSON first.
 - What came after a digital signature may be anything, also when the next signature covers it.
 - A test on a full disk without root: Docker's /dev/shm (64 MB) filled up; by hand `unshare -rm` and a small tmpfs.
 

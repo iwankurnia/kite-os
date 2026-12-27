@@ -235,7 +235,9 @@ class Layer:
         if f is None:
             return False
         words = f.words()
-        if f.worked_out:
+        if f.unsure:
+            words += "\nPreview is not sure what this field is. Fill it in with another program."
+        elif f.worked_out:
             words += "\nOther programs work this out. Type it in yourself."
         elif f.readonly:
             words += "\nIt cannot be changed."
