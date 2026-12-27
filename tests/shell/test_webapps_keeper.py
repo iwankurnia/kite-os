@@ -1363,6 +1363,7 @@ def test_a_message_of_one_of_two_apps_of_a_site(world, messages):
     world.map("cal01", away=True, title="Week 53 - Outlook")
     assert messages("office.example.org", "New mail from Ann") == ("mail1", False, "Mail")       # a word of its address
     assert messages("office.example.org", "Calendar: Lunch in 15 minutes") == ("cal01", False, "Calendar")
+    assert messages("office.example.org", "Outlook: new mail")[0] == "mail1"                      # (a word that both have says nothing)
     assert messages("office.example.org", "3 new in your inbox") == ("mail1", False, "Mail")     # of its window's title
     for doubtful in ("Lunch?", "", "Outlook", "The mail about the calendar"):
         assert messages("office.example.org", doubtful) == ("cal01", False, "office.example.org"), doubtful
