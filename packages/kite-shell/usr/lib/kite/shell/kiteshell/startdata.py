@@ -215,6 +215,8 @@ def sync_config(cfg, apps):
             order.append(fkey(n))
     # An app that is away for a moment (an update, a phone) keeps its pin.
     pinned = [k for k in pinned if not k.startswith("folder:") or k[7:] in folders]
+    # A web app (kite-webapps) that has no launcher was removed, for good.
+    pinned = [k for k in pinned if not k.startswith("kite-webapp-") or k in live]
     return tidy(dict(cfg, order=order, folders=folders, known=sorted(known | live), pinned=pinned,
                      recent=[i for i in cfg.get("recent", []) if i in live]))
 
