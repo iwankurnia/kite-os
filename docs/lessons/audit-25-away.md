@@ -125,3 +125,5 @@ The same scenes against 0.5.48 fail six checks, at least one for each.
 - **An away window came up by itself** when its page called `alert()` more than three seconds after it had been mapped: Brave's request for the focus was carried out then. No request of a program brings a window any more; it `asks`.
 - **A site's question for a permission gave no sign.** It is not a pop-up of the protocol but a part of the window (a subsurface): `popup` tells of both, by whether it takes clicks. Seen with Brave: notifications and location, away and brought.
 - Beside that: a real pop-up of a window that is away was closed by Wayfire (it had no screen to be on). It stays open now, is not drawn, and goes and comes with its window. Menus, which take the keyboard, are closed as before. Scene `away`.
+
+Runs of 0.5.49: the sanitiser over `away`, `on_a_screen_or_not`, `page_buttons`, `pop_outs`, `closed_in_a_card`, `away_screens`, the menus' scenes, `away_crowd` three times, `hostile` and `crowd`: nothing. At 125 % fifteen films of ordinary windows, menus and screens: none failed. A desk from the unpacked packages, with Brave: right.
