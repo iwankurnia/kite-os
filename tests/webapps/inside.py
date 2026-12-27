@@ -118,6 +118,26 @@ try:
     say(len(browsers("chat1")) == 1 and len([v for v in windows() if "chat1" in v["app-id"]]) == 1, "opened again it comes to the front, no second one")
     subprocess.run([PROGRAM, "stop", "chat2"])
 
+    # Back and Reload on the title bar (the compositor's kite-decor), left of minimise, maximise and close
+    def click(right, down):
+        g = window_of("backs1")["geometry"]
+        for call, more in (("move_cursor", {"x": g["x"] + g["width"] - right, "y": g["y"] + down}),
+                           ("feed_button", {"combo": "BTN_LEFT", "mode": "full"})):
+            subprocess.run(["kite-wf", "call", "stipc/" + call, json.dumps(more)], stdout=subprocess.DEVNULL)
+            time.sleep(0.2)
+    app("backs1", path="/backs")
+    run("open", "backs1")
+    say(until(lambda: window_of("backs1") and "shownone=" in log(), 25), "a page")
+    click(300.0, 300.0)
+    say(until(lambda: "showntwo=" in log()), "a click leads on")
+    count = log().count("showntwo=")
+    click(46 * 3 + 23.0, 15.0)
+    say(until(lambda: log().count("showntwo=") > count), "Reload on the title bar loads the page anew")
+    count = log().count("shownone=")
+    click(46 * 4 + 23.0, 15.0)
+    say(until(lambda: log().count("shownone=") > count), "Back on the title bar goes to the page before")
+    run("stop", "backs1").wait(10)
+
     print("== a check")
     subprocess.run([PROGRAM, "stop", "chat1"])
     before = len(pages())

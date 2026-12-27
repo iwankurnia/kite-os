@@ -63,10 +63,13 @@ def test_kite_edge_plugin_is_built_and_listed():
     assert "DECLARE_WAYFIRE_PLUGIN(kite::edge_plugin_t)" in code
     for what in ("wlr_touch_down_event", "wlr_touch_motion_event", "wlr_touch_up_event",
                  "input_event_processing_mode_t::IGNORE", "cancel_client_touch(id)",
-                 '"kite-edge/watch"', "KEY_BACK", "wlr_seat_keyboard_notify_key",
+                 '"kite-edge/watch"', "press_app_key(target, KEY_BACK)",
                  'is_plugin_active("kite-overview")', "layer::LOCK", "kite-touchpad/mode",
                  "kite-shell-action task-view", "kite-shell-action calendar"):
         assert what in code, what
+    sent = read(SRC, "src", "kite-app-key.hpp")
+    assert sent.count("wlr_seat_keyboard_notify_key(seat, now, key") == 2 and \
+        sent.index("find_topmost_parent(has) !=") < sent.index("wlr_seat_keyboard_notify_key")      # to nobody else
     assert "BTN_SIDE" not in code                    # one Back signal only: never twice
     # Back only on a committed lift (owner, 2026-12-07): never at recognition
     recognised = code[code.index("void recognised()"):code.index("bool tell(")]
@@ -92,7 +95,7 @@ def test_kite_edge_plugin_is_built_and_listed():
     assert recognised.index("refocus_app()") < recognised.index('tell("begin")')
     assert "left_cancelled" in up and up.count("back_to_app(false)") == 1   # a second finger
     back = code[code.index("static void back("):code.index("DECLARE_WAYFIRE_PLUGIN")]
-    assert "wl_surface_to_wayfire_view" in back and "find_topmost_parent" in back
+    assert "press_app_key(target, KEY_BACK)" in back                # (kite-app-key.hpp looks who has the keyboard)
     assert back.index("find_topmost_parent") < back.index("wlr_seat_keyboard_notify_key")
     assert "set_timeout" not in code and "wl_timer" not in code   # battery: no timers
     swipe_rules = read(SRC, "src", "kite-edge-swipe.hpp")

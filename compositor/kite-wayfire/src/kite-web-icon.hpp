@@ -46,6 +46,25 @@ inline std::string launcher(const std::string& app_id)
     return app_id.substr(at + 1);
 }
 
+// Whether a window is one page as an app of its own, begun with "--app=ADDRESS": "brave-chat.example.org__room_7-Default",
+// the browser, the host, "__", the path, the profile. A browser's ordinary windows are "brave-browser", and what it has
+// installed itself ("brave-<32 letters>-Default") has a bar with Back and Reload of its own.
+inline bool page_window(const std::string& app_id)
+{
+    for (auto b : {"brave-", "chrome-", "chromium-", "msedge-", "vivaldi-"})
+    {
+        const std::string head = b;
+        const size_t gap = app_id.find("__", head.size());
+        if ((app_id.compare(0, head.size(), head) == 0) && (gap != std::string::npos) && (gap > head.size()) &&
+            (app_id.find('-', gap) != std::string::npos) && (app_id.back() != '-'))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // "WhatsApp Business" -> "whatsapp-business", as the theme names brands.
 inline std::string slug(const std::string& label)
 {

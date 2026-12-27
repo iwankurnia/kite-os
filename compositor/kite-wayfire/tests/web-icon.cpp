@@ -38,6 +38,18 @@ void expect(const std::string& got, const std::string& want, const char *what)
 
 int main()
 {
+    for (auto yes : {"brave-chat.example.org__room_7-kite-webapp-chat3f2a", "brave-web.whatsapp.com__-Default",
+        "chromium-localhost__a.html-Profile 1", "brave-a-b.example.org__x-y-Default"})
+    {
+        expect(kite_web_icon::page_window(yes) ? "yes" : "no", "yes", yes);
+    }
+
+    for (auto no : {"brave-browser", "brave-abcdefghijklmnopabcdefghijklmnop-Default", "org.kiteos.Files", "", "brave-",
+        "brave-__x-Default", "brave-chat.example.org__x-", "firefox-a.example__b-Default", "phone.p1.com.example__x-y"})
+    {
+        expect(kite_web_icon::page_window(no) ? "yes" : "no", "no", no);
+    }
+
     using kite_web_icon::names;
     using kite_web_icon::launcher;
     expect(launcher("brave-chat.example.org__-kite-webapp-chat3f2a"), "kite-webapp-chat3f2a", "a web app's window");

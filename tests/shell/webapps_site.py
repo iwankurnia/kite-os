@@ -176,6 +176,9 @@ def answer(path, query, site):
                            "<form><input name=q><input autocomplete=username><button>Go</button></form>")
     if path == "/name-first":
         return 200, html, "<title>Hello</title><form method=post><input type=email autocomplete='username webauthn'><input type=submit></form>"
+    if path == "/backs":        # a click leads on; each time a page is shown it says which
+        return 200, html, "<title>Backs</title><body style='height:100vh' onclick=\"location.href='/backs?two'\"><script>" \
+            "addEventListener('pageshow', e => fetch('/log?shown' + (location.search ? 'two' : 'one') + '=' + performance.timeOrigin))</script>"
     if path == "/away":                     # loads itself again; the test takes the site away meanwhile
         return 200, html, "<title>Away</title><script>fetch('/log?away=1'); setTimeout(() => location.reload(), 6000)</script>"
     if path == "/naughty":

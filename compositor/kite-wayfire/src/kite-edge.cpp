@@ -147,6 +147,7 @@
 #include <wayfire/window-manager.hpp>
 #include <wayfire/workspace-set.hpp>
 
+#include "kite-app-key.hpp"
 #include "kite-edge-swipe.hpp"
 #include "kite-overview-mark.hpp"
 #include "kite-touch-cancel.hpp"
@@ -763,22 +764,7 @@ class edge_plugin_t : public wf::plugin_interface_t
      *  when it (or a dialog of it) really has the keyboard: never the desktop. */
     static void back(wayfire_toplevel_view target)
     {
-        auto seat = wf::get_core().get_current_seat();
-        if (!target || !seat || !seat->keyboard_state.focused_surface)
-        {
-            return;
-        }
-
-        auto root = wlr_surface_get_root_surface(seat->keyboard_state.focused_surface);
-        auto has  = wf::toplevel_cast(wf::wl_surface_to_wayfire_view(root ? root->resource : nullptr));
-        if (!has || (wf::find_topmost_parent(has) != wf::find_topmost_parent(target)))
-        {
-            return; // a grab or the shell kept the keyboard: no stray Back
-        }
-
-        const uint32_t now = wf::get_current_time();
-        wlr_seat_keyboard_notify_key(seat, now, KEY_BACK, WL_KEYBOARD_KEY_STATE_PRESSED);
-        wlr_seat_keyboard_notify_key(seat, now, KEY_BACK, WL_KEYBOARD_KEY_STATE_RELEASED);
+        press_app_key(target, KEY_BACK);
     }
 };
 }

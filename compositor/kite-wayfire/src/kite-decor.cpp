@@ -56,6 +56,8 @@
 #include "kite-pen.hpp"
 #include "kite-preview.hpp"
 #include "kite-touch-mark.hpp"
+#include "kite-app-key.hpp"
+#include "kite-web-icon.hpp"
 
 #include <wayfire/core.hpp>
 #include <wayfire/matcher.hpp>
@@ -160,6 +162,8 @@ enum class button_t
     KEYS,     // a KiteOS Phone window's mapped keys menu, left of the fit switch
     QUALITY,  // a KiteOS Phone window's picture quality menu, left of the keys button
     FULLSCREEN, // a KiteOS Phone window's full screen, left of minimise (F11 leaves it)
+    RELOAD,   // a web app's Reload, left of minimise (owner, 2026-12-27: "give back and reload button on the title bar on the right")
+    PAGE_BACK, // a web app's Back, left of Reload
 };
 
 enum class part_t
@@ -308,6 +312,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         with_keys = with_fit;
         with_quality = with_fit;
         phone_size = with_back && kite::kept_phone_size(view->get_app_id());
+        with_web   = is_web_app(view);
         view->connect(&on_title);
         view->connect(&on_app_id);
         view->connect(&on_activated);
@@ -676,6 +681,14 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     bool hidden = false;
     uint32_t tiled = 0;         // the edges it is maximised or snapped to (update_size_state)
     bool with_minimize = true;
+    bool with_web  = false;     // a window of Web Apps: Back and Reload, left of minimise
+
+    // A dialog has no page of its own to go back in.
+    static bool is_web_app(wayfire_toplevel_view v)
+    {
+        return !v->parent && kite_web_icon::page_window(v->get_app_id());
+    }
+
     bool with_back = false;     // a KiteOS Phone window: Back at the bar's left, the fit switch
     bool phone_size = false;    // ... and the app kept at the phone's size (else it follows the window)
     bool with_fit = false;      // ... and the fit switch (not on the phone's own screen, mirrored)
@@ -733,7 +746,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     int button_count() const
     {
-        return (with_minimize ? 3 : 2) + (with_back ? 1 : 0) + (with_fit ? 1 : 0) + (with_keys ? 1 : 0) +
+        return (with_minimize ? 3 : 2) + (with_web ? 2 : 0) + (with_back ? 1 : 0) + (with_fit ? 1 : 0) + (with_keys ? 1 : 0) +
                (with_quality ? 1 : 0);
     }
 
@@ -756,6 +769,11 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         if (i < base)
         {
             return button_t::MINIMIZE;
+        }
+
+        if (with_web)
+        {
+            return (i == base) ? button_t::RELOAD : button_t::PAGE_BACK;
         }
 
         if (i == base)
@@ -972,6 +990,13 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             wf::get_core().emit(&sig);
             break;
           }
+
+          case button_t::PAGE_BACK:
+          case button_t::RELOAD:
+            // The press on the bar has made it the window in front; asked for all the same, so that the key finds it.
+            wf::get_core().default_wm->focus_raise_view(v);
+            kite::press_app_key(v, (was == button_t::RELOAD) ? KEY_REFRESH : KEY_BACK);
+            break;
 
           case button_t::FULLSCREEN:
             // the whole screen (owner, 2026-12-08); F11 (KiteOS's
@@ -1248,6 +1273,23 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             cairo_stroke(cr);
             break;
 
+          case button_t::RELOAD:
+          {
+            // ↻: a ring open at the right, and its arrow's corner there
+            cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+            const double tip_x = cx + s - 0.5, tip_y = cy - 1.5;
+            const double r = std::hypot(tip_x - cx, tip_y - cy);
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, cx, cy, r, 0.35, 2 * M_PI + std::atan2(tip_y - cy, tip_x - cx));
+            cairo_stroke(cr);
+            cairo_move_to(cr, tip_x, tip_y - 3.5);
+            cairo_line_to(cr, tip_x, tip_y);
+            cairo_line_to(cr, tip_x - 3.5, tip_y);
+            cairo_stroke(cr);
+            break;
+          }
+
+          case button_t::PAGE_BACK:
           case button_t::BACK:
             // ←: a shaft and a chevron, 10 px wide like the other glyphs
             cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
@@ -1522,9 +1564,11 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         const bool phone = v && kite::is_phone_view(v.get());
         const bool kept  = phone && kite::kept_phone_size(v->get_app_id());
         const bool fit   = phone && !kite::is_phone_screen(v->get_app_id());
+        const bool web   = v && is_web_app(v);
         if ((phone != with_back) || (kept != phone_size) || (fit != with_fit) || (fit != with_keys) ||
-            (fit != with_quality))
+            (fit != with_quality) || (web != with_web))
         {
+            with_web   = web;
             with_back  = phone;
             phone_size = kept;
             with_fit   = fit;
