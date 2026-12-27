@@ -81,7 +81,9 @@ def write(words):
 
 
 def app(ident, path="/", **more):
-    return store.save(dict({"id": ident, "name": "App " + ident, "url": "http://localhost:%d%s" % (PORT, path), "created": 1}, **more))
+    """One of which it has been said that it may send messages."""
+    one = store.tidy(dict({"name": "App " + ident, "url": "http://localhost:%d%s" % (PORT, path), "created": 1}, **more))
+    return store.save(dict(one, id=ident, allowed=more.get("allowed", store.where(one))))
 
 
 def run(*argv):
@@ -141,6 +143,7 @@ try:
     seen = pages()[0]
     say(seen["perm"] == "granted" and seen["vis"] == "visible", "the page is a page like any other")
     subprocess.run([PROGRAM, "stop", "chat2"])
+    subprocess.run([PROGRAM, "stop", "room1"])  # (two apps of one address in one Brave: nobody could tell whose it is)
     write("From a window")
     note = until(lambda: told("From a window"))
     say(note and note["app_name"] == "App chat1" and note["desktop_entry"] == "kite-webapp-chat1" and note["body"] == "through the worker",
@@ -150,8 +153,7 @@ try:
     app("lead1", path="/lead-on", profile="default")
     run("open", "lead1")
     say(until(lambda: (window_of("lead1") or {}).get("title") == "Sign in"), "a site that leads on to another host keeps its window")
-    for ident in ("lead1", "room1"):
-        subprocess.run([PROGRAM, "stop", ident])
+    subprocess.run([PROGRAM, "stop", "lead1"])
 
     # Back and Reload at the left of the title bar (the compositor's kite-decor)
     def click(x, y):
@@ -258,6 +260,23 @@ try:
     state, _sent = checked("title1", "/untitled", close_after=15)
     say(state["result"] == "ok", "a page without a title is not taken for one that is not there")
 
+    print("== a question that nobody sees")
+    app("asks1", "/ask", profile="default", close_after=60, sooner=False)
+    started = time.monotonic()
+    subprocess.run([PROGRAM, "check", "asks1", "--now"], timeout=90, stdout=subprocess.DEVNULL)
+    say(store.state("asks1")["result"] == "asks" and time.monotonic() - started < 25, "a check ends when its page asks for a permission (%.0f s)" % (
+        time.monotonic() - started))
+    say(until(lambda: told("App asks1 has a question for you"), 5), "it is told")
+    said = subprocess.run([PROGRAM, "check", "asks1", "--now"], stderr=subprocess.PIPE, text=True, timeout=30)
+    say(said.returncode == 3 and "question" in said.stderr, "and not looked at again before somebody has opened it")
+    run("open", "asks1")
+    until(lambda: window_of("asks1"))
+    say(until(lambda: store.state("asks1")["asks"] == 0, 8), "opened: that is over")
+    subprocess.run([PROGRAM, "stop", "asks1"])
+    app("alert1", "/alert", profile="default", close_after=60, sooner=False)
+    subprocess.run([PROGRAM, "check", "alert1", "--now"], timeout=90, stdout=subprocess.DEVNULL)
+    say(store.state("alert1")["result"] == "asks" and window_of("alert1") is None and not is_away("alert1"), "an alert too, and nothing came up on the screen")
+
     print("== a site that takes liberties")
     before = {d: sorted(os.listdir(os.path.expanduser("~/" + d))) for d in ("Desktop", "") if os.path.isdir(os.path.expanduser("~/" + d))}
     count, count_notes, front = len(windows()), len(notes()), [v["id"] for v in windows() if v.get("activated")]
@@ -267,7 +286,9 @@ try:
     say(seen_any == [], "no window of it comes up: %s" % sorted(set(seen_any)))
     say(len(windows()) == count and [v["id"] for v in windows() if v.get("activated")] == front, "nor stays, and nothing took the focus")
     say(all(sorted(os.listdir(os.path.expanduser("~/" + d))) == was for d, was in before.items()), "it saved nothing on the desktop or in the home")
-    say(0 < len(notes()) - count_notes <= 21, "a hundred messages became %d" % (len(notes()) - count_notes))
+    say(len(notes()) - count_notes >= 100 and all(n["app_name"] == "Brave" for n in notes()[:100] if n["summary"].startswith("Spam")),
+        "its messages stay Brave's while a window of Brave's own is open: none is swallowed")
+    say(store.state("bad01")["result"] == "asks", "it asked something, and that ended it")
     close(next(v for v in windows() if v["app-id"] == "brave-browser"))
     say(until(lambda: main() is None, 10), "Brave ends with its last window")
 
@@ -285,6 +306,17 @@ try:
     time.sleep(2)
     close(window_of("chat1"))
     say(until(lambda: is_away("chat1")) and main(work) == before, "closed, it goes on")
+    first = is_away("chat1")["id"]
+    time.sleep(9)
+    pages_of = brave.renderers(work)
+    page = max(pages_of, key=pages_of.get)
+    os.kill(page, signal.SIGKILL)               # what goes first when memory runs short
+    started = time.monotonic()
+    say(until(lambda: (is_away("chat1") or {"id": first})["id"] != first, 30),
+        "the process of its page killed: the window is made anew (%.1f s)" % (time.monotonic() - started))
+    write("After that")
+    say(until(lambda: told("After that"), 15), "and messages come again")
+    before = main(work)
     os.kill(before, signal.SIGKILL)
     started = time.monotonic()
     say(until(lambda: is_away("chat1") and main(work) != before, 40), "after a crash it is back, away (%.1f s)" % (time.monotonic() - started))
@@ -309,6 +341,19 @@ try:
     for ident in ("blink1", "renew1"):
         store.remove(ident)
     say(until(lambda: main() is None and main(work) is None, 15), "removed, their windows go")
+
+    print("== somebody else in Brave")
+    subprocess.Popen(["brave-browser-stable", "--profile-directory=Profile 1", "--no-first-run", "http://localhost:%d/latin" % PORT],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    until(lambda: any(v["app-id"] == "brave-browser" for v in windows()), 40)
+    say(until(lambda: brave.person_in_use() == "Profile 1", 40), "another person of the same Brave is in use")
+    app("other1", "/inside", profile="default", close_after=15)
+    said = subprocess.run([PROGRAM, "check", "other1", "--now"], stderr=subprocess.PIPE, text=True, timeout=60)
+    say(said.returncode == 3 and "another of its people" in said.stderr and brave.person_in_use() == "Profile 1", "no check makes the first one the one in use")
+    for view in windows():
+        if view["app-id"] == "brave-browser":
+            close(view)
+    until(lambda: main() is None, 15)
 
     print("== what 2026.12.24 made")
     old = os.path.join(store.data_dir("old01"), "profile")

@@ -430,6 +430,8 @@ def make_app():
                 Gio.Subprocess.new(["kite-app-centre", "--app", "brave-browser"], Gio.SubprocessFlags.NONE)
             except GLib.Error as e:
                 kiteui.message(window, "App Centre could not be opened", e.message, error=True)
+        if brave.elsewhere():
+            return kiteui.banner("Your Brave is a Flatpak or Snap, which web apps cannot use. They need Brave from App Centre.", "warning")
         return kiteui.banner("Web apps are shown by the Brave browser, which is not installed. They keep their settings until it is.",
                              "warning", button=button("Open App Centre", centre, compact=True) if shutil.which("kite-app-centre") else None)
 
@@ -725,8 +727,8 @@ def make_app():
             self.signed.set_text(words.said_of(active))
             # two apps of one name are told apart by the profile's
             name, before = self.name.get_text(), self.given
-            same = any(a["name"].casefold() == self.found.name.casefold() for a in apps)
-            self.given = "%s (%s)" % (self.found.name, self.profile.name()) if same and active != store.DEFAULT else self.found.name
+            self.given = words.name_for(self.found.name, self.start_address(), None if active == store.DEFAULT else self.profile.name(),
+                                        [a["name"] for a in apps])
             if name == before:
                 self.name.set_text(self.given)
             self.named()
@@ -785,6 +787,13 @@ def make_app():
             self.better.show_all()
             self.better.set_no_show_all(True)
             choice.pack_start(self.better, False, False, 0)
+            # nothing is opened unseen before a person has said that the site may send messages
+            self.first = kiteui.banner(words.FIRST_OPEN % app["name"], button=button("Open", lambda: window.open_app(self.app), compact=True))
+            self.said_so = kiteui.banner(words.THEN_SAY % app["name"], button=button("Yes, it does", self.allowed, compact=True))
+            for step in (self.first, self.said_so):
+                step.show_all()
+                step.set_no_show_all(True)
+                choice.pack_start(step, False, False, 0)
             self.now = button("Check now", self.check_now, compact=True)
             self.last = kiteui.Row("Messages", " ", control=self.now)
             self.every = kiteui.Row("Look for messages every", control=drop(
@@ -897,6 +906,9 @@ def make_app():
                 self.filling = False
             self.refresh()
 
+        def allowed(self):
+            self.set(allowed=store.where(self.app))
+
         def fill_lasts(self):
             """The times offered, and the person's own among them."""
             chosen = self.app["close_after"]
@@ -941,12 +953,21 @@ def make_app():
                     self.moving = True          # (a file that changes meanwhile must not set the choice back)
                     self.profile.set_sensitive(False)
 
-                    def stopped(*_):
+                    def stopped(code, _said):
                         self.moving = False
-                        if self.get_parent() is not None:
+                        here = self.get_parent() is not None
+                        if here:
                             self.profile.set_sensitive(True)
-                            self.set(profile=self.profile.get(), **more)
-                    self.window.start("stop", app["id"], done=stopped)
+                        if code == 0:           # (also when somebody has left this page meanwhile)
+                            store.change(app["id"], profile=self.profile.get(), **more)
+                            if here:
+                                self.refresh()
+                            return
+                        if here:
+                            self.profile.new = None
+                            self.profile.set(app["profile"])
+                        kiteui.message(self.window, "“%s” was not moved" % app["name"], words.STAYED)
+                    self.window.start("stop", app["id"], "--again", done=stopped)
                     return
             self.profile.new = None
             self.profile.set(app["profile"])
@@ -976,7 +997,7 @@ def make_app():
             self.where.set_subtitle(app["url"])
             mode = app["background"]
             state = store.state(app["id"])
-            others = [(a, store.state(a["id"])["usual"]) for a in store.every_app()]
+            others = [(a, store.state(a["id"])["usual"]) for a in store.every_app() if store.may_send(a)]
             takes, battery = rules.pace(app, others, True)
             self.explained.set_text(words.explained(app, state["usual"], takes, rules.pace(app, others, False)[1], battery))
             better = words.better_connected(app, state["usual"])
@@ -987,8 +1008,15 @@ def make_app():
                 row.set_visible(mode == store.TIMES)
             who = where_open(app)
             busy = self.checking or state["running"] == "check" and -5 < store.now() - state["started"] < app["close_after"] + 60
-            self.now.set_sensitive(not busy and who != "open" and brave.find() is not None)
-            if mode == store.ALWAYS:
+            waits = mode != store.OFF and not store.may_send(app)
+            self.first.set_visible(waits)
+            self.said_so.set_visible(waits and state["opened"])
+            why = rules.reason(app, rules.Now(browser=brave.find() is not None, is_brave=brave.prefix() == "brave", person=brave.is_in_use(app),
+                                              asks=bool(state["asks"]))) if mode != store.OFF and who != "open" else None
+            self.now.set_sensitive(not busy and who != "open" and why is None)
+            if why is not None and not busy:
+                self.last.set_subtitle(words.REASON[why])
+            elif mode == store.ALWAYS:
                 self.last.set_subtitle("The app is open" if who == "open" else words.connected(state, clock))
             elif busy:
                 self.last.set_subtitle("Looking now…")
@@ -1102,7 +1130,7 @@ def make_app():
                         "No app is in it any more. Its sign-ins and what sites have stored in it are deleted with it.",
                         ok="Remove", cancel="Keep", destructive=True):
                     end_profile(self.window, one, lambda: store.remove_profile(one["id"]), self.window.show_list)
-            self.end_first("“%s” could not be removed" % app["name"], lambda: store.remove(app["id"]), removed)
+            self.end_first("“%s” was not removed" % app["name"], lambda: store.remove(app["id"]), removed)
 
         def end_first(self, failed, work, done):
             """Its window or its background part is ended, then WORK on a thread, then DONE."""
@@ -1113,7 +1141,7 @@ def make_app():
                 if code != 0:
                     self.checking = False
                     self.set_sensitive(True)
-                    kiteui.message(self.window, failed, "It is still running. Close its window and try again.", error=True)
+                    kiteui.message(self.window, failed, words.STAYED)
                     return
 
                 def over(_result=None):
@@ -1209,15 +1237,17 @@ def make_app():
             move = None
             if apps:
                 stuck = [a["name"] for a in apps if store.same_place(a["url"], store.DEFAULT, store.every_app())]
+                all_of = words.names([a["name"] for a in apps])
                 move = Gtk.CheckButton()
                 move.add(kiteui.label("Keep %s, in Default" % ("the app" if len(apps) == 1 else "the apps"), wrap=True))
                 move.set_active(not stuck)
                 more.append(move)
-                gone = "In it: %s. %s" % (words.names([a["name"] for a in apps]), gone)
+                gone = "In it: %s. %s" % (all_of, gone)
                 if stuck:
                     move.set_sensitive(False)
-                    more.append(kiteui.label("Default has an app of the same address as %s already." % words.names(stuck), "kite-muted",
-                                             "kite-small", wrap=True))
+                    more.append(kiteui.label("%s %s removed too: Default has an app of the same address as %s already. To keep %s, "
+                                             "first choose another profile on its page." % (all_of, "is" if len(apps) == 1 else "are", words.names(stuck),
+                                                                                            "it" if len(apps) == 1 else "one"), wrap=True))
             if not self.ask(one, gone, more):
                 return
             keep = move is not None and move.get_active()

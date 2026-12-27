@@ -13,20 +13,25 @@ FAILS = 3                       # so many in a row are told, once
 REPEAT = 1                      # a check that was cut off is made again so often
 
 # why there is no check now
-WINDOW, OFFLINE, SIGN_IN, METERED, KEYRING, SAVER, NO_BROWSER, NEW_SESSION = (
-    "window", "offline", "sign-in", "metered", "keyring", "saver", "no-browser", "new-session")
+WINDOW, OFFLINE, SIGN_IN, METERED, KEYRING, SAVER, NO_BROWSER, NEW_SESSION, NOT_BRAVE, NOT_SAID, ASKS, PERSON = (
+    "window", "offline", "sign-in", "metered", "keyring", "saver", "no-browser", "new-session",
+    "not-brave", "not-said", "asks", "person")
 # how one ended
 OK, LIMIT, UNREACHABLE, SIGNED_OUT, CUT, BROKEN, OPENED = (
-    "ok", "limit", "unreachable", "signed-out", "cut", "broken", "opened")
+    "ok", "limit", "unreachable", "signed-out", "cut", "broken", "opened")                      # (and ASKS)
 BAD = (UNREACHABLE, SIGNED_OUT)
 
 
 class Now:
     """What the desktop knows of the moment."""
 
-    __slots__ = ("window", "online", "portal", "metered", "locked", "saving", "browser", "able")
+    __slots__ = ("window", "online", "portal", "metered", "locked", "saving", "browser", "able", "is_brave", "person", "asks")
 
-    def __init__(self, window=False, online=True, portal=False, metered=False, locked=False, saving=False, browser=True, able=True):
+    def __init__(self, window=False, online=True, portal=False, metered=False, locked=False, saving=False, browser=True, able=True,
+                 is_brave=True, person=True, asks=False):
+        self.is_brave = is_brave        # whose windows are known to go away unseen; another Chromium's were never tried
+        self.person = person            # the app's person of the person's own Brave is the one in use there
+        self.asks = asks                # its page has a question
         self.able = able                # the compositor can put windows away (after an update: from the next sign-in on)
         self.window, self.online, self.portal, self.metered = window, online, portal, metered
         self.locked, self.saving, self.browser = locked, saving, browser
@@ -36,10 +41,18 @@ def reason(app, now, asked=False):
     """Why APP cannot be looked at NOW, or None. ASKED: a person pressed the button: then only what makes it impossible."""
     if not now.browser:
         return NO_BROWSER
+    if not now.is_brave:
+        return NOT_BRAVE
     if not now.able:
         return NEW_SESSION
     if now.window:
         return WINDOW
+    if now.asks:
+        return ASKS
+    if not store.may_send(app):
+        return NOT_SAID
+    if not now.person:                          # (its window would make that person the one links open with)
+        return PERSON
     if now.portal:
         return SIGN_IN
     if not now.online:

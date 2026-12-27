@@ -5,7 +5,7 @@
   kite-webapp check ID [--now [--tell]]    look for messages with its window put away, once; NOW: a person asked for it
                                   TELL: and hears when there was nothing
   kite-webapp stay ID             open its window, put away, and leave it there: it is connected
-  kite-webapp stop ID             close its windows
+  kite-webapp stop ID [--again]   close its windows; AGAIN: it may be connected again at once
   kite-webapp brave PROFILE [ADDRESS]      an ordinary window of Brave in that profile
 
 ID is an app of the window "Web Apps" (kite-webapps). check and stay are run
@@ -27,14 +27,12 @@ def open_window(app, url=None):
         os.execvp("kite-webapps", ["kite-webapps", "--app", app["id"]])
     if url is not None and (store.web_address(url) is None or brave.origin(url) != brave.origin(app["url"])):
         url = None
-    if url is None and away.bring(app):
-        return 0
     if not store.state(app["id"])["opened"]:
         store.note(app["id"], opened=True)
         if app["notifications"]:
             from kitewebapps import send, words
             send.notify(app, *words.allow(app), answer=True)
-    away.start(app, url)
+    away.open_seen(app, url)
     if not app["looked_up"]:                    # added while its site could not be read: once more
         from kitewebapps import made
         sys.path.append(os.path.join(os.path.dirname(HERE), "ui"))
@@ -100,7 +98,8 @@ def main(argv):
         print("kite-webapp: no such app", file=sys.stderr)
         return 1
     if what == "stop":
-        store.note(ident, ended=store.now())    # (the shell does not connect it again at once)
+        if "--again" not in rest:
+            store.note(ident, ended=store.now())        # (the shell does not connect it again at once)
         return 0 if away.close(app, wait=6.0) else 4
     if what == "open":
         return open_window(app, rest[0] if rest else None)

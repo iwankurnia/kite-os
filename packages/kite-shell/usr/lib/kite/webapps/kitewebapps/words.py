@@ -12,6 +12,8 @@ EXPLAINED = {
 }
 
 OFTEN = "KiteOS opens it for a moment where you do not see it, so that it can tell you what is new."
+HISTORY = ("Brave counts each time as a visit: it is in your history, and “Reopen closed tab” may open the app. In a Brave that you "
+           "use all day Stay connected does without that and takes little more than the page itself.")
 CONNECT_INSTEAD = ("%s takes %s for each check. To stay connected takes about as much power as looking so often, and its messages "
                    "come at once. It keeps its memory for that.")
 CHATTY = 40                     # s: what takes so long has a chat's open connection
@@ -37,6 +39,8 @@ def explained(app, usual, takes, mains, battery):
         if mains > step * 1.2:
             real += " and every %d on mains" % round(mains / 60)
         text.append("With these apps a check takes %s, so each is looked at about %s." % (about(takes), real))
+    if app["profile"] == store.DEFAULT:
+        text.append(HISTORY)
     return " ".join(text)
 
 
@@ -62,6 +66,10 @@ REASON = {
     rules.SIGN_IN: "The network wants you to sign in first.", rules.METERED: "Paused: this connection is paid by use.",
     rules.KEYRING: "Paused until your passwords are unlocked. Open the app once.",
     rules.SAVER: "Paused in Battery saver.", rules.NO_BROWSER: "Paused: there is no browser for it.",
+    rules.NOT_BRAVE: "Paused: only Brave's windows are known to stay unseen, and it is not installed.",
+    rules.NOT_SAID: "Waiting until you have said that it may send messages.",
+    rules.ASKS: "It has a question for you. Open it.",
+    rules.PERSON: "Paused: Brave is in use by another of its people. Choose a profile of its own for this app.",
     rules.NEW_SESSION: "KiteOS was updated. This works again after you have signed out and in.",
 }
 
@@ -117,14 +125,14 @@ def last_check(state, clock):
     if state["messages"]:
         line += ", %d message%s" % (state["messages"], "" if state["messages"] == 1 else "s")
     ends = {rules.UNREACHABLE: "the site could not be reached", rules.SIGNED_OUT: "it asked for your sign-in",
-            rules.CUT: "it was cut off", rules.BROKEN: "it did not work", rules.LIMIT: "it took all its time"}
+            rules.CUT: "it was cut off", rules.BROKEN: "it did not work", rules.ASKS: "it had a question for you", rules.LIMIT: "it took all its time"}
     return line + (". " + ends[state["result"]].capitalize() if state["result"] in ends else "")
 
 
 def connected(state, clock):
     """The same for an app that stays connected."""
     if state["running"] != "stay":
-        return "Not connected now"
+        return "Not connected now" + (": its page has stopped. KiteOS opens it again." if state["result"] == rules.BROKEN else "")
     if state["result"] == rules.UNREACHABLE:
         return "The site does not answer since %s. KiteOS tries again when your connection changes." % clock(state["when"])
     if state["result"] == rules.SIGNED_OUT:
@@ -156,6 +164,22 @@ def taken(other, profile_id):
         other["name"], store.profile_name(profile_id))
 
 
+FIRST_OPEN = ("Before KiteOS may open %s unseen, it has to be allowed to send messages. Open it, and choose Allow when it asks. "
+              "(Some ask only after you have signed in, or in their settings.)")
+THEN_SAY = "%s may send messages now?"
+STAYED = "Its window asks something first, and is in front of you now. Answer it there, close the window, and try again."
+
+
+def name_for(name, url, profile, taken):
+    """A name for a new app that no other has: with its PROFILE's name (None: Default) when that tells them apart, else
+    with a word of its address ("Outlook (Calendar)"), else with a number."""
+    from urllib.parse import unquote, urlsplit
+    taken = {t.casefold() for t in taken}
+    path = [clean for clean in (store.clean(unquote(p), 20) for p in urlsplit(url).path.split("/")) if len(clean) > 1 and not clean.isdigit()]
+    tries = [name] + (["%s (%s)" % (name, profile)] if profile else []) + ["%s (%s)" % (name, p[:1].upper() + p[1:]) for p in reversed(path)]
+    return next((t for t in tries + ["%s %d" % (name, n) for n in range(2, 99)] if t.casefold() not in taken), name)
+
+
 def move(app, to, new=False):
     """(title, text, button) of the question before APP goes to the profile TO (NEW: the name of one that is not made
     yet)."""
@@ -164,7 +188,12 @@ def move(app, to, new=False):
         "You are signed in when you are signed in there in Brave, else you sign in once more." if to == store.DEFAULT else \
         "You are signed in when another app has signed in to the same site there, else you sign in once more."
     return ("Move “%s” to “%s”?" % (app["name"], to if new else store.profile_name(to)),
-            "%s What the site has stored in “%s” stays there, so you can move it back." % (there, was), "Move")
+            "Its window closes. %s What the site has stored in “%s” stays there, so you can move it back." % (there, was), "Move")
+
+
+def asking(app):
+    """(title, text): its page asked something while nobody saw it."""
+    return "%s has a question for you" % app["name"], "Open it to answer. Until then KiteOS does not look into it."
 
 
 def allow(app):

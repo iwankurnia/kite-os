@@ -290,3 +290,111 @@ def test_the_moment(world, monkeypatch):
     away.start(app)
     soon(lambda: away.where(app) == "open")
     assert rules.reason(app, moment.now(app)) == rules.WINDOW
+
+
+# ---- what the audit found (docs/lessons/audit-25-webapps.md)
+@pytest.mark.parametrize("sign", ["asks", "popup"])
+def test_a_page_that_asks_something_unseen_ends_the_check(world, sign):
+    app = app_in(background="times", close_after=20, sooner=False)
+
+    def page():
+        soon(lambda: world.away)
+        world.sign(1, **{sign: True})
+    t = threading.Thread(target=page)
+    t.start()
+    before = time.monotonic()
+    assert away.check(app) == rules.ASKS and time.monotonic() - before < 5
+    t.join()
+    assert world.views == {} and [t for t, _b in world.told] == ["Chat has a question for you"] and store.state("chat1")["asks"]
+
+
+def test_nothing_unseen_before_somebody_has_said_so(world):
+    app_in(allowed="")
+    assert program("check", "chat1", "--now").returncode == 3 and world.views == {} and starts() == []
+    assert program("open", "chat1").returncode == 0
+    soon(world.mapped)
+
+
+def test_a_page_whose_process_has_gone_is_no_quiet_one(world, monkeypatch):
+    monkeypatch.setattr(away.Window, "KNOWN", 0.3)
+    app = app_in(close_after=20, sooner=False)
+
+    def out_of_memory():
+        soon(world.mapped)
+        time.sleep(1)
+        monkeypatch.setattr(brave, "PROC", "/nowhere")
+    t = threading.Thread(target=out_of_memory)
+    t.start()
+    assert away.check(app) == rules.BROKEN and store.state("chat1")["took"] < 10
+    t.join()
+
+
+def test_other_windows_that_come_and_go_are_no_work_of_the_page(world, monkeypatch):
+    """Each of them wakes the check; a tick of the processor in a tenth of a second would look like work."""
+    monkeypatch.setattr(rules.Quiet, "EVERY", 0.5)
+    stop, looks = [], []
+    real = rules.Quiet.look
+    monkeypatch.setattr(rules.Quiet, "look", lambda self, used, when: (looks.append(when), real(self, used, when)))
+
+    def others():
+        while not stop:
+            world.tell("window-rules/events/watch", {"event": "view-mapped", "view": {"id": 77}})
+            time.sleep(0.02)
+    t = threading.Thread(target=others)
+    t.start()
+    try:
+        assert away.check(app_in()) == rules.OK
+    finally:
+        stop.append(1)
+        t.join()
+    assert looks and all(b - a >= 0.5 for a, b in zip(looks, looks[1:], strict=False))
+    assert not any("title" in e for m, d in world.log if m == "window-rules/events/watch" for e in d["events"])
+
+
+def test_a_window_that_comes_late_is_still_expected(world, monkeypatch):
+    """Brave stood still: when it shows the window at last, nobody sees it."""
+    monkeypatch.setenv("NO_WINDOW", "1")
+    monkeypatch.setattr(away, "COMES", 1)
+    app = app_in(background="times")
+    assert away.check(app) == rules.BROKEN
+    assert [d["seconds"] for m, d in world.log if m == "kite-away/expect"] == [away.EXPECTED] and away.EXPECTED > 10 * 25
+    number = world.open(app_id=store.window_class(app), title="Chat", pid=1, leave=os.path.join(os.environ["HOME"], "x"))
+    assert number in world.away
+    # but a person who opens the app meanwhile gets it
+    assert away.opening("chat1")[0] == "unseen"
+    away.close(app)
+    away.call(away.EXPECT, app_id=store.window_class(app), seconds=away.EXPECTED)
+    count = len(starts())
+    away.open_seen(app)
+    number = world.open(app_id=store.window_class(app), title="Chat", pid=1, leave=os.path.join(os.environ["HOME"], "x"))
+    assert number not in world.away and len(starts()) == count and away.opening("chat1")[0] == "person"
+    brave.end(PROFILE["id"])
+
+
+def test_pressed_twice_it_opens_once(world):
+    app_in()
+    both = [subprocess.Popen([sys.executable, PROGRAM, "open", "chat1"], stdout=subprocess.DEVNULL) for _ in range(3)]
+    for p in both:
+        assert p.wait(20) == 0
+    soon(world.mapped)
+    time.sleep(1)
+    assert len(starts()) == 1 and len(world.views) == 1
+
+
+def test_checks_wait_for_their_turn(world):
+    import fcntl
+    away.start(app_in("mail1", url="https://mail.example.org/"))        # (that Brave runs, so nobody asks for the keyring)
+    soon(world.mapped)
+    app_in(background="times")
+    os.makedirs(store.run_dir(), exist_ok=True)
+    with open(os.path.join(store.run_dir(), "checks.lock"), "w") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        p = subprocess.Popen([sys.executable, PROGRAM, "check", "chat1", "--now"], stderr=subprocess.PIPE, text=True)
+        time.sleep(2.5)
+        assert p.poll() is None and len(world.views) == 1
+        fcntl.flock(turn, fcntl.LOCK_UN)
+        soon(lambda: world.away)
+        p.terminate()
+        p.communicate(timeout=15)
+    assert not world.away
+

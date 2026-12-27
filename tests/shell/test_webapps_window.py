@@ -268,6 +268,68 @@ def test_moving_to_another_profile_says_what_happens(window):
     assert turn(15, lambda: store.load("mail1")["profile"] == "default") and store.load("mail1")["brave"] == "Default"
 
 
+def test_before_it_is_looked_at_unseen_somebody_says_that_it_may_send(window):
+    record(store, allowed="")
+    win = window()
+    win.show_app("chat1")
+    page = win.page
+    assert "unseen" not in shown(page)                                  # (nothing is, while it is off)
+    page.set(background="times")
+    turn()
+    assert words.FIRST_OPEN % "Chat" in shown(page) and words.THEN_SAY % "Chat" not in shown(page)
+    assert "Waiting until you have said" in shown(page) and not page.now.get_sensitive()
+    store.note("chat1", opened=True)
+    assert turn(5, lambda: words.THEN_SAY % "Chat" in shown(page))
+    page.allowed()
+    turn()
+    assert store.may_send(store.load("chat1")) and "unseen" not in shown(page).replace("you do not see it", "") and page.now.get_sensitive()
+    store.note("chat1", asks=5)
+    assert turn(5, lambda: "It has a question for you" in shown(page)) and not page.now.get_sensitive()
+
+
+def test_of_another_person_it_waits_and_says_so(window, monkeypatch):
+    from kitewebapps import brave
+    monkeypatch.setattr(brave, "person_in_use", lambda: "Profile 1")
+    record(store, background="always")
+    win = window()
+    win.show_app("chat1")
+    assert "in use by another of its people" in shown(win.page)
+
+
+def test_a_window_that_asks_first_is_not_moved_behind_ones_back(window, monkeypatch):
+    one = store.new_profile("Work")
+    record(store)
+    win = window()
+    answer = [4]
+    monkeypatch.setattr(win, "start", lambda *argv, done=None: win.answers.append(argv) or done(answer[0], ""))
+    win.show_app("chat1")
+    page = win.page
+    page.profile.combo.set_active_id(one["id"])
+    turn()
+    assert ("stop", "chat1", "--again") in win.answers and win.answers[-1] == ("“Chat” was not moved", words.STAYED)
+    assert store.load("chat1")["profile"] == "default" == page.profile.active
+    # and one whose page has been left meanwhile is moved all the same
+    later = []
+    monkeypatch.setattr(win, "start", lambda *argv, done=None: later.append(done))
+    page.profile.combo.set_active_id(one["id"])
+    win.show_list()
+    turn(0.3)
+    later[0](0, "")
+    assert store.load("chat1")["profile"] == one["id"]
+
+
+def test_what_goes_with_a_profile_is_named(window, monkeypatch):
+    one = store.new_profile("Work")
+    record(store)
+    record(store, "chat2", name="Talk", profile=one["id"])
+    win = window()
+    win.show_profiles()
+    asked = []
+    monkeypatch.setattr(win.page, "ask", lambda who, text, more: asked.append(more) and False)
+    win.page.remove(store.profile(one["id"]))
+    assert "Talk is removed too" in asked[0][1].get_text()
+
+
 def test_an_app_of_2026_12_24_is_offered_default(window):
     store.save_profile({"id": "chat1", "name": "Chat", "old": True, "created": 1})
     record(store, profile="chat1")

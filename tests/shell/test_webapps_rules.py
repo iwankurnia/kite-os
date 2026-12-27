@@ -9,7 +9,7 @@ NOON = 1_800_000_000                    # on the shared grid (a multiple of 3600
 
 
 def app(**more):
-    return dict(store.DEFAULTS, id="chat1", name="Chat", url="https://chat.example.org/", background=store.TIMES, created=NOON - 9999, **more)
+    return dict(store.DEFAULTS, id="chat1", name="Chat", url="https://chat.example.org/", background=store.TIMES, created=NOON - 9999, allowed="default/Default", **more)
 
 
 def state(**more):
@@ -24,6 +24,13 @@ def test_what_stands_in_the_way():
         assert R.reason(app(), moment) == why and words.REASON[why]
     assert R.reason(app(metered=True), now(metered=True)) is None
     assert R.reason(app(), now(saving=True)) is None and R.reason(app(saver="off"), now(saving=True)) == R.SAVER
+    # what nobody may do unseen, not even for a person who asks for it
+    for moment, why in ((now(is_brave=False), R.NOT_BRAVE), (now(able=False), R.NEW_SESSION), (now(asks=True), R.ASKS), (now(person=False), R.PERSON)):
+        assert R.reason(app(), moment) == R.reason(app(), moment, asked=True) == why and words.REASON[why]
+    silent = dict(app(), allowed="")
+    assert R.reason(silent, now()) == R.reason(silent, now(), asked=True) == R.NOT_SAID and words.REASON[R.NOT_SAID]
+    assert R.reason(dict(app(), brave="Profile 1"), now()) == R.reason(dict(app(), profile="work1"), now()) == R.NOT_SAID    # said elsewhere
+    assert R.reason(silent, now(window=True)) == R.WINDOW
     # a person who presses Check now has decided about the money and the battery, not about what is impossible
     assert R.reason(app(saver="off"), now(metered=True, saving=True), asked=True) is None
     assert R.reason(app(), now(locked=True), asked=True) == R.KEYRING and R.reason(app(), now(window=True), asked=True) == R.WINDOW
@@ -234,3 +241,17 @@ def test_a_time_of_ones_own():
             words.own_time(text)
     for seconds in store.CLOSE_AFTER:
         assert words.own_time(words.seconds(seconds)) == seconds        # what is offered can be typed
+
+
+def test_a_name_that_no_other_app_has():
+    name = words.name_for
+    assert name("Outlook", "https://o.example/mail/", None, []) == "Outlook"
+    assert name("Outlook", "https://o.example/calendar/", None, ["outlook"]) == "Outlook (Calendar)"
+    assert name("Outlook", "https://o.example/mail/0/", "Work", ["Outlook"]) == "Outlook (Work)"
+    assert name("Outlook", "https://o.example/mail/0/", "Work", ["Outlook", "Outlook (Work)"]) == "Outlook (Mail)"
+    assert name("Chat", "https://o.example/", None, ["Chat", "Chat 2"]) == "Chat 3"
+
+
+def test_the_history_is_spoken_of_where_it_is_the_persons():
+    assert "history" in words.explained(app(every=15), 41, 41, 900, 900)
+    assert "history" not in words.explained(dict(app(every=15), profile="work1"), 41, 41, 900, 900)

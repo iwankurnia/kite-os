@@ -3,7 +3,7 @@
 the buses, nothing kept, nothing started, no question to the person."""
 import os
 
-from . import brave, rules
+from . import brave, rules, store
 
 POWER = os.environ.get("KITE_POWER_STATE", "/run/kite/power")
 NM, NM_PATH = "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"
@@ -65,4 +65,5 @@ def now(app):
     able = away.can()
     return rules.Now(window=able and away.where(app) == "open", online=online, portal=portal, metered=metered,
                      locked=not brave.processes(app["profile"]) and keyring_locked(),       # one that runs has its passwords
-                     saving=saving(), browser=brave.find() is not None, able=able)
+                     saving=saving(), browser=brave.find() is not None, able=able,
+                     is_brave=brave.prefix() == "brave", person=brave.is_in_use(app), asks=bool(store.state(app["id"])["asks"]))

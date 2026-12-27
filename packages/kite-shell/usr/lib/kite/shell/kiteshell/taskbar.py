@@ -506,6 +506,8 @@ class Taskbar:
         self.Gtk, self.Gio = Gtk, Gio
         self.widget = Gtk.Box(spacing=2)
         self.widget.get_style_context().add_class("tasks")
+        webapps.on_asking.append(self.sync)
+        self.widget.connect("destroy", lambda *_a: self.sync in webapps.on_asking and webapps.on_asking.remove(self.sync))
         # The buttons on the bar, then "…" when they do not all fit: it opens
         # a card with the rest (Windows 11's taskbar overflow). The panel
         # says how many fit (set_slots); the right end never moves.
@@ -812,7 +814,8 @@ class Taskbar:
         shown, self.away = split_by_desktop(listed, places, current, self.everywhere)
         for window in shown:
             groups.setdefault(self.key_of(window), []).append(window)
-        wanted = order(self.pins, list(groups))
+        # (a web app whose page asks something while its window is away has a button, to be seen and pressed)
+        wanted = order(self.pins, list(groups) + sorted(webapps.asking() & set(self.infos)))
         for key in [k for k in self.buttons if k not in wanted]:
             gone = self.buttons.pop(key)
             if self.peek_for is gone:
@@ -1102,12 +1105,15 @@ class AppButton:
     def update(self):
         context = self.button.get_style_context()
         for name, on in (("running", bool(self.windows)), ("focused", self.active() is not None),
-                         ("elsewhere", not self.windows and bool(self.elsewhere))):
+                         ("elsewhere", not self.windows and bool(self.elsewhere)),
+                         ("asks", self.key in webapps.asking())):       # its page has a question that nobody has seen
             if on:
                 context.add_class(name)
             else:
                 context.remove_class(name)
         self.tip = button_tip(self.name(), [(w.get_name(), self.desktop_name(w)) for w in self.all_windows()])
+        if context.has_class("asks"):
+            self.tip += "\nIt has a question for you"
         if not self.quiet:
             self.button.set_tooltip_text(wrap_tip(self.tip))
 

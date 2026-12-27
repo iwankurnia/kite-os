@@ -43,6 +43,24 @@ def home(browser=None):
     return os.path.join(base, *PLACES.get(kind, PLACES["brave"]))
 
 
+def prefix(browser=None):
+    """How the app ids of its windows begin."""
+    kind = os.path.basename(browser or find() or "brave").split("-")[0]
+    return {"google": "chrome", "microsoft": "msedge"}.get(kind, kind if kind in PLACES else "brave")
+
+
+def elsewhere():
+    """Is there a Brave that web apps cannot use, as it is shut into a sandbox of its own (Flatpak, Snap)?"""
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return any(map(os.path.exists, ("/var/lib/flatpak/app/com.brave.Browser", os.path.join(base, "flatpak/app/com.brave.Browser"), "/snap/bin/brave")))
+
+
+def is_in_use(app):
+    """Is the app's person the one that the person's own Brave was used as last? A window of another one would make that one
+    the one links open with from then on. (A further profile has one only.)"""
+    return app["profile"] != store.DEFAULT or app["brave"] == person_in_use()
+
+
 def person_in_use():
     """The folder of the person that was used last in the person's own Brave ("Default", mostly; it has several for a
     family). The only thing that is read of Brave's."""
@@ -114,6 +132,33 @@ def processes(profile):
     return found if any(found.values()) else {}
 
 
+def renderers(profile):
+    """{pid: seconds of processor} of the processes that hold the pages of the Brave of PROFILE."""
+    found = {}
+    for pid, main in processes(profile).items():
+        try:
+            with open(os.path.join(PROC, str(pid), "cmdline"), "rb") as f:
+                if main or b"--type=renderer" not in f.read(65536):
+                    continue
+            with open(os.path.join(PROC, str(pid), "stat")) as f:
+                found[pid] = sum(map(int, f.read().rsplit(")", 1)[1].split()[11:13])) / os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError, IndexError):
+            pass
+    return found
+
+
+YOUNG = 0.5                     # s of processor: a process that has used less until now has no page yet
+
+
+def page_of(before, after):
+    """Which process has the page of a window that opened between BEFORE and AFTER (renderers()): the one that has worked
+    most since, of those that had no page then. Brave keeps an empty one ready, gives it to the next page and makes a new
+    one, so the newest is not it. 0: not known."""
+    worked = {p: used - before.get(p, 0) for p, used in after.items()}
+    fresh = [p for p in worked if before.get(p, 0) < YOUNG]
+    return max(fresh or worked, key=worked.get, default=0)
+
+
 # ------------------------------------------------------- a further one --
 def _merge(into, what):
     for key, value in what.items():
@@ -168,7 +213,8 @@ def _set(path, wanted):
 
 
 def end(profile, patience=8.0):
-    """The browser of a further profile ends, in order. False when it does not (a page asks whether to leave it)."""
+    """The browser of a further profile ends, in order. False when it does not (a page asks whether to leave it). What was
+    connected in it may be so again soon ("again": it was not that somebody wanted quiet)."""
     top = store.profile_dir(profile)
     end_by, asked = time.monotonic() + patience, 0
     while time.monotonic() < end_by:
@@ -178,7 +224,7 @@ def end(profile, patience=8.0):
         if pid != asked:
             asked = pid
             try:
-                store.write(os.path.join(store.run_dir(), "%d.ended" % pid), "")        # (no crash: kiteshell/webapps.py)
+                store.write(os.path.join(store.run_dir(), "%d.ended" % pid), "again")        # (no crash: kiteshell/webapps.py)
             except OSError:
                 pass
             try:

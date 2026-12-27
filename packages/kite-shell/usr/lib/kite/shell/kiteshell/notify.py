@@ -2082,9 +2082,12 @@ def _make_server(app):
 
         @staticmethod
         def show_web_app(entry, key):
-            """The browser has been told of a click on a web app's message; the app's window may be put away."""
+            """The browser has been told of a click on a message; the app's window may be put away. One that is not known
+            to be an app's may be: then its page asks for its window in a moment."""
             if key == "default" and entry.startswith("kite-webapp-"):
                 webapps.clicked(entry[len("kite-webapp-"):])
+            elif key == "default" and BROWSER.search(entry):
+                webapps.browser_clicked()
 
         def invoke_past(self, note_id, key):
             """An action of a notification that is only in the history now
