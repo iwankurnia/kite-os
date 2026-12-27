@@ -54,10 +54,12 @@ class Page:
                 ("Target.attachedToTarget", self.attached), ("Target.targetCrashed", self.on_crash),
                 ("Debugger.paused", self.on_paused), ("Runtime.bindingCalled", self.on_word),
                 ("Page.javascriptDialogOpening", self.on_question), ("Page.frameNavigated", self.on_moved),
-                ("Page.navigatedWithinDocument", self.on_moved_inside),
-                ("Network.requestWillBeSent", self.on_request), ("Network.loadingFinished", self.on_loaded),
-                ("Network.loadingFailed", self.on_loaded)):
+                ("Page.navigatedWithinDocument", self.on_moved_inside)):
             self.b.on(method, handler)
+        if self.quiet:
+            self.b.on("Network.requestWillBeSent", self.on_request)
+            self.b.on("Network.loadingFinished", self.on_loaded)
+            self.b.on("Network.loadingFailed", self.on_loaded)
 
     # ---- being told to end, or that the network is back
     def stop(self, *_):

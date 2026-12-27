@@ -127,7 +127,7 @@ def learn(browser, start=pipe.Browser):
             target = b.ask("Target.createTarget", url="chrome://version").get("targetId")
             session = b.ask("Target.attachToTarget", targetId=target, flatten=True).get("sessionId")
             hints = {}
-            for _again in range(20):
+            for _again in range(80):            # (a busy computer: the page is not there yet)
                 answer = b.ask("Runtime.evaluate", session=session, awaitPromise=True, returnByValue=True,
                                expression="navigator.userAgentData ? navigator.userAgentData.getHighEntropyValues(%s) : null"
                                % json.dumps(HINTS))
@@ -145,6 +145,6 @@ def learn(browser, start=pipe.Browser):
                  "bitness": hints.get("bitness") or "", "wow64": bool(hints.get("wow64")),
                  "formFactors": hints.get("formFactors") or []}
     known = {"stamp": _stamp(browser), "agent": agent, "hints": hints}
-    if agent:
+    if agent and hints:
         store.write(path, json.dumps(known) + "\n")
     return known

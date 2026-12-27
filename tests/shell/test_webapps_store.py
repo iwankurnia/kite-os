@@ -10,7 +10,7 @@ import time
 import pytest
 
 pytest.importorskip("gi")
-from webapps_common import BRAVE, PROGRAM, home, record  # noqa: E402
+from webapps_common import BRAVE, KITE, PROGRAM, home, record  # noqa: E402
 from kitewebapps import brave, lock, made, store  # noqa: E402
 
 
@@ -165,7 +165,7 @@ def test_without_a_browser(monkeypatch):
 # ---- taking turns
 def test_one_at_a_time_and_free_when_the_holder_dies():
     code = ("import sys,time; sys.path[:0]=%r; from kitewebapps import lock; fd=lock.take('chat1','check'); print('ok',flush=True); time.sleep(60)"
-            % (sys.path[:4],))
+            % ([os.path.join(KITE, "webapps"), os.path.join(KITE, "shell")],))
     other = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
     assert other.stdout.readline() == b"ok\n"
     assert lock.read("chat1") == ("check", other.pid) and lock.take("chat1", "window") is None
@@ -179,7 +179,7 @@ def test_one_at_a_time_and_free_when_the_holder_dies():
 
 def test_asking_who_has_it_never_keeps_anybody_out():
     """read() holds the lock for a blink: a take() at that instant must not fail."""
-    code = ("import sys; sys.path[:0]=%r; from kitewebapps import lock\nfor _ in range(4000): lock.read('chat1')" % (sys.path[:4],))
+    code = ("import sys; sys.path[:0]=%r; from kitewebapps import lock\nfor _ in range(4000): lock.read('chat1')" % ([os.path.join(KITE, "webapps"), os.path.join(KITE, "shell")],))
     os.close(lock.take("chat1", "check"))
     others = [subprocess.Popen([sys.executable, "-c", code]) for _ in range(2)]
     missed, end = 0, time.monotonic() + 10

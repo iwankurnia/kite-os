@@ -275,13 +275,16 @@ class Keeper:
             why = self.why_not(app)
             if why is None:
                 self.queue.append(app["id"])
-            elif why in (self.rules.OFFLINE, self.rules.SIGN_IN):
-                self.waiting = True             # changed() goes on when there is a network
-                self.not_before[app["id"]] = self.world.now() + self.rules.interval(app)
             else:
-                self.not_before[app["id"]] = self.world.now() + self.rules.interval(app)
+                self.put_off(app)
+                if why in (self.rules.OFFLINE, self.rules.SIGN_IN):
+                    self.waiting = True         # changed() goes on when there is a network
         self.again = {}
         self.next()
+
+    def put_off(self, app):
+        """Not now: at its next moment."""
+        self.not_before[app["id"]] = self.world.now() + self.rules.interval(app) - self.rules.SLACK
 
     def next(self):
         self.running = None
@@ -292,7 +295,7 @@ class Keeper:
             if self.world.start([self.store.PROGRAM, "check", ident], lambda code, i=ident: self.over(i, code)):
                 self.running = ident
                 return
-            self.not_before[ident] = self.world.now() + self.rules.interval(self.apps[ident])
+            self.put_off(self.apps[ident])
         self.plan()
 
     def over(self, ident, code):
@@ -305,9 +308,9 @@ class Keeper:
                     self.again[ident] = self.again.get(ident, 0) + 1
                     self.queue.append(ident)
                 else:
-                    self.not_before[ident] = self.world.now() + self.rules.interval(app)
+                    self.put_off(app)
             elif code == 3 or self.rules.is_due(app, state, self.world.now(), self.world.saving()):
-                self.not_before[ident] = self.world.now() + self.rules.interval(app)
+                self.put_off(app)
         self.next()
 
     # ---- the world has changed ----

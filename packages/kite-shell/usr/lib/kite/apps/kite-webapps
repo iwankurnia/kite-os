@@ -133,7 +133,7 @@ def make_app():
             self.row.add(self.more)
             self.chosen = None
 
-        def add_icon(self, key, kind, source, what):
+        def offer(self, key, kind, source, what):
             """KIND and SOURCE are made.dress()'s."""
             image = Gtk.Image.new_from_gicon(
                 Gio.ThemedIcon.new(source) if kind == "theme" else Gio.FileIcon.new(Gio.File.new_for_path(source)), Gtk.IconSize.DIALOG)
@@ -177,7 +177,7 @@ def make_app():
             path = os.path.join(self.folder, "letter-%d.png" % len(os.listdir(self.folder)))
             pictures.letter(name or "W", path, colour)
             here = self.chosen
-            self.add_icon("letter", "letter", path, "Its first letter")
+            self.offer("letter", "letter", path, "Its first letter")
             if here == "letter":
                 self.choose("letter", tell=False)
 
@@ -210,7 +210,7 @@ def make_app():
                     return
                 self.error.set_visible(not found)
                 if found:
-                    self.add_icon("own", "own", out, "Your picture")
+                    self.offer("own", "own", out, "Your picture")
                     self.choose("own")
                 else:
                     self.error.set_text("“%s” is not a picture that can be used. Choose a PNG, JPEG or SVG." %
@@ -557,9 +557,9 @@ def make_app():
             self.icon.items, self.icon.chosen = {k: self.icon.items[k][0].destroy() for k in list(self.icon.items)} and {}, None
             drawn = drawn_by_kiteos(found.url)
             if drawn:
-                self.icon.add_icon("theme", "theme", drawn, "KiteOS's drawing")
+                self.icon.offer("theme", "theme", drawn, "KiteOS's drawing")
             for n, icon in enumerate(icons):
-                self.icon.add_icon("site%d" % n, "site", icon["file"], "The site's icon" + (" %d" % (n + 1) if n else ""))
+                self.icon.offer("site%d" % n, "site", icon["file"], "The site's icon" + (" %d" % (n + 1) if n else ""))
             self.name.set_text(found.name)
             self.icon.set_letter(found.name, found.colour)
             self.icon.choose("theme" if drawn else "site0" if icons else "letter")
@@ -766,13 +766,13 @@ def make_app():
             self.filling = True
             drawn = drawn_by_kiteos(app["url"])
             if drawn:
-                self.icons.add_icon("theme", "theme", drawn, "KiteOS's drawing")
+                self.icons.offer("theme", "theme", drawn, "KiteOS's drawing")
             self.icons.set_letter(app["name"], app["colour"])
             if app["icon_kind"] in ("site", "own"):
                 copy = os.path.join(self.folder, "now.png")
                 try:
                     shutil.copyfile(os.path.join(store.data_dir(app["id"]), app["icon"]), copy)
-                    self.icons.add_icon("now", app["icon_kind"], copy, "The icon it has now")
+                    self.icons.offer("now", app["icon_kind"], copy, "The icon it has now")
                 except OSError:
                     pass
             self.icons.choose({"theme": "theme", "letter": "letter"}.get(app["icon_kind"], "now"), tell=False)
@@ -803,7 +803,7 @@ def make_app():
                 self.icons.error.set_visible(not icons)
                 self.icons.error.set_text("" if icons else "No icon was found. Look at your connection, or choose a picture.")
                 for n, icon in enumerate(icons):
-                    self.icons.add_icon("site%d" % n, "site", icon["file"], "The site's icon" + (" %d" % (n + 1) if n else ""))
+                    self.icons.offer("site%d" % n, "site", icon["file"], "The site's icon" + (" %d" % (n + 1) if n else ""))
             kiteui.run_async(work, done, lambda _e: done([]))
 
         def rename(self):

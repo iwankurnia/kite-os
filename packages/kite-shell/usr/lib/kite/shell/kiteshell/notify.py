@@ -403,6 +403,14 @@ def as_web_app(note, app):
     note.actions = [word for pair in zip(note.actions[::2], note.actions[1::2]) if pair[0] != "settings" for word in pair]
 
 
+def launch(info, address, context):
+    """Start INFO, a message's app, at the message's ADDRESS when it has one (a web app's launcher takes it)."""
+    if address:
+        info.launch_uris([address], context)
+    else:
+        info.launch([], context)
+
+
 ANSWER = "x-kite.answer"
 
 
@@ -1648,18 +1656,18 @@ def _make_server(app):
                         quiet=hint_bool(hints, QUIET_HINT), when=hint_time(hints),
                         category=hint_text(hints, "category"), sender=sender or "",
                         reply_hint=hint_text(hints, "x-kde-reply-placeholder-text"),
-                        reply_send=hint_text(hints, "x-kde-reply-submit-button-text"))
+                        reply_send=hint_text(hints, "x-kde-reply-submit-button-text"),
+                        address=hint_text(hints, ADDRESS_HINT))
             web = self.web_app(note, sender)
             if web:
                 as_web_app(note, web)
             key = notifyprefs.app_key(note.app, note.desktop_entry)
             if key:
                 self.remember_app(key, note.icon if note.icon and "/" not in note.icon else note.desktop_entry)
-            if key in self.off or web and not web["notifications"]:
-                # Switched off in Settings: not shown, not kept; over for the sender.
-                note_id = replaces_id.get_uint32() or self.store.new_id()
-                GLib.idle_add(self.emit_closed, note_id, EXPIRED)
-                return note_id
+            if web and not web["notifications"]:
+                return self.not_shown(replaces_id)      # switched off in Web Apps while its window is open
+            if key in self.off:
+                return self.not_shown(replaces_id)      # switched off in Settings
             what = self.store.add(note, replaces_id.get_uint32())
             self.end(note.id)                   # (changed by its sender while it was only in the list: it is up again)
             rec = self.store.past_record(note.id)
@@ -1699,6 +1707,12 @@ def _make_server(app):
             if not note.transient:
                 self.emit("history-changed")
             return note.id
+
+        def not_shown(self, replaces_id):
+            """Not shown, not kept; over for the sender. The number it gets."""
+            note_id = replaces_id.get_uint32() or self.store.new_id()
+            GLib.idle_add(self.emit_closed, note_id, EXPIRED)
+            return note_id
 
         def web_app(self, note, sender):
             """The web app whose window this browser's message comes from (its record), or None. Asked once for each
@@ -2088,10 +2102,7 @@ def _make_server(app):
             except TypeError:
                 return False
             try:
-                if rec.get("address"):
-                    info.launch_uris([rec["address"]], appscope.launch_context(info))
-                else:
-                    info.launch([], appscope.launch_context(info))
+                launch(info, rec.get("address"), appscope.launch_context(info))
             except GLib.Error as e:
                 print("kiteshell.notify: %s" % e.message, file=sys.stderr)
                 return False
