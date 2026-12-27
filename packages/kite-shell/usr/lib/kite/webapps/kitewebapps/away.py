@@ -86,15 +86,28 @@ def bring(app):
         return False
 
 
+def close_view(number):
+    """Really close the window NUMBER, with its questions first: "Save as" of a download that a page began by itself is
+    away with it, and would come up on the screen when it is left alone."""
+    for _again in range(3):
+        children = [v["id"] for v in call(VIEWS) if isinstance(v, dict) and v.get("parent") == number and v.get("role") == "toplevel"]
+        if not children:
+            break
+        for child in children:
+            call(CLOSE, view_id=child)
+        time.sleep(0.3)
+    try:
+        call(CLOSE, view_id=number)
+    except Gone:                                # (an older compositor)
+        call(SHUT, id=number)
+
+
 def close(app, only_away=False, wait=0.0):
     """Close its windows, really. False when one is still there after WAIT s (it asks something, mostly)."""
     try:
         for view in windows(app):
             if view["away"] or not only_away:
-                try:
-                    call(CLOSE, view_id=view["id"])
-                except Gone:
-                    call(SHUT, id=view["id"])
+                close_view(view["id"])
         end = time.monotonic() + wait
         while wait and windows(app):
             if time.monotonic() > end:          # it asks something ("Leave site?"): a person has to see it
@@ -288,7 +301,7 @@ def look(app, here):
             quiet.message(here.clock())
     title = here.view["title"]
     result = rules.title_says(title, app["url"])
-    if result == rules.OK and quiet.sooner and here.clock() >= quiet.end:
+    if result == rules.OK and quiet.cut_short():
         result = rules.LIMIT
     return result, title, heard(ident)
 

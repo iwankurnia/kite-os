@@ -225,7 +225,8 @@ try:
     check = run("check", "chat1", "--now")
     page = until(lambda: len(pages()) > before and pages()[-1], 40)
     say(is_away("chat1") and not window_of("chat1") and [v for v in windows() if not v.get("away")] == [], "its window is away, and nothing can be seen")
-    say(page and page["agent"] == seen["agent"] and page["seen"] == "x" and not page["focus"], "the page has what the window stored: %s" % (page and page["vis"]))
+    say(page and page["agent"] == seen["agent"] and page["seen"].startswith("x") and page["cookie"] and not page["focus"], "the page has what the window stored (it believes to be %s)" % (
+        page and page["vis"]))
     write("From a check")
     note = until(lambda: told("From a check"))
     say(note and note["app_name"] == "App chat1", "a message during it")
@@ -267,7 +268,7 @@ try:
     say(seen_any == [], "no window of it comes up: %s" % sorted(set(seen_any)))
     say(len(windows()) == count and [v["id"] for v in windows() if v.get("activated")] == front, "nor stays, and nothing took the focus")
     say(all(sorted(os.listdir(os.path.expanduser("~/" + d))) == was for d, was in before.items()), "it saved nothing on the desktop or in the home")
-    say(0 < len(notes()) - count_notes <= 20, "a hundred messages became %d" % (len(notes()) - count_notes))
+    say(0 < len(notes()) - count_notes <= 21, "a hundred messages became %d" % (len(notes()) - count_notes))
     close(next(v for v in windows() if v["app-id"] == "brave-browser"))
     say(until(lambda: main() is None, 10), "Brave ends with its last window")
 

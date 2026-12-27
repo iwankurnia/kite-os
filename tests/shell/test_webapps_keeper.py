@@ -657,11 +657,39 @@ def test_a_lost_sign_in_is_said_once_a_day(world):
     world.go(400)
     world.rename(number, "Chat")
     world.go(webapps.SETTLE)
+    world.rename(number, "Sign in to Chat")                             # one that goes on by itself
+    world.go(webapps.SETTLE)
+    world.rename(number, "Chat")
+    world.go(webapps.OUT + webapps.SETTLE)
+    assert world.told == []
     for _ in range(3):
         world.rename(number, "Sign in to Chat")
-        world.go(webapps.SETTLE)
+        world.go(webapps.OUT + webapps.SETTLE)
         world.rename(number, "Chat")
         world.go(webapps.SETTLE)
+    assert [t[1] for t in world.told] == ["Chat wants you to sign in again"]
+
+
+def test_a_sign_in_a_person_has_seen_is_not_told(world):
+    k, number = two(world)
+    k.heard("chat1", ("", "Ann", "Hi"))
+    world.go(400)
+    world.order("kite-away/bring", view_id=number)
+    world.rename(number, "Sign in to Chat")
+    world.go(webapps.OUT + webapps.SETTLE)
+    world.by_person(number)
+    world.go(600)
+    assert world.told == [] and store.state("chat1")["result"] == rules.SIGNED_OUT
+
+
+def test_a_sign_in_that_was_there_from_the_start_is_told(world):
+    record(store, background="always", created=NOON - 9999)
+    store.note("chat1", proved=True)
+    k = webapps.Keeper(world)
+    k.changed()
+    k.read()
+    world.map("chat1", away=True, title="Sign in")                      # (it has its title before the shell hears that it is away)
+    world.go(webapps.OUT + 1)
     assert [t[1] for t in world.told] == ["Chat wants you to sign in again"]
 
 

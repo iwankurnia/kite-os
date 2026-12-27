@@ -150,6 +150,10 @@ class Quiet:
     def message(self, when):
         self.last = when
 
+    def cut_short(self):
+        """Was it still at work when its time was over?"""
+        return self.sooner and self.last > max(self.start, self.end - self.IDLE_FOR)
+
     def left(self, when):
         """Seconds until it is over (0: now), as far as can be said."""
         if not self.sooner:

@@ -47,6 +47,25 @@
 /.local/share/kite/webapps/*/profile/WidevineCdm/
 /.local/share/kite/webapps/*/profile/[a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p]/
 /.local/share/kite/webapps/*/profile/Singleton*
+/.local/share/kite/webapps/profiles/*/**/Cache/
+/.local/share/kite/webapps/profiles/*/**/Code Cache/
+/.local/share/kite/webapps/profiles/*/**/GPUCache/
+/.local/share/kite/webapps/profiles/*/**/DawnCache/
+/.local/share/kite/webapps/profiles/*/**/DawnGraphiteCache/
+/.local/share/kite/webapps/profiles/*/**/DawnWebGPUCache/
+/.local/share/kite/webapps/profiles/*/**/Service Worker/CacheStorage/
+/.local/share/kite/webapps/profiles/*/**/Service Worker/ScriptCache/
+/.local/share/kite/webapps/profiles/*/GrShaderCache/
+/.local/share/kite/webapps/profiles/*/GraphiteDawnCache/
+/.local/share/kite/webapps/profiles/*/ShaderCache/
+/.local/share/kite/webapps/profiles/*/GPUPersistentCache/
+/.local/share/kite/webapps/profiles/*/component_crx_cache/
+/.local/share/kite/webapps/profiles/*/extensions_crx_cache/
+/.local/share/kite/webapps/profiles/*/Crashpad/
+/.local/share/kite/webapps/profiles/*/Safe Browsing/
+/.local/share/kite/webapps/profiles/*/WidevineCdm/
+/.local/share/kite/webapps/profiles/*/[a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p][a-p]/
+/.local/share/kite/webapps/profiles/*/Singleton*
 
 # VS Code
 /.config/Code/CachedData/

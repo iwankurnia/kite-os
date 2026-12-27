@@ -98,9 +98,14 @@ def test_the_persons_time_is_a_hard_limit():
             t, used = t + 1, used + 1
             q.look(float(used), 100.0 + t)
             q.message(100.0 + t)
-        assert t == longest
+        assert t == longest and q.cut_short()
     q = R.Quiet(0.0, 300, sooner=False)                             # and with the switch off it is the whole of it
     assert q.left(1.0) == 299 and q.left(299.0) == 1 and q.left(300.0) == 0
+    assert not q.cut_short()
+    q = R.Quiet(0.0, 15)                                            # a short time is no sign of a busy page
+    q.look(1.0, 2.0)
+    q.look(2.0, 4.0)
+    assert q.left(15.0) == 0 and not q.cut_short()
 
 
 def test_a_rest_goes_by_the_round():

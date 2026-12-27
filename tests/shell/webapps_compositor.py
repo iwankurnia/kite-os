@@ -36,6 +36,7 @@ class Compositor:
         self.path, self.lock, self.number = path, threading.RLock(), 0
         self.views, self.away, self.expected, self.watchers, self.log = {}, set(), {}, {}, []
         self.stubborn = False           # windows ask whether to leave the page
+        self.question = False
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.bind(path)
         self.sock.listen(20)
@@ -118,6 +119,9 @@ class Compositor:
             self.views[number]["mapped"] = True
             if self.expected.pop(app_id, 0) > time.monotonic():
                 self.away.add(number)
+                if self.question:       # its page asks where to save something
+                    self.views[900] = dict(self.views[number], id=900, parent=number, title="Save as", **{"app-id": "xdg-desktop-portal-gtk"})
+                    self.away.add(900)
             self.tell("window-rules/events/watch", {"event": "view-mapped", "view": self.views[number]})
             self.changed()
             return number

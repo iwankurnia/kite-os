@@ -41,6 +41,7 @@ LOST = 2                        # s after its window has gone: has the whole bro
 CRASH, EXIT = 3, 20             # s before what was there comes back: after a crash; the connected ones, after an end in order
 FRESH = 60                      # s: a browser whose program is younger is just being updated
 SETTLE = 5                      # s after a title has changed: some blink
+OUT = 15                        # s a page has to want a sign-in before it is said
 SAID = 15                       # s: a message that came so shortly before says what the number in the title says
 NEW = 1                         # s: a window that is put away so soon was opened that way, not closed by a person
 CLICK = 1200                    # ms the browser gets to do something with a click on a message
@@ -260,6 +261,17 @@ class Real:
 
     def order(self, method, **data):
         from . import wf
+        if method == "kite-away/close":         # its questions first (kitewebapps/away.py, close_view())
+            from gi.repository import GLib
+            try:
+                children = [v["id"] for v in wf.call("window-rules/list-views") if v.get("parent") == data["view_id"] and v.get("role") == "toplevel"]
+            except (wf.Error, AttributeError, TypeError):
+                children = []
+            for child in children:
+                wf.order(method, {"view_id": child})
+            if children:
+                GLib.timeout_add(500, lambda: wf.order(method, data) and False)
+                return
         wf.order(method, data)
 
     def front(self):
@@ -348,12 +360,13 @@ class Real:
 class Connection:
     """One app that stays connected: its window is there, away or open."""
 
-    __slots__ = ("starting", "since", "broke", "timer", "record", "ours", "count", "result", "settling", "began")
+    __slots__ = ("starting", "since", "broke", "timer", "record", "ours", "count", "result", "settling", "out")
 
     def __init__(self):
         self.starting, self.since, self.broke, self.timer, self.record = 0, 0, 0, 0, None
         self.ours = False               # its window goes because we asked it to
-        self.count, self.result, self.settling, self.began = None, None, 0, 0
+        self.count, self.result, self.settling = None, None, 0
+        self.out = None                 # since when its page wants a sign-in (steady)
 
 
 class Keeper:
@@ -514,11 +527,15 @@ class Keeper:
             return
         have["title"] = view["title"]
         link = self.connections.get(have["ident"])
-        if link is not None and not link.settling:
+        if link is not None:
+            self.settle_soon(have["ident"], link)
+
+    def settle_soon(self, ident, link, seconds=SETTLE):
+        if not link.settling:
             def now():
                 link.settling = 0
-                self.settle(have["ident"])
-            link.settling = self.after(SETTLE, now)
+                self.settle(ident)
+            link.settling = self.after(seconds, now)
 
     def left(self, view):
         """A person has closed the window VIEW: its last title says what they have left unread."""
@@ -526,6 +543,8 @@ class Keeper:
         link = self.connections.get(view["ident"])
         if link is not None:
             link.count = self.rules.Count(count)
+            if self.rules.title_says(view["title"], self.every[view["ident"]]["url"]) == self.rules.SIGNED_OUT:
+                self.store.note(view["ident"], told_out=self.world.now())       # they have just seen that themselves
         self.store.note(view["ident"], count=count, when=self.world.now(), took=0, messages=0, result="", failed=0, told=False, running="")
 
     def said_where(self, ident):
@@ -921,11 +940,16 @@ class Keeper:
                                 done=lambda number: self.store.note(ident, tag=number or state["tag"]))
             if link.count.known > 0 and not state["proved"] or link.count.known != state["count"]:
                 state = self.store.note(ident, count=max(0, link.count.known), proved=state["proved"] or link.count.known > 0)
+        if result != self.rules.SIGNED_OUT:
+            link.out = None
+        elif link.out is None:                  # many a sign-in goes on by itself: said only when it stays
+            link.out = self.world.steady()
+            self.settle_soon(ident, link, OUT)
+        elif view["away"] and self.world.steady() - link.out >= OUT and self.rules.may_say_signed_out(state, app, now):
+            from kitewebapps import words
+            self.world.tell(app, *words.failing(app, result))
+            state = self.store.note(ident, told_out=now)
         if result != link.result or state["running"] != "stay":
-            if result == self.rules.SIGNED_OUT and view["away"] and self.rules.may_say_signed_out(state, app, now):
-                from kitewebapps import words
-                self.world.tell(app, *words.failing(app, result))
-                state = self.store.note(ident, told_out=now)
             link.result = result                # WHEN: since when it is so
             self.store.note(ident, running="stay", result=result, when=now, started=state["started"] or now, failed=0)
 

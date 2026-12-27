@@ -119,6 +119,13 @@ def test_a_page_in_the_process_that_was_kept_ready_is_seen_to_work(world, monkey
     here.end()
 
 
+def test_a_question_of_the_page_goes_with_its_window(world):
+    """Left alone it would come up on the screen."""
+    world.question = True
+    assert away.check(app_in()) == rules.OK
+    assert [d["view_id"] for m, d in world.log if m == "kite-away/close"] == [900, 1] and world.views == {}
+
+
 def test_unread_in_the_title_is_told_once_unless_a_message_said_it(world, monkeypatch):
     app = app_in(background="times")
     monkeypatch.setenv("TITLE", "(2) Chat")
