@@ -17,7 +17,7 @@ Owner: "please check screen continuity from booting to login screen and from des
 - **What was drawn while a compositor had the screen** is in the framebuffer's memory, but some drivers never carried it over: stripes, or the ring without its kite. So the whole picture is drawn again when the console gets the screen, and 20, 60 and 150 ms later.
 - **Never give the console back while switching off** (FBINFO state 1 to 0 makes it draw its text), not at a limit and not when everything is ended.
 - **A picture's name in a unit file:** `%` is written `%%`.
-- **The virtual graphics card (bochs) still shows one picture of stripes** now and then, for at most 60 ms, when the login page's compositor goes: its memory is moved at that moment. The desktop's way out is clean. On real graphics nobody has filmed it yet.
+- **QEMU's standard card (bochs) still shows stripes** now and then for one picture (longer when the laptop is very busy) when a compositor goes: its memory is moved at that moment. With another card (`KITEVM_GPU=virtio-vga`) the lock screen's and the login page's way out had no stripes in a film each. A fault seen on bochs alone is looked for on virtio first. On real graphics nobody has filmed it yet.
 - **Test's own faults to know:** a serial console on the kernel's line shows systemd's text; the first command typed after signing in on the serial line can lose letters (a "shutdown that took 45 seconds" was one that was never asked for).
 
 The rig: `tests/vm/film/take.sh`, then `read.py DIR` (phases) and `sheet.py OUT.png DIR NAMES...`.
