@@ -49,7 +49,7 @@ shared_module('kite-place', 'src/kite-place.cpp', xdg_shell_header,
     install: true,
     install_dir: plugin_dir)
 
-shared_module('kite-animate', 'src/kite-animate.cpp',
+shared_module('kite-animate', 'src/kite-animate.cpp', xdg_shell_header,
     dependencies: place_deps,
     cpp_args: place_args,
     install: true,

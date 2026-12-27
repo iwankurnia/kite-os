@@ -751,7 +751,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
                 return false;
             }
 
-            if (!kite::menus_of(v.get()).empty())
+            if (!kite::popups_of(v.get(), true).empty())
             {
                 return true;
             }

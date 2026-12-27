@@ -1,5 +1,5 @@
 // The rules of kite-away: which new window is expected away, which windows are
-// kept when they are closed, when a request for the focus brings one back. No
+// kept when they are closed, when one asks for somebody. No
 // Wayfire in here (tests/away-rules.cpp).
 #pragma once
 
@@ -196,17 +196,8 @@ inline close_t closing(bool dialog, bool kept, bool away)
     return (dialog || !kept) ? close_t::CLOSE : away ? close_t::NOTHING : close_t::PUT_AWAY;
 }
 
-/** A program asks for the focus for its window, away for AWAY_MS. With its
- *  first frames it always does (it was begun with a token, or Wayfire asks for
- *  it): that is not somebody who wants to see it. Later it is: a click on its
- *  notification, a second start of the same app. */
-inline bool focus_brings_back(int64_t away_ms)
-{
-    return away_ms >= 3000;
-}
-
-/** Its program wants to be looked at (a page's alert()): does somebody have to
- *  hear of it? Of one that was put away at once. One that was EXPECTED asks as
+/** Its program wants to be looked at (a page's alert()), or to have the focus:
+ *  that never brings a window that is away, but does somebody have to hear of it? Of one that was put away at once. One that was EXPECTED asks as
  *  every new window does, as it is made (Brave twice, before its first
  *  picture): that is not meant. */
 inline bool asks_for_somebody(bool expected, int64_t away_ms)

@@ -20,8 +20,8 @@
 //   close   really closes.
 //
 // A window is away or it is not. While it is, its program may ask for the full
-// screen, another size or the focus: that is noted (Wayfire's patch 39) or
-// brings it back (the focus). Should anybody else put it on a screen, it is
+// screen, another size or the focus: that is noted (Wayfire's patch 39), and
+// for the focus whoever watches is told that it asks. Should anybody else put it on a screen, it is
 // back, mark and all: on_screen.
 //
 // The state is the compositor's: the shell may end and start again. When the
@@ -52,6 +52,7 @@
 #include <wayfire/workspace-set.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -75,6 +76,75 @@ static rect_t rect(const wf::geometry_t& g)
     return {g.x, g.y, g.width, g.height};
 }
 
+/** Hears when a part of a window (a subsurface) is shown or goes. Brave asks for
+ *  a site's permissions in one, over the page; it is no pop-up of the protocol. */
+class parts_t
+{
+    struct part_t
+    {
+        wf::wl_listener_wrapper on_map, on_unmap, on_gone;
+    };
+
+    std::vector<std::unique_ptr<part_t>> parts;
+    wf::wl_listener_wrapper on_new, on_window_gone;
+    std::function<void()> changed;
+
+    void watch(wlr_subsurface *sub)
+    {
+        parts.erase(std::remove_if(parts.begin(), parts.end(), [] (auto& p) { return !p->on_gone.is_connected(); }), parts.end());
+        parts.push_back(std::make_unique<part_t>());
+        auto *part = parts.back().get();
+        part->on_map.set_callback([this] (void*) { changed(); });
+        part->on_unmap.set_callback([this] (void*) { changed(); });
+        part->on_gone.set_callback([part] (void*)
+        {
+            part->on_map.disconnect();
+            part->on_unmap.disconnect();
+            part->on_gone.disconnect();
+        });
+        part->on_map.connect(&sub->surface->events.map);
+        part->on_unmap.connect(&sub->surface->events.unmap);
+        part->on_gone.connect(&sub->surface->events.destroy);
+    }
+
+  public:
+    void start(wlr_surface *surface, std::function<void()> changed)
+    {
+        this->changed = std::move(changed);
+        wlr_subsurface *sub;
+        wl_list_for_each(sub, &surface->current.subsurfaces_below, current.link)
+        {
+            watch(sub);
+        }
+
+        wl_list_for_each(sub, &surface->current.subsurfaces_above, current.link)
+        {
+            watch(sub);
+        }
+
+        on_new.set_callback([this] (void *data) { watch(static_cast<wlr_subsurface*>(data)); });
+        on_new.connect(&surface->events.new_subsurface);
+        on_window_gone.set_callback([this] (void*)
+        {
+            on_new.disconnect();
+            on_window_gone.disconnect();
+        });
+        on_window_gone.connect(&surface->events.destroy);
+    }
+
+    /** Is there one over WINDOW that takes a click? (A video's does not.) */
+    static bool asking(wlr_surface *window)
+    {
+        std::pair<wlr_surface*, bool> found{window, false};
+        wlr_surface_for_each_surface(window, [] (wlr_surface *one, int, int, void *data)
+        {
+            auto& [window, asks] = *static_cast<std::pair<wlr_surface*, bool>*>(data);
+            asks = asks || ((one != window) && pixman_region32_not_empty(&one->input_region));
+        }, &found);
+        return found.second;
+    }
+};
+
 /** On a window that is away (MARK): since when, and how it stood. */
 struct away_t : public wf::custom_data_t
 {
@@ -86,6 +156,7 @@ struct away_t : public wf::custom_data_t
     screens::spot_t spot;
     rect_t workarea;
     wf::signal::connection_t<wf::view_unmapped_signal> on_unmapped;
+    parts_t parts;
 };
 
 /** On a window that is about to be mapped and was expected. */
@@ -150,6 +221,11 @@ class kite_away : public wf::plugin_interface_t
         data->since = wf::get_current_time();
         data->on_unmapped = [this] (wf::view_unmapped_signal *ev) { gone(ev->view); };
         view->connect(&data->on_unmapped);
+        if (auto surface = view->get_wlr_surface())
+        {
+            data->parts.start(surface, [this] { tell_if_new(); });
+        }
+
         view->store_data(std::move(data), MARK);
         tell();
     }
@@ -361,6 +437,9 @@ class kite_away : public wf::plugin_interface_t
             tell(); // it asks something
             new_here.insert(view->get_id()); // Wayfire asks for the focus for it next
             idle_new.run_once([this] { new_here.clear(); });
+        } else if (!view && !ev->view->get_output())
+        {
+            tell_if_new(); // a pop-up of one that is away
         }
     };
 
@@ -370,12 +449,26 @@ class kite_away : public wf::plugin_interface_t
         if (view && view->parent && is_away(view))
         {
             tell(); // and does not any more
+        } else if (!view)
+        {
+            tell_if_new(); // (whose pop-up it was cannot be asked any more)
         }
 
         own.ends(ev->view->get_id());
     };
 
     // ------------------------------------------------- what others ask for --
+
+    /** The program of VIEW wants somebody to look at it. */
+    void wants(wayfire_toplevel_view view)
+    {
+        auto *data = data_of(wf::find_topmost_parent(view));
+        if (data && !data->asks && asks_for_somebody(data->expected, wf::get_current_time() - data->since))
+        {
+            data->asks = true;
+            tell();
+        }
+    }
 
     /** Somebody else has put it on a screen: then it is back. */
     wf::signal::connection_t<wf::view_set_output_signal> on_screen = [this] (wf::view_set_output_signal *ev)
@@ -447,25 +540,21 @@ class kite_away : public wf::plugin_interface_t
             return;
         }
 
+        // Never by itself: it would stand over somebody's work. Who watches
+        // hears of it, and "bring" is the one way back.
         ev->carried_out = true;
-        auto window = wf::find_topmost_parent(view);
-        if (!new_here.count(view->get_id()) &&
-            focus_brings_back(wf::get_current_time() - data_of(window)->since))
+        if (!new_here.count(view->get_id()))
         {
-            bring(window);
+            wants(view);
         }
     };
 
     /** Its program wants somebody to look. */
     wf::signal::connection_t<attention_signal> on_attention = [this] (attention_signal *ev)
     {
-        auto view   = wf::toplevel_cast(ev->view);
-        auto window = view ? wf::find_topmost_parent(view) : nullptr;
-        auto *data  = window ? data_of(window) : nullptr;
-        if (data && !data->asks && asks_for_somebody(data->expected, wf::get_current_time() - data->since))
+        if (auto view = wf::toplevel_cast(ev->view))
         {
-            data->asks = true;
-            tell();
+            wants(view);
         }
     };
 
@@ -516,8 +605,11 @@ class kite_away : public wf::plugin_interface_t
                 auto dialogs = wf::toplevel_cast(view)->children;
                 const bool asks = data_of(view)->asks ||
                     std::any_of(dialogs.begin(), dialogs.end(), [] (auto& d) { return d->is_mapped(); });
+                const bool popup = !popups_of(wf::toplevel_cast(view), false).empty() ||
+                    (view->get_wlr_surface() && parts_t::asking(view->get_wlr_surface()));
                 out["away"].push_back({{"id", view->get_id()}, {"app_id", view->get_app_id()},
                     {"title", view->get_title()}, {"pid", pid}, {"asks", asks},
+                    {"popup", popup},
                     {"own", own.owns(view->get_app_id(), view->get_id())}});
             }
         }
@@ -541,6 +633,23 @@ class kite_away : public wf::plugin_interface_t
         idle_tell.run_once([this] { tell_now(); });
     }
 
+    /** The same, if anything is different then. */
+    wf::wl_idle_call idle_compare;
+    nlohmann::json told;
+    void tell_if_new()
+    {
+        if (!watchers.empty())
+        {
+            idle_compare.run_once([this] ()
+            {
+                if (state() != told)
+                {
+                    tell_now();
+                }
+            });
+        }
+    }
+
     void tell_now()
     {
         for (auto id : std::exchange(idle_gone, {}))
@@ -551,7 +660,8 @@ class kite_away : public wf::plugin_interface_t
             }
         }
 
-        auto event = state();
+        told = state();
+        auto event = told;
         event["event"] = "kite-away/changed";
         for (auto client : watchers)
         {
@@ -647,6 +757,11 @@ class kite_away : public wf::plugin_interface_t
 
     wf::ipc::method_callback_full on_watch = [this] (nlohmann::json, wf::ipc::client_interface_t *client)
     {
+        if (watchers.empty())
+        {
+            told = state();
+        }
+
         watchers.insert(client);
         return wf::ipc::json_ok();
     };
@@ -728,6 +843,7 @@ class kite_away : public wf::plugin_interface_t
         idle_tell.disconnect();
         idle_lost.disconnect();
         idle_fit.disconnect();
+        idle_compare.disconnect();
     }
 };
 }

@@ -24,6 +24,9 @@ idle inhibitors go by the output, `list-views` says `"away"`, and closing asks t
 picture of it, as the window has left the scene), and opens when it comes back. Of the windows with a kept app id only
 the app's own is put away (`own_t`): a page's pop-outs have the same id, and close.
 
+What waits for an answer over a window that is away (a dialog, a pop-up, Brave's permission bubble, a program that asks for
+the focus) is told to whoever watches; nothing but `bring` brings a window back.
+
 **Back and Reload** on a web app's bar are keys for the page. A menu of the page is closed first; while a question is open
 over the page they are greyed.
 
