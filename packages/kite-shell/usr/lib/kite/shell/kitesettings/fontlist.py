@@ -22,8 +22,9 @@ BATCH = 8               # rows added per main-loop turn after the first SHOWN: e
 
 def open_viewer(*args):
     try:
-        GLib.spawn_async(["kite-fonts"] + list(args), flags=GLib.SpawnFlags.SEARCH_PATH
-                         | GLib.SpawnFlags.STDOUT_TO_DEV_NULL | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+        argv = ["kite-fonts"] + list(args)
+        kiteui.opened(argv, GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH
+                                             | GLib.SpawnFlags.STDOUT_TO_DEV_NULL | GLib.SpawnFlags.STDERR_TO_DEV_NULL))
     except GLib.Error as e:
         print("kite-settings: fonts: %s" % e.message)
 

@@ -130,6 +130,14 @@ def launch_context(widget=None):
     return scope.hook(context) if scope is not None else context
 
 
+def opened(argv, started):
+    """The program ARGV was started with GLib.spawn_async (STARTED is what that returned): the pointer is busy until
+    its window is there, as for what is opened with launch_context()."""
+    scope = appscope()
+    if scope is not None:
+        scope.opened(argv[0], started[0] if isinstance(started, (tuple, list)) else started)
+
+
 def _follow_theme(screen):
     """Light, dark or mixed mode (kite-shell theme_mode): the shared
     kitetheme.py puts the dark style sheets on the screen and takes them

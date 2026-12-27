@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<wayfire>
+	<plugin name="kite-busy">
+		<_short>KiteOS busy pointer</_short>
+		<_long>While an app is being opened the pointer is the arrow with the turning ring, as in Windows, until the app's window is there. The shell says over IPC what it opens (kite-busy/begin, process, end).</_long>
+		<category>Desktop</category>
+	</plugin>
+</wayfire>

@@ -1088,8 +1088,8 @@ def open_editor():
     """Start NetworkManager's connection editor (GLib reaps it when it
     closes); an error text, or None when it started."""
     try:
-        GLib.spawn_async([EDITOR], flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
-                         | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+        kiteui.opened([EDITOR], GLib.spawn_async([EDITOR], flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                                                 | GLib.SpawnFlags.STDERR_TO_DEV_NULL))
     except GLib.Error as e:
         return "The connection editor could not be started: %s" % e.message
     return None

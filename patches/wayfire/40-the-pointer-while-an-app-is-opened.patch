@@ -1,0 +1,315 @@
+Description: The pointer says that an app is being opened
+ kite-busy tells the core so, and the pointer is the theme's arrow with the
+ turning ring ("progress", "left_ptr_watch"), or its first picture for less
+ motion, over everything. What programs and Wayfire wish for meanwhile is kept
+ and shown afterwards. A pointer that is hidden stays hidden: by a program that
+ gives it no picture or one that nobody can see, by a finger, by a plug-in. A
+ theme without such a picture changes nothing.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2026-12-28
+
+--- a/src/core/seat/cursor.cpp
++++ b/src/core/seat/cursor.cpp
+@@ -7,6 +7,14 @@
+ #include "wayfire/output-layout.hpp"
+ #include "tablet.hpp"
+ #include "wayfire/signal-definitions.hpp"
++#include "wayfire/output.hpp"
++#include <algorithm>
++#include <drm_fourcc.h>
++#include <vector>
++#include <wayfire/nonstd/wlroots-full.hpp>
++extern "C" {
++#include <wlr/interfaces/wlr_buffer.h>
++}
+ 
+ wf::cursor_t::cursor_t(wf::seat_t *seat)
+ {
+@@ -33,6 +41,185 @@ wf::cursor_t::cursor_t(wf::seat_t *seat)
+         set_cursor(ev, true);
+     });
+     request_set_cursor.connect(&seat->seat->events.request_set_cursor);
++
++    on_busy = [=] (kite::busy::pointer_signal *ev)
++    {
++        if ((busy != ev->busy) || (still != ev->still))
++        {
++            busy  = ev->busy;
++            still = ev->still;
++            ring_shown = false;
++            look_at_picture();
++            show(true);
++        }
++    };
++    wf::get_core().connect(&on_busy);
++    wf::get_core().store_data(std::make_unique<wf::custom_data_t>(), "kite-busy/core"); // for the plug-in: it can
++}
++
++/** A picture in memory, for one of the theme's (wlroots keeps its own to itself). */
++struct theme_picture_t
++{
++    wlr_buffer base;
++    std::vector<uint8_t> pixels;
++};
++
++static const wlr_buffer_impl theme_picture_impl = {
++    .destroy    = [] (wlr_buffer *buffer) { delete wl_container_of(buffer, (theme_picture_t*)nullptr, base); },
++    .get_dmabuf = nullptr,
++    .get_shm    = nullptr,
++    .begin_data_ptr_access = [] (wlr_buffer *buffer, uint32_t flags, void **data, uint32_t *format, size_t *stride)
++    {
++        auto picture = wl_container_of(buffer, (theme_picture_t*)nullptr, base);
++        *data   = picture->pixels.data();
++        *format = DRM_FORMAT_ARGB8888;
++        *stride = buffer->width * 4;
++        return !(flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE);
++    },
++    .end_data_ptr_access = [] (wlr_buffer*) {},
++};
++
++void wf::cursor_t::set_wish(std::string name, wlr_surface *surface, int hotspot_x, int hotspot_y)
++{
++    const bool same = surface && (surface == wish.surface);
++    wish.name = name;
++    wish.hotspot_x = hotspot_x;
++    wish.hotspot_y = hotspot_y;
++    if (same)
++    {
++        return;
++    }
++
++    wish.on_commit.disconnect();
++    wish.on_destroy.disconnect();
++    wish.surface = surface;
++    wish.empty   = false;
++    if (!surface)
++    {
++        return;
++    }
++
++    // (as wlr_cursor does it for the one that is shown)
++    wish.on_commit.set_callback([=] (void*)
++    {
++        wish.hotspot_x -= wish.surface->current.dx;
++        wish.hotspot_y -= wish.surface->current.dy;
++        if (busy && (wish.surface->current.committed & WLR_SURFACE_STATE_BUFFER) && (wish.empty || !ring_shown))
++        {
++            idle_look.run_once([=] () { look_at_picture(); show(false); });
++        }
++    });
++    wish.on_destroy.set_callback([=] (void*)
++    {
++        set_wish("", nullptr, 0, 0);
++        if (busy)
++        {
++            show(true);
++        }
++    });
++    wish.on_commit.connect(&surface->events.commit);
++    wish.on_destroy.connect(&surface->events.destroy);
++    look_at_picture();
++}
++
++/** Games and videos hide the pointer by giving it nothing to draw, or a picture nobody can see. */
++void wf::cursor_t::look_at_picture()
++{
++    if (!busy || !wish.surface)
++    {
++        wish.empty = false;
++        return;
++    }
++
++    auto texture = wlr_surface_get_texture(wish.surface);
++    wish.empty = !texture;
++    if (!texture || (texture->width > 256) || (texture->height > 256))
++    {
++        return;
++    }
++
++    std::vector<uint32_t> pixels(texture->width * texture->height);
++    const wlr_texture_read_pixels_options options{pixels.data(), DRM_FORMAT_ARGB8888, texture->width * 4, 0, 0, {}};
++    if (wlr_texture_read_pixels(texture, &options))
++    {
++        wish.empty = std::all_of(pixels.begin(), pixels.end(), [] (uint32_t p) { return (p >> 24) == 0; });
++    }
++}
++
++bool wf::cursor_t::ring_wanted() const
++{
++    return busy && (!wish.name.empty() || (wish.surface && !wish.empty));
++}
++
++void wf::cursor_t::show(bool soon)
++{
++    if (this->hide_ref_counter || this->touchscreen_mode_active)
++    {
++        return;
++    }
++
++    if (ring_wanted())
++    {
++        if (!ring_shown) // else it goes on turning, whatever is wished for
++        {
++            ring_shown = true;
++            idle_set_cursor.run_once([this] () { show_ring(); });
++        }
++
++        return;
++    }
++
++    ring_shown = false;
++    if (!wish.name.empty())
++    {
++        idle_set_cursor.run_once([this] ()
++        {
++            wlr_cursor_set_xcursor(cursor, xcursor, wish.name.c_str());
++        });
++    } else if (soon)
++    {
++        idle_set_cursor.run_once([this] ()
++        {
++            wlr_cursor_set_surface(cursor, wish.surface, wish.hotspot_x, wish.hotspot_y);
++        });
++    } else
++    {
++        idle_set_cursor.disconnect(); // (what was about to be shown is not wished for any more)
++        wlr_cursor_set_surface(cursor, wish.surface, wish.hotspot_x, wish.hotspot_y);
++    }
++}
++
++void wf::cursor_t::show_ring()
++{
++    auto output = wf::get_core().output_layout->get_output_at(cursor->x, cursor->y);
++    const float scale = output ? output->handle->scale : 1;
++    wlr_xcursor_manager_load(xcursor, scale);
++    for (auto name : {"progress", "left_ptr_watch"})
++    {
++        auto ring = wlr_xcursor_manager_get_xcursor(xcursor, name, scale);
++        if (!ring || !ring->image_count)
++        {
++            continue;
++        }
++
++        if (!still)
++        {
++            wlr_cursor_set_xcursor(cursor, xcursor, name);
++            return;
++        }
++
++        auto image   = ring->images[0];
++        auto picture = new theme_picture_t;
++        picture->pixels.assign(image->buffer, image->buffer + image->width * image->height * 4);
++        wlr_buffer_init(&picture->base, &theme_picture_impl, image->width, image->height);
++        wlr_cursor_set_buffer(cursor, &picture->base, image->hotspot_x / scale, image->hotspot_y / scale, scale);
++        wlr_buffer_drop(&picture->base);
++        return;
++    }
++
++    // A theme without one: nothing changes.
++    busy = false;
++    show(false);
+ }
+ 
+ void wf::cursor_t::add_new_device(wlr_input_device *dev)
+@@ -123,6 +310,7 @@ void wf::cursor_t::init_xcursor()
+         /* The cursor still has it, and gets the new one only on the next idle: a screen that comes before that would
+          * load its cursor from the freed one. */
+         wlr_cursor_unset_image(cursor);
++        ring_shown = false;
+         wlr_xcursor_manager_destroy(xcursor);
+     }
+ 
+@@ -147,10 +335,8 @@ void wf::cursor_t::set_cursor(std::string name)
+         name = "left_ptr";
+     }
+ 
+-    idle_set_cursor.run_once([name, this] ()
+-    {
+-        wlr_cursor_set_xcursor(cursor, xcursor, name.c_str());
+-    });
++    set_wish(name, nullptr, 0, 0);
++    show(true);
+ }
+ 
+ void wf::cursor_t::unhide_cursor()
+@@ -166,6 +352,8 @@ void wf::cursor_t::unhide_cursor()
+ void wf::cursor_t::hide_cursor()
+ {
+     idle_set_cursor.disconnect();
++    ring_shown = false;
++    set_wish("", nullptr, 0, 0);
+     wlr_cursor_set_surface(cursor, NULL, 0, 0);
+     this->hide_ref_counter++;
+ }
+@@ -202,7 +390,15 @@ void wf::cursor_t::set_cursor(
+         }
+     }
+ 
+-    wlr_cursor_set_surface(cursor, ev->surface, ev->hotspot_x, ev->hotspot_y);
++    set_wish("", ev->surface, ev->hotspot_x, ev->hotspot_y);
++    if (busy && wish.surface && !wlr_surface_has_buffer(wish.surface))
++    {
++        // Many give the pointer its surface first and then the picture, in one go: it is not hidden for that.
++        idle_look.run_once([=] () { look_at_picture(); show(false); });
++        return;
++    }
++
++    show(false);
+ }
+ 
+ void wf::cursor_t::set_touchscreen_mode(bool enabled)
+--- a/src/core/seat/cursor.hpp
++++ b/src/core/seat/cursor.hpp
+@@ -6,6 +6,20 @@
+ #include "wayfire/signal-definitions.hpp"
+ #include "wayfire/util.hpp"
+ 
++namespace kite
++{
++namespace busy
++{
++// As in KiteOS's plug-in kite-busy: signals are found by the names of their types. An app is being opened: the pointer
++// is the theme's arrow with the turning ring, or its first picture (STILL), over everything, until it is not BUSY.
++struct pointer_signal
++{
++    bool busy  = false;
++    bool still = false;
++};
++}
++}
++
+ namespace wf
+ {
+ struct cursor_t
+@@ -13,6 +27,30 @@ struct cursor_t
+     cursor_t(wf::seat_t *seat);
+     ~cursor_t() = default;
+ 
++    /**
++     * What the pointer would be: the last wish of a program, or of Wayfire. It is what is shown, but while an app is
++     * being opened; then it is kept, and shown again afterwards. A pointer that is hidden stays that.
++     */
++    struct wish_t
++    {
++        std::string name;               // one of the theme, or
++        wlr_surface *surface = nullptr; // a program's own; neither: hidden
++        int hotspot_x = 0, hotspot_y = 0;
++        bool empty = false;             // it has no picture, or one nobody can see
++        wf::wl_listener_wrapper on_commit, on_destroy;
++    } wish;
++
++    void set_wish(std::string name, wlr_surface *surface, int hotspot_x, int hotspot_y);
++    /** Shows the wish, or the ring; on the next idle when SOON. */
++    void show(bool soon);
++    void show_ring();
++    void look_at_picture();
++    bool ring_wanted() const;
++    bool busy = false, still = false;
++    bool ring_shown = false;
++    wf::wl_idle_call idle_look;
++    wf::signal::connection_t<kite::busy::pointer_signal> on_busy;
++
+     /**
+      * Register a new input device.
+      */

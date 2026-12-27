@@ -7,6 +7,14 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## The busy pointer (0.5.50, owner 2026-12-28)
+
+`kite-busy` (src/kite-busy.cpp, its rules in kite-busy-rules.hpp): while an app is being opened the pointer is the
+theme's arrow with the turning ring. The shell says what it opens: `kite-busy/begin {"app", "ids", "seconds", "token"}`,
+`kite-busy/process {"token", "pid"}`, `kite-busy/end {"token"}`; `kite-busy/state` is for looking. The pointer is
+Wayfire's (patches/wayfire/40): it keeps what programs wish for meanwhile and gives it back, and leaves a hidden one
+hidden. docs/lessons/busy-pointer.md; tests/busy-rules.cpp, tests/film/busy.py.
+
 ## Windows that are away, and windows nobody sees (0.5.48, 2026-12-27)
 
 `kite-away` (src/kite-away.cpp, kite-rest.hpp; the design is docs/WEBAPPS-SHARED.md) does two things.

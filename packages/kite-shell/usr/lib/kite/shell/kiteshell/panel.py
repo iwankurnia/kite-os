@@ -452,8 +452,10 @@ def symbolic(name, size=ICON):
 
 def spawn(argv):
     try:
-        GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL |
-                         GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+        started = GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL |
+                                   GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+        from . import appscope
+        appscope.opened(argv[0], started[0])
     except GLib.Error as e:
         print("kiteshell.panel: %s" % e.message)
 

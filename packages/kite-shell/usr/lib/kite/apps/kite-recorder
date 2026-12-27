@@ -828,7 +828,7 @@ def make_app():
             path = self.selected["path"]
             argv = ["kite-files", path] if GLib.find_program_in_path("kite-files") else ["gio", "open", self.folder]
             try:
-                GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH)
+                kiteui.opened(argv, GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH))
             except GLib.Error as e:
                 kiteui.message(self, "Files could not be opened", e.message, error=True)
 

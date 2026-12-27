@@ -68,8 +68,8 @@ def destination_items(info):
 def open_in_files(path):
     argv = ["kite-files", path] if GLib.find_program_in_path("kite-files") else ["gio", "open", path]
     try:
-        GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
-                         | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+        kiteui.opened(argv, GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                                             | GLib.SpawnFlags.STDERR_TO_DEV_NULL))
     except GLib.Error as e:
         print("kite-settings: backup: %s" % e.message)
 

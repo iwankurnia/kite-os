@@ -119,7 +119,7 @@ def spawn(argv):
     try:
         proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
         from . import appscope          # an app in a scope of its own
-        appscope.move(proc.get_identifier(), argv[0])
+        appscope.spawned(proc.get_identifier(), argv[0])
         return True
     except GLib.Error as e:
         log("%s: %s" % (argv[0], e.message))

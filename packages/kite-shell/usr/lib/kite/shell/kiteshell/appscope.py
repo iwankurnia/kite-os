@@ -189,10 +189,18 @@ def hook(context, app=None):
     Returns CONTEXT."""
     if context is None:
         return None
+    try:
+        from . import busy
+        known = busy.follow(context, app_id(app) if app is not None else None)
+    except Exception as e:                      # noqa: BLE001 - it opens without a busy pointer
+        log("busy pointer: %s" % e)
+        known = None
 
     def launched(_ctx, info, platform_data):
         note_use(info)
         pid = platform_pid(platform_data)
+        if known is not None:
+            known(pid)
         if pid:
             move(pid, app if app is not None else info)
 
@@ -218,4 +226,15 @@ def launch_context(app=None, display=None):
 def spawned(result, app):
     """Move what GLib.spawn_async started (its result tuple or a pid)."""
     pid = result[0] if isinstance(result, (tuple, list)) else result
+    opened(app, pid)
     return move(pid, app)
+
+
+def opened(program, pid):
+    """PROGRAM (a name or a path) was started as PID, by whoever leaves it where it is: the pointer is busy until its
+    window is there, when it is an app."""
+    try:
+        from . import busy
+        busy.program(program, pid)
+    except Exception as e:                      # noqa: BLE001 - never in the way of a launch
+        log("busy pointer: %s" % e)

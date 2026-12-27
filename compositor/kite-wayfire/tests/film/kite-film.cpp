@@ -59,6 +59,7 @@ class film_t : public wf::plugin_interface_t
         ipc->register_method("film/step", on_step);
         ipc->register_method("film/end", on_end);
         ipc->register_method("film/unplug", on_unplug);
+        ipc->register_method("film/pointer", on_pointer);
         ipc->register_method("film/sandbox", on_sandbox);
         wf::get_core().output_layout->connect(&on_gone);
     }
@@ -72,7 +73,7 @@ class film_t : public wf::plugin_interface_t
     {
         on_gone.disconnect();
         point_camera(nullptr);
-        for (auto m : {"start", "step", "end", "unplug", "sandbox"})
+        for (auto m : {"start", "step", "end", "unplug", "sandbox", "pointer"})
         {
             ipc->unregister_method(std::string("film/") + m);
         }
@@ -198,6 +199,36 @@ class film_t : public wf::plugin_interface_t
         ev.pid = j.value("pid", 0);
         wf::get_core().emit(&ev);
         return wf::ipc::json_ok();
+    };
+
+    /** The pointer's picture as the screen has it: it may be in a plane of its own, out of the camera's sight. */
+    wf::ipc::method_callback on_pointer = [] (json_t)
+    {
+        auto out = wf::ipc::json_ok();
+        out["seen"] = false;
+        const auto outputs = wf::get_core().output_layout->get_outputs();
+        wlr_output_cursor *cursor;
+        wl_list_for_each(cursor, &outputs.front()->handle->cursors, link)
+        {
+            if (!cursor->enabled || !cursor->texture)
+            {
+                continue;
+            }
+
+            const uint32_t w = cursor->texture->width, h = cursor->texture->height;
+            std::vector<uint32_t> pixels(w * h);
+            const wlr_texture_read_pixels_options options{pixels.data(), 0x34325241 /* ARGB8888 */, w * 4, 0, 0, {}};
+            if (wlr_texture_read_pixels(cursor->texture, &options))
+            {
+                out["seen"]   = true;
+                out["width"]  = w;
+                out["height"] = h;
+                out["pixels"] = pixels;
+                out["hotspot"] = {cursor->hotspot_x, cursor->hotspot_y};
+            }
+        }
+
+        return out;
     };
 
     wf::ipc::method_callback on_unplug = [] (json_t)
