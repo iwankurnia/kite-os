@@ -548,7 +548,7 @@ def test_qpdf_command():
     assert pv.page_ranges([]) == ""
     pages = ((0, 0, 0), (0, 1, 90), (0, 2, 90), (1, 0, 0), (0, 4, 180))
     assert pv.qpdf_args(pages, ["/a.pdf", "/b.pdf"], "/out.pdf") == [
-        "qpdf", "--rotate=+90:2-3", "--rotate=+180:5", "--empty", "--pages",
+        "qpdf", "--rotate=+90:2-3", "--rotate=+180:5", "/a.pdf", "--pages",
         "/a.pdf", "1-3", "/b.pdf", "1", "/a.pdf", "5", "--", "/out.pdf"]
     back = ((0, 2, 0), (0, 0, 0), (0, 1, 0))
     assert pv.qpdf_args(back, ["/a.pdf"], "/o.pdf")[3:6] == ["/a.pdf", "3,1,2", "--"]
@@ -575,7 +575,7 @@ def test_annotations_by_qpdf_json():
     marks = [(0, ("highlight", "#FFD54A", [(72, 100, 200, 12), (72, 114, 120, 12)], "")),
              (0, ("note", "#FFD54A", [(300, 50)], "Check this")),
              (1, ("strike", "#E5484D", [(10, 10, 50, 10)], ""))]
-    up = pv.annot_update(_qpdf_info(), marks, {0: 792, 1: 792}, "D:20261203100000Z")
+    up = pv.annot_update(_qpdf_info(), marks, {0: (612, 792), 1: (612, 792)}, "D:20261203100000Z")
     head, objs = up["qpdf"]
     assert head["maxobjectid"] == 12 and head["jsonversion"] == 2
     hl = objs["obj:10 0 R"]["value"]
@@ -597,7 +597,7 @@ def test_annotations_by_qpdf_json():
 def test_annotation_kinds_and_dates():
     import pytest
     with pytest.raises(ValueError):
-        pv.annot_objects("scribble", "#000000", [], "", "3 0 R", 792, (0, 0), "D:1")
+        pv.annot_objects("scribble", "#000000", [], "", "3 0 R", (612, 792), (0, 0), "D:1")
     assert pv.pdf_date(0) == "D:19700101000000Z"
     assert pv.page_box_origin({}, "3 0 R") == (0.0, 0.0)
     both = {"obj:3 0 R": {"value": {"/MediaBox": [0, 0, 10, 10], "/CropBox": [5, 6, 9, 9]}}}
@@ -608,8 +608,11 @@ def test_pdf_coordinates():
     # a word 100 pt from the left and 50 pt from the top of an A4 page
     assert pv.pdf_to_view(100, 782, 160, 792, 842, 2.0) == (200, 100, 120, 20)
     assert pv.view_to_pdf(200, 100, 120, 20, 842, 2.0) == (100, 782, 160, 792)
-    (ul, ur, ll, lr), = pv.quads_for([(100, 50, 60, 10)], 842)
-    assert ul == (100, 792) and ur == (160, 792) and ll == (100, 782) and lr == (160, 782)
+    # the same in the file's coordinates, also on a page that is turned in the file (shown 842 x 595)
+    assert pv.file_point(100, 50, (595, 842), 0, (0, 0)) == (100, 792)
+    assert pv.file_point(0, 0, (842, 595), 90, (0, 0)) == (0, 0)            # shown at the top left: its lower left corner
+    assert pv.file_point(842, 0, (842, 595), 90, (10, 20)) == (10, 862)
+    assert pv.file_rect((100, 50, 60, 10), (842, 595), 90, (0, 0)) == [50, 100, 60, 160]
 
 
 def test_merge_line_rects():

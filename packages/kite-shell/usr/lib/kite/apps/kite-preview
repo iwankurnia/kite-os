@@ -34,7 +34,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
-from kiteapps import common, imglist, keepinfo, preview as pv  # noqa: E402
+from kiteapps import common, imglist, keepinfo, pdfform, preview as pv  # noqa: E402
 from kitefiles import names, thumbs  # noqa: E402
 
 APP_ID = "org.kiteos.Preview"
@@ -79,6 +79,7 @@ def make_app():
     import kiteprint
     import kitetouch
     import kiteui
+    from kiteapps import formview, signing
     from kitefiles.grid import Grid
 
     kiteui.init(PRGNAME, extra_css=common.APPS_CSS)
@@ -384,13 +385,26 @@ def make_app():
             keepinfo.save(out, tmp, pv.format_info(fmt)[3], keys, values, original, touched)
         common.write_over(path, write)
 
-    def read_pdf(path, password):
+    def read_pdf(path, password, src=0):
+        """The PDF at PATH as a window keeps it (its source number SRC), its form read too."""
         doc = Poppler.Document.new_from_file(file_uri(path), password)
         count = doc.get_n_pages()
-        return doc, count, [doc.get_page(i).get_size() for i in range(count)]
+        return {"path": path, "password": password, "doc": doc, "count": count,
+                "sizes": [tuple(doc.get_page(i).get_size()) for i in range(count)],
+                "form": pdfform.read(doc, path, password, src)}
+
+    def draw_page(cr, source, doc, idx, values, printing=False):
+        """Page IDX of DOC (SOURCE's file, with VALUES put into its form) and the values Preview draws itself."""
+        page = doc.get_page(idx)
+        (page.render_for_printing if printing else page.render)(cr)
+        if values:
+            pdfform.draw_values(cr, source["form"], values, idx)
 
     # ------------------------------------------------------- writing a PDF --
     def draw_annot(cr, a):
+        if a[0] in pdfform.PLACED:
+            pdfform.draw_mark(cr, a)
+            return
         kind, colour, geom, _text = a
         r, g, b = pv.hex_to_rgb(colour)
         if kind == "highlight":
@@ -434,12 +448,13 @@ def make_app():
 
     class PdfWriter:
         """Writes a PDF as it is arranged in the window, on a thread of its own: it has its own list of pages and
-        annotations and opens the files itself (Poppler is not to be used by two at a time)."""
+        annotations, the values of its forms, and opens the files itself (Poppler is not to be used by two at a time)."""
 
-        def __init__(self, sources, pages, annots):
+        def __init__(self, sources, pages, annots, values):
             self.sources = [{k: v for k, v in s.items() if k != "doc"} for s in sources]
-            self.pages, self.annots = pages, annots
+            self.pages, self.annots, self.values = pages, annots, values
             self.unlocked = {}              # source number -> its unlocked copy, while a protected PDF is written
+            self.filled = {}                # source number -> its copy with the form's values in it
 
         def pdf_pages(self):
             return self.pages
@@ -450,13 +465,20 @@ def make_app():
         def pdf_size(self, src, idx):
             return self.sources[src]["sizes"][idx]
 
+        def values_of(self, n):
+            return pv.values_of(self.values, n)
+
         def _fresh_doc(self, n):
-            return Poppler.Document.new_from_file(file_uri(self.sources[n]["path"]), self.sources[n]["password"])
+            """Source N, its form filled in."""
+            doc = Poppler.Document.new_from_file(file_uri(self.sources[n]["path"]), self.sources[n]["password"])
+            if self.values_of(n):
+                pdfform.put(doc, self.sources[n]["form"], self.values_of(n))
+            return doc
 
         def page_picture(self, pos, dpi=150):
             src, idx, rot = self.pdf_pages()[pos]
-            page = self._fresh_doc(src).get_page(idx)
-            w, h = page.get_size()
+            doc = self._fresh_doc(src)
+            w, h = self.pdf_size(src, idx)
             W, H = pv.rotated_size(w, h, rot)
             s = dpi / 72.0
             sw, sh = int(math.ceil(W * s)), int(math.ceil(H * s))
@@ -466,7 +488,7 @@ def make_app():
             cr.paint()
             cr.scale(s, s)
             rotate_ctx(cr, rot, w, h)
-            page.render(cr)
+            draw_page(cr, self.sources[src], doc, idx, self.values_of(src))
             for s_, i_, a in self.pdf_annots():
                 if (s_, i_) == (src, idx):
                     draw_annot(cr, a)
@@ -474,7 +496,7 @@ def make_app():
             return flatten(Gdk.pixbuf_get_from_surface(surf, 0, 0, sw, sh))
 
         def _fresh_docs(self):
-            return [Poppler.Document.new_from_file(file_uri(s["path"]), s["password"]) for s in self.sources]
+            return [self._fresh_doc(n) for n in range(len(self.sources))]
 
         def _add_notes(self, doc, src):
             """Put this window's notes for source SRC into DOC through Poppler
@@ -506,27 +528,40 @@ def make_app():
             JSON update; everything else in the file stays as it was."""
             path = self.source_path(n)
             marks = [(idx, a) for s, idx, a in self.pdf_annots() if s == n]
-            run = subprocess.run(["qpdf", "--json=2", "--json-key=pages", "--json-key=qpdf", path],
-                                 capture_output=True, text=True)
-            if run.returncode not in (0, 3):
-                raise RuntimeError(run.stderr.strip() or "qpdf could not read the file")
-            heights = {idx: self.pdf_size(n, idx)[1] for idx, _a in marks}
-            update = pv.annot_update(json.loads(run.stdout), marks, heights, pv.pdf_date(time.time()))
-            fd, upd = tempfile.mkstemp(prefix="kite-preview-", suffix=".json")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(update, f)
-                run = subprocess.run(["qpdf", path, "--update-from-json=" + upd, out],
-                                     capture_output=True, text=True)
-                if run.returncode not in (0, 3):                  # 3: written, with warnings
-                    raise RuntimeError(run.stderr.strip() or "qpdf failed")
-            finally:
-                os.unlink(upd)
+            sizes = {idx: self.pdf_size(n, idx) for idx, _a in marks}
+            pv.update_pdf(path, pdfform.changes(pv.pdf_objects(path), marks, sizes, pv.pdf_date(time.time()),
+                                                self.sources[n]["form"], self.values_of(n)), out)
+
+        def _more_than_poppler(self, n):
+            """Whether source N needs _annotate: it has marks, or values that Poppler cannot write."""
+            return any(s == n for s, _i, _a in self.pdf_annots()) or \
+                pdfform.needs_changes(self.sources[n]["form"], self.values_of(n))
+
+        def _fill(self, folder):
+            """Copies in FOLDER of the files whose forms were filled in: Poppler adds the values at the end of the
+            file, and leaves all that was in it as it is."""
+            for n, s in enumerate(self.sources):
+                if not self.values_of(n):
+                    continue
+                doc = Poppler.Document.new_from_file(file_uri(self.source_path(n)), None if n in self.unlocked else s["password"])
+                pdfform.put(doc, s["form"], self.values_of(n))
+                fd, name = tempfile.mkstemp(prefix=".kite-preview-", suffix=".pdf", dir=folder)
+                os.close(fd)
+                self.filled[n] = name
+                doc.save(file_uri(name))
+
+        def _unfill(self):
+            for name in self.filled.values():
+                try:
+                    os.unlink(name)
+                except OSError:
+                    pass
+            self.filled = {}
 
         def source_path(self, n):
-            """Source N's file; its unlocked working copy while a protected
+            """Source N's file; its copy with the form filled in, or its unlocked working copy while a protected
             PDF is written."""
-            return self.unlocked.get(n) or self.sources[n]["path"]
+            return self.filled.get(n) or self.unlocked.get(n) or self.sources[n]["path"]
 
         def _write_locked(self, target):
             """A PDF with a password keeps it: worked on as an unlocked copy
@@ -539,16 +574,17 @@ def make_app():
                 unlocked, whole = os.path.join(private, "in.pdf"), os.path.join(private, "out.pdf")
                 pv.unlock_pdf(original, password, unlocked)
                 self.unlocked = {0: unlocked}
+                self._fill(private)
                 if len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"]):
-                    if self.pdf_annots():
+                    if self._more_than_poppler(0):
                         self._annotate(0, whole)
                     else:
-                        whole = unlocked
+                        whole = self.source_path(0)
                 else:
                     self._write_qpdf(whole)
                 common.write_over(target, lambda tmp: pv.lock_pdf(whole, original, password, tmp))
             finally:
-                self.unlocked = {}
+                self.unlocked, self.filled = {}, {}
                 shutil.rmtree(private, ignore_errors=True)
 
         def write_pdf(self, target):
@@ -557,25 +593,33 @@ def make_app():
             they are (links and form fields survive). Without it: notes alone
             through Poppler when the pages are unchanged; otherwise the pages
             are drawn again into a new PDF (cairo), markup drawn in."""
-            pages = self.pdf_pages()
-            plain = len(self.sources) == 1 and pv.pages_unchanged(pages, self.sources[0]["count"])
-            marked = {s for s, _i, _a in self.pdf_annots()}
             if self.sources[0]["password"]:
                 if not have_qpdf:
                     raise RuntimeError("A PDF with a password can only be saved with the package qpdf.")
                 self._write_locked(target)
                 return
-            if have_qpdf:
+            try:
+                self._fill(os.path.dirname(os.path.realpath(target)))
+                self._write(target)
+            finally:
+                self._unfill()
+
+        def _write(self, target):
+            plain = len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"])
+            if have_qpdf or plain and not self._more_than_poppler(0):
                 try:
                     if plain:
-                        if marked:
+                        if self._more_than_poppler(0):
                             common.write_over(target, lambda tmp: self._annotate(0, tmp))
                         else:
-                            common.write_over(target, lambda tmp: shutil.copyfile(self.sources[0]["path"], tmp))
+                            common.write_over(target, lambda tmp: shutil.copyfile(self.source_path(0), tmp))
                     else:
                         self._write_qpdf(target)
                     return
-                except (RuntimeError, ValueError, KeyError, IndexError, TypeError, OSError) as e:
+                except (RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError, OSError) as e:
+                    if any(s["form"] for s in self.sources):    # drawn again, its form would be gone
+                        raise RuntimeError("Something in this PDF is damaged, and saving it would lose its form. Print it "
+                                           "to a file instead to keep what you see.") from e
                     print("kite-preview: qpdf failed (%s); drawing the pages" % e, file=sys.stderr)
             if plain and all(a[0] == "note" for _s, _i, a in self.pdf_annots()):
                 try:
@@ -593,7 +637,7 @@ def make_app():
             try:
                 folder = os.path.dirname(os.path.abspath(target))
                 for n, s in enumerate(self.sources):
-                    if any(a[0] == n for a in self.pdf_annots()):
+                    if self._more_than_poppler(n):
                         fd, tmp = tempfile.mkstemp(prefix=".kite-preview-", suffix=".pdf", dir=folder)
                         os.close(fd)
                         temps.append(tmp)
@@ -623,8 +667,7 @@ def make_app():
                 surf = None
                 cr = None
                 for src, idx, rot in pages:
-                    page = docs[src].get_page(idx)
-                    w, h = page.get_size()
+                    w, h = self.pdf_size(src, idx)
                     W, H = pv.rotated_size(w, h, rot)
                     if surf is None:
                         surf = cairo.PDFSurface(tmp, W, H)
@@ -633,7 +676,7 @@ def make_app():
                         surf.set_size(W, H)
                     cr.save()
                     rotate_ctx(cr, rot, w, h)
-                    page.render_for_printing(cr)
+                    draw_page(cr, self.sources[src], docs[src], idx, self.values_of(src), printing=True)
                     for s_, i_, a in annots:
                         if (s_, i_) == (src, idx):
                             draw_annot(cr, a)
