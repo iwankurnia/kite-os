@@ -770,7 +770,7 @@ class Status:
             return
         for signal in ("notify::nm-running", "notify::primary-connection",
                        "notify::activating-connection", "notify::wireless-enabled",
-                       "notify::connectivity", "notify::connectivity-check-enabled",
+                       "notify::connectivity", "notify::connectivity-check-enabled", "notify::metered",
                        "device-added", "device-removed"):
             self.client.connect(signal, lambda *_a: self.update_network())
         try:

@@ -61,6 +61,14 @@ def is_in_use(app):
     return app["profile"] != store.DEFAULT or app["brave"] == person_in_use()
 
 
+def several():
+    """Has the person's own Brave more than one person? By the folders it has for them."""
+    try:
+        return sum(n == "Default" or n.startswith("Profile ") for n in os.listdir(home())) > 1
+    except OSError:
+        return False
+
+
 def person_in_use():
     """The folder of the person that was used last in the person's own Brave ("Default", mostly; it has several for a
     family). The only thing that is read of Brave's."""
@@ -147,6 +155,7 @@ def renderers(profile):
     return found
 
 
+WORKED = 0.05                   # s: more than an empty one does
 YOUNG = 0.5                     # s of processor: a process that has used less until now has no page yet
 
 
@@ -157,6 +166,15 @@ def page_of(before, after):
     worked = {p: used - before.get(p, 0) for p, used in after.items()}
     fresh = [p for p in worked if before.get(p, 0) < YOUNG]
     return max(fresh or worked, key=worked.get, default=0)
+
+
+def page_after(before, first, second):
+    """page_of() with two looks, FIRST some 3 s after the window came and SECOND some 8 s: (pid, has it ended). What had
+    worked at the first is the page, whatever a tab does that somebody opens in between; the second is for a slow start."""
+    page = page_of(before, first)
+    if page and first[page] - before.get(page, 0) >= WORKED:
+        return (page, False) if page in second else (0, True)
+    return page_of(before, {p: used for p, used in second.items() if p in first} or second), False
 
 
 # ------------------------------------------------------- a further one --
@@ -196,6 +214,7 @@ def prepare(profile):
             except OSError:
                 pass
     if os.path.exists(os.path.join(top, "Local State")):
+        permit(profile)
         return
     # it ends with its last window, and one person with three profiles is not three people to Brave's counting
     _set(os.path.join(top, "Local State"), {
@@ -203,6 +222,24 @@ def prepare(profile):
         "brave": {"p3a": {"enabled": False, "notice_acknowledged": True}, "stats": {"reporting_enabled": False}}})
     _set(os.path.join(top, store.profile_folder(profile), "Preferences"), {
         "profile": {"name": one["name"] if one else ""}, "browser": {"has_seen_welcome_page": True}})
+    permit(profile)
+
+
+def permit(profile):
+    """The sites of the apps in a further profile may send messages: its folder is KiteOS's own, so nobody need be asked
+    there, as in 2026.12.24. Written while its Brave does not run (it would write over it), and only for a site that has no
+    entry yet: what a person has chosen in Brave stays. The app's record says that it is so (store.may_send())."""
+    apps = [a for a in store.in_profile(profile) if not store.may_send(a)] if profile != store.DEFAULT else []
+    if not apps or main_of(store.profile_dir(profile)):
+        return
+    path = os.path.join(store.profile_dir(profile), store.profile_folder(profile), "Preferences")
+    have = store.read_json(path)
+    for key in ("profile", "content_settings", "exceptions", "notifications"):
+        have = have.get(key) if isinstance(have.get(key), dict) else {}
+    _set(path, {"profile": {"content_settings": {"exceptions": {"notifications": {
+        origin(a["url"]): {"setting": 1} for a in apps if origin(a["url"]) not in have}}}}})
+    for app in apps:
+        store.change(app["id"], allowed=store.where(app))
 
 
 def _set(path, wanted):

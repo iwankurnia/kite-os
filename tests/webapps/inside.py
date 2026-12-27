@@ -120,14 +120,42 @@ site = subprocess.Popen(SITE)
 subprocess.run("printf pw | gnome-keyring-daemon --replace --unlock --components=secrets", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
 allow(brave.home(), "Default")
-work = store.new_profile("Work")["id"]
-brave.prepare(work)
-allow(store.profile_dir(work), store.profile_folder(work))
+work = store.new_profile("Work")["id"]           # (nothing is allowed there by hand: KiteOS does it)
+
+
+def typing(text):
+    names = {":": ("KEY_LEFTSHIFT", "KEY_SEMICOLON"), "/": ("KEY_SLASH",), " ": ("KEY_SPACE",), "\n": ("KEY_ENTER",)}
+    for c in text:
+        keys(*names.get(c, ("KEY_" + c.upper(),)))
+        time.sleep(0.02)
+
+
+def front(view):
+    subprocess.run(["kite-wf", "call", "window-rules/focus-view", json.dumps({"id": view["id"]})], stdout=subprocess.DEVNULL)
+    time.sleep(0.5)
+
+
+def press(view, x, y):
+    g = view["geometry"]
+    for call, more in (("move_cursor", {"x": float(g["x"] + x), "y": float(g["y"] + y)}), ("feed_button", {"combo": "BTN_LEFT", "mode": "full"})):
+        subprocess.run(["kite-wf", "call", "stipc/" + call, json.dumps(more)], stdout=subprocess.DEVNULL)
+        time.sleep(0.2)
+
+
+def ordinary():
+    return next((v for v in windows() if v["app-id"] == "brave-browser"), None)
+
+
+def brave_itself(path):
+    subprocess.Popen(["brave-browser-stable", "http://localhost:%d%s" % (PORT, path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return until(ordinary, 40)
+
+
 try:
     print("== windows")
     app("chat1", profile="default")
     app("room1", path="/room/7", profile="default")
-    app("chat2", profile=work)
+    app("chat2", profile=work, allowed="")
     started = time.monotonic()
     run("open", "chat1")
     view = until(lambda: window_of("chat1"), 40)
@@ -142,6 +170,7 @@ try:
     until(lambda: len(pages()) >= 2, 60)
     seen = pages()[0]
     say(seen["perm"] == "granted" and seen["vis"] == "visible", "the page is a page like any other")
+    say(store.may_send(store.load("chat2")) and all(p["perm"] == "granted" for p in pages()), "in a further profile the site may send without being asked")
     subprocess.run([PROGRAM, "stop", "chat2"])
     subprocess.run([PROGRAM, "stop", "room1"])  # (two apps of one address in one Brave: nobody could tell whose it is)
     write("From a window")
@@ -355,6 +384,150 @@ try:
     for ident in ("blink1", "renew1"):
         store.remove(ident)
     say(until(lambda: main() is None and main(work) is None, 15), "removed, their windows go")
+
+    print("== a permission")
+    app("perm1", "/permission", profile="default", allowed="")
+    run("open", "perm1")
+    view = until(lambda: window_of("perm1"), 40)
+    until(lambda: "asked=" in log(), 20)
+    time.sleep(3)
+    press(view, 298, 164)                       # "Remember my decision", its list: forever is the last of four
+    time.sleep(0.5)
+    press(view, 298, 291)
+    time.sleep(0.5)
+    press(view, 347, 214)                       # Allow
+    say(until(lambda: "answer=granted" in log(), 5), "Brave's question has its places where the page's words say")
+    subprocess.run([PROGRAM, "stop", "perm1"])
+    until(lambda: main() is None, 10)
+    time.sleep(35)
+    count = log().count("before=granted")
+    store.change("perm1", allowed="default/Default", close_after=15)
+    subprocess.run([PROGRAM, "check", "perm1", "--now"], timeout=60)
+    say(log().count("before=granted") == count + 1 and store.state("perm1")["result"] != "asks", "forever: half a minute after its window has gone it still may")
+
+    print("== a Brave that stands still")
+    theirs = brave_itself("/latin")
+    time.sleep(3)
+    before = main()
+    os.kill(before, signal.SIGSTOP)             # (one that the compositor has not noticed yet stands still like this one)
+    real, away.answers = away.answers, lambda _pid: True
+    app("late1", "/inside", profile="default", close_after=15)
+    started = time.monotonic()
+    try:
+        away.start(store.load("late1"))
+        gave_up = False
+    except away.Gone:
+        gave_up = True
+    away.answers = real
+    say(gave_up and 9 < time.monotonic() - started < 14, "a start that nobody answers is ended after %.0f s" % (time.monotonic() - started))
+    time.sleep(14)
+    say(os.path.exists("/proc/%d" % before) and main() == before, "and the person's Brave is there after Chromium's 20 s")
+    started = time.monotonic()
+    code = subprocess.run([PROGRAM, "check", "late1", "--now"], timeout=60, stderr=subprocess.DEVNULL).returncode
+    say(code == 4 and time.monotonic() - started < 5, "one that is seen to stand still is not asked at all")
+    os.kill(before, signal.SIGCONT)
+    say(until(lambda: any(v["id"] == theirs["id"] for v in windows())) and main() == before, "it goes on with its window")
+    time.sleep(8)
+    for view in windows():
+        if view["app-id"].startswith("brave-localhost"):
+            close(view)
+
+    print("== opened after a check that gave up")
+    if not ordinary():
+        brave_itself("/latin")
+        time.sleep(3)
+    app("late1", "/inside", profile="default", close_after=15)
+    pid = main()
+    code = subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path[:0]=%r; from kitewebapps import away, store; away.COMES = 1; "
+                           "away.start = lambda _app: type('P', (), {'poll': lambda _s: None})(); print(away.check(store.load('late1')))" % (sys.path[:2],)], stdout=subprocess.PIPE, text=True, timeout=60).stdout.split()[-1]
+    time.sleep(3)
+    started = time.monotonic()
+    run("open", "late1")
+    say(code == "broken" and until(lambda: window_of("late1"), 8) and main() == pid, "the first click opens it (%s, then %.1f s)" % (code, time.monotonic() - started))
+    subprocess.run([PROGRAM, "stop", "late1"])
+
+    print("== Relaunch")
+    if not ordinary():
+        brave_itself("/latin")
+        time.sleep(3)
+    app("keep1", "/room/9", background="always", profile="default")
+    say(until(lambda: is_away("keep1"), 60), "connected")
+    time.sleep(3)
+    seen_any = []
+    for turn in range(2):
+        before = main()
+        front(ordinary())
+        keys("KEY_LEFTCTRL", "KEY_L")
+        time.sleep(0.4)
+        typing("brave://restart\n")
+        until(lambda: main() not in (None, before), 25)
+        until(lambda: window_of("keep1") or is_away("keep1"), 25)
+        time.sleep(4)
+        seen_any.append((main() != before, bool(is_away("keep1")), bool(window_of("keep1"))))
+        until(ordinary, 10)
+        time.sleep(4)
+    say(seen_any == [(True, True, False)] * 2, "started again by itself, twice, the connected app is away each time: %s" % seen_any)
+    store.remove("keep1")
+    if ordinary():
+        close(ordinary())
+    until(lambda: main() is None, 15)
+
+    print("== pop-outs after a crash")
+    crash = store.new_profile("Crash")["id"]
+    app("pop01", "/pop", profile=crash)
+    run("open", "pop01")
+    until(lambda: window_of("pop01"), 40)
+    time.sleep(3)
+    os.kill(main(crash), signal.SIGSEGV)
+    until(lambda: not window_of("pop01"), 5)
+    until(lambda: window_of("pop01"), 30)
+    time.sleep(2)
+    subprocess.run([PROGRAM, "brave", crash, "http://localhost:%d/latin" % PORT])
+    until(ordinary, 20)
+    time.sleep(8)
+    stay = []
+    for turn in range(2):
+        own = min((v for v in windows() if "__pop-" in v["app-id"]), key=lambda v: v["id"])
+        front(own)
+        had = {v["id"] for v in windows()}
+        press(own, 200, 300)
+        new = until(lambda: next((v for v in windows() if v["id"] not in had), None), 8)
+        time.sleep(6)
+        stay.append(bool(new) and any(v["id"] == new["id"] for v in windows()))
+    say(stay == [True, True], "a page's own windows stay, the first after a crash too: %s" % stay)
+    for view in windows():
+        if "__pop-" in view["app-id"] or view["app-id"] == "brave-browser":
+            close(view)
+    until(lambda: main(crash) is None, 15)
+
+    print("== typed in, and Battery saver begins")
+    app("draft1", "/draft", background="always", saver="off", profile="default")
+    app("idle1", "/inside", background="always", saver="off", profile="default")
+    say(until(lambda: is_away("draft1") and is_away("idle1"), 90), "two are connected")
+    run("open", "draft1").wait(10)
+    view = until(lambda: window_of("draft1"))
+    time.sleep(2)
+    press(view, 200, 200)
+    typing("hello")
+    time.sleep(1)
+    close(view)
+    until(lambda: is_away("draft1"))
+    with open("/run/kite/power", "w") as f:
+        f.write("saving\n")
+    say(until(lambda: not is_away("idle1"), 15), "the one that nobody has used is closed")
+    time.sleep(6)
+    say(is_away("draft1") and not window_of("draft1") and store.state("draft1")["kept"], "the one with something typed in it stays, and does not come up")
+    with open("/run/kite/power", "w") as f:
+        f.write("ac\n")
+    say(until(lambda: is_away("idle1") and not store.state("draft1")["kept"], 30), "and afterwards both are there")
+    store.change("draft1", background="off")
+    say(until(lambda: window_of("draft1"), 15), "switched off by the person, it comes up with its question")
+    store.remove("idle1")
+    keys("KEY_ENTER")
+    time.sleep(1)
+    if main():
+        os.kill(main(), signal.SIGTERM)
+    until(lambda: main() is None, 10)
 
     print("== somebody else in Brave")
     subprocess.Popen(["brave-browser-stable", "--profile-directory=Profile 1", "--no-first-run", "http://localhost:%d/latin" % PORT],

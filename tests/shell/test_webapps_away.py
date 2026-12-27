@@ -305,7 +305,8 @@ def test_a_page_that_asks_something_unseen_ends_the_check(world, sign):
     before = time.monotonic()
     assert away.check(app) == rules.ASKS and time.monotonic() - before < 5
     t.join()
-    assert world.views == {} and [t for t, _b in world.told] == ["Chat has a question for you"] and store.state("chat1")["asks"]
+    title = "Chat has a question for you" if sign == "asks" else "Chat asks for a permission"
+    assert world.views == {} and [t for t, _b in world.told] == [title] and store.state("chat1")["asks"]
 
 
 def test_nothing_unseen_before_somebody_has_said_so(world):
@@ -316,7 +317,7 @@ def test_nothing_unseen_before_somebody_has_said_so(world):
 
 
 def test_a_page_whose_process_has_gone_is_no_quiet_one(world, monkeypatch):
-    monkeypatch.setattr(away.Window, "KNOWN", 0.3)
+    monkeypatch.setattr(away.Window, "LOOKS", (0.1, 0.4))
     app = app_in(close_after=20, sooner=False)
 
     def out_of_memory():
@@ -360,15 +361,99 @@ def test_a_window_that_comes_late_is_still_expected(world, monkeypatch):
     assert [d["seconds"] for m, d in world.log if m == "kite-away/expect"] == [away.EXPECTED] and away.EXPECTED > 10 * 25
     number = world.open(app_id=store.window_class(app), title="Chat", pid=1, leave=os.path.join(os.environ["HOME"], "x"))
     assert number in world.away
-    # but a person who opens the app meanwhile gets it
-    assert away.opening("chat1")[0] == "unseen"
     away.close(app)
+    # a person who opens the app after that gets a window, at the first click
+    assert away.opening("chat1")[0] == ""
     away.call(away.EXPECT, app_id=store.window_class(app), seconds=away.EXPECTED)
-    count = len(starts())
+    monkeypatch.delenv("NO_WINDOW")
     away.open_seen(app)
-    number = world.open(app_id=store.window_class(app), title="Chat", pid=1, leave=os.path.join(os.environ["HOME"], "x"))
-    assert number not in world.away and len(starts()) == count and away.opening("chat1")[0] == "person"
-    brave.end(PROFILE["id"])
+    soon(world.mapped)
+    assert not world.away
+
+
+def test_a_click_while_a_check_opens_the_window(world, monkeypatch):
+    """The window that is coming is theirs; and when it does not come after all, another one does."""
+    app = app_in()
+    away.start(app_in("mail1", url="https://mail.example.org/"))
+    soon(world.mapped)
+    away.call(away.EXPECT, app_id=store.window_class(app), seconds=away.EXPECTED)
+    away.is_opening("chat1", "unseen")
+    count = len(starts())
+    t = threading.Timer(0.7, lambda: away.start(app))
+    t.start()
+    away.open_seen(app)
+    t.join()
+    assert away.where(app) == "open" and len(starts()) == count + 1
+    away.close(app, wait=2)
+    away.is_opening("chat1", "unseen")
+    monkeypatch.setattr(away, "SOON", 0.5)
+    away.open_seen(app)
+    soon(lambda: away.where(app) == "open")
+    assert len(starts()) == count + 2
+
+
+# ---- the person's Brave stands still
+def still(monkeypatch, tmp_path):
+    """A Brave that runs, and a start that waits for its answer, as Chromium's does before it takes the other for dead."""
+    script = tmp_path / "stuck"
+    script.write_text("#!/bin/bash\nsleep 60 &\necho $$ $! > %s\nwait\n" % (tmp_path / "stuck.pids"))
+    script.chmod(0o755)
+    monkeypatch.setenv("KITE_WEBAPPS_BROWSER", str(script))
+    return lambda: [int(p) for p in (tmp_path / "stuck.pids").read_text().split()]
+
+
+def test_a_start_that_nobody_answers_is_ended_long_before_it_ends_the_persons_brave(world, monkeypatch, tmp_path):
+    away.start(app_in("mail1", url="https://mail.example.org/"))
+    soon(world.mapped)
+    there = brave.processes(PROFILE["id"])
+    pids = still(monkeypatch, tmp_path)
+    monkeypatch.setattr(away, "HANDS_OVER", 1)
+    app = app_in(background="times")
+    before = time.monotonic()
+    assert away.check(app) == rules.BROKEN and time.monotonic() - before < 6 and store.state("chat1")["result"] == rules.BROKEN
+    soon(lambda: not any(os.path.exists("/proc/%d" % p) and "Z" not in open("/proc/%d/stat" % p).read().rsplit(")", 1)[1][:3] for p in pids()))
+    assert brave.processes(PROFILE["id"]) == there                      # the other one is as it was
+    assert away.begin(app) is False
+    with pytest.raises(away.Gone, match="does not answer"):
+        away.open_seen(app)
+    assert away.opening("chat1")[0] == "" and away.HANDS_OVER == 1
+
+
+def test_ten_seconds_are_less_than_chromiums_twenty():
+    assert away.HANDS_OVER <= 10
+
+
+def test_a_start_that_is_the_browser_itself_is_left_alone(world, monkeypatch, tmp_path):
+    """The one that ran ended just then, and ours has taken its place."""
+    pids = still(monkeypatch, tmp_path)
+    monkeypatch.setattr(away, "HANDS_OVER", 0.5)
+    child = away.run([brave.find()], PROFILE["id"])
+    soon(lambda: (tmp_path / "stuck.pids").exists() and len(pids()) == 2)
+    monkeypatch.setattr(away, "_main", lambda _profile: pids()[1])
+    away._hand_over(child, PROFILE["id"])
+    assert child.poll() is None
+    os.killpg(child.pid, 9)
+    child.wait()
+
+
+def test_one_that_is_known_to_stand_still_is_not_even_asked(world, monkeypatch):
+    away.start(app_in("mail1", url="https://mail.example.org/"))
+    soon(world.mapped)
+    main = away._main(PROFILE["id"])
+    assert away.answers(main)
+    count = len(starts())
+    monkeypatch.setattr(world, "hung", [{"pid": main}], raising=False)
+    with pytest.raises(away.Gone):
+        away.start(app_in())
+    world.hung = []
+    os.kill(main, 19)                                                   # (the pretended one, in this test's own folder)
+    try:
+        soon(lambda: not away.answers(main))
+        with pytest.raises(away.Gone):
+            away.start(app_in())
+    finally:
+        os.kill(main, 18)
+    assert len(starts()) == count
 
 
 def test_pressed_twice_it_opens_once(world):

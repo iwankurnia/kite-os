@@ -37,7 +37,7 @@ class Compositor:
         self.views, self.away, self.expected, self.watchers, self.log = {}, set(), {}, {}, []
         self.stubborn = False           # windows ask whether to leave the page
         self.question = False
-        self.able = True
+        self.able, self.hung = True, []
         self.signs = {}                 # view id -> {"asks": True} or {"popup": True}
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.bind(path)
@@ -79,6 +79,8 @@ class Compositor:
             return [dict(v, away=n in self.away) for n, v in self.views.items()]
         if name == "kite-away/list":
             return self.state()
+        if name == "kite-hang/state":
+            return {"hung": [], "views": self.hung}
         if name == "list-methods":
             return {"methods": ["window-rules/list-views"] + ["kite-away/" + m for m in ("list", "watch", "expect", "put", "bring", "keep", "close") if self.able]}
         if name in ("window-rules/events/watch", "kite-away/watch"):

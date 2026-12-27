@@ -439,6 +439,7 @@ STATE = {"when": 0, "took": 0, "result": "", "messages": 0, "failed": 0, "told":
          "usual": 0,            # s that a check of it takes, mostly
          "opened": False,       # its window has been opened once: where to allow messages has been said
          "asks": 0,             # when its page asked something that nobody saw: no window unseen before a person has opened it
+         "kept": False,         # connected though it would be paused: somebody has used its window
          "told_out": 0,         # when it was said last that it wants a sign-in
          "ended": 0,            # when a person ended it (Start, Task Manager)
          "proved": False}       # a message or a count has come from it before: it can tell when there is something

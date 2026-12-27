@@ -12,8 +12,7 @@ EXPLAINED = {
 }
 
 OFTEN = "KiteOS opens it for a moment where you do not see it, so that it can tell you what is new."
-HISTORY = ("Brave counts each time as a visit: it is in your history, and “Reopen closed tab” may open the app. In a Brave that you "
-           "use all day Stay connected does without that and takes little more than the page itself.")
+HISTORY = "Each check is in Brave's history, and “Reopen closed tab” may open the app. Stay connected does without."
 CONNECT_INSTEAD = ("%s takes %s for each check. To stay connected takes about as much power as looking so often, and its messages "
                    "come at once. It keeps its memory for that.")
 CHATTY = 40                     # s: what takes so long has a chat's open connection
@@ -164,10 +163,14 @@ def taken(other, profile_id):
         other["name"], store.profile_name(profile_id))
 
 
-FIRST_OPEN = ("Before KiteOS may open %s unseen, it has to be allowed to send messages. Open it, and choose Allow when it asks. "
-              "(Some ask only after you have signed in, or in their settings.)")
-THEN_SAY = "%s may send messages now?"
-STAYED = "Its window asks something first, and is in front of you now. Answer it there, close the window, and try again."
+CHOOSE = "At “Remember my decision” choose forever, then Allow."      # (in the order one meets it in Brave's question)
+FIRST_OPEN = ("KiteOS looks into %s unseen only when it may send messages. Open it. When Brave asks whether it may show notifications: at "
+              "“Remember my decision” choose forever, then Allow. (Some sites ask after the sign-in only, or in their settings.)")
+THEN_SAY = "Did you choose forever, and Allow?"
+WAITS = "Waits for you: open it once"
+STAYED = "Its window asks something. Answer it there, close the window, then try again."
+SILENT = "Off: none are shown. While a window of Brave's own is open, they may still come in Brave's name."
+KEPT = "Stays connected though it would be paused now: you have used it, and what you typed in it would be lost."
 
 
 def name_for(name, url, profile, taken):
@@ -191,15 +194,22 @@ def move(app, to, new=False):
             "Its window closes. %s What the site has stored in “%s” stays there, so you can move it back." % (there, was), "Move")
 
 
-def asking(app):
-    """(title, text): its page asked something while nobody saw it."""
+def asking(app, permission=False):
+    """(title, text): its page asked something while nobody saw it. PERMISSION: it was Brave's own question, though a
+    person had said that it is allowed."""
+    if permission:
+        return "%s asks for a permission" % app["name"], (
+            "Open it to answer. Is it about notifications again, the last permission ended with its window. " + CHOOSE)
     return "%s has a question for you" % app["name"], "Open it to answer. Until then KiteOS does not look into it."
+
+
+def stands_still(app):
+    return "%s could not be opened" % app["name"], "Brave does not answer. Wait a moment, or end it in Task Manager."
 
 
 def allow(app):
     """(title, text), once, when an app is opened for the first time: Brave asks, and only Brave knows the answer."""
-    return "Messages from %s" % app["name"], ("When Brave asks whether it may show notifications, choose Allow. Without that "
-                                              "its messages do not come.")
+    return "Messages from %s" % app["name"], "When Brave asks whether it may show notifications: " + CHOOSE[0].lower() + CHOOSE[1:]
 
 
 # ------------------------------------------- how long a check may last --
