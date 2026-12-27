@@ -62,7 +62,9 @@
 #include <time.h>
 
 #define TICK 5u              /* ms between two looks at the screen while the console may clear it */
-#define SETTLE 60u           /* ms after the console got the screen until the picture is drawn once more */
+/* ms after the console got the screen: then the whole picture is drawn again */
+static const unsigned settle_at[] = {20, 60, 150};
+#define SETTLES (sizeof(settle_at) / sizeof(settle_at[0]))
 #define SLOWEST 100u         /* ms: the longest it sleeps */
 #ifndef AFTER
 #define AFTER 3000u          /* ms it goes on once a compositor has the screen */
@@ -254,6 +256,8 @@ static void screen_map(struct screen *screen)
 	screen->map_size = screen->map ? size : 0;
 }
 
+static int mapped;                   /* something was put there through the mapping since the last fsync() */
+
 static int screen_put(const struct screen *screen, const uint8_t *from, size_t size, off_t at)
 {
 	if (fb_write(screen->fd, from, size, at) == (ssize_t)size)
@@ -267,6 +271,7 @@ static int screen_put(const struct screen *screen, const uint8_t *from, size_t s
 	}
 
 	memcpy(screen->map + at, from, size);
+	mapped = 1;
 	return 1;
 }
 
@@ -350,6 +355,12 @@ static int draw(const struct screen *screen, const struct kite_cover *cover, uin
 		{
 			return 0;
 		}
+	}
+
+	if (mapped)
+	{
+		mapped = 0;
+		fsync(screen->fd);             /* to the screen now, not in 50 ms (fb_deferred_io_fsync()) */
 	}
 
 	return 1;
@@ -546,8 +557,8 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 	uint64_t since     = 0;            /* when the console got it */
 	/* What was drawn while a compositor had the screen is in the framebuffer's memory, as the probes see, but the
 	 * kernel never carried it to the screen: stripes, then the spinner alone (filmed, 2026-12-27). So everything is
-	 * drawn again when the console gets it, and once more when that is over. */
-	uint64_t settle    = 0;
+	 * drawn again when the console gets it, and while the kernel is still changing over. */
+	size_t settled     = SETTLES;
 	int whole          = 1;            /* everything is to be drawn */
 	int hush           = screen.map && (state_fd >= 0);       /* keep the console from drawing */
 	uint32_t shown = 0, again = 0;
@@ -609,14 +620,14 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 				since = now;
 				again = 0;
 				whole = 1;
-				settle = now + SETTLE;
+				settled = 0;
 			}
 
 			taken = 0;
-			if (settle && (now >= settle))
+			if ((settled < SETTLES) && (now - since >= settle_at[settled]))
 			{
-				whole  = 1;
-				settle = 0;
+				whole = 1;
+				settled++;
 			}
 		}
 
