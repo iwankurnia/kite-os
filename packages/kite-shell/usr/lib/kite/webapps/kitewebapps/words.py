@@ -1,0 +1,65 @@
+"""What is said to a person about web apps, in one place."""
+from . import fetch, rules, store
+
+BACKGROUND = ((store.OFF, "Off"), (store.TIMES, "Now and then"), (store.ALWAYS, "Stay connected"))
+
+LOOK_UP = {
+    fetch.ADDRESS: "This is not a web address. One looks like this: chat.example.org",
+    fetch.UNREACHABLE: "This site cannot be reached. Look at the address and your connection.",
+    fetch.UNSAFE: "This site has no safe connection that this computer trusts.",
+    fetch.REFUSED: "The site does not say what it is called. Give the app a name yourself.",
+    fetch.CIRCLES: "The site sends its visitors round in circles. It may still work as an app.",
+    fetch.TOO_LARGE: "The site does not say what it is called. Give the app a name yourself.",
+    fetch.NOT_A_PAGE: "This address is a file, not a page. It may still work as an app.",
+}
+
+REASON = {
+    rules.WINDOW: "It is open.", rules.OFFLINE: "You are not connected.",
+    rules.SIGN_IN: "The network wants you to sign in first.", rules.METERED: "Paused: this connection is paid by use.",
+    rules.KEYRING: "Paused until your passwords are unlocked. Open the app once.",
+    rules.SAVER: "Paused in Battery saver.", rules.NO_BROWSER: "Paused: there is no browser for it.",
+}
+
+
+def failing(app, result):
+    """(title, text) after three checks in a row that came to nothing."""
+    if result == rules.SIGNED_OUT:
+        return "%s wants you to sign in again" % app["name"], "Until then it cannot look for messages in the background."
+    return "%s cannot be reached" % app["name"], "Its last three checks did not get through. KiteOS keeps trying."
+
+
+def seconds(took):
+    took = max(1, int(round(took)))
+    if took < 60:
+        return "%d second%s" % (took, "" if took == 1 else "s")
+    minutes, rest = divmod(took, 60)
+    return "%d minute%s" % (minutes, "" if minutes == 1 else "s") + (" %d seconds" % rest if rest else "")
+
+
+def size(n):
+    return "%.1f MB" % (n / 1e6) if n >= 100_000 else "%d KB" % max(1, round(n / 1000))
+
+
+def last_check(state, clock):
+    """"Last check 14:02, 25 seconds, 1.2 MB": the state's line; CLOCK(unix time) writes the time."""
+    if not state["when"]:
+        return "Not checked yet"
+    line = "Last check %s, %s" % (clock(state["when"]), seconds(state["took"]))
+    if state["bytes"]:
+        line += ", " + size(state["bytes"])
+    if state["messages"]:
+        line += ", %d message%s" % (state["messages"], "" if state["messages"] == 1 else "s")
+    ends = {rules.UNREACHABLE: "the site could not be reached", rules.SIGNED_OUT: "it asked for your sign-in",
+            rules.CUT: "it was cut off", rules.BROKEN: "it did not work", rules.LIMIT: "it took all its time"}
+    return line + (". " + ends[state["result"]].capitalize() if state["result"] in ends else "")
+
+
+def connected(state, clock):
+    """The same for an app that stays connected."""
+    if state["running"] != "stay":
+        return "Not connected now"
+    if state["result"] == rules.UNREACHABLE:
+        return "The site cannot be reached. It is tried again when the connection is back."
+    if state["result"] == rules.SIGNED_OUT:
+        return "Waiting for your sign-in: open the app"
+    return "Connected since %s" % clock(state["started"])
