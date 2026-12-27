@@ -62,6 +62,9 @@ class Heard:
 
 def taskbar(c):
     """The windows a taskbar is told of now, by title."""
+    if hasattr(c, "taskbar"):
+        c.sync()
+        return c.taskbar[1]
     names = {}
     manager = c.bind(c.foreign.ZwlrForeignToplevelManagerV1, 3)
 
@@ -69,7 +72,7 @@ def taskbar(c):
         handle.dispatcher["title"] = lambda h, title: names.__setitem__(h, title)
         handle.dispatcher["closed"] = lambda h: names.pop(h, None)
     manager.dispatcher["toplevel"] = here
-    c.taskbar = manager             # (or it goes with this function, and hears nothing more)
+    c.taskbar = manager, names      # (or it goes with this function, and the connection breaks)
     c.sync()
     c.sync()
     return names
@@ -413,7 +416,7 @@ def away_crowd(s):
     for i in range(12):
         ask("kite-away/keep", app_id=f"a{i}", on=False)
     s.settle()
-    s.ok("nothing is left of it", ask("kite-away/list") == {"away": [], "keep": []})
+    s.ok("nothing is left of it", ask("kite-away/list") == {"away": [], "keep": [], "own": {}}, str(ask("kite-away/list")))
     s.window("after", GREEN, (100, 100, 480, 320))
     s.ok("a window opens as ever", share(s.picture(), GREEN) > 0.05)
 
@@ -557,6 +560,24 @@ def on_a_screen_or_not(s):
     s.ok("the keyboard stays", ask("window-rules/get-focused-view")["info"]["title"] == "red")
     bring()
     s.ok("where it was before the full screen", s.view("chat")["geometry"] == place, f"{s.view('chat')['geometry']} {place}")
+    chat.top.set_fullscreen(None)
+    chat.surface.commit()
+    s.settle()
+    put()
+    chat.top.unset_fullscreen()
+    chat.surface.commit()
+    s.windows.pop("chat")                       # as Brave: it has heard, and draws nothing while nobody sees it
+    for _ in range(60):
+        s.settle(1)
+        s.c.sync()
+        if chat.serial is not None:
+            chat.xs.ack_configure(chat.serial)
+            chat.surface.commit()
+            chat.serial = None
+        time.sleep(0.015)
+    s.windows["chat"] = chat
+    ask("kite-away/bring", view_id=chat.id)
+    s.ok("the same when it has not drawn meanwhile", s.settle() or state() == HERE and s.view("chat")["geometry"] == place, f"{s.view('chat')['geometry']} {place}")
     put()
     chat.top.set_fullscreen(None)
     chat.surface.commit()

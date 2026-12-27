@@ -276,7 +276,10 @@ class kite_away : public wf::plugin_interface_t
             const bool left = was.placed && !was.floating; // the full screen, while it was away
             if (was.placed)
             {
-                at = left ? screens::spot_of(at, 0, width).at : rect_t{was.spot.at.x, was.spot.at.y, at.width, at.height};
+                // (A browser that nobody sees does not draw, and so did not take the size it was given back.)
+                const auto windowed = wf::get_core().default_wm->get_last_windowed_geometry(view);
+                at = left ? screens::spot_of(rect(windowed.value_or(before)), 0, width).at :
+                    rect_t{was.spot.at.x, was.spot.at.y, at.width, at.height};
             }
 
             if (!was.placed || left || !(from == wa))
