@@ -37,6 +37,7 @@ class Leaving(Gtk.DrawingArea):
         if self.picture is None:
             return False
         self.begun = time.monotonic()
+        window.set_cursor(Gdk.Cursor.new_for_display(window.get_display(), Gdk.CursorType.BLANK_CURSOR))
         self.set_visible(True)
         self.page.reorder_overlay(self, -1)
         if not self.tick:
@@ -51,6 +52,8 @@ class Leaving(Gtk.DrawingArea):
     def back(self):
         self.begun, self.drawn_whole = None, False
         self.set_visible(False)
+        if self.page.get_window():
+            self.page.get_window().set_cursor(None)
         if self.tick:
             self.remove_tick_callback(self.tick)
             self.tick = 0
