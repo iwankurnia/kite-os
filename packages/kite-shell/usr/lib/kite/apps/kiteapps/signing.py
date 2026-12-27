@@ -14,7 +14,7 @@ from . import cameradata, common, signatures  # noqa: E402
 WHERE = "Your signatures stay on this computer, in your account only."
 WHAT = "This is a picture of your signature, not a digital signature with a certificate."
 PAD_W, PAD_H = 460, 180
-MOUSE, THIN, THICK = 2.6, 1.0, 4.4          # the line's width in pixels: without a pen's pressure, and from least to most of it
+MOUSE, THIN, THICK = 3.4, 1.4, 6.0          # the line's width in pixels: without a pen's pressure, and from least to most of it
 
 
 def preview(art, colour, width, height):
@@ -49,7 +49,8 @@ def menu(win, beside, use):
     kiteui.add_class(pop, "kite-menu")
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     box.set_border_width(10)
-    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    rows.set_border_width(3)                    # room for the focus's frame, which the scrolled part would cut
 
     def chosen(_b, art, colour):
         pop.popdown()

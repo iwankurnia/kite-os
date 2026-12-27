@@ -393,6 +393,17 @@ def make_app():
                 "sizes": [tuple(doc.get_page(i).get_size()) for i in range(count)],
                 "form": pdfform.read(doc, path, password, src), "may": pdfform.permissions(doc)}
 
+    class Held:
+        """A PDF as it was when it was opened, also once Save has put another file in its place: what was done to it can
+        still be undone, a signature moved, and the next Save starts from it again. The file goes with the last user."""
+
+        def __init__(self, path):
+            self.fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+            self.path = "/proc/%d/fd/%d" % (os.getpid(), self.fd)       # (qpdf opens it too)
+
+        def __del__(self):
+            os.close(self.fd)
+
     def draw_page(cr, source, doc, idx, values, printing=False):
         """Page IDX of DOC (SOURCE's file, with VALUES put into its form) and the values Preview draws itself."""
         page = doc.get_page(idx)
@@ -790,7 +801,7 @@ def make_app():
                 cr.paint()
                 surf.set_device_scale(k, k)
                 return surf
-            _kind, _key, source, index, rotation, scale, values = job
+            _kind, _key, source, index, rotation, scale, values, *marks = job
             doc = self._filled(source, values)
             w, h = source["sizes"][index]
             W, H = pv.rotated_size(w, h, rotation)
@@ -805,6 +816,8 @@ def make_app():
             cr.scale(scale, scale)
             rotate_ctx(cr, rotation, w, h)
             draw_page(cr, source, doc, index, values)
+            for mark in marks[0] if marks else ():
+                draw_annot(cr, mark)
             surf.flush()
             if kind == "pdf-thumb":
                 surf.set_device_scale(dots, dots)       # (as a pixbuf it was twice as large at 125 % and more)
@@ -3535,7 +3548,7 @@ def make_app():
         # -- the form, and signing --
         def about_the_form(self):
             """What somebody who opens a PDF has to know of its form and its signatures, said once."""
-            source, token = self.sources[0], self.token
+            source = self.sources[0]
             form = source["form"]
             if form is None:
                 return
@@ -3550,24 +3563,24 @@ def make_app():
             if self.pdf_view.layer.stops() and source["may"]["fill"] and not form.signed:
                 self.say("This PDF has a form: click a field, or press Tab")
             if form.signed:
-                kiteui.run_async(lambda: pdfform.signed_words(pdfform.check_signatures(source["path"], source["password"])),
-                                 lambda words: self.notice("signed", words) if token == self.token and
-                                 self.sources and self.sources[0] is source else None)
+                self.about_signatures()
+
+        def about_signatures(self):
+            """Who signed the file, and whether it was changed since."""
+            path, password, token = self.path, self.sources[0]["password"], self.token
+            kiteui.run_async(lambda: pdfform.signed_words(pdfform.check_signatures(path, password)),
+                             lambda words: self.notice("signed", words) if token == self.token else None)
 
         def can_mark(self):
             return self.kind == "pdf" and self.sources[0]["may"]["mark"]
 
         def may_fill(self):
-            if self.pdf_waits():
-                return False
             if not all(s["may"]["fill"] for s in self.sources):
                 self.say("Whoever made this PDF does not allow filling it in")
                 return False
             return True
 
         def may_mark(self):
-            if self.pdf_waits():
-                return False
             if not self.can_mark():
                 self.say("Whoever made this PDF does not allow adding to it")
                 return False
@@ -3580,7 +3593,7 @@ def make_app():
             live = self.pdf_view.layer.live
 
             def use(art, colour):
-                if self.kind != "pdf" or self.pdf_waits():
+                if self.kind != "pdf":
                     return
                 self.pdf_view.layer.place_signature(art, colour, pos, field)
                 self.say("Drag it where it belongs. The corners, or Shift with an arrow key, make it larger")
@@ -3595,7 +3608,9 @@ def make_app():
             for n, (src, idx, rot) in enumerate(self.pdf_pages()):
                 w, h = pv.rotated_size(*self.pdf_size(src, idx), rot)
                 f = min(THUMB_W / w, THUMB_H / h)
-                rows.append(((self.sources[src]["gen"], idx, rot), str(n + 1), (w * f, h * f)))
+                look = (self.pdf_view.layer.page_values(self.pdf_values(), src, idx),
+                        tuple(a for s, i, a in self.pdf_annots() if (s, i) == (src, idx)))
+                rows.append(((self.sources[src]["gen"], idx, rot, look), str(n + 1), (w * f, h * f)))
             self.sidebar.fill(rows)
 
         def thumb_job(self, n, key):
@@ -3607,7 +3622,7 @@ def make_app():
             src, idx, rot = pages[n]
             s = self.sources[src]
             return ("pdf-thumb", key, s, idx, rot, float(self.sidebar.get_scale_factor()),
-                    pv.values_of(self.pdf_view.layer.shown_values(), src))
+                    pv.values_of(self.pdf_view.layer.shown_values(), src), key[3][1])
 
         def _delivered(self, job, result):
             if job[0] == "pdf-page":
@@ -3615,17 +3630,8 @@ def make_app():
             else:
                 self.sidebar.take(job, result)
 
-        def pdf_waits(self):
-            """A PDF that is being saved is opened again after it: what was changed meanwhile would be lost."""
-            if self.writing is None or self.kind != "pdf":
-                return False
-            self.say("Wait a moment: it is being saved")
-            return True
-
         def push_pdf(self, pages=None, annots=None, keep=True, values=None, amend=False):
             """A change of the PDF. AMEND: more of the step before (the next letter of a word)."""
-            if self.pdf_waits():
-                return
             old_pages, old_annots, old_values = self.pdf_hist.state
             new_pages = tuple(pages) if pages is not None else old_pages
             (self.pdf_hist.amend if amend else self.pdf_hist.push)(
@@ -4003,6 +4009,9 @@ def make_app():
             self.pdf_view.area.queue_draw()
 
         # ------------------------------------------------------ both kinds --
+        def hist(self):
+            return self.pdf_hist if self.kind == "pdf" else self.img_hist
+
         def dirty(self):
             if self.kind == "image":
                 return self.img_hist.dirty
@@ -4011,8 +4020,6 @@ def make_app():
             return False
 
         def undo(self):
-            if self.pdf_waits():
-                return
             if self.kind == "image" and self.img_hist.can_undo:
                 before = self.image_size()
                 self.img_hist.undo()
@@ -4026,8 +4033,6 @@ def make_app():
             self.update_ui()
 
         def redo(self):
-            if self.pdf_waits():
-                return
             if self.kind == "image" and self.img_hist.can_redo:
                 before = self.image_size()
                 self.img_hist.redo()
@@ -4138,7 +4143,7 @@ def make_app():
         def save(self, then=None):
             """Save in place, then THEN() (at once when there is nothing to write)."""
             if self.writing is not None:
-                if then is not None or self.img_hist.state != self.writing_state:       # (Ctrl+S twice: once is enough)
+                if then is not None or self.hist().state != self.writing_state:       # (Ctrl+S twice: once is enough)
                     self.writing.append(lambda: self.save(then))
                 return
             if self.kind is None or not self.dirty():
@@ -4157,7 +4162,7 @@ def make_app():
                 if answer != "break":
                     return
                 self.break_it = True
-            path, kind, state = self.path, self.kind, self.img_hist.state
+            path, kind, state = self.path, self.kind, self.hist().state
             self.writing_state = state
             if kind == "image":
                 make, quality, touched = self.picture_maker(), self.settings["jpeg_quality"], pv.touched(state[0])
@@ -4165,15 +4170,21 @@ def make_app():
                 def work():
                     write_picture(make(), path, pv.format_of_path(path), quality, path, touched)
             else:
-                writer, password = self.pdf_writer(), self.sources[0]["password"]
+                if "held" not in self.sources[0]:
+                    try:
+                        held = Held(path)
+                    except OSError as e:
+                        kiteui.message(self, "Could not save “%s”" % names.base(path), gerror(e), error=True)
+                        return
+                    self.sources[0].update(held=held, path=held.path)
+                writer = self.pdf_writer()
 
                 def work():
                     writer.write_pdf(path)
-                    return read_pdf(path, password)
 
             token = self.token
 
-            def done(result):
+            def done(_result):
                 if token != self.token:
                     pass                                        # something else is open by now
                 elif kind == "image":
@@ -4184,7 +4195,7 @@ def make_app():
                     self.sidebar.request()
                     self.refresh_inspector()
                 else:
-                    self.reload_pdf(result)
+                    self.saved_pdf(state)
                 self.update_ui()
                 self.say("Saved")
                 if then is not None:
@@ -4213,27 +4224,15 @@ def make_app():
         def pdf_writer(self):
             return PdfWriter(self.sources, self.pdf_pages(), self.pdf_annots(), self.pdf_values())
 
-        def reload_pdf(self, source):
-            """After saving in place: the file now holds the edits."""
-            view, layer = self.pdf_view, self.pdf_view.layer
-            live = (layer.live.pos, layer.live.field.id) if layer.live is not None and layer.live.field is not None else None
-            layer.clear()
-            view.anchor = view._anchor()
-            self.sources = [dict(source, gen=self._new_gen())]
-            self.text_cache = {}
-            self.text_selection = None
-            self.search_hits, self.search_index = [], -1
-            view.drop_cache()
-            self.pdf_hist.reset((pv.pages_identity(source["count"]), (), {}))
-            self.refill_pages()
-            view.relayout()
+        def saved_pdf(self, state):
+            """The file has STATE now (what was changed since is still to be saved); the window goes on with the one it
+            opened."""
+            self.pdf_hist.mark_saved(state)
+            self.refill_pages()                     # the thumbnails show what is in the file
+            self.sidebar.select(self.pdf_view.current_page())
             self.notice("breaks", None)
-            self.notice("signed", None)
-            if source["form"] is not None and source["form"].signed:
-                self.about_the_form()
-            field = next((f for f in layer.fields(live[0]) if f.id == live[1]), None) if live else None
-            if field is not None:                   # Ctrl+S in the middle of a field: it goes on there
-                layer.focus(live[0], field)
+            if self.sources[0]["form"] is not None and self.sources[0]["form"].signed:
+                self.about_signatures()
             self.refresh_inspector()
 
         def export_dialog(self, then=None):
@@ -4434,7 +4433,7 @@ def make_app():
                          ("Locked", "With a password" if self.sources[0]["password"] else None)]
                 notes = len(self.pdf_annots())
                 if notes:
-                    info.append(("Your marks", "%d, not saved yet" % notes))
+                    info.append(("Your marks", "%d, not saved yet" % notes if self.dirty() else str(notes)))
             return [("General", [r for r in general if r[1]]), ("Document", [r for r in info if r[1]])]
 
         # -- the bars --

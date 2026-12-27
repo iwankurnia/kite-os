@@ -30,7 +30,7 @@ class Live:
         self.before = start if isinstance(start, str) else ""
         self.set = lambda value: None       # shows VALUE in the control
         self.mark = None                    # words on the page: their number among the annotations, None until there are any
-        self.at = None                      # ... and where they begin, on the page as it is seen
+        self.rect = None                    # its place on the page, when asked
 
 
 class Layer:
@@ -211,7 +211,7 @@ class Layer:
         def at():
             return self.pixels(live.pos, rect()) if live.pos < len(self.view.layout) else None
         live.widget.kite_at = at
-        self.live = live
+        self.live, live.rect = live, rect
         self.over.add_overlay(live.widget)
         live.widget.show_all()
         self.reveal(live.pos, rect())
@@ -484,7 +484,8 @@ class Layer:
         show(value)
         box.connect("selected-rows-changed", changed)
         box.connect("button-press-event", press)
-        live = Live(pos, scroller, box, value, field)
+        first = box.get_row_at_index(value[0] if value else 0)
+        live = Live(pos, scroller, first or box, value, field)      # (a list without a row in focus takes no keys)
         live.set = show
         return live
 
@@ -766,7 +767,7 @@ class Layer:
         view.get_accessible().set_name("Words on the page")
         self._look(view, size * self.view.page_scale(pos), pdfform.TEXT_FONT, pv.hex_to_rgb(colour))
         live = Live(pos, view, view, text)
-        live.mark, live.at = n, (x, y)
+        live.mark = n
         live.set = lambda words: self._set_lines(view, words)
 
         def rect():
@@ -866,7 +867,7 @@ class Layer:
                 self._with(self.chosen, self._sized(self.win.pdf_annots()[self.chosen][2], moving))
         elif abs(event.x - x) + abs(event.y - y) < 12:
             if kind == "field":
-                self.click(pos, what)
+                self.click(pos, what, (event.x, event.y))
             elif kind == "words":
                 self.write(pos, what)
             elif kind == "mark" and self.win.tool == "text":
@@ -879,7 +880,7 @@ class Layer:
         self.down = self.moving = None
         self.view.area.queue_draw()
 
-    def click(self, pos, field):
+    def click(self, pos, field, at):
         if field.kind == "push":
             self.win.say("Buttons in a form do nothing in Preview")
         elif field.signed:
@@ -888,6 +889,34 @@ class Layer:
             self.win.say("“%s” cannot be changed" % field.words())
         else:
             self.focus(pos, field, click=True)
+            if field.kind in ("text", "list") and self.live is not None:       # once the control has its place
+                GLib.idle_add(self._where_clicked, self.live, at, priority=GLib.PRIORITY_LOW)
+
+    def _where_clicked(self, live, at):
+        """The click that opened a field also puts the cursor there, or chooses the line of a list."""
+        if self.live is not live or live.typing:
+            return False
+        spot = self.view.area.translate_coordinates(live.widget, int(at[0]), int(at[1]))
+        if spot is None:
+            return False
+        if live.field.kind == "list":
+            box = live.widget.get_child().get_child()
+            box = box if isinstance(box, Gtk.ListBox) else live.widget.get_child()
+            row = box.get_row_at_y(spot[1])
+            if row is not None:
+                (box.unselect_row if live.field.several and row.is_selected() else box.select_row)(row)
+                row.grab_focus()
+        elif isinstance(live.entry, Gtk.TextView):
+            x, y = live.entry.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, *spot)
+            got = live.entry.get_iter_at_location(x, y)
+            buf = live.entry.get_buffer()
+            buf.place_cursor((got[1] if isinstance(got, tuple) else got) if not isinstance(got, tuple) or got[0] else buf.get_end_iter())
+        else:
+            x, _y = live.entry.get_layout_offsets()
+            _inside, index, trailing = live.entry.get_layout().xy_to_index((spot[0] - x) * Pango.SCALE, 0)
+            text = live.entry.get_text()
+            live.entry.set_position(len(text.encode()[:index].decode(errors="ignore")) + trailing if live.entry.get_visibility() else -1)
+        return False
 
     def cursor(self, pos, point):
         """The pointer's look over what is there, None for the page's own."""
@@ -947,7 +976,16 @@ class Layer:
         cr.restore()
 
     def draw_chosen(self, cr, pos):
-        """The frame and the corners of the chosen mark."""
+        """The frame and the corners of the chosen mark, a frame round words that are being typed."""
+        live = self.live
+        if live is not None and live.field is None and live.pos == pos:
+            x, y, w, h = live.rect()
+            k = 2.0 / self.view.page_scale(pos)
+            cr.set_source_rgb(0.05, 0.36, 0.85)
+            cr.set_line_width(k)
+            cr.rectangle(x - k, y - k, w + 2 * k, h + 2 * k)
+            cr.stroke()
+            return
         mark = next((a for n, a in self.marks(pos) if n == self.chosen), None)
         if mark is None:
             return
