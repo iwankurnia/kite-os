@@ -73,3 +73,40 @@ screen, Alt+F4, out of it after 9 s (stays away, back at its old place); a pop-o
 **6, pages that take all keys.** Looked for: a key that Chromium takes before the page (in an app's window none was found: F5, Shift+F5, Ctrl+F5, Ctrl+R, Alt+Left and the browser keys all went to the page first, which kept them; tried with Brave 159), the mouse's Back button (a page can take it as well, there is none for Reload, and it would need the pointer inside the page), a request over D-Bus or on the command line (we know
 of none for a window that is open), the debugging pipe (refused on the person's own profile since Chromium 136). So a page that takes all keys keeps these two. "Its own" profiles have the pipe; that would be the shell's to use.
 
+
+# Second look (the same evening, a6703752, by the auditor)
+**It can be released.** Nothing critical, high or medium is left; four small ones are new (11 to 14). First a desk was started from the unpacked packages (they are the packages: compared file by file): it comes up, and Brave runs in it.
+My scenes were run against the Wayfire with this patch 39 and these plug-ins; what was the real Brave 159 the first time was the real Brave again.
+
+| | |
+|---|---|
+| 1, the session ends | **holds**: `c_expected`, `c_child`, `a_dialog_fullscreen`, and at random |
+| 2, comes up by itself | **holds**. Brave: full screen, Alt+F4, out of it after 9 s: stays away, back at its old place and size; F11 in and out after that, and full screen kept over away and back. X11 too |
+| 3, pop-outs | **holds** in Brave. Two windows the person opened: the first is the app's own and goes away, the second closes, in whatever order. The own one ended, the second left: it closes, and the next one opened is the own |
+| 4, the taskbar's pop-up | **holds**, close button and middle click |
+| 5, a lost window | **holds**: listed, brought, back when the plug-in goes |
+| 6, pages that take all keys | stays, for the reasons given |
+| 7, a menu open | **holds**, Brave and puppet: menu closed, page reloaded, once |
+| 8, a question open | **holds**: greyed, no key; also when it comes while Back is held down |
+| 9, `alert()` while away | **holds**: `asks`, once however often the page asks (300 requests: one event), nobody disturbed. But see 11 |
+| 10, large ids | **holds** |
+
+## New, all small
+| | What | Cause and mend |
+|---|---|---|
+| 11, low | **Asked in the first three seconds, it is forgotten**: a page that calls `alert()` 2 s after it went away (as "your session has ended" may, when it is started away at sign-in) stands still, and `asks` stays false. Seen with Brave, and `[k_asks]` | kite-away.cpp, `on_attention`: too early is dropped. Remember it, and look once more after the three seconds; or drop it only for a window that was expected, never for one that was put |
+| 12, low | A dialog that is full screen *from its first commit* while its window is away is **1 x 1 pixel**, also when it is back, until its program leaves the full screen. One that asks later says full screen in its own size. (Before, this ended the session.) `[n_question]`, `[k_full]` | Patch 39's early return in `fullscreen_request()` leaves a window without a size: give it the active screen's. In `place()`, ask for the full screen for dialogs that have it noted |
+| 13, low | An away window put on a screen by `window-rules/configure-view` with `output_id` is back, but full screen or maximised in the *old* screen's size. Nothing of KiteOS does that | `on_screen` could call `place()` on the next idle |
+| 14, low | A question that gets its window only after it is there (`set_parent` later), or loses it: Back and Reload work rightly, but what is drawn may lag until the bar is drawn again | kite-decor.cpp, `question_changed`: listen to `view_parent_changed_signal` on the core as well |
+
+## What was attacked and held
+- **Full screen only noted** `[k_full]`: from maximised, from snapped (and then to where it began), in and out six times while away; on a 640 x 480 screen that has gone when it is brought; on a turned screen; turned back meanwhile. Whole and on the screen each time.
+- **Random use with up to four screens** `[k_rand]`: 40 rounds a seed, windows and dialogs that change parents, full screen, maximised, turned screens, close with keep. After each round every open window is either in `kite-away/list` and on no screen, or on one and in the taskbar. 34 seeds, 15 of them with the
+  sanitiser: never neither, never both, nothing lost (1,386 windows found away in those 15). What it did find is 12 and 13; a full-screen window in the size of another screen came up without kite-away too, less often (2 of 16 seeds).
+- **The left of the bar** `[k_bar]`: mouse, finger and pen; the first and the last pixel; the resize edges outside it, also above Back and at the corner; a pull from beside the buttons moves; a double click beside them maximises, on Back goes back twice; maximised, the screen's very corner is Back;
+  360, 260 and 200 px wide. Phone windows: their one Back, no key, and nothing where Reload would be. Languages from right to left: the bar is drawn the same in all.
+- **Sanitiser, own seeds:** crowd 71 to 76, a minute each; hostile 15 seeds; away_crowd; all scenes named here; the new scenes of away.py: nothing.
+- **Ordinary windows:** windows_move, dialog_closes, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, seen_again, picked: 123 checks, none failed. Wayfire, ms of processor / wake-ups a second, v2026.12.24 and now: idle 1.3 / 3 and 0.7 / 3; a page that
+  moves 49 / 120 and 57 / 119; minimised 0 / 0 and 0 / 0; seen again 67 / 117 and 75 / 117. The wake-ups are the same; the milliseconds follow Brave's own (155 and 178, 211 and 223), and lay the other way round in part of the first look.
+
+What only hardware shows is as listed under "Not proved".
