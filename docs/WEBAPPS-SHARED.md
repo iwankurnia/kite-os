@@ -7,7 +7,7 @@ So: a web app is a window of the Brave that the person uses anyway. Signed in th
 ## Seen on a desk (Brave 159.1.101.68, 27 December)
 - `brave --app=ADDRESS` with nothing else: a window of the running Brave, same process, cookies shared; app id `brave-<host>__<path>-Default`; there after 0.12 s. Brave with one page window and two app windows: 428 MB in all (before: 330 to 600 MB for each app).
 - KiteOS draws such a window's title bar (kite-decor), so Back and Reload are in it already (`page_window` in kite-web-icon.hpp; keys KEY_BACK, KEY_REFRESH; plug-ins 0.5.46).
-- A minimised window's page goes on believing it is visible: no `visibilitychange`. wlroots 0.18 has `wlr_xdg_toplevel_set_suspended`, Chromium knows the state (hides the page), our Wayfire does not send it.
+- A minimised window's page goes on believing it is visible: no `visibilitychange`. wlroots 0.18 has `wlr_xdg_toplevel_set_suspended`, Chromium knows the state, our Wayfire does not send it. (Looked at since: it is sent now, and Chromium **hides the page for it from version 160 on**; Brave 159 only answers. Until then the page of a window that is away draws nothing, and its timers run on.)
 - Chromium since version 136 refuses a debugging pipe or port on the ordinary profile. So checks by a headless Brave (background.py, page.js) cannot be done in the shared session, and a second Brave on the same profile cannot run anyway.
 
 ## Design
