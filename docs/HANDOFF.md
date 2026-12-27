@@ -5635,3 +5635,17 @@ Owner: "filling in and signing PDF forms in Preview", "picture subtitles from DV
 - **Subtitles in Video** (docs/lessons/picture-subs.md): they no longer pass through GStreamer's selector (it hung): `substream.py` takes them from the demuxer, `picsub.py` decodes, `picfile.py` reads files, `subwords.py` reads words and guesses encodings, `picview.py` draws.
 - **The way out** (docs/lessons/screens.md): `kiteshell/farewell.py`, `kitelock/leaving.py`, kite-farewell.service, `kite-splash --until-off`. The film rig is `tests/vm/film`.
 - **Not tried:** web apps with somebody signed in, their memory limit in effect, real sleep; a real disc's subtitles; Acrobat; the way out on real graphics; a shell that is stopped altogether still costs a shutdown 30 seconds.
+
+## Web apps share Brave, profiles, windows that are away (2026-12-27 to 28, for KiteOS 2026.12.25)
+
+RELEASE_LINE
+
+Owner, the evening after 2026.12.24: "give back and reload button on the title bar" (then: "should be on the left ya"); "each app should sharing runtime and session with brave, like brave web apps"; "I can choose the runtime env/profile, Default one is same as brave, but I can add more env"; "can we fix that, since brave web app dont close when I close brave app"; "give timeout time that i can configure"; "do until release". State while it was made: **docs/NEXT-2026-12-27c.md**.
+
+- **The design as built: docs/WEBAPPS-SHARED.md.** A web app is a window (`brave --app=`) of the person's Brave or of a further profile's. The headless way of 2026.12.24 (pipe, page.js) is gone; `pipe.py` only asks the browser its user agent.
+- **`kite-away`** (plug-in): windows that are open and on no screen; `expect`, `put`, `bring`, `keep`, `close`, `list`, `watch`; `asks` and `popup` say that a page waits for an answer. A program never brings its own window. kite-wayfire +kite5 (patch 39) lets a window be without a screen; before that patch full screen on such a window ended the session.
+- **Suspended:** windows nobody sees are told so. Brave 159 does not hide the page yet, Chromium does from 160: look at checks and connections again then (timers slow down after a minute).
+- **Audits:** docs/lessons/audit-25-away.md (14 findings), audit-25-webapps.md. Lessons: docs/lessons/webapps-away.md.
+- **Decided:** two small Python programs (kite-headphones, kite-firewall-notify) stay outside the shell ("Leave them").
+- **Not tried:** anything signed in, real sleep, a real update of Brave with apps open, the Chromebook, two real screens.
+
