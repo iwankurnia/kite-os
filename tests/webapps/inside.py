@@ -146,6 +146,16 @@ def ordinary():
     return next((v for v in windows() if v["app-id"] == "brave-browser"), None)
 
 
+def end_theirs():
+    """All windows of the Brave that stands for the person's, and it."""
+    for view in windows():
+        if view["app-id"] == "brave-browser":
+            close(view)
+    if not until(lambda: main() is None, 8):
+        os.kill(main(), signal.SIGTERM)
+        until(lambda: main() is None, 8)
+
+
 def brave_itself(path):
     subprocess.Popen(["brave-browser-stable", "http://localhost:%d%s" % (PORT, path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return until(ordinary, 40)
@@ -457,6 +467,9 @@ try:
     for turn in range(2):
         before = main()
         to_front(ordinary())
+        for _question in range(3):              # (what it asks after the crashes before, one after the other)
+            keys("KEY_ESC")
+            time.sleep(0.5)
         keys("KEY_LEFTCTRL", "KEY_L")
         time.sleep(0.4)
         typing("brave://restart\n")
@@ -468,9 +481,8 @@ try:
         time.sleep(4)
     say(seen_any == [(True, True, False)] * 2, "started again by itself, twice, the connected app is away each time: %s" % seen_any)
     store.remove("keep1")
-    if ordinary():
-        close(ordinary())
-    until(lambda: main() is None, 15)
+    until(lambda: not is_away("keep1"), 10)
+    end_theirs()
 
     print("== pop-outs after a crash")
     crash = store.new_profile("Crash")["id"]
@@ -556,7 +568,7 @@ try:
     count = len(pages())
     run("open", "old01")
     say(until(lambda: window_of("old01"), 40) and until(lambda: len(pages()) > count) and pages()[-1]["cookie"].startswith("c"), "it opens with what the site had stored")
-    say([p["name"] for p in store.profiles()] == ["Old", "Work"], "in a profile with its name")
+    say([p["name"] for p in store.profiles()] == ["Crash", "Old", "Work"], "in a profile with its name")
     subprocess.run([PROGRAM, "stop", "old01"])
 
     print("== the keyring")
