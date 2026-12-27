@@ -4,6 +4,7 @@
     kite-webapps                    the apps that are there
     kite-webapps --add [ADDRESS]    add one
     kite-webapps --app ID           the settings of one (its launcher's "App settings")
+    kite-webapps --profiles         where they are signed in
 
 The work is done by /usr/lib/kite/webapps (docs/WEBAPPS.md); this is its
 window. It listens to the files the settings and the last check are in, and
@@ -51,7 +52,9 @@ def make_app():
     common.use_toolkit()
     import kiteproxy
     import kiteui
-    from kitewebapps import brave, fetch, lock, lookup, made, pictures, rules, store, words
+    from kitewebapps import brave, fetch, lookup, made, pictures, rules, store, words
+
+    brave.migrate()
 
     kiteui.init(NAME, extra_css=CSS if os.path.exists(CSS) else None)
     GLib.set_application_name("Web Apps")
@@ -124,6 +127,71 @@ def make_app():
         s = Gtk.Switch(active=on)
         s.connect("notify::active", lambda w, _p: changed(w.get_active()))
         return s
+
+    def where_open(app):
+        """"open", "away" or None: where its window is (the shell writes it down)."""
+        try:
+            with open(os.path.join(store.run_dir(), app["id"] + ".window")) as f:
+                return f.read(10).strip() or None
+        except OSError:
+            return None
+
+    NEW = "+"
+
+    class ProfileChoice(Gtk.Box):
+        """Which profile an app is in: Default, the others, and "New profile…", which asks for a name. A new one is made
+        by get(), not before."""
+
+        def __init__(self, window, active, changed):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL)
+            self.window, self.changed, self.busy, self.new = window, changed, False, None
+            self.combo = Gtk.ComboBoxText()
+            kiteui.add_class(self.combo, "kite-drop")
+            self.combo.get_accessible().set_name("Profile")
+            self.combo.connect("changed", self.on_changed)
+            self.pack_start(self.combo, False, False, 0)
+            self.fill(active)
+
+        def fill(self, active):
+            self.busy, self.active = True, active
+            self.combo.remove_all()
+            self.combo.append(store.DEFAULT, "Default")
+            for one in store.profiles():
+                self.combo.append(one["id"], one["name"])
+            if self.new:
+                self.combo.append("new", "%s (new)" % self.new)
+            self.combo.append(NEW, "New profile…")
+            self.combo.set_active_id(active)
+            self.busy = False
+
+        def on_changed(self, combo):
+            chosen = combo.get_active_id()
+            if self.busy or chosen is None or chosen == self.active:
+                return
+            if chosen == NEW:
+                name = kiteui.ask_text(self.window, "New profile", words.NEW_SAID, value="", ok="Create", placeholder="Work")
+                name = store.clean(name, 40) if name else ""
+                if name:
+                    self.new = name
+                self.fill("new" if name else self.active)
+                if not name:
+                    return
+            self.active = self.combo.get_active_id()
+            self.changed()
+
+        def get(self):
+            """The profile's id."""
+            if self.active == "new":
+                self.active, self.new = store.new_profile(self.new)["id"], None
+                self.fill(self.active)
+            return self.active
+
+        def set(self, active):
+            """Without a word to CHANGED."""
+            self.fill(active)
+
+        def name(self):
+            return self.new if self.active == "new" else store.profile_name(self.active)
 
     class IconChoice(Gtk.Box):
         """The icons an app can have, one chosen: the site's, KiteOS's own drawing, its letter, a picture of one's own."""
@@ -296,6 +364,10 @@ def make_app():
             self.put(AddPage(self, address), ("add", None), "Add a web app")
             self.page.begin()
 
+        def show_profiles(self):
+            self.put(ProfilesPage(self), ("profiles", None), "Profiles")
+            self.page.begin()
+
         def show_app(self, ident):
             app = store.load(ident)
             if app is None:
@@ -352,7 +424,7 @@ def make_app():
                 Gio.Subprocess.new(["kite-app-centre", "--app", "brave-browser"], Gio.SubprocessFlags.NONE)
             except GLib.Error as e:
                 kiteui.message(window, "App Centre could not be opened", e.message, error=True)
-        return kiteui.banner("Web apps are shown by the Brave browser, which is not installed. They keep their data until it is.",
+        return kiteui.banner("Web apps are shown by the Brave browser, which is not installed. They keep their settings until it is.",
                              "warning", button=button("Open App Centre", centre, compact=True) if shutil.which("kite-app-centre") else None)
 
     def page_of(page, *children, **more):
@@ -370,7 +442,8 @@ def make_app():
         def refresh(self):
             apps = store.every_app()
             missing = brave.find() is None
-            now = [(a["id"], a["name"], a["icon"], a["url"], a["background"], a["every"]) for a in apps] + [missing]
+            now = [(a["id"], a["name"], a["icon"], a["url"], a["background"], a["every"], a["profile"]) for a in apps] + [missing] + [
+                p["name"] for p in store.profiles()]
             if now == self.seen:
                 return
             place, self.seen = kiteui.focus_place(self), now
@@ -400,7 +473,12 @@ def make_app():
                                      on_activate=lambda i=app["id"]: self.window.show_app(i))
                     row.get_accessible().set_name("%s, settings" % app["name"])
                     self.rows[app["id"]] = card.add_row(row)
-                page_of(self, note, card)
+                self.profiles = kiteui.Row("Profiles", "Where your web apps are signed in: Brave, or a profile for a second account",
+                                           control=Gtk.Image.new_from_icon_name("go-next-symbolic", Gtk.IconSize.BUTTON),
+                                           on_activate=self.window.show_profiles)
+                more = kiteui.Card()
+                more.add_row(self.profiles)
+                page_of(self, note, card, more)
             self.window.plus.set_visible(bool(apps)) if self.window.shown[0] == "list" else None
             self.show_all()
             kiteui.focus_at(self, place)
@@ -408,6 +486,8 @@ def make_app():
         @staticmethod
         def line(app):
             host = lookup.host_name(app["url"])
+            if app["profile"] != store.DEFAULT and store.profile_name(app["profile"]) != app["name"]:
+                host += " · " + store.profile_name(app["profile"])
             if app["background"] == store.TIMES:
                 return "%s · Looks for messages every %s" % (host, words.every(app["every"]))
             return host + (" · Stays connected" if app["background"] == store.ALWAYS else "")
@@ -424,7 +504,7 @@ def make_app():
     class AddPage(Gtk.Box):
         def __init__(self, window, address):
             super().__init__(orientation=Gtk.Orientation.VERTICAL)
-            self.window, self.turn, self.getter, self.found = window, 0, None, None
+            self.window, self.turn, self.getter, self.found, self.given = window, 0, None, None, ""
             self.folder = tempfile.mkdtemp(prefix="kite-webapps-")
             self.connect("destroy", self.on_gone)
             self.address = line_entry(text=address, placeholder_text="chat.example.org", input_purpose=Gtk.InputPurpose.URL)
@@ -458,6 +538,11 @@ def make_app():
             self.starts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             self.starts.set_no_show_all(True)
             self.at = []                        # [(its button, the address)]
+            self.profile = ProfileChoice(window, store.DEFAULT, self.profiled)
+            self.profile.combo.set_halign(Gtk.Align.START)
+            self.signed = kiteui.label("", "kite-muted", "kite-small", wrap=True)
+            self.taken = kiteui.label("", "kite-error-text", "kite-small", wrap=True)
+            self.taken.set_no_show_all(True)
             self.background = background_choice(None, lambda _v: self.explain())
             self.explained = kiteui.label("", "kite-muted", "kite-small", wrap=True)
             self.ok = button("Add", self.add_it, suggested=True)
@@ -465,6 +550,9 @@ def make_app():
             back = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             for child in (kiteui.label("In the background", "kite-field-label"), self.background, self.explained):
                 back.pack_start(child, False, False, 0)
+            where = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            for child in (kiteui.label("Profile", "kite-field-label"), self.profile, self.signed, self.taken):
+                where.pack_start(child, False, False, 0)
             icon = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             icon.pack_start(kiteui.label("Icon", "kite-field-label"), False, False, 0)
             icon.pack_start(self.icon, False, False, 0)
@@ -472,7 +560,7 @@ def make_app():
             named.pack_start(self.start, False, False, 0)
             named.pack_start(self.starts, False, False, 0)
             self.rest = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-            for child in (named, icon, back, self.ok):
+            for child in (named, icon, where, back, self.ok):
                 self.rest.pack_start(child, False, False, 0)
             self.rest.show_all()
             self.rest.hide()
@@ -576,7 +664,9 @@ def make_app():
             self.name.set_text(found.name)
             self.icon.set_letter(found.name, found.colour)
             self.icon.choose("theme" if drawn else "site0" if icons else "letter")
+            self.given = found.name
             self.offer_starts(lookup.starts(found), found.url)
+            self.free_profile()
             self.rest.show()
             self.go.get_style_context().remove_class("suggested-action")        # Add is the next thing to press
             self.name.grab_focus()
@@ -598,6 +688,7 @@ def make_app():
                     choice = Gtk.RadioButton.new_from_widget(group)
                     choice.set_size_request(-1, 36)             # (a finger's)
                     group = group or choice
+                    choice.connect("toggled", lambda b: b.get_active() and self.free_profile())
                     choice.add(kiteui.label("%s: %s" % ("The page you typed" if address == typed else "The site's own start", address), lines=2))
                     self.starts.pack_start(choice, False, False, 0)
                     self.at.append((choice, address))
@@ -607,8 +698,34 @@ def make_app():
         def start_address(self):
             return next((a for b, a in self.at if b is None or b.get_active()), self.found.url)
 
+        def free_profile(self):
+            """Another profile at once, when an app of this address is in the chosen one."""
+            url, apps = self.start_address(), store.every_app()
+            if self.profile.active != "new" and store.same_place(url, self.profile.active, apps):
+                free = [p for p in [store.DEFAULT] + [p["id"] for p in store.profiles()] if not store.same_place(url, p, apps)]
+                if free:
+                    self.profile.set(free[0])
+            self.profiled()
+
+        def profiled(self):
+            """What the chosen profile means for this app."""
+            if self.found is None:
+                return
+            active, apps = self.profile.active, store.every_app()
+            other = store.same_place(self.start_address(), active, apps) if active != "new" else None
+            self.taken.set_visible(other is not None)
+            self.taken.set_text(words.taken(other, active) if other else "")
+            self.signed.set_text(words.said_of(active))
+            # two apps of one name are told apart by the profile's
+            name, before = self.name.get_text(), self.given
+            same = any(a["name"].casefold() == self.found.name.casefold() for a in apps)
+            self.given = "%s (%s)" % (self.found.name, self.profile.name()) if same and active != store.DEFAULT else self.found.name
+            if name == before:
+                self.name.set_text(self.given)
+            self.named()
+
         def named(self):
-            self.ok.set_sensitive(bool(store.clean(self.name.get_text(), 60)))
+            self.ok.set_sensitive(bool(store.clean(self.name.get_text(), 60)) and not self.taken.get_visible())
             if self.found is not None and self.icon.items:
                 self.icon.set_letter(store.clean(self.name.get_text(), 60), self.found.colour)
 
@@ -617,12 +734,12 @@ def make_app():
 
         def add_it(self):
             name = store.clean(self.name.get_text(), 60)
-            if self.found is None or not name:
+            if self.found is None or not name or not self.ok.get_sensitive():
                 return
             kind, source = self.icon.get()
             found = self.found
             try:
-                app = made.add(self.start_address(), name, kind, source, found.colour, found.scope, background=self.background.get_active_id(),
+                app = made.add(self.start_address(), name, kind, source, found.colour, found.scope, profile=self.profile.get(), background=self.background.get_active_id(),
                                looked_up=found.blocked != fetch.UNREACHABLE)
             except (OSError, ValueError) as e:
                 self.say("It could not be added: %s." % (getattr(e, "strerror", None) or e), error=True)
@@ -665,14 +782,18 @@ def make_app():
             self.last = kiteui.Row("Messages", " ", control=self.now)
             self.every = kiteui.Row("Look for messages every", control=drop(
                 [(m, words.every(m)) for m in store.EVERY], app["every"], lambda v: self.set(every=v)))
-            self.longest = kiteui.Row("Stop looking after", "It stops sooner when the site has nothing more to do.", control=drop(
-                [(m, words.minutes(m)) for m in store.LONGEST], app["longest"], lambda v: self.set(longest=v)))
+            self.lasts = Gtk.ComboBoxText()
+            kiteui.add_class(self.lasts, "kite-drop")
+            self.lasts.connect("changed", self.on_lasts)
+            self.longest = kiteui.Row("Close it after", "However busy the site is", control=self.lasts)
+            self.sooner = kiteui.Row("Close it sooner when the site is quiet", words.SOONER, control=switch(
+                app["sooner"], lambda v: self.set(sooner=v)))
             self.saver = kiteui.Row("In Battery saver", control=drop(
                 self.saver_words(app), rules.saver(app), lambda v: self.set(saver=v)))
             self.metered = kiteui.Row("Also on a connection paid by use", "Your phone's hotspot, for example", control=switch(
                 app["metered"], lambda v: self.set(metered=v)))
             self.card = kiteui.Card()
-            for row in (self.last, self.every, self.longest, self.saver, self.metered):
+            for row in (self.last, self.every, self.longest, self.sooner, self.saver, self.metered):
                 self.card.add_row(row)
                 row.show_all()
             self.card.set_no_show_all(True)
@@ -697,22 +818,28 @@ def make_app():
             self.more = button("Look for the site's icons", self.find_icons, compact=True)
             self.more.set_halign(Gtk.Align.START)
             icons.pack_start(self.more, False, False, 0)
+            # -- the profile
+            self.profile = ProfileChoice(window, app["profile"], self.move)
+            where = kiteui.Card()
+            self.signed = kiteui.Row("Profile", " ", control=self.profile)
+            where.add_row(self.signed)
+            in_brave = button("Open in Brave", lambda: window.start("brave", self.app["profile"], self.app["url"]), compact=True)
+            in_brave.get_accessible().set_name("Open this site in Brave")
+            where.add_row(kiteui.Row("Its permissions and stored data", "Brave keeps them. Open the site there and choose the sign at the "
+                                     "left of its address: notifications, camera, cookies.", control=in_brave))
+            self.cookies = kiteui.label(words.COOKIES, "kite-muted", "kite-small", wrap=True)
+            self.cookies.set_no_show_all(True)
             data = kiteui.Card()
-            self.clear = button("Clear…", self.clear_data, compact=True)
-            self.clear.get_accessible().set_name("Clear its data")
-            self.kept = kiteui.Row("Its data", "Your sign-in and what the site has stored on this computer", control=self.clear)
-            data.add_row(self.kept)
             self.gone = button("Remove…", self.remove_app, compact=True, destructive=True)
             self.gone.get_accessible().set_name("Remove %s" % app["name"])
-            data.add_row(kiteui.Row("Remove this app", "Its sign-in and data go with it.", control=self.gone))
+            data.add_row(kiteui.Row("Remove this app", "Its sign-in stays in its profile.", control=self.gone))
             page_of(self, no_browser(window), head,
                     kiteui.section_label("In the background"), choice, self.card,
                     kiteui.section_label("Notifications"), tell,
-                    kiteui.section_label("Name and icon"), look, kiteui.card_box(icons),
-                    kiteui.section_label("Data"), data, spacing=12)
+                    kiteui.section_label("Sign-in"), where, self.cookies,
+                    kiteui.section_label("Name and icon"), look, kiteui.card_box(icons), data, spacing=12)
             self.first_icons()
             self.refresh()
-            kiteui.run_async(lambda: store.size_of(app["id"]), self.sized)
 
         @staticmethod
         def labels_of(widget):
@@ -742,10 +869,6 @@ def make_app():
                 proxy, ident = kiteproxy.env(), self.app["id"]
                 kiteui.run_async(lambda: made.look_again(ident, proxy))      # its file tells when something was found
 
-        def sized(self, size):
-            if self.get_parent() is not None and size:
-                self.kept.set_subtitle("Your sign-in and what the site has stored on this computer (%s)" % kiteui.format_size(size))
-
         # ---- the record <-> the screen
         def set(self, **what):
             if self.filling:
@@ -767,6 +890,52 @@ def make_app():
                 self.filling = False
             self.refresh()
 
+        def fill_lasts(self):
+            """The times offered, and the person's own among them."""
+            chosen = self.app["close_after"]
+            self.filling = True
+            self.lasts.remove_all()
+            for n in sorted({chosen, *store.CLOSE_AFTER}):
+                self.lasts.append(str(n), words.seconds(n))
+            self.lasts.append("other", "Another time…")
+            self.lasts.set_active_id(str(chosen))
+            self.filling = False
+
+        def on_lasts(self, combo):
+            chosen = combo.get_active_id()
+            if self.filling or chosen is None:
+                return
+            if chosen != "other":
+                self.set(close_after=int(chosen))
+                return
+            text, said = words.seconds(self.app["close_after"]), "From 15 seconds to 30 minutes, for example 45 seconds or 1:30."
+            while True:
+                text = kiteui.ask_text(self.window, "Close it after", said, value=text, ok="Set")
+                if text is None:
+                    break
+                try:
+                    self.set(close_after=words.own_time(text))
+                    break
+                except ValueError as e:
+                    said = str(e)
+            self.fill_lasts()
+
+        def move(self):
+            """Another profile was chosen."""
+            app, apps = self.app, store.every_app()
+            to = self.profile.active
+            other = store.same_place(app["url"], to, apps, but=app["id"]) if to != "new" else None
+            if other is not None:
+                kiteui.message(self.window, "“%s” cannot be moved there" % app["name"], words.taken(other, to), error=True)
+            else:
+                title, text, ok = words.move(app, to) if to != "new" else words.move(app, self.profile.name(), new=True)
+                if kiteui.confirm(self.window, title, text, ok=ok):
+                    more = {"brave": brave.person_in_use()} if to == store.DEFAULT else {}
+                    self.window.start("stop", app["id"], done=lambda *_: self.set(profile=self.profile.get(), **more))
+                    return
+            self.profile.new = None
+            self.profile.set(app["profile"])
+
         def refresh(self):
             app = store.load(self.app["id"])
             if app is None:
@@ -780,6 +949,12 @@ def make_app():
                 self.window.header.set_title(app["name"])
                 self.window.set_title(app["name"])
             self.app = app
+            if self.lasts.get_active_id() != str(app["close_after"]):
+                self.fill_lasts()
+            if self.profile.active != "new" and self.profile.active != app["profile"]:
+                self.profile.set(app["profile"])
+            self.signed.set_subtitle(words.said_of(app["profile"]))
+            self.cookies.set_visible(app["profile"] == store.DEFAULT)
             self.title.set_text(app["name"])
             self.host.set_text(lookup.host_name(app["url"]))
             self.named.set_subtitle(app["name"])
@@ -793,15 +968,13 @@ def make_app():
             self.better.set_visible(bool(better))
             self.better.words.set_text(better or "")
             self.card.set_visible(mode != store.OFF)
-            for row in (self.every, self.longest, self.now):
+            for row in (self.every, self.longest, self.sooner, self.now):
                 row.set_visible(mode == store.TIMES)
-            who = lock.holder(app["id"])
-            if state["running"] and who != state["running"]:
-                state["running"] = ""           # it was cut off
-            busy = self.checking or who == "check"
-            self.now.set_sensitive(not busy and who != "window" and brave.find() is not None)
+            who = where_open(app)
+            busy = self.checking or state["running"] == "check" and -5 < store.now() - state["started"] < app["close_after"] + 60
+            self.now.set_sensitive(not busy and who != "open" and brave.find() is not None)
             if mode == store.ALWAYS:
-                self.last.set_subtitle("The app is open" if who == "window" else words.connected(state, clock))
+                self.last.set_subtitle("The app is open" if who == "open" else words.connected(state, clock))
             elif busy:
                 self.last.set_subtitle("Looking now…")
             elif self.said:
@@ -898,22 +1071,23 @@ def make_app():
                 self.set(url=url)
                 return
 
-        def clear_data(self):
-            if not kiteui.confirm(self.window, "Clear the data of “%s”?" % self.app["name"],
-                                  "You are signed out, and what the site has stored on this computer is deleted. The app stays.",
-                                  ok="Clear", destructive=True):
-                return
-            self.end_first("Its data could not be cleared", lambda: store.forget_data(self.app["id"]), lambda: self.kept.set_subtitle(
-                "Nothing is stored"))
-
         def remove_app(self):
             app = self.app
             if not kiteui.confirm(self.window, "Remove “%s”?" % app["name"],
-                                  "Its sign-in, what the site has stored on this computer and its place in Start and on the taskbar "
-                                  "are deleted. Your account at the site itself stays.", ok="Remove", destructive=True):
+                                  "Its settings and its place in Start and on the taskbar are deleted. You stay signed in to the site in "
+                                  "%s." % ("Brave" if app["profile"] == store.DEFAULT else "the profile “%s”" % store.profile_name(app["profile"])),
+                                  ok="Remove", destructive=True):
                 return
 
-            self.end_first("“%s” could not be removed" % app["name"], lambda: store.remove(app["id"]), self.window.show_list)
+            def removed():
+                self.window.show_list()
+                one = store.profile(app["profile"])
+                if one is not None and not store.in_profile(one["id"]) and kiteui.confirm(
+                        self.window, "Remove the profile “%s” too?" % one["name"],
+                        "No app is in it any more. Its sign-ins and what sites have stored in it are deleted with it.",
+                        ok="Remove", cancel="Keep", destructive=True):
+                    end_profile(self.window, one, lambda: store.remove_profile(one["id"]), self.window.show_list)
+            self.end_first("“%s” could not be removed" % app["name"], lambda: store.remove(app["id"]), removed)
 
         def end_first(self, failed, work, done):
             """Its window or its background part is ended, then WORK on a thread, then DONE."""
@@ -935,6 +1109,127 @@ def make_app():
                 kiteui.run_async(work, over, over)
             self.window.start("stop", self.app["id"], done=ended)
 
+    def end_profile(window, one, work, done):
+        """The profile's browser is ended, in order, then WORK on a thread, then DONE."""
+        def whole():
+            if not brave.end(one["id"]):
+                raise OSError("Its windows are still open. Close them and try again.")
+            work()
+        kiteui.run_async(whole, lambda _r: window.get_realized() and done(),
+                         lambda e: kiteui.message(window, "“%s” could not be changed" % one["name"], str(e), error=True))
+
+    # ---- where they are signed in
+    class ProfilesPage(Gtk.Box):
+        def __init__(self, window):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL)
+            self.window, self.seen, self.rows = window, None, {}
+            self.refresh()
+
+        def begin(self):
+            self.add_one.grab_focus()
+
+        def refresh(self):
+            now = [(p["id"], p["name"]) for p in store.profiles()], [(a["id"], a["name"], a["profile"]) for a in store.every_app()]
+            if now == self.seen:
+                return
+            place, self.seen = kiteui.focus_place(self), now
+            for child in self.get_children():
+                child.destroy()
+            self.add_one = button("New profile…", self.create, compact=True)
+            self.add_one.set_halign(Gtk.Align.START)
+            cards = [self.card(None)] + [self.card(one) for one in store.profiles()]
+            page_of(self, no_browser(self.window), kiteui.label(
+                "Every web app is in one profile. Apps in the same profile share its sign-ins and its memory. A second account of the same "
+                "site needs a profile of its own.", "kite-muted", wrap=True), *cards, self.add_one, spacing=12)
+            self.show_all()
+            kiteui.focus_at(self, place)
+
+        def card(self, one):
+            ident = one["id"] if one else store.DEFAULT
+            name, apps = store.profile_name(ident), [a["name"] for a in store.in_profile(ident)]
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            box.pack_start(kiteui.label(name, "kite-row-title", lines=2), False, False, 0)
+            said = kiteui.label(words.DEFAULT_SAID if one is None else "", "kite-muted", "kite-small", wrap=True)
+            if one is None:
+                box.pack_start(said, False, False, 0)
+            box.pack_start(kiteui.label("In it: " + words.names(apps) if apps else "No web app is in it.", "kite-muted", "kite-small", wrap=True),
+                           False, False, 0)
+            buttons = kiteui.Wrap(spacing=8, line_spacing=8)
+            buttons.set_margin_top(6)
+            offered = [("Open in Brave", lambda: self.window.start("brave", ident), False)]
+            if one is not None:
+                offered += [("Rename…", lambda: self.rename(one), False), ("Clear…", lambda: self.clear(one), False),
+                            ("Remove…", lambda: self.remove(one), True)]
+            for text, action, bad in offered:
+                b = button(text, action, compact=True, destructive=bad)
+                b.get_accessible().set_name("%s: %s" % (text.rstrip("…"), name))
+                b.set_sensitive(text != "Open in Brave" or brave.find() is not None)
+                buttons.add(b)
+            box.pack_start(buttons, False, False, 0)
+            self.rows[ident] = box
+            return kiteui.card_box(box)
+
+        def create(self):
+            name = kiteui.ask_text(self.window, "New profile", words.NEW_SAID, value="", ok="Create", placeholder="Work")
+            if name and store.clean(name, 40):
+                store.new_profile(name)
+                self.refresh()
+
+        def rename(self, one):
+            name = kiteui.ask_text(self.window, "Change the name", value=one["name"], ok="Change")
+            if name and store.clean(name, 40):
+                store.rename_profile(one["id"], name)
+                self.refresh()
+
+        def clear(self, one):
+            apps = [a["name"] for a in store.in_profile(one["id"])]
+            if kiteui.confirm(self.window, "Clear the data of “%s”?" % one["name"], "You are signed out in it%s, and what the sites have "
+                              "stored in it is deleted. The apps stay." % (" (%s)" % words.names(apps) if apps else ""), ok="Clear", destructive=True):
+                end_profile(self.window, one, lambda: store.forget_profile(one["id"]), self.refresh)
+
+        def remove(self, one):
+            """Its apps move to Default or go with it: the person chooses."""
+            apps, more = store.in_profile(one["id"]), []
+            gone = "Its sign-ins and what the sites have stored in it are deleted."
+            move = None
+            if apps:
+                stuck = [a["name"] for a in apps if store.same_place(a["url"], store.DEFAULT, store.every_app())]
+                move = Gtk.CheckButton()
+                move.add(kiteui.label("Keep %s, in Default" % ("the app" if len(apps) == 1 else "the apps"), wrap=True))
+                move.set_active(not stuck)
+                more.append(move)
+                gone = "In it: %s. %s" % (words.names([a["name"] for a in apps]), gone)
+                if stuck:
+                    move.set_sensitive(False)
+                    more.append(kiteui.label("Default has an app of the same address as %s already." % words.names(stuck), "kite-muted",
+                                             "kite-small", wrap=True))
+            if not self.ask(one, gone, more):
+                return
+            keep = move is not None and move.get_active()
+
+            def work():
+                for app in apps:
+                    if keep:
+                        store.change(app["id"], profile=store.DEFAULT, brave=brave.person_in_use())
+                    else:
+                        store.remove(app["id"])
+                store.remove_profile(one["id"])
+            end_profile(self.window, one, work, self.refresh)
+
+        def ask(self, one, text, more):
+            dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                       text="Remove the profile “%s”?" % one["name"], secondary_text=text)
+            dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            kiteui.add_class(dialog.add_button("Remove", Gtk.ResponseType.OK), "destructive-action")
+            for widget in more:
+                widget.show_all()
+                dialog.get_message_area().pack_start(widget, False, False, 0)
+            dialog.set_default_response(Gtk.ResponseType.CANCEL)
+            kiteui.dialog_look(dialog)
+            answer = dialog.run()
+            dialog.destroy()
+            return answer == Gtk.ResponseType.OK
+
     class App(kiteui.Application):
         def __init__(self):
             super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
@@ -949,6 +1244,8 @@ def make_app():
                 win.show_app(args[1])
             elif args[:1] == ["--add"]:
                 win.show_add(args[1] if len(args) > 1 else "")
+            elif args[:1] == ["--profiles"]:
+                win.show_profiles()
             win.present()
             return 0
 

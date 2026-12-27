@@ -1,19 +1,15 @@
 """The browser behind the web apps: Brave, or another Chromium when that is
-what is installed. Its command lines with and without a window, and the
-settings of a profile that belongs to one app.
+what is installed. Its command lines for each profile, which of its processes
+run, and the first settings of a further profile.
 
-The same browser both times: without a window it calls itself
-"HeadlessChrome", which some sites turn away, so it is told to give the name
-it has with one (learn()). Nothing else about it is changed: a site that asks
-navigator.webdriver is told the truth.
-
-One profile can be used by one browser at a time. Whoever starts one here
-holds the app's lock (kite-webapp), so what an earlier one left behind when
-it was killed (Singleton*) can go: with another computer's name in it, the
-computer having been renamed, Brave would ask instead of starting.
+The profile "Default" is the person's own Brave. It is started as they would
+start it, nothing about it is changed, and of its files one thing is read:
+which of its persons was used last. A further profile is a folder of its own,
+a second Brave beside it.
 """
 import json
 import os
+import re
 import shutil
 import signal
 import time
@@ -24,10 +20,13 @@ BROWSERS = ("brave-browser-stable", "brave-browser", "chromium", "google-chrome-
             "microsoft-edge-stable", "vivaldi-stable")
 CACHE_SIZE = 100 << 20
 COMMON = ("--no-first-run", "--no-default-browser-check")
-# without a window: no sound, nothing it might like to do on the side (extensions, updates of its parts, sync)
+# to ask it who it is, in an empty folder: no window, no sound, nothing it might like to do on the side
 HIDDEN = ("--headless=new", "--remote-debugging-pipe", "--mute-audio", "--disable-extensions", "--disable-sync",
-          "--disable-component-update", "--disable-background-networking", "--disable-gpu", "--no-pings",
-          "--deny-permission-prompts", "--window-size=1280,900")
+          "--disable-component-update", "--disable-background-networking", "--disable-gpu", "--no-pings")
+PROC = os.environ.get("KITE_PROC", "/proc")
+MAINS = ("brave", "chromium", "chrome", "msedge", "vivaldi-bin")
+PLACES = {"brave": ("BraveSoftware", "Brave-Browser"), "chromium": ("chromium",), "google": ("google-chrome",),
+          "microsoft": ("microsoft-edge",), "vivaldi": ("vivaldi",)}
 HINTS = ("architecture", "bitness", "model", "platformVersion", "uaFullVersion", "fullVersionList", "wow64", "formFactors")
 
 
@@ -37,20 +36,85 @@ def find(which=shutil.which):
     return next((path for path in map(which, names) if path), None)
 
 
-def common(browser, ident):
-    return [browser, "--user-data-dir=" + store.profile_dir(ident), "--profile-directory=" + store.PREFIX + ident,
-            "--disk-cache-dir=" + store.cache_dir(ident), "--disk-cache-size=%d" % CACHE_SIZE] + list(COMMON)
+def home(browser=None):
+    """Where the person's own Brave has its folder."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    kind = os.path.basename(browser or find() or "brave").split("-")[0]
+    return os.path.join(base, *PLACES.get(kind, PLACES["brave"]))
+
+
+def person_in_use():
+    """The folder of the person that was used last in the person's own Brave ("Default", mostly; it has several for a
+    family). The only thing that is read of Brave's."""
+    try:
+        with open(os.path.join(home(), "Local State"), encoding="utf-8") as f:
+            name = json.load(f)["profile"]["last_used"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return "Default"
+    return name if isinstance(name, str) and store.FOLDER.fullmatch(name) else "Default"
+
+
+def command(browser, profile, person="Default", *more):
+    """Brave in PROFILE (a store's id). PERSON: within the person's own Brave, always said, as somebody with two would
+    be signed in now here, now there."""
+    if profile == store.DEFAULT:
+        return [browser, "--profile-directory=" + person, *more]
+    return [browser, "--user-data-dir=" + store.profile_dir(profile), "--profile-directory=" + store.profile_folder(profile),
+            "--disk-cache-dir=" + store.cache_dir(profile), "--disk-cache-size=%d" % CACHE_SIZE, *COMMON, *more]
 
 
 def window_command(browser, app, url=None):
-    return common(browser, app["id"]) + ["--app=" + (url or app["url"])]
+    return command(browser, app["profile"], app["brave"], "--app=" + (url or app["url"]))
 
 
-def hidden_command(browser, app, agent=""):
-    return common(browser, app["id"]) + list(HIDDEN) + (["--user-agent=" + agent] if agent else []) + ["about:blank"]
+# -------------------------------------------------------- its processes --
+def main_of(folder):
+    """The pid of the browser that has FOLDER, a further profile's, or 0: its own note of that."""
+    try:
+        pid = int(os.readlink(os.path.join(folder, "SingletonLock")).rsplit("-", 1)[1])
+        with open(os.path.join(PROC, str(pid), "cmdline"), "rb") as f:
+            return pid if os.fsencode("--user-data-dir=" + folder) in f.read() else 0
+    except (OSError, ValueError, IndexError):
+        return 0
 
 
-# ---------------------------------------------------------- the profile --
+def ended_in_order(profile, pid):
+    """Did the browser PID of PROFILE, which has gone, put its things away? One that crashed, was killed or ran out of
+    memory leaves its lock behind, a link that names it."""
+    folder = home() if profile == store.DEFAULT else store.profile_dir(profile)
+    try:
+        return not os.readlink(os.path.join(folder, "SingletonLock")).endswith("-%d" % pid)
+    except OSError:
+        return True
+
+
+def processes(profile):
+    """{pid: is it the main one} of the Brave that has PROFILE; {} when it does not run. /proc is read once (some ms)."""
+    found, mine = {}, os.getuid()
+    folder = None if profile == store.DEFAULT else store.profile_dir(profile)
+    try:
+        names = os.listdir(PROC)
+    except OSError:
+        return {}
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            if os.stat(os.path.join(PROC, name)).st_uid != mine:
+                continue
+            with open(os.path.join(PROC, name, "cmdline"), "rb") as f:
+                words = f.read(65536).replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if os.path.basename(words.split(" ", 1)[0]) not in MAINS:
+            continue
+        there = re.search(r" --user-data-dir=(.*?)(?= --|\s*$)", words)
+        if (there.group(1).strip() if there else None) == folder:
+            found[int(name)] = " --type=" not in words
+    return found if any(found.values()) else {}
+
+
+# ------------------------------------------------------- a further one --
 def _merge(into, what):
     for key, value in what.items():
         if isinstance(value, dict) and isinstance(into.get(key), dict):
@@ -69,66 +133,87 @@ def origin(url):
                              parts.port or (443 if parts.scheme == "https" else 80))
 
 
-def settings(app):
-    """(Local State, Preferences): what is set in an app's profile at every start; the rest stays as the person has it."""
-    allowed = {origin(app["url"]): {"setting": 1 if app["notifications"] else 2}}
-    return ({"background_mode": {"enabled": False},             # it ends with its last window
-             # one person with five web apps is not five people to Brave's counting
-             "brave": {"p3a": {"enabled": False, "notice_acknowledged": True}, "stats": {"reporting_enabled": False}}},
-            {"profile": {"exit_type": "Normal", "exited_cleanly": True, "name": app["name"],
-                         "content_settings": {"exceptions": {"notifications": allowed}}},
-             "browser": {"has_seen_welcome_page": True}})
-
-
-def left_over(ident):
-    """The pid of a browser that still has the app's profile though nobody holds the app's lock (its kite-webapp was
-    killed), or 0."""
-    top = store.profile_dir(ident)
-    try:
-        pid = int(os.readlink(os.path.join(top, "SingletonLock")).rsplit("-", 1)[1])
-        with open("/proc/%d/cmdline" % pid, "rb") as f:
-            return pid if ("--user-data-dir=" + top).encode() in f.read() else 0
-    except (OSError, ValueError, IndexError):
-        return 0
-
-
-def end_left_over(ident, patience=5.0):
-    """Two browsers on one profile spoil it: such a one is ended before another begins."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        end = time.monotonic() + patience
-        while time.monotonic() < end:
-            pid = left_over(ident)
-            if not pid:
-                return
-            try:
-                os.kill(pid, sig)
-            except OSError:
-                return
-            time.sleep(0.1)
-
-
-def prepare(app):
-    """The profile's folder and settings, before a start. The app's lock is held."""
-    ident = app["id"]
-    top = store.profile_dir(ident)
-    end_left_over(ident)
+def prepare(profile):
+    """A further profile's folder, before a start. What is set is set once, when it is new: from then on it is the
+    person's, who has its settings in "Open in Brave"."""
+    if profile == store.DEFAULT:
+        return
+    one, top = store.profile(profile), store.profile_dir(profile)
     os.makedirs(top, mode=0o700, exist_ok=True)
     os.chmod(top, 0o700)
-    os.makedirs(store.cache_dir(ident), mode=0o700, exist_ok=True)
-    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-        try:
-            os.unlink(os.path.join(top, name))
-        except OSError:
-            pass
-    state, preferences = settings(app)
-    for path, wanted in ((os.path.join(top, "Local State"), state),
-                         (os.path.join(top, store.PREFIX + ident, "Preferences"), preferences)):
-        have = store.read_json(path)
-        text = json.dumps(_merge(have, wanted), ensure_ascii=False, separators=(",", ":"))
-        try:
-            store.write(path, text)
-        except (OSError, UnicodeEncodeError):
-            pass                        # it starts with what it has
+    os.makedirs(store.cache_dir(profile), mode=0o700, exist_ok=True)
+    if one and one["old"]:
+        _end_old(profile)
+    if not main_of(top):                        # a computer that was renamed meanwhile: Brave would ask instead of starting
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            try:
+                os.unlink(os.path.join(top, name))
+            except OSError:
+                pass
+    if os.path.exists(os.path.join(top, "Local State")):
+        return
+    # it ends with its last window, and one person with three profiles is not three people to Brave's counting
+    _set(os.path.join(top, "Local State"), {
+        "background_mode": {"enabled": False},
+        "brave": {"p3a": {"enabled": False, "notice_acknowledged": True}, "stats": {"reporting_enabled": False}}})
+    _set(os.path.join(top, store.profile_folder(profile), "Preferences"), {
+        "profile": {"name": one["name"] if one else ""}, "browser": {"has_seen_welcome_page": True}})
+
+
+def _set(path, wanted):
+    try:
+        store.write(path, json.dumps(_merge(store.read_json(path), wanted), ensure_ascii=False, separators=(",", ":")))
+    except (OSError, UnicodeEncodeError):
+        pass                                    # it starts with what it has
+
+
+def end(profile, patience=8.0):
+    """The browser of a further profile ends, in order. False when it does not (a page asks whether to leave it)."""
+    top = store.profile_dir(profile)
+    end_by, asked = time.monotonic() + patience, 0
+    while time.monotonic() < end_by:
+        pid = main_of(top)
+        if not pid:
+            return True
+        if pid != asked:
+            asked = pid
+            try:
+                store.write(os.path.join(store.run_dir(), "%d.ended" % pid), "")        # (no crash: kiteshell/webapps.py)
+            except OSError:
+                pass
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        time.sleep(0.1)
+    return False
+
+
+def migrate():
+    """What 2026.12.24 made, see store.migrate(). It forbade the site of an app without notifications to send any, in the
+    profile; that is the app's switch alone now, so the site may again."""
+    for app in filter(None, map(store.load, store.migrate())):
+        top = store.profile_dir(app["profile"])
+        path = os.path.join(top, store.profile_folder(app["profile"]), "Preferences")
+        if not app["notifications"] and os.path.exists(path) and not main_of(top):
+            _set(path, {"profile": {"content_settings": {"exceptions": {"notifications": {origin(app["url"]): {"setting": 1}}}}}})
+
+
+def _end_old(ident, patience=6.0):
+    """2026.12.24 looked into its apps without a window; one that still does, until the next sign-in, has the folder."""
+    try:
+        with open(os.path.join(store.run_dir(), ident + ".lock")) as f:
+            who, pid = f.read(100).split()
+        with open("/proc/%d/cmdline" % int(pid), "rb") as f:
+            words = f.read().split(b"\0")
+        if who not in ("check", "stay") or ident.encode() not in words or not any(w.endswith(b"kite-webapp") for w in words):
+            return
+        os.kill(int(pid), signal.SIGTERM)
+    except (OSError, ValueError):
+        return
+    end = time.monotonic() + patience
+    while main_of(store.profile_dir(ident)) and time.monotonic() < end:
+        time.sleep(0.1)
 
 
 # ------------------------------------------------- who it says it is --

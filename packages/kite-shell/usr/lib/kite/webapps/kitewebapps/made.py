@@ -72,6 +72,9 @@ def dress(app, kind, source=None):
 def add(url, name="", kind="letter", source=None, colour="", scope="", looked_up=True, **more):
     """A new app, with its launcher; its record."""
     name = store.clean(name, 60) or lookup.host_name(url)
+    if more.get("profile", store.DEFAULT) == store.DEFAULT:
+        from . import brave
+        more.setdefault("brave", brave.person_in_use())
     app = dict(store.DEFAULTS, id=store.new_id(name, store.ids()), url=url, name=name, colour=colour, scope=scope,
                created=int(store.now()), looked_up=looked_up, **more)
     if store.web_address(url) is None:

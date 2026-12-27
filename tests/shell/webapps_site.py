@@ -113,6 +113,8 @@ def answer(path, query, site):
         return 302, {"Location": "file:///etc/passwd"}, b""
     if path == "/to-script":
         return 301, {"Location": "javascript:alert(1)"}, b""
+    if path == "/lead-on":                  # to another host, as the sign-in of many
+        return 302, {"Location": "http://127.0.0.1:%d/login" % site.port}, b""
     if path == "/refresh":
         return 200, html, '<meta http-equiv="refresh" content="0; url=/refresh2"><title>Moment</title>'
     if path == "/refresh2":

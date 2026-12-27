@@ -317,7 +317,9 @@ def running(app, procs, windows=(), own=None):
     if program:                                 # a link, or a wrapper with the program's name after a dot
         names |= {os.path.basename(os.path.realpath(words[0]))} - STARTERS if words[0].startswith("/") else set()
     ids = {did.lower(), (app.get("wmclass") or "").lower()} - {""}
-    web = did.startswith("kite-webapp-")        # all of them run the same program, and the browser's
+    if did.startswith("kite-webapp-"):          # a window of a browser that has others: closed, not ended (startresults.py)
+        shown = [pid for pid, app_id in windows if webapps.of_window(app_id) == did]
+        return sorted(set(shown)), len(shown)
     units = {appscope.escape(did), did}
 
     def left_out(p):
@@ -330,10 +332,9 @@ def running(app, procs, windows=(), own=None):
         m = _SCOPE.search(p["cgroup"])
         return m is not None and m.group(1) in units and int(m.group(2)) == pid
 
-    shown = {pid for pid, app_id in windows if (app_id or "").lower() in ids or web and webapps.of_window(app_id) == did}
+    shown = {pid for pid, app_id in windows if (app_id or "").lower() in ids}
     found = {pid for pid, p in procs.items() if pid != own and not left_out(p)
-             and (p["name"] in names or pid in shown or started_as(pid, p) or
-                  web and (p["name"] == "kite-webapp" or "brave" in p["name"] or "chrom" in p["name"]) and webapps.of_pid(pid) == did)}
+             and (p["name"] in names or pid in shown or started_as(pid, p))}
     children = {}
     for pid, p in procs.items():
         children.setdefault(p["ppid"], []).append(pid)

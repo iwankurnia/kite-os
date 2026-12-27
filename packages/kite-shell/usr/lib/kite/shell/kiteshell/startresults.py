@@ -365,13 +365,24 @@ class Results(Gtk.Box):
             item.get_accessible().set_name("End %s now? Press again to end it. What is not saved is lost" % self.app["name"])
             return
         pids, _n, procs = self.found
-        ended = startcommands.end(pids, procs, GLib.timeout_add)
+        web = self.app["id"].startswith("kite-webapp-")
+        ended = self.close_web_app() if web else startcommands.end(pids, procs, GLib.timeout_add)
         mark(item, "sure", False)
         item.set_sensitive(False)
         item.title.set_text("%s was asked to end" % self.app["name"] if ended else "%s could not be ended" % self.app["name"])
-        item.under.set_text("What does not end by itself is ended in 3 seconds" if ended else "It has ended already, or is not yours")
+        item.under.set_text("Its windows close" if ended and web else "What does not end by itself is ended in 3 seconds" if ended else "It has ended already, or is not yours")
         self.found = None
         self.mark_best()
+
+    def close_web_app(self):
+        """A web app is a window of a browser that has others."""
+        from . import webapps
+        store = webapps.engine()[1]
+        try:
+            return bool(GLib.spawn_async([store.PROGRAM, "stop", self.app["id"][len(store.PREFIX):].removesuffix(".desktop")]))
+        except GLib.Error as e:
+            print("kiteshell.startresults: %s" % e.message)
+            return False
 
     # ------------------------------------------------------------------ the files --
     def on_files(self, text, found):

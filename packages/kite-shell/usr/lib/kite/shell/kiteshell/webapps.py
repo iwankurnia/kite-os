@@ -1,25 +1,29 @@
-"""Web apps in the background: when each is looked at, and which stay
-connected. Part of kite-shell; the settings are made in the window Web Apps
-(/usr/lib/kite/webapps, docs/WEBAPPS.md), the work is done by
-`kite-webapp check ID` and `kite-webapp stay ID`, processes of their own.
+"""Web apps in the background: when each is looked at, which stay connected,
+and what happens when their browser goes. Part of kite-shell; the settings are
+made in the window Web Apps (/usr/lib/kite/webapps, docs/WEBAPPS.md).
+
+An app is looked at in its own window, which the compositor keeps off every
+screen (kite-away): `kite-webapp check ID` opens it for a while, `kite-webapp
+stay ID` opens it for good. The compositor tells which windows come, go and are
+away; nothing is asked at intervals.
 
 One waker for all apps: a single shared check-in (checkin.py) for the next
 moment, when whatever is due is looked at, one after the other, never two at
-once. After a round no browser runs for at least as long as it took, on battery
+once. After a round nothing runs for at least as long as it took, on battery
 three times as long. A check that was cut off (memory ran short) is made again,
-once. Nothing
-while offline, behind a network's sign-in page, on a connection paid by use
-(unless the app may), in Battery saver for apps that shall not, or while the
-app's window is open; after waking up and coming online soon, once. It never
-wakes a sleeping computer and never keeps one awake.
+once. Nothing while offline, behind a network's sign-in page, on a connection
+paid by use (unless the app may), in Battery saver for apps that shall not, or
+while the app's window is open; after waking up and coming online soon, once.
+It never wakes a sleeping computer and never keeps one awake.
 
-The files say the rest: ~/.config/kite/webapps/ (an app was added, changed,
-removed) and $XDG_RUNTIME_DIR/kite/webapps/ (a window has gone) are watched.
+A browser that crashed comes back with the windows of the apps it had, at most
+twice in ten minutes; after one that was ended only the connected apps do, away.
 
-Costs: without an app that does something in the background, one file monitor.
+Costs: without a web app one file monitor; with one, two quiet connections to
+the compositor; the titles of windows are listened to while an app is connected.
 
-Also here, for the taskbar, Task Manager and the notifications: whose window
-or process is this (of_window, of_command).
+Also here, for the taskbar, Start, Task Manager and the notifications: whose
+window or message is this (of_window, of_message).
 """
 import os
 import re
@@ -32,51 +36,28 @@ BETWEEN = 4                     # s between two connections that begin
 SIGNED_IN = 25                  # s after the sign-in before the first: the desktop comes first
 BACK_OFF = (10, 60, 600, 1800)  # s before a connection that broke is tried again
 ENDED = 1800                    # s: a person ended it: not back at once
+LOST = 2                        # s after its window has gone: has the whole browser?
+CRASH, EXIT = 3, 20             # s before what was there comes back: after a crash; the connected ones, after an end in order
+FRESH = 60                      # s: a browser whose program is younger is just being updated
+SETTLE = 5                      # s after a title has changed: some blink
+SAID = 15                       # s: a message that came so shortly before says what the number in the title says
+NEW = 1                         # s: a window that is put away so soon was opened that way, not closed by a person
+CLICK = 1200                    # ms the browser gets to do something with a click on a message
 STEADY = 600                    # s: one that stood so long had not broken at once
 LATE = 180                      # s: a check that is so late means the computer slept
 JUST = 2                        # s: a connection that is only starting has no ears yet, and sees for itself how it is
 UNLOCKED = 3                    # s after the keyring was opened
 
-_WINDOW = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$", re.I)
-_PROFILE = re.compile(r"--user-data-dir=.*?/kite/webapps/([a-z0-9]{4,24})/profile(?=\s|$)")
-
-
 def log(text):
     print("kiteshell.webapps: %s" % text, flush=True)
-
-
-def of_window(app_id):
-    """The desktop id ("kite-webapp-ID") of a web app's window by the window's app id, or None."""
-    found = _WINDOW.match(app_id or "")
-    return found.group(1).lower() if found else None
-
-
-def of_command(argv):
-    """The desktop id of the web app a process with this command line works for, or None."""
-    found = _PROFILE.search(" ".join(argv[:40]))        # (Brave writes its command line as one word)
-    if found:
-        return "kite-webapp-" + found.group(1)
-    for i, word in enumerate(argv[:40]):
-        if word.endswith("/kite-webapp") and argv[i + 1:i + 2] and argv[i + 1] in ("check", "stay", "open", "closed") \
-                and re.fullmatch(r"[a-z0-9]{4,24}", (argv[i + 2:i + 3] or [""])[0]):
-            return "kite-webapp-" + argv[i + 2]
-    return None
-
-
-def of_pid(pid):
-    try:
-        with open("/proc/%d/cmdline" % int(pid), "rb") as f:
-            return of_command(f.read(65536).decode("utf-8", "replace").split("\0"))
-    except (OSError, ValueError):
-        return None
 
 
 def engine():
     """The modules of /usr/lib/kite/webapps this needs (they need no GTK)."""
     if LIB not in sys.path:
         sys.path.append(LIB)
-    from kitewebapps import lock, rules, store
-    return lock, rules, store
+    from kitewebapps import rules, store
+    return rules, store
 
 
 def is_any():
@@ -88,16 +69,76 @@ def is_any():
         return False
 
 
-def left_with(app_ids, title):
-    """A window has closed (kiteshell/taskbar.py): a web app's last title says what the person has left unread."""
-    ident = next((i for i in map(of_window, app_ids) if i), None)
-    if ident is None:
-        return
-    store = engine()[2]
+_index = (None, [])
+
+
+def known():
+    """store.index() of all apps, read again when a record has changed (one look at a folder)."""
+    global _index
+    store = engine()[1]
     try:
-        store.write(os.path.join(store.run_dir(), ident[len(store.PREFIX):] + ".title"), title[:300])
-    except OSError as e:
-        log(e)
+        stamp = os.stat(store.config_dir()).st_mtime_ns
+    except OSError:
+        return []
+    if _index[0] != (store.config_dir(), stamp):
+        _index = (store.config_dir(), stamp), store.index(store.every_app())
+    return _index[1]
+
+
+def of_window(app_id):
+    """The desktop id ("kite-webapp-ID") of a web app's window by the window's app id, or None."""
+    if not app_id or "__" not in app_id:
+        return None
+    app = engine()[1].find(app_id, known())
+    return "kite-webapp-" + app["id"] if app else None
+
+
+def of_message(pid, address):
+    """The web app (its record) that a message of the browser PID is for, by the site's ADDRESS as the browser writes it
+    ("chat.example.org"), or None. In a profile with a single app everything is for that one."""
+    if not is_any():
+        return None
+    engine()
+    from kitewebapps import brave
+    apps = [(app, host) for app, host, _path, _tail in known()]
+    try:
+        with open(os.path.join(brave.PROC, str(int(pid)), "cmdline"), "rb") as f:
+            words = f.read(65536).replace(b"\0", b" ").decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return None
+    store = engine()[1]
+    profile = store.DEFAULT
+    if " --user-data-dir=" in words:
+        profile = next((p["id"] for p in store.profiles() if "--user-data-dir=%s " % store.profile_dir(p["id"]) in words + " "), None)
+    apps = [(app, host) for app, host in apps if app["profile"] == profile]
+    address = re.sub(r"^https?://", "", address.strip().lower()).rstrip("/")
+    try:
+        address = address.encode("idna").decode() if not address.isascii() else address
+    except UnicodeError:
+        pass
+    host = address.rsplit(":", 1)[0] if re.search(r":\d+$", address) else address
+    same = [app for app, its in apps if app["url"].split("/")[2].lower() == address] or \
+        [app for app, its in apps if its == host] or \
+        [app for app, its in apps if host and "." in its and (host.endswith("." + its) or "." in host and its.endswith("." + host))]
+    if not same:
+        return apps[0][0] if len(apps) == 1 and profile != store.DEFAULT else None
+    keeper = _part.keeper if _part is not None else None
+    return next((a for a in same if keeper is not None and keeper.view_of(a["id"])), same[0])
+
+
+def heard(app, words):
+    """A message of APP has come (kiteshell/notify.py): "show", "quiet" (to the list only) or "drop"."""
+    return _part.keeper.heard(app["id"], words) if _part is not None and _part.keeper is not None else "show"
+
+
+def clicked(ident):
+    """A message of the app was clicked and its browser told. Its window comes to the front; without one the browser may
+    have shown the page otherwise, else the app is opened. False when there is no such app."""
+    keeper = _part.keeper if _part is not None else None
+    if keeper is None or ident not in keeper.every:
+        return False
+    keeper.clicked(ident)
+    return True
 
 
 class Real:
@@ -106,6 +147,7 @@ class Real:
     def __init__(self, status=None):
         from . import checkin
         self.status, self.scheduler = status, checkin.default()
+        self.keeper, self.watches, self.titles = None, [], None
 
     def now(self):
         """The time of day: only to know how old something is that was written down."""
@@ -151,7 +193,7 @@ class Real:
         return pid
 
     def follow(self, pid, done):
-        """DONE() when PID, a connection an earlier shell began, has ended."""
+        """DONE() when the process PID has ended."""
         from gi.repository import GLib
         try:
             fd = os.pidfd_open(pid)
@@ -165,11 +207,116 @@ class Real:
         GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN, gone)
         return True
 
-    def signal(self, pid, sig):
+    # ---- the compositor
+    def watch(self, keeper):
+        """KEEPER hears of windows from now on. False when this compositor cannot put any away (after an update)."""
+        from . import wf
+        self.keeper = keeper
+        able = wf.methods() >= {"kite-away/list", "kite-away/watch"}
+        self.watches = [wf.Watch(self.event, ["view-mapped", "view-unmapped"], again=self.look)]
+        if able:
+            self.watches.append(wf.Watch(self.event, method="kite-away/watch", again=self.look))
+        self.able = able
+        self.look()
+        return able
+
+    def look(self):
+        """How it is now: at the start, and after a connection that was cut."""
+        from . import wf
+        away, keep = [], []
         try:
-            os.kill(pid, sig)
+            if self.able:
+                answer = wf.call("kite-away/list")
+                away, keep = answer.get("away") or [], answer.get("keep") or []
+            views = [v for v in wf.call("window-rules/list-views") if isinstance(v, dict) and v.get("role") == "toplevel"]
+        except (wf.Error, AttributeError, TypeError) as e:
+            log(e)
+            return
+        there = {v["id"] for v in away}
+        self.keeper.seen([self.view(v) for v in views if v["id"] not in there], [self.view(v) for v in away], keep)
+
+    @staticmethod
+    def view(v):
+        return {"id": v.get("id"), "app_id": v.get("app_id") or v.get("app-id") or "", "title": v.get("title") or "",
+                "pid": v.get("pid") or 0, "geometry": v.get("geometry"), "output": v.get("output-id"),
+                "tiled": bool(v.get("tiled-edges")) or bool(v.get("fullscreen")), "minimized": bool(v.get("minimized"))}
+
+    def event(self, event):
+        kind, v = event.get("event"), event.get("view") or {}
+        if kind == "kite-away/changed":
+            self.keeper.changed_away([self.view(a) for a in event.get("away") or []])
+        elif v.get("role") == "toplevel" or kind != "view-mapped":
+            {"view-mapped": self.keeper.mapped, "view-unmapped": self.keeper.unmapped,
+             "view-title-changed": self.keeper.titled}.get(kind, lambda _v: None)(self.view(v))
+
+    def hear_titles(self, on):
+        from . import wf
+        if on and self.titles is None:
+            self.titles = wf.Watch(self.event, ["view-title-changed"])
+        elif not on and self.titles is not None:
+            self.titles.close()
+            self.titles = None
+
+    def order(self, method, **data):
+        from . import wf
+        wf.order(method, data)
+
+    def front(self):
+        """What is in front: to see whether anything has happened."""
+        from . import wf
+        try:
+            v = wf.call("window-rules/get-focused-view").get("info") or {}
+        except (wf.Error, AttributeError):
+            return None
+        return v.get("id"), v.get("title")
+
+    def unwatch(self):
+        self.hear_titles(False)
+        for watch in self.watches:
+            watch.close()
+        self.watches = []
+
+    # ---- the browser
+    def in_order(self, profile, pid):
+        from kitewebapps import brave
+        return brave.ended_in_order(profile, pid)
+
+    def by_hand(self, pid):
+        """Has a person ended it in Task Manager (kite-tasks writes that down)?"""
+        path = os.path.join(engine()[1].run_dir(), "%d.ended" % pid)
+        try:
+            os.unlink(path)
+            return True
         except OSError:
-            pass
+            return False
+
+    def fresh(self):
+        """Seconds since the browser's program was written: it is being updated, perhaps. None: there is none."""
+        from kitewebapps import brave
+        path = brave.find()
+        if path is None:
+            return None
+        real = "/opt/brave.com/brave/brave"
+        try:
+            return max(0, self.now() - os.stat(real if "brave" in os.path.basename(path) and os.path.exists(real) else os.path.realpath(path)).st_ctime)
+        except OSError:
+            return None
+
+    def leaving(self):
+        """Is the computer being switched off, or the session ending?"""
+        from gi.repository import Gio, GLib
+        try:
+            answer = Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+                "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", ("org.freedesktop.login1.Manager", "PreparingForShutdown")), None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
+            return bool(answer.unpack()[0])
+        except GLib.Error:
+            return False
+
+    def tell(self, app, title, body="", replaces=0, done=None):
+        """A notification of APP's (None: of Web Apps). DONE(its number)."""
+        from kitewebapps import send
+        send.notify(app, title, body, replaces=replaces, later=done or (lambda _n: None))
 
     def network(self):
         """(online, behind a sign-in page, metered), from what the shell knows already."""
@@ -198,21 +345,22 @@ class Real:
 
 
 class Connection:
-    """One app that stays connected, as far as this shell knows of it."""
+    """One app that stays connected: its window is there, away or open."""
 
-    __slots__ = ("pid", "since", "broke", "timer", "record", "ours")
+    __slots__ = ("starting", "since", "broke", "timer", "record", "ours", "count", "result", "settling", "began")
 
     def __init__(self):
-        self.pid, self.since, self.broke, self.timer, self.record = 0, 0, 0, 0, None
-        self.ours = False               # it ends because we asked it to
+        self.starting, self.since, self.broke, self.timer, self.record = 0, 0, 0, 0, None
+        self.ours = False               # its window goes because we asked it to
+        self.count, self.result, self.settling, self.began = None, None, 0, 0
 
 
 class Keeper:
     def __init__(self, world, early=False):
         """EARLY: the session has just begun."""
         self.world, self.early = world, early
-        self.lock, self.rules, self.store = engine()
-        self.apps = {}                  # id -> record, of those that do something in the background
+        self.rules, self.store = engine()
+        self.every, self.apps = {}, {}  # id -> record: all; those that do something in the background
         self.job = None                 # the next moment
         self.moment = 0
         self.queue, self.running, self.again = [], None, {}
@@ -226,21 +374,42 @@ class Keeper:
         self.beginning = 0              # the timer between two connections
         self.online = self.known = None
         self.ended = False
+        self.views = {}                 # id -> a window of an app: Real.view()'s, with "ident", "away", "profile"
+        self.recent = []                # [(when, view)]: that have just gone
+        self.away_now = set()           # the ids of all windows that are away
+        self.kept = set()               # the app ids whose windows go away when they are closed
+        self.browsers = set()           # the pids that are followed
+        self.comebacks = {}             # profile -> rules.Comebacks
+        self.places = {}                # id -> where its window was
+        self.returning = {}             # profile -> [names of those that open, that connect, ids that are waited for]
+        self.timers = set()
+        self.heard_at, self.messages = {}, {}
+        self.able = self.world.watch(self)
+
+    def after(self, seconds, callback):
+        """A timer that ends with the shell."""
+        def now():
+            self.timers.discard(timer[0])
+            callback()
+        timer = [0]
+        timer[0] = self.world.after(seconds, now)
+        self.timers.add(timer[0])
+        return timer[0]
 
     # ---- the apps ----
     def read(self):
         """The records have changed (or the shell has started)."""
         if self.ended:
             return
-        self.apps = {i: a for i, a in ((i, self.store.load(i)) for i in self.store.ids())
-                     if a and a["background"] != self.store.OFF}
+        self.every = {i: a for i, a in ((i, self.store.load(i)) for i in self.store.ids()) if a}
+        self.apps = {i: a for i, a in self.every.items() if a["background"] != self.store.OFF}
         for ident in list(self.connections):
-            link = self.connections[ident]
-            app = self.apps.get(ident)
+            link, app = self.connections[ident], self.apps.get(ident)
             if app is None or app["background"] != self.store.ALWAYS:
                 self.drop(ident)
-            elif link.pid and link.record is not None and link.record != self.matters(app):
-                self.end(link)                          # begins again with the new settings when it has ended
+            elif link.record is not None and link.record != self.matters(app):
+                link.record = None
+                self.end(ident)                         # begins again with the new settings when it has gone
         self.queue = [i for i in self.queue if i in self.apps]
         self.not_before = {i: w for i, w in self.not_before.items() if i in self.apps}
         self.looked = {i: w for i, w in self.looked.items() if i in self.apps}
@@ -253,16 +422,218 @@ class Keeper:
     @staticmethod
     def matters(app):
         """What a connection has to begin again for."""
-        return app["url"], app["name"], app["icon"], app["notifications"]
+        return app["url"], app["profile"], app["brave"]
 
     def of(self, background):
         return [a for a in self.apps.values() if a["background"] == background]
 
     def why_not(self, app):
         online, portal, metered = self.world.network()
+        view = self.view_of(app["id"])
         return self.rules.reason(app, self.rules.Now(
-            window=self.lock.holder(app["id"]) == "window", online=online, portal=portal, metered=metered,
-            saving=self.world.saving(), browser=self.world.browser()))
+            window=view is not None and not view["away"], online=online, portal=portal, metered=metered,
+            saving=self.world.saving(), browser=self.world.browser(), able=self.able))
+
+    # ---- the windows ----
+    def view_of(self, ident):
+        """The app's window, one that can be seen first; None without any."""
+        there = [v for v in self.views.values() if v["ident"] == ident]
+        return min(there, key=lambda v: v["away"]) if there else None
+
+    def seen(self, views, away, keep):
+        """All that are there: at the start, and after a connection to the compositor that was cut."""
+        self.away_now = {v["id"] for v in away}
+        self.kept = {k for k in keep if self.store.find(k, known())}
+        there = {v["id"] for v in views} | self.away_now
+        for number in [n for n in self.views if n not in there]:
+            self.unmapped(dict(self.views[number]))
+        for view in views + away:
+            if view["id"] in self.views:
+                self.views[view["id"]].update(title=view["title"], away=view["id"] in self.away_now)
+            else:
+                self.mapped(view)
+
+    def mapped(self, view):
+        app = self.store.find(view["app_id"], known())
+        if app is None or view["id"] in self.views or self.ended:
+            return
+        ident = app["id"]
+        self.views[view["id"]] = view = dict(view, ident=ident, away=view["id"] in self.away_now, profile=app["profile"], since=self.world.steady())
+        if view["pid"] and view["pid"] not in self.browsers and self.world.follow(view["pid"], lambda p=view["pid"]: self.died(p)):
+            self.browsers.add(view["pid"])
+        self.messages[ident] = self.rules.Messages(self.world.steady(), self.store.state(ident)["greeted"])
+        place = self.places.pop(ident, None)
+        if place and not view["away"] and not place["tiled"] and place["geometry"]:
+            self.world.order("window-rules/configure-view", id=view["id"], geometry=place["geometry"],
+                             **({"output_id": place["output"]} if place["output"] is not None else {}))
+        back = self.returning.get(app["profile"])
+        if back and ident in back[2]:
+            del self.returning[app["profile"]]
+            from kitewebapps import words
+            self.world.tell(None, *words.brought_back(app["profile"], back[0], back[1]))
+        self.said_where(ident)
+        self.connect()
+
+    def unmapped(self, view):
+        now = self.world.steady()
+        self.recent = [(t, v) for t, v in self.recent if now - t < LOST]
+        was = self.views.pop(view["id"], None)
+        if was is None:
+            return
+        if view.get("geometry") and view.get("output") is not None:
+            was.update(geometry=view["geometry"], output=view["output"], tiled=view["tiled"])
+        self.recent.append((now, was))
+        if not was["away"]:
+            self.left(was)
+        self.said_where(was["ident"])
+        self.gone(was["ident"])
+
+    def changed_away(self, away):
+        """The compositor says which windows are away now."""
+        self.away_now = {v["id"] for v in away}
+        for view in away:
+            if view["id"] not in self.views:
+                self.mapped(view)
+        for number, view in list(self.views.items()):
+            is_away = number in self.away_now
+            if is_away == view["away"]:
+                continue
+            view["away"] = is_away
+            title = next((v["title"] for v in away if v["id"] == number), view["title"])
+            view["title"] = title
+            if is_away and self.world.steady() - view["since"] > NEW:
+                self.left(view)                 # a person has closed it, and it goes on
+            self.said_where(view["ident"])
+            self.connect()
+            self.settle(view["ident"])
+
+    def titled(self, view):
+        have = self.views.get(view["id"])
+        if have is None:
+            return
+        have["title"] = view["title"]
+        link = self.connections.get(have["ident"])
+        if link is not None and not link.settling:
+            def now():
+                link.settling = 0
+                self.settle(have["ident"])
+            link.settling = self.after(SETTLE, now)
+
+    def left(self, view):
+        """A person has closed the window VIEW: its last title says what they have left unread."""
+        count = self.rules.count_of(view["title"])
+        link = self.connections.get(view["ident"])
+        if link is not None:
+            link.count = self.rules.Count(count)
+        self.store.note(view["ident"], count=count, when=self.world.now(), took=0, messages=0, result="", failed=0, told=False, running="")
+
+    def said_where(self, ident):
+        """For the window Web Apps: where the app's window is."""
+        view = self.view_of(ident)
+        path = os.path.join(self.store.run_dir(), ident + ".window")
+        try:
+            if view is None:
+                os.unlink(path)
+            else:
+                self.store.write(path, "away" if view["away"] else "open")
+        except OSError:
+            pass
+
+    def clicked(self, ident):
+        view = self.view_of(ident)
+        if view is not None:
+            if view["away"]:
+                self.world.order("kite-away/bring", view_id=view["id"])
+            else:
+                self.world.order("window-rules/focus-view", id=view["id"])
+            return
+        front = self.world.front()
+
+        def then():
+            if self.view_of(ident) is None and self.world.front() == front:
+                self.world.start([self.store.PROGRAM, "open", ident], lambda _code: None)
+        self.after(CLICK / 1000, then)
+
+    # ---- its messages ----
+    def heard(self, ident, words):
+        if ident not in self.every:
+            return "show"
+        now, view = self.world.steady(), self.view_of(ident)
+        self.heard_at[ident] = now
+        state = self.store.state(ident)
+        if not state["proved"]:
+            self.store.note(ident, proved=True)
+        from kitewebapps import away
+        if os.path.exists(away.heard_file(ident)):          # a check of it is counting
+            with open(away.heard_file(ident), "a") as f:
+                f.write(".")
+        take = self.messages.setdefault(ident, self.rules.Messages(now - self.rules.Messages.GREETING - 1))
+        what = take.take(words, now)
+        if view is not None and view["away"] and take.greeted():
+            if take.greeted() != state["greeted"]:
+                self.store.note(ident, greeted=take.greeted())
+            return what
+        return "drop" if what == "drop" else "show"         # (nothing is kept quiet that a person waits for)
+
+    # ---- the browser has gone ----
+    def died(self, pid):
+        """The browser with the pid PID has ended, with all its windows."""
+        self.browsers.discard(pid)
+        if self.ended:
+            return
+        now = self.world.steady()
+        lost = [v for v in self.views.values() if v["pid"] == pid] + [v for t, v in self.recent if v["pid"] == pid and now - t < LOST]
+        self.recent = [(t, v) for t, v in self.recent if v["pid"] != pid]
+        for view in lost:
+            if self.views.pop(view["id"], None) is not None and not view["away"]:
+                self.left(view)
+        if not lost:
+            return
+        profile, by_hand = lost[0]["profile"], self.world.by_hand(pid)
+        crashed = not by_hand and not self.world.in_order(profile, pid)
+        opened = list({v["ident"]: v for v in lost if not v["away"] and v["ident"] in self.every}.values())
+        connected = [a["id"] for a in self.of(self.store.ALWAYS) if a["profile"] == profile and a["id"] in self.connections]
+        for ident in {v["ident"] for v in lost}:
+            self.said_where(ident)
+        if not crashed:                         # a person has ended it: only the connections come back, not at once
+            for ident in connected:
+                self.wait(ident, ENDED if by_hand else EXIT)
+            return
+        if not opened and not connected:
+            return
+        if not self.comebacks.setdefault(profile, self.rules.Comebacks()).may(now):
+            for ident in connected:
+                self.wait(ident, ENDED)
+            from kitewebapps import words
+            self.world.tell(None, *words.given_up(profile))
+            return
+        for ident in connected:                 # (the timer of come_back() does it)
+            self.wait(ident, ENDED)
+        self.after(CRASH, lambda: self.come_back(profile, opened, connected))
+
+    def come_back(self, profile, opened, connected, again=True):
+        """After a crash: the windows that were open are open again, where they were, the others away."""
+        fresh = self.world.fresh()
+        if self.ended or fresh is None or self.world.leaving():
+            return
+        if fresh < FRESH:                       # it is being updated: when that is over
+            if again:
+                self.after(FRESH, lambda: self.come_back(profile, opened, connected, again=False))
+            return
+        opened = [v for v in opened if v["ident"] in self.every and self.view_of(v["ident"]) is None]
+        ids = [v["ident"] for v in opened]
+        others = [i for i in connected if i not in ids and i in self.connections]
+        if ids or others:
+            self.returning[profile] = ([self.every[i]["name"] for i in ids], [self.every[i]["name"] for i in others], ids or others)
+        for view in opened:
+            self.places[view["ident"]] = view
+            self.world.start([self.store.PROGRAM, "open", view["ident"]], lambda _code: None)
+        for ident in connected:
+            if ident in others:
+                self.calm(self.connections[ident])
+            elif ident in self.connections:     # (opened just now: that will do)
+                self.wait(ident, FRESH)
+        self.connect()
 
     # ---- now and then ----
     def plan(self):
@@ -291,7 +662,8 @@ class Keeper:
         return self.world.steady() - self.looked[app["id"]][1]
 
     def rest(self):
-        """Seconds that no browser runs yet, whatever is due: a round is followed by a rest that goes by how long it took."""
+        """Seconds that nothing is looked at yet, whatever is due: a round is followed by a rest that goes by how long it
+        took."""
         if self.rested is None:
             return 0
         over, took = self.rested
@@ -363,6 +735,7 @@ class Keeper:
             state = self.store.state(ident)
             if state["running"] == "check":     # it could not say how it ended: it was cut off
                 self.store.note(ident, running="", result=self.rules.CUT)
+                self.close_away(ident)
                 if self.again.get(ident, 0) < self.rules.REPEAT:
                     self.again[ident] = self.again.get(ident, 0) + 1
                     self.queue.append(ident)
@@ -380,19 +753,25 @@ class Keeper:
         """The network, the charger ... (quick.Status tells)."""
         if self.ended or not self.apps:
             return
-        known = self.world.network(), self.world.saving()
-        if known == self.known:
+        known_now = self.world.network(), self.world.saving()
+        if known_now == self.known:
             return                              # (the volume, the battery's level)
-        self.known = known
-        online, portal, _metered = known[0]
+        self.known = known_now
+        online, portal, _metered = known_now[0]
         online = online and not portal
         was, self.online = self.online, online
-        if online is not was and was is not None:
-            for link in self.connections.values():
-                if link.pid and self.world.steady() - link.since > JUST:        # SIGUSR1: look whether the site is there; SIGUSR2: there is no network
-                    self.world.signal(link.pid, 10 if online else 12)
+        if online and was is False:
+            self.try_unreachable()
         self.free(back=online and was is False)
         self.connect()
+
+    def try_unreachable(self):
+        """The connection is back: a connected page that could not be loaded is opened anew (one that was loaded sees for
+        itself that it is online again)."""
+        for ident, link in self.connections.items():
+            view = self.view_of(ident)
+            if view is not None and view["away"] and link.result == self.rules.UNREACHABLE:
+                self.end(ident)
 
     def free(self, *also, back=False):
         """What was put off for a reason that is over is looked at soon; a connection that waited to be tried again too.
@@ -417,20 +796,13 @@ class Keeper:
             self.connect()
 
     def woke(self):
-        """The computer has slept: what stood is asked whether it still does, what waited is tried soon."""
+        """The computer has slept: what waited is tried soon."""
         if self.ended or not self.apps:
             return
+        if self.online:
+            self.try_unreachable()
         for link in self.connections.values():
             self.calm(link)
-            if link.pid and self.online and self.world.steady() - link.since > JUST:
-                self.world.signal(link.pid, 10)
-        self.connect()
-
-    def window_gone(self):
-        """A window has opened or gone (the files in the runtime folder)."""
-        for link in self.connections.values():
-            self.calm(link)
-        self.plan()
         self.connect()
 
     # ---- connected ----
@@ -438,22 +810,27 @@ class Keeper:
         """Begin the next connection that should stand and does not, and end those that should not."""
         if self.ended:
             return
-        wanted = None
+        wanted, keep, paused = None, set(), (self.rules.METERED, self.rules.SAVER, self.rules.NO_BROWSER)
         for app in self.of(self.store.ALWAYS):
             link = self.connections.setdefault(app["id"], Connection())
-            why = self.why_not(app)
-            if link.pid:
-                if why in (self.rules.METERED, self.rules.SAVER, self.rules.NO_BROWSER):
-                    self.end(link)
+            why, view = self.why_not(app), self.view_of(app["id"])
+            if self.able and why not in paused:
+                keep.add(self.store.window_class(app))
+            if view is not None:
+                if link.record is None and not link.ours:
+                    link.record, link.since = self.matters(app), self.world.steady()
+                    self.settle(app["id"])
+                if why in paused:
+                    self.end(app["id"])
                 continue
-            who, pid = self.lock.read(app["id"])
-            if who == "stay":                   # an earlier shell began it
-                if self.world.follow(pid, lambda i=app["id"]: self.fell(i, 0)):
-                    link.pid, link.since = pid, self.world.steady()
-                    link.record = self.matters(app)
-                continue
-            if why is None and not link.timer and wanted is None:
+            if why is None and not link.timer and not link.starting and wanted is None:
                 wanted = app
+        for app_id in keep - self.kept:
+            self.world.order("kite-away/keep", app_id=app_id, on=True)
+        for app_id in self.kept - keep:
+            self.world.order("kite-away/keep", app_id=app_id, on=False)
+        self.kept = keep
+        self.world.hear_titles(any(self.view_of(i) for i in self.connections))
         if wanted is not None and not self.beginning:
             self.beginning = self.world.after(SIGNED_IN if self.early else BETWEEN, lambda: self.begin(wanted["id"]))
             self.early = False
@@ -463,44 +840,102 @@ class Keeper:
         app, link = self.apps.get(ident), self.connections.get(ident)
         if self.ended:
             return
-        if app is None or link is None or link.pid or self.why_not(app) is not None:
+        if app is None or link is None or link.starting or self.view_of(ident) is not None or self.why_not(app) is not None:
             self.connect()                      # another one's turn
             return
-        link.record, link.since, link.ours = self.matters(app), self.world.steady(), False
-        link.pid = self.world.start([self.store.PROGRAM, "stay", ident], lambda code: self.fell(ident, code))
-        if not link.pid:
-            self.fell(ident, 4)
-        else:
-            self.connect()                      # the next one, in a moment
+        link.since, link.ours, link.result = self.world.steady(), False, None
+        link.starting = self.world.start([self.store.PROGRAM, "stay", ident], lambda code: self.started(ident, code))
+        if not link.starting:
+            self.started(ident, 4)
 
-    def end(self, link):
-        """Ask a connection to end; it is not a person who does."""
-        if not link.ours:
-            link.ours = True
-            self.world.signal(link.pid, 15)
-
-    def fell(self, ident, code):
-        """A connection has ended. 0: it was asked to: by us, or its window opens, or a person ended it in Task Manager, and
-        then it stays ended for a while; 3: not now."""
+    def started(self, ident, code):
+        """`stay` is over: the window is there, or it is not (3: not now)."""
         link = self.connections.get(ident)
         if link is None:
             return
-        link.pid = 0
-        if self.ended or ident not in self.apps:
+        link.starting = 0
+        if code == 0:
+            self.connect()                      # (its window has been told of, or is in a moment)
+        else:
+            self.broke(ident, code)
+
+    def broke(self, ident, code=4):
+        link = self.connections.get(ident)
+        if link is None or self.ended:
             return
-        ours, link.ours = link.ours, False
+        link.broke = 0 if self.world.steady() - link.since > STEADY else link.broke
+        wait = BACK_OFF[2] if code == 3 else BACK_OFF[min(link.broke, len(BACK_OFF) - 1)]
+        link.broke += 1
+        self.wait(ident, wait)
+        self.connect()
+
+    def wait(self, ident, seconds):
+        """The connection is not begun again before that."""
+        link = self.connections[ident]
+        self.calm(link)
+
+        def over():
+            link.timer = 0
+            self.connect()
+        link.timer = self.world.after(seconds, over)
+
+    def gone(self, ident):
+        """A window of the app has gone. Why, is known in a moment: its browser with it, or not (died())."""
+        link = self.connections.get(ident)
+        if link is None or self.view_of(ident) is not None:
+            if ident in self.apps:
+                self.plan()
+            return
+        state = self.store.state(ident)
+        if state["running"] == "stay":
+            self.store.note(ident, running="")
+        ours, link.ours, link.record = link.ours, False, None
         if ours:
             self.connect()                      # (as soon as nothing stands in its way: changed() asks again)
             return
-        link.broke = 0 if self.world.steady() - link.since > STEADY else link.broke
-        wait = ENDED if code == 0 else BACK_OFF[2] if code == 3 else BACK_OFF[min(link.broke, len(BACK_OFF) - 1)]
-        link.broke += code != 0
+        if not link.timer:
+            def then():
+                link.timer = 0
+                if self.view_of(ident) is None:
+                    asked = 0 <= self.world.now() - self.store.state(ident)["ended"] < 60
+                    self.wait(ident, ENDED) if asked else self.broke(ident)
+            link.timer = self.world.after(LOST, then)
 
-        def try_again():
-            link.timer = 0
-            self.connect()
-        self.calm(link)
-        link.timer = self.world.after(wait, try_again)
+    def settle(self, ident):
+        """What the window of a connected app says by its title: is the site there, does it want a sign-in, are there more
+        unread than before?"""
+        link, app, view = self.connections.get(ident), self.apps.get(ident), self.view_of(ident)
+        if link is None or app is None or view is None or self.ended:
+            return
+        now, title, state = self.world.now(), view["title"], self.store.state(ident)
+        result = self.rules.title_says(title, app["url"])
+        if view["away"]:
+            if link.count is None:
+                link.count = self.rules.Count(state["count"])
+            count = link.count.title(title, self.world.steady())
+            if count and self.world.steady() - self.heard_at.get(ident, -SAID) >= SAID and app["notifications"]:
+                self.world.tell(app, "%d unread" % count, replaces=int(state["tag"]),
+                                done=lambda number: self.store.note(ident, tag=number or state["tag"]))
+            if link.count.known > 0 and not state["proved"] or link.count.known != state["count"]:
+                state = self.store.note(ident, count=max(0, link.count.known), proved=state["proved"] or link.count.known > 0)
+        if result != link.result or state["running"] != "stay":
+            if result == self.rules.SIGNED_OUT and view["away"] and self.rules.may_say_signed_out(state, app, now):
+                from kitewebapps import words
+                self.world.tell(app, *words.failing(app, result))
+                state = self.store.note(ident, told_out=now)
+            link.result = result                # WHEN: since when it is so
+            self.store.note(ident, running="stay", result=result, when=now, started=state["started"] or now, failed=0)
+
+    def close_away(self, ident):
+        for view in [v for v in self.views.values() if v["ident"] == ident and v["away"]]:
+            self.world.order("kite-away/close", view_id=view["id"])
+
+    def end(self, ident):
+        """Its window goes, when nobody sees it; not a person's doing."""
+        view, link = self.view_of(ident), self.connections[ident]
+        if view is not None and view["away"] and not link.ours:
+            link.ours = True
+            self.close_away(ident)
 
     def calm(self, link):
         if link.timer:
@@ -508,21 +943,22 @@ class Keeper:
             link.timer = 0
 
     def drop(self, ident):
+        """It is not to stay connected any more."""
         link = self.connections.pop(ident)
         self.calm(link)
-        if link.pid:
-            self.world.signal(link.pid, 15)
+        if ident in self.every and self.store.state(ident)["running"] == "stay":
+            self.store.note(ident, running="")
+        self.close_away(ident)
 
     def stop(self):
-        """The session (or the shell) ends: the connections too; a check that runs may finish."""
+        """The shell ends. The windows stay, a check that runs may finish; the next shell finds them."""
         self.ended = True
         if self.job is not None:
             self.world.cancel(self.job)
-        for timer in (self.soon, self.beginning):
-            if timer:
-                self.world.forget(timer)
-        for ident in list(self.connections):
-            self.drop(ident)
+        waiting = [link.timer for link in self.connections.values()]
+        for timer in {self.soon, self.beginning, *waiting, *self.timers} - {0}:
+            self.world.forget(timer)
+        self.world.unwatch()
 
 
 # -------------------------------------------------------- in the shell --
@@ -535,11 +971,12 @@ class Part:
     def __init__(self, status):
         self.status, self.keeper, self.monitors, self.due, self.early = status, None, [], 0, True
         self.heard, self.keyring = [], 0
-        _lock, _rules, self.store = engine()
+        self.store = engine()[1]
         self.watch(self.store.config_dir(), self.records)
         self.records()
 
     def watch(self, folder, callback):
+        """CALLBACK when a record in FOLDER has changed."""
         from gi.repository import Gio, GLib
         try:
             os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -550,7 +987,7 @@ class Part:
         done = (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.DELETED, Gio.FileMonitorEvent.CREATED,
                 Gio.FileMonitorEvent.RENAMED)
         monitor.connect("changed", lambda _m, file, _o, event: event in done and
-                        file.get_basename().endswith((".json", ".window")) and callback())
+                        file.get_basename().endswith(".json") and callback())
         self.monitors.append(monitor)
 
     def watch_power(self):
@@ -619,10 +1056,11 @@ class Part:
         self.tidy_pins()
         if self.keeper is None:
             early, self.early = self.early, False
-            if not any((self.store.load(i) or {}).get("background", "off") != "off" for i in self.store.ids()):
+            if not self.store.ids():
                 return False
+            from kitewebapps import brave
+            brave.migrate()
             self.keeper = Keeper(Real(self.status), early)
-            self.watch(self.store.run_dir(), self.windows)
             self.watch_power()
             self.listen()
             if self.status is not None:
@@ -630,9 +1068,6 @@ class Part:
             self.keeper.changed()
         self.keeper.read()
         return False
-
-    def windows(self):
-        self.keeper.window_gone()
 
     def stop(self):
         from gi.repository import GLib

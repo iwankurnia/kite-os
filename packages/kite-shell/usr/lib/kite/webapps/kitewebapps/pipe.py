@@ -47,7 +47,6 @@ class Browser:
         self.buffer, self.scanned, self.number = bytearray(), 0, 0
         self.answers, self.handlers = {}, {}
         self.waiting = set()
-        self.wake = None                # (a descriptor, a function): called when something comes in there, also in ask()
         out = log if log is not None else subprocess.DEVNULL
         try:
             self.process = subprocess.Popen(
@@ -107,11 +106,7 @@ class Browser:
 
     def step(self, timeout):
         """Read what is there (or comes within TIMEOUT s; None: whenever) and hand it out; False when nothing came."""
-        ready = select.select([self.r] + ([self.wake[0]] if self.wake else []), [], [],
-                              None if timeout is None else max(0, timeout))[0]
-        if self.wake and self.wake[0] in ready:
-            self.wake[1]()
-        if self.r not in ready:
+        if not select.select([self.r], [], [], None if timeout is None else max(0, timeout))[0]:
             return False
         try:
             got = os.read(self.r, 1 << 16)
