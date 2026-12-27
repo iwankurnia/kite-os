@@ -20,7 +20,7 @@ HANDLE = 5.0                        # pixels: a corner to pull a mark by
 REACH = 14                          # pixels around it that take a finger or the pointer
 NEAR = 6                            # pixels beside a small field that still mean it
 STEP, BIG = 2.0, 1.06               # an arrow key moves a mark by so many points, or makes it so much larger
-CONTROL_MOST = 100000               # letters a control is given; it takes 0.3 s for that many
+CONTROL_MOST = 60000                # letters a control is given (0.2 s; an entry takes 65,535 and cuts the rest off)
 PIECE = 20000                       # letters of a longer text that are shown at a time
 SIGN_WIDTH = 160.0                  # points: a signature that has no box to fit
 

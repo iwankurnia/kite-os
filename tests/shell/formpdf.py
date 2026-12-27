@@ -269,7 +269,7 @@ def signed_twice(first, words, second):
 def long():
     """Texts and lists nobody has at home, a field that is too narrow, a sum."""
     f = Form(words="Long")
-    f.text((60, 740, 300, 760), "text", "word " * 400000)
+    f.text((60, 740, 300, 760), "text", "word " * 400000, entries="/Ff 4096")
     f.choice((60, 700, 200, 720), "combo", ["option %d" % n for n in range(30000)], flags=1 << 17)
     f.choice((60, 600, 200, 690), "list", ["line %d" % n for n in range(30000)], flags=0)
     f.choice((60, 500, 200, 590), "few", ["Dutch", "English", "French", "German"], flags=1 << 21)

@@ -634,7 +634,7 @@ def make_app():
                     self._replace(target, self._make if have_qpdf else lambda tmp: pdffile.put(self.source_path(0), tmp))
                     return
                 except (RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError, OSError) as e:
-                    if isinstance(e, OSError) and e.errno:      # no room, not allowed: not the PDF's fault
+                    if isinstance(e, pdffile.TooMuch) or isinstance(e, OSError) and e.errno:    # no room, not allowed
                         raise
                     if any(s["form"] or s["reading"] for s in self.sources):    # drawn again, its form would be gone
                         raise RuntimeError("This PDF could not be put together again, and drawing its pages anew would lose its "

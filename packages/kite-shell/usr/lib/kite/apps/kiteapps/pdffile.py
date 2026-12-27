@@ -16,6 +16,7 @@ import threading
 from . import common
 
 NO_ROOM = "There is no room left on this disk. The file is as it was, and what you did is still here."
+TOO_MUCH = "This PDF takes more memory or time than Preview gives it. Nothing was replaced."
 KEEP_MOST = 100 << 20               # bytes: a larger PDF is not copied at the first change (Held.keep)
 ANSWER_MOST = 48 << 20              # bytes of JSON that are read: it takes some ten times that in memory
 
@@ -220,7 +221,7 @@ def qpdf(args, password=None, lines=None, seconds=600):
                 break
             size += len(part)
             if size > ANSWER_MOST:
-                raise TooMuch("There is too much in this PDF.")
+                raise TooMuch(TOO_MUCH)
             out.append(part)
         code = run.wait()
     finally:
@@ -229,11 +230,11 @@ def qpdf(args, password=None, lines=None, seconds=600):
         if run.poll() is None:
             run.kill()
             run.wait()
-    words = os.pread(said.fd, 4000, 0).decode("utf-8", "replace").strip()
-    if code < 0 or "bad_alloc" in words:
-        raise TooMuch("There is too much in this PDF.")
+    words = os.pread(said.fd, 16 << 20, 0).decode("utf-8", "replace").strip()
+    if code < 0 or "bad_alloc" in words:                # (it leaves out what it had no room for, and calls that a warning)
+        raise TooMuch(TOO_MUCH)
     if code not in (0, 3):                              # 3: written, with warnings
-        raise RuntimeError(words or "qpdf failed")
+        raise RuntimeError(words[:2000] or "qpdf failed")
     return b"".join(out)
 
 

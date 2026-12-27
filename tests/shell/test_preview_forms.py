@@ -295,23 +295,24 @@ def test_a_visible_box_larger_than_the_page(tmp_path):
 
 
 def test_a_small_file_does_not_take_the_memory(tmp_path):
-    f = formpdf.ordinary()
-    for _ in range(3000):
-        f.stream(b"[" + b"0 " * 3000 + b"]", pack=True)
-    name = f.add("<< /Type /ObjStm /N 1 /First 4 /Length 0 >>\nstream\n\nendstream")
-    assert name
-    path = write(tmp_path, "a.pdf", f.done())
+    path = bomb(tmp_path)
+    assert os.path.getsize(path) < 50000
+    out = pdffile.Nameless()
+    with pytest.raises(pdffile.TooMuch):                                # (qpdf leaves things out then, and ends well)
+        pdffile.qpdf(["--preserve-unreferenced", path, out.path])
     with pytest.raises(pdffile.TooMuch):
-        pdffile.qpdf(["--json=2", "--json-stream-data=inline", "--decode-level=none", bomb(tmp_path)])
-    assert pdfform.read(doc(path), path).groups
+        pdffile.objects(path)
+    form = pdfform.read(doc(path), path)                                # by what Poppler says of it
+    assert form.simple and [f.name for f in form.fields()] == ["name"]
 
 
 def bomb(folder):
-    """A few KB that become millions of objects: a packed list of zeros, 60 times."""
+    """A few KB that become millions of objects: a packed list of zeros, 12 times."""
     import zlib
     f = formpdf.Form()
+    f.text((100, 700, 300, 720), "name")
     one = b"[" + b"0 " * 400000 + b"]"
-    for n in range(60):
+    for n in range(12):
         head = b"%d 0 " % (900 + n)
         body = zlib.compress(head + one, 9)
         f.add(b"<< /Type /ObjStm /N 1 /First %d /Filter /FlateDecode /Length %d >>\nstream\n" % (len(head), len(body)) + body + b"\nendstream")
@@ -324,7 +325,7 @@ def bomb(folder):
     rows += b"\1" + at.to_bytes(4, "big") + b"\0\0"
     more = b"".join(b"\2" + h.to_bytes(4, "big") + b"\0\0" for h in holders)
     table = rows + more
-    out = data[:at] + b"%d 0 obj\n<< /Type /XRef /W [1 4 2] /Size 960 /Index [0 %d 900 60] /Root %d 0 R /Length %d >>\nstream\n" % (
+    out = data[:at] + b"%d 0 obj\n<< /Type /XRef /W [1 4 2] /Size 960 /Index [0 %d 900 12] /Root %d 0 R /Length %d >>\nstream\n" % (
         first, first + 1, f.catalog, len(table)) + table + b"\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n" % at
     return write(folder, "bomb.pdf", out)
 
@@ -846,6 +847,7 @@ def body_long(files):
     layer.live.entry.set_text("Ann")
     layer.leave()
     out["fits"] = [len(said), "Not all of it" in said[0]]
+    out["to fill in"] = [x.name for _pos, x in layer.stops()]
     layer.focus(0, f["sum"])
     layer.live.entry.set_text("30")
     win.save()
@@ -899,6 +901,7 @@ def check(name, got):
         assert got == {k: [[[True, True, True]] * 2, False, True, []] for k in ("value", "own letters", "pages", "mark")}, got
     elif name == "long":
         assert max(got[k] for k in ("text", "list", "options", "opened")) < 1.5, got
+        assert got["to fill in"][-1] == "sum" and len(got["to fill in"]) == 6, got
         assert got["several"] == [0, 2] and got["fits"] == [1, True] and got["saved"] == ["30", [0, 2], "Ann"], got
     elif name == "forbidden":
         assert "does not allow" in got["notice"] and got["said"] == 3 and got["live"] and not got["dirty"] and not got["button"], got
