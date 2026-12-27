@@ -49,6 +49,7 @@ MODULES += ("crashnotice",)  # after a kernel crash: one notification at sign-in
 MODULES += ("storagenotes",)  # App Centre kept both copies of a moved folder: told once (2026-12-27)
 MODULES += ("castui",)     # Cast to a wireless display: the `cast` action (Super+K); nothing runs until it is used
 MODULES += ("netsignin",)  # a hotel's Wi-Fi: "wants you to sign in", and its page (2026-12-27); waits for NetworkManager
+MODULES += ("farewell",)   # switching off: the desktop fades into the start screen's picture (2026-12-27)
 MODULES += ("project",)    # Super+P: how a second screen is used (2026-12-23); nothing runs until it is pressed
 FIRST = ("wallpaper", "panel")
 SEEN = ("wallpaper", "panel", "desktop", "notify")   # what the desktop looks like; the sign-in picture waits for them

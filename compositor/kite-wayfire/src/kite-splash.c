@@ -1,7 +1,7 @@
 /* kite-splash: the picture on the screen while no compositor runs (owner, 2026-12-22: "make sure desktop is render
  * correctly before login page dismiss, put some loading while waiting, do the same for login/logout").
  *
- *   kite-splash PATTERN [--limit SECONDS] [--fb /dev/fb0] [--vt NUMBER]
+ *   kite-splash PATTERN [--limit SECONDS] [--fb /dev/fb0] [--vt NUMBER] [--until-off]
  *
  *   kite-splash /var/cache/kite-cover/welcome-%ux%u.cover
  *
@@ -33,6 +33,10 @@
  * - It also ends when another terminal comes to the front (somebody reads or types there), when another kite-splash
  *   starts (the newer one draws), and after the limit, whatever happens. --vt: that terminal is about to come to the
  *   front, which is not somebody (kite-boot-handover, from the boot splash's terminal to the login page's).
+ * - --until-off: the computer is being switched off or started again (kite-farewell.service). Between the desktop
+ *   and Plymouth's screen, and after that one has ended, the console had the screen: a plain colour with "The system
+ *   will power off now!" on it, for a second (filmed, 2026-12-27). So the console is not given back to anybody any
+ *   more, not at the limit either, and what is in the framebuffer stays until the power goes.
  * - What it saw goes to the journal, a line for each hand-over: journalctl -t kite-login.
  *
  * It only ever writes pixels: no terminal, no mode and no DRM device is touched. (Opening /dev/dri/card* while nobody
@@ -423,6 +427,7 @@ static int probes_right(const struct probes *probes, const struct screen *screen
 
 /* Set while the console is kept from drawing by this program; shared with the one of ours that waits. */
 static int *quiet;
+static int until_off;                /* it stays so: the computer is being switched off */
 
 /* Whether it is so now. ON: 0 or 1. */
 static int console_quiet(int fd, int on)
@@ -580,7 +585,7 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 					(int)getpid(), (int)(now - since), again);
 			}
 
-			if (taken && *quiet)
+			if (taken && *quiet && !until_off)
 			{
 				console_quiet(state_fd, 0);
 				hush = 0;
@@ -603,7 +608,7 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 			taken = 0;
 		}
 
-		if (hush && (now - begun >= QUIET))
+		if (hush && !until_off && (now - begun >= QUIET))
 		{
 			why = "no compositor came";
 			break;
@@ -670,7 +675,10 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 		pause_ms((!taken && (rest > TICK)) ? TICK : rest);
 	}
 
-	if (!compositor_has_it(screen.fd))
+	if (until_off)
+	{
+		*quiet = 0;                        /* nobody gives it back */
+	} else if (!compositor_has_it(screen.fd))
 	{
 		console_quiet(state_fd, 1);        /* from 1 to 0 the console draws its text anew, over the picture */
 	}
@@ -750,7 +758,8 @@ static void quit(int number)
 
 static int usage(void)
 {
-	fputs("usage: kite-splash /DIR/NAME-%ux%u.cover [--limit SECONDS] [--fb /dev/fb0] [--vt NUMBER]\n", stderr);
+	fputs("usage: kite-splash /DIR/NAME-%ux%u.cover [--limit SECONDS] [--fb /dev/fb0] [--vt NUMBER] [--until-off]\n",
+		stderr);
 	return 2;
 }
 
@@ -777,6 +786,9 @@ int main(int argc, char **argv)
 			{
 				return usage();
 			}
+		} else if (!strcmp(argv[i], "--until-off"))
+		{
+			until_off = 1;
 		} else if (!strcmp(argv[i], "--fb") && (i + 1 < argc) && (argv[i + 1][0] == '/'))
 		{
 			device = argv[++i];
@@ -877,7 +889,7 @@ int main(int argc, char **argv)
 		signal(SIGINT, SIG_IGN);
 		const struct sigaction once = {.sa_handler = awake};
 		sigaction(SIGALRM, &once, NULL);           /* without SA_RESTART */
-		alarm(KEEPER);
+		alarm(until_off ? (unsigned)limit + KEEPER : KEEPER);
 		while ((waitpid(child, &status, 0) < 0) && (errno == EINTR))
 		{
 			if (*quiet)                        /* it should have ended that long ago: it stands still */

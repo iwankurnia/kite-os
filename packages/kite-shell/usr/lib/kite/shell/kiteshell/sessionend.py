@@ -37,7 +37,7 @@ def start(action, app=None):
     from gi.repository import Gio, GLib
     app = app or Gio.Application.get_default()
     try:
-        asked = Gio.Subprocess.new(["systemctl", action], Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+        asked = Gio.Subprocess.new(["systemctl", "--no-wall", action], Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
     except GLib.Error as e:
         print("kiteshell.sessionend: %s" % e.message)
         return False
@@ -79,7 +79,7 @@ def main(argv):
     if not takes(["systemctl"] + argv[1:]):
         return 2
     action = argv[1]
-    if subprocess.run(["systemctl", action], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+    if subprocess.run(["systemctl", "--no-wall", action], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         return 0
     rows = []
     try:

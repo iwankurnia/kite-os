@@ -245,6 +245,13 @@ def run(windowed):
                 self.view.backdrop.prepare_for_screen(lambda: self.answered("background"))
             self.view.show_stage("card", animate=False)
             self.arm_clock()
+            if not windowed and system.system_bus() is not None:        # Restart and Shut down fade into the kite's screen
+                try:
+                    from kiteshell import farewell
+                    from kitelock import leaving
+                    self.farewell = farewell.Farewell(system.system_bus(), leaving.Leaving(self.view))
+                except Exception as e:                      # noqa: BLE001 - they work without it
+                    print("kite-greeter: farewell: %s" % e, file=sys.stderr)
             # Alone for a minute it goes dark, with the backlight (kitelock/dark.py). Not while somebody's
             # finger, face or password is looked at.
             self.dark = dark.Dark(self.window, self.view, lambda: self.busy, None if windowed else system.system_bus(),
