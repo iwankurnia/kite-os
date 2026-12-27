@@ -213,6 +213,16 @@ def test_subtitle_files_are_in_the_order_of_their_numbers():
     assert found == ["Film.srt", "Film.part 1.srt", "Film.part 2.srt", "Film.part 10.srt"]
 
 
+def test_a_shape_that_changes_and_a_file_that_cannot_be_read():
+    """Seen on a desk (audit-24-video, 5 and 8): the film's shape is followed, also in the middle, and a subtitle file with
+    nothing in it says so."""
+    code = read(SHELL, "usr", "lib", "kite", "apps", "kite-video")
+    follow = code[code.index("def _follow_shape("):code.index("def use_subtitle_file(")]
+    assert 'pad.connect("notify::caps"' in follow and "self.pic_view.set_film(" in follow and code.count("self._follow_shape()") == 2
+    due = code[code.index("def _subtitles_due("):code.index("def _subtitles(")]
+    assert "self.sub_file.failed" in due and "self._file_failed()" in due
+
+
 def test_words_are_put_over_the_controls_outside_the_layout():
     """A margin set while GTK shares out the room is never laid out: the subtitle stayed under the controls of a
     paused film (27 December 2026)."""

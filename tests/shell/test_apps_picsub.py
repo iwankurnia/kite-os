@@ -29,6 +29,10 @@ def dots(part):
     return [[(data[i + 2], data[i + 1], data[i], data[i + 3]) for i in range(y * wide * 4, (y + 1) * wide * 4, 4)] for y in range(part.height)]
 
 
+def told(steps):
+    return [s for s in steps if s is not None]
+
+
 def one(steps):
     assert len(steps) == 1, steps
     return steps[0]
@@ -239,7 +243,7 @@ def test_hostile_television_data_takes_neither_memory_nor_time():
 
 # ------------------------------------------------------------- the time --
 def test_the_timeline():
-    line, picture = picsub.Timeline(), picsub.Words("x")
+    line, picture = picsub.Timeline(), picsub.Picture(None, [])
     line.add([picsub.Step(2 * S, picture), picsub.Step(5 * S, None), picsub.Step(8 * S, picture, 9 * S)])
     assert line.at(S)[0] is None and line.at(S)[2] == 2 * S and not line.knows(S)
     assert line.at(3 * S)[0].picture is picture and line.at(3 * S)[2] == 5 * S
@@ -333,8 +337,22 @@ def test_a_sup(tmp_path):
     with open(path, "wb") as f:
         f.write(make.sup(sets))
     assert picfile.tracks(path) == ([("", 0)], 0)
-    steps = list(picfile.reader(path).steps(0, 4 * S))                                       # the epoch began before
+    steps = told(picfile.reader(path).steps(0, 4 * S))                                       # the epoch began before
     assert [(s.start // S, s.picture and s.picture.parts[0].x) for s in steps] == [(3, 203), (5, None), (7, 403)]
+
+
+def test_a_file_in_which_nothing_can_be_read_says_so(tmp_path):
+    (tmp_path / "alone.idx").write_text(make.idx_head())
+    (tmp_path / "bad.sup").write_bytes(b"no such thing")
+    good = make.vobsub(str(tmp_path), "good", [("en", [(1, make.spu(0, 0, 12, 8, BOX))])])
+    for path, failed in ((str(tmp_path / "alone.idx"), True), (str(tmp_path / "bad.sup"), True), (str(tmp_path / "none.sup"), True), (good, False)):
+        came = []
+        pictures = picfile.PictureFile(path, None, lambda came=came: came.append(1))
+        pictures.jump(100 * S)
+        end = time.monotonic() + 5
+        while not came and time.monotonic() < end:
+            time.sleep(0.01)
+        assert came and pictures.failed is failed, path
 
 
 def test_a_file_is_read_ahead_in_pieces(tmp_path):
@@ -364,6 +382,74 @@ def test_a_file_is_read_ahead_in_pieces(tmp_path):
     assert until(lambda: 2 in came) and not gone.timeline.steps
 
 
+def seconds_of_work(work):
+    begun = time.process_time()
+    work()
+    return time.process_time() - begun
+
+
+def wrong_idx(folder, places):
+    """An .idx of many PLACES, and a .sub of 6 MB in which there is nothing for it."""
+    empty = make.pack_head(0) + b"\0\0\1\xbe" + struct.pack(">H", 2028) + b"\xff" * 2028
+    with open(str(folder / "a.sub"), "wb") as f:
+        f.write(empty * 3000)
+    with open(str(folder / "a.idx"), "w") as f:
+        f.write(make.idx_head() + "id: en, index: 0\n" + "".join(
+            "timestamp: %02d:%02d:%02d:000, filepos: 000000000\n" % (n // 3600, n // 60 % 60, n % 60) for n in range(places)))
+    return str(folder / "a.idx")
+
+
+def test_an_idx_with_nothing_at_its_places_is_given_up(tmp_path, monkeypatch):
+    """It kept a whole core busy until the window was closed (audit, 27 December 2026)."""
+    path = wrong_idx(tmp_path, 5000)
+    pictures = picfile.PictureFile(path, 0, lambda: None)
+    begun = time.monotonic()
+    pictures.jump(0)
+    while pictures.working and time.monotonic() - begun < 20:
+        time.sleep(0.01)
+    assert not pictures.working and time.monotonic() - begun < 5
+    monkeypatch.setattr(picfile, "MISSES", 10 ** 9)     # and at the change of film, whatever it finds
+    pictures = picfile.PictureFile(path, 0, lambda: None)
+    pictures.jump(0)
+    time.sleep(0.2)
+    assert pictures.working
+    pictures.close()
+    time.sleep(0.2)
+    assert not pictures.working and seconds_of_work(lambda: time.sleep(0.3)) < 0.1
+
+
+def test_reading_can_be_stopped_and_is_done_once(tmp_path):
+    (tmp_path / "a.sup").write_bytes((b"PG" + b"\0" * 8 + b"\x80\0\0") * 400000)
+    empty = make.pack_head(0) + b"\0\0\1\xbe" + struct.pack(">H", 2028) + b"\xff" * 2028
+    (tmp_path / "b.sub").write_bytes(empty * 20000)
+    for name in ("a.sup", "b.sub"):
+        asked = []
+        assert picfile.tracks(str(tmp_path / name), lambda: asked.append(1) or len(asked) > 2) == ([], 0) and len(asked) == 3
+        assert picfile.reader(str(tmp_path / name)) is picfile.reader(str(tmp_path / name))
+    os.mkfifo(str(tmp_path / "c.sup"))
+    os.mkfifo(str(tmp_path / "d.sub"))
+    assert picfile.tracks(str(tmp_path / "c.sup")) == ([], 0) and not picfile.is_picture(str(tmp_path / "d.sub"))
+
+
+def test_tiny_television_objects_cost_little():
+    """65 KB of them for 60 regions held the film's thread up for 0.7 s."""
+    def segment(kind, body):
+        return b"\x0f" + struct.pack(">BHH", kind, 1, len(body)) + body
+    regions = b"".join(segment(0x11, struct.pack(">BBHHBBBB", n, 8, 16, 16, 0x48, 0, 0, 0) + struct.pack(">HHH", 1, 0, 0) * 60) for n in range(60))
+    data = b"\x20\0" + regions + segment(0x13, struct.pack(">HBHH", 2, 0, 0, 0)) * 3000 + segment(0x13, struct.pack(">HBHH", 1, 0, 1, 0) + b"\xf0") * 3000
+    assert seconds_of_work(lambda: picsub.Dvb().feed(data, S)) < 0.3
+
+
+def test_the_size_that_is_kept_is_told_right():
+    line = picsub.Timeline()
+    for n in range(20):
+        step = one(picsub.Pgs().feed(make.segments(make.pgs_set(HD, [(0, 0, 0)], [(0, 12, 8, BOX)], SHADES)), n * S))
+        line.add([step])
+        step.picture.ready()
+        line.forget(n * S)
+    assert line.size == 5 * len(line.steps[0].picture.parts[0].pixels)
+
+
 def test_damaged_files(tmp_path):
     dice = random.Random(5)
     make.vobsub(str(tmp_path), "a", [("en", [(1, make.spu(0, 0, 12, 8, BOX)), (4, make.spu(0, 0, 12, 8, BOX))])])
@@ -379,7 +465,7 @@ def test_damaged_files(tmp_path):
         (tmp_path / name).write_bytes(bad[:dice.randint(0, len(bad))] if dice.random() < 0.3 else bad)
         for path in (str(tmp_path / "a.idx"), str(tmp_path / "a.sub"), str(tmp_path / "a.sup")):
             for _language, number in picfile.tracks(path)[0]:
-                draw(picfile.reader(path).steps(number, S))
+                draw(told(picfile.reader(path).steps(number, S)))
         picfile.disc(str(tmp_path / "VTS_01_1.VOB"))
         picfile.streams(str(tmp_path / "VTS_01_1.VOB"))
         (tmp_path / name).write_bytes(whole[name])

@@ -23,7 +23,9 @@ window, by the compositor, when an Intel, AMD or NVIDIA driver has a render
 node, cairo otherwise; what does not work falls back to the next one by
 itself). "picture": "gl" in ~/.config/kite/video.json turns the first way off.
 """
+import html
 import os
+import re
 import signal
 import sys
 import warnings
@@ -155,13 +157,14 @@ def make_app():
             self.sub_tracks = {}           # of those with pictures: ([(language, number)], the first one's number)
             self.sub_file = None           # the one that is chosen: picfile.PictureFile or substream.WordsFile
             self.sub_track = 0             # or this one of the film's own
+            self.shape_of = None           # the pad whose shape is followed
             self.sub_told = False          # a look at what is on is on its way
             self.subs_on = bool(self.store.get("subtitles", True))
             self.volume = videodata.clamp_volume(self.store.get("volume", 1.0))
             self.missing = []
             self.tick_id = self.hide_id = self.sub_id = self.chip_id = self.watch_id = 0
             self.sub_look_id = 0           # a look for the line that is on after a jump
-            self.sub_words = ""            # the words that are on
+            self.sub_words = None          # the picsub.Words that are on
             self.sub_px = 0
             self.dragging = False
             self.over_controls = False
@@ -179,19 +182,9 @@ def make_app():
             self.overlay.connect("motion-notify-event", self._moved)
             self.overlay.connect("size-allocate", self._sized)
 
-            self.sub_label = Gtk.Label()
-            kiteui.add_class(self.sub_label, "kite-subtitle")
-            self.sub_label.set_line_wrap(True)
-            self.sub_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            self.sub_label.set_justify(Gtk.Justification.CENTER)
-            self.sub_label.set_halign(Gtk.Align.CENTER)
-            self.sub_label.set_valign(Gtk.Align.END)
-            self.sub_label.set_margin_start(48)
-            self.sub_label.set_margin_end(48)
             self.sub_css = Gtk.CssProvider()
-            self.sub_label.get_style_context().add_provider(self.sub_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-            self.overlay.add_overlay(self.sub_label)
-            self.overlay.set_overlay_pass_through(self.sub_label, True)
+            self.sub_label, self.sign_label = self._words_label(Gtk.Align.END), self._words_label(Gtk.Align.START)
+            self.sign_label.set_margin_top(24)
             self.tracks = substream.Tracks(self._subtitles_came)    # those in the film
             self.pic_view = picview.PictureLayer()
             self.overlay.add_overlay(self.pic_view)
@@ -214,10 +207,14 @@ def make_app():
             self.chip.set_halign(Gtk.Align.CENTER)
             self.chip.set_valign(Gtk.Align.START)
             self.chip_label = kiteui.label("")
+            self.chip_label.set_line_wrap(True)
+            self.chip_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            self.chip_label.set_max_width_chars(48)
             self.chip.pack_start(self.chip_label, False, False, 0)
             again = kiteui.pill_button("Start over", flat=True, compact=True)
             again.connect("clicked", lambda *_: (self.seek_to(0, accurate=True), self._hide_chip()))
             self.chip.pack_start(again, False, False, 0)
+            self.chip_again = again
             self.chip.show_all()
             self.chip.set_no_show_all(True)
             self.chip.hide()
@@ -377,10 +374,20 @@ def make_app():
             b.set_popover(pop)
             return b
 
+        def _words_label(self, where):
+            """For what is said, at the foot; for signs and what asks for it, at the top."""
+            label = Gtk.Label(wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, justify=Gtk.Justification.CENTER,
+                              halign=Gtk.Align.CENTER, valign=where, margin_start=48, margin_end=48)
+            kiteui.add_class(label, "kite-subtitle")
+            label.get_style_context().add_provider(self.sub_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+            label.set_no_show_all(True)
+            self.overlay.add_overlay(label)
+            self.overlay.set_overlay_pass_through(label, True)
+            return label
+
         def _build_pipeline(self, kind):
             self.playbin = Gst.ElementFactory.make("playbin", None)
             self.playbin.set_property("flags", FLAGS)
-            substream.prepare(self.playbin)
             self.playbin.connect("deep-element-added", self._element_added)
             sink, widget, self.sink_kind = make_sink(kind)
             self.hole = widget if self.sink_kind == "under" else None
@@ -467,6 +474,7 @@ def make_app():
             self.pic_view.set_film(None)
             self.pic_view.hide()                        # until there is one
             if not again:
+                self._hide_chip()                       # what it says is of another film
                 self.subs, self.sub_tracks, self.sub_track = videodata.find_subtitles(path), {}, 0
                 self._read_tracks(self.subs)
                 self._use_file(self.subs[0] if self.subs else None)
@@ -497,8 +505,7 @@ def make_app():
                     self.hole.check_colours(self._other_way)
             pending, self.pending = self.pending, None
             self.prerolled = True
-            pad = self.playbin.emit("get-video-pad", 0) if self.has_video() else None
-            self.pic_view.set_film(picview.film_of(pad.get_current_caps()) if pad is not None else None)
+            self._follow_shape()
             self._read_duration()
             start = pending.get("start")
             resumed = False
@@ -520,6 +527,14 @@ def make_app():
                 self.play()
             else:
                 self.pause()
+
+        def _follow_shape(self):
+            """The film's shape for the picture subtitles: a recording may change it in the middle (4:3, then 16:9)."""
+            pad = self.playbin.emit("get-video-pad", 0) if self.has_video() else None
+            self.pic_view.set_film(picview.film_of(pad.get_current_caps()) if pad is not None else None)
+            if pad is not None and pad is not self.shape_of:
+                self.shape_of = pad                     # (heard on the film's thread)
+                pad.connect("notify::caps", lambda *_: GLib.idle_add(lambda: (self.prerolled and self._follow_shape(), False)[1]))
 
         def use_subtitle_file(self, sub, number=None):
             if not self.path:
@@ -640,7 +655,7 @@ def make_app():
             """Which languages are in the files with pictures: known by the time the menu is opened."""
             for sub in subs:
                 if not self.sub_tracks.get(sub) and picfile.is_picture(sub):
-                    kiteui.run_async(lambda sub=sub: picfile.tracks(sub),
+                    kiteui.run_async(lambda sub=sub, film=self.path: picfile.tracks(sub, lambda: self.path != film),
                                      lambda found, sub=sub: self.sub_tracks.update({sub: found}) if found[0] else None)
 
         def _use_file(self, sub, number=None):
@@ -650,6 +665,23 @@ def make_app():
             self.sub_file = None if sub is None else picfile.PictureFile(sub, number, self._subtitles_came) if picfile.is_picture(sub) \
                 else substream.WordsFile(sub, self._subtitles_came)
             self._sync_wanted()
+
+        def _file_failed(self):
+            """Nothing can be read in the file that was chosen (or lay beside the film): it is said, and the film's own come back."""
+            sub = self.sub_file.path
+            name = names.base(sub)
+            if sub.lower().endswith(".idx") and picfile.beside(sub, ".sub") is None:
+                text = "%s cannot be shown without its .sub file, which is not there" % name
+            else:
+                text = "No subtitles can be read in %s" % name
+            self.subs = [s for s in self.subs if s != sub]
+            self._use_file(None)
+            if self.chip.get_visible() and self.chip_again.get_visible():
+                self._show_chip(self.chip_label.get_text() + "\n" + text)
+            else:
+                self._show_chip(text, again=False)
+            if self.subs_on and self.playbin.get_property("n-text"):
+                self.seek_to(self.position(), accurate=True, quiet=True)
 
         def _source(self):
             """What the subtitles come from, or None."""
@@ -668,6 +700,8 @@ def make_app():
 
         def _subtitles_due(self):
             self.sub_told = False
+            if self.sub_file is not None and self.sub_file.failed:
+                self._file_failed()
             self._subtitles()
             return False
 
@@ -700,21 +734,24 @@ def make_app():
 
         def _show_subtitle(self, shown):
             """SHOWN: picsub.Words, picsub.Picture or None."""
-            words = shown.text if isinstance(shown, picsub.Words) else ""
-            self.pic_view.show_picture(None if words else shown)
+            words = shown if isinstance(shown, picsub.Words) else None
+            self.pic_view.show_picture(shown if words is None else None)
             if words == self.sub_words:
                 return
             self.sub_words = words
-            if words:
-                try:
-                    Pango.parse_markup(words, -1, "\0")
-                    self.sub_label.set_markup(words)
-                except GLib.Error:
-                    self.sub_label.set_text(words)
-                self.sub_label.show()
-            else:
-                self.sub_label.hide()
-                self.sub_label.set_text("")
+            for label, lines in ((self.sub_label, words.low if words else ()), (self.sign_label, words.high if words else ())):
+                label.set_markup("\n".join(self._markup(line) for line in lines))
+                label.set_visible(bool(lines))
+
+        @staticmethod
+        def _markup(line):
+            """One LINE as Pango can read it: a bare "&" is one, and tags that do not fit together are left out."""
+            line = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#\d{1,6}|#x[0-9a-fA-F]{1,5});)", "&amp;", line)
+            try:
+                Pango.parse_markup(line, -1, "\0")
+                return line
+            except GLib.Error:
+                return GLib.markup_escape_text(html.unescape(re.sub(r"</?[A-Za-z][^<>]*>", "", line)))
 
         def _drop_subtitles(self):
             """A jump, another track or film: nothing is on until something comes."""
@@ -736,8 +773,8 @@ def make_app():
             if stream is None or not stream.wanted or not (stream.pictures or substream.ending(self.path) in substream.MATROSKA):
                 return False                            # (of words, the others send it themselves)
             path, at, turn = self.path, self.position(), stream.turn
-            with stream.lock:
-                known = stream.timeline.knows(int(at * SECOND))
+            with stream.lock:                           # (a line may lie around another one that the film does send)
+                known = stream.pictures and stream.timeline.knows(int(at * SECOND))
 
             def look():
                 found = substream.before(path, stream.id, at)
@@ -1072,8 +1109,12 @@ def make_app():
             if win is not None:
                 win.set_cursor(None if visible else Gdk.Cursor.new_from_name(win.get_display(), "none"))
 
-        def _show_chip(self, text):
+        def _show_chip(self, text, again=True):
             self.chip_label.set_text(text)
+            self.chip_again.set_visible(again)
+            for side, room in (("end", 12), ("top", 5), ("bottom", 5)):     # what the button has around it
+                getattr(self.chip_label, "set_margin_" + side)(0 if again else room)
+            self.sign_label.set_margin_top(64)                              # below it
             self.chip.show()
             if self.chip_id:
                 GLib.source_remove(self.chip_id)
@@ -1084,6 +1125,7 @@ def make_app():
                 GLib.source_remove(self.chip_id)
             self.chip_id = 0
             self.chip.hide()
+            self.sign_label.set_margin_top(24)
             return False
 
         def _area_pressed(self, _w, event):

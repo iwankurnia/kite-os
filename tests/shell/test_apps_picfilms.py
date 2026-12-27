@@ -1,5 +1,6 @@
 """Subtitles inside films, words and pictures, as Video gets them from GStreamer: kiteapps/substream.py with a real
 playbin and films made in picfilms.py."""
+import gc
 import os
 import subprocess
 import sys
@@ -61,7 +62,8 @@ def films(tmp_path_factory):
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     out["styles.mkv"] = make.mkv(folder + "/styles.mkv", new, small, [
         {"codec": "S_TEXT/ASS", "language": code, "private": head,
-         "packets": [(at, 2, b"%d,0,Default,,0,0,0,,{\\fs9}%d" % (at, at + 100 * n)) for at in whens]} for n, code in enumerate(("eng", "ger"))])
+         "packets": [(at + more, 2, b"%d,0,Default,,0,0,0,,%s" % (at, words)) for at in whens for more, words in (
+             (0, b"{\\fs9}%d" % (at + 100 * n)), (0.5, b"{\\p1}m 0 0 l 100 0 100 100{\\p0}"), (0.5, b"{\\pos(5,9)}SIGN"))]} for n, code in enumerate(("eng", "ger"))])
     out["pgs.m2ts"] = make.ts(folder + "/pgs.m2ts", old, [{"kind": "pgs", "language": "eng", "packets": [
         p for at in whens for off in (0, 2) for p in make.pgs_packets(at + off, blu(at, not off))]}], blu_ray=True)
     out["dvb.ts"] = make.ts(folder + "/dvb.ts", old, [{"kind": "dvb", "language": "eng", "packets": [
@@ -81,7 +83,6 @@ class Player:
         self.path, self.came = path, []
         self.playbin = Gst.ElementFactory.make("playbin")
         self.playbin.set_property("flags", 1 | 2 | 16)
-        substream.prepare(self.playbin)
         self.playbin.set_property("uri", Gst.filename_to_uri(path))
         sink = Gst.ElementFactory.make("fakesink")
         sink.set_property("sync", True)
@@ -183,6 +184,37 @@ def test_a_dvds_colours(films):
             player.close()
 
 
+@pytest.mark.parametrize("name", ("words.mkv", "dvd.mkv", "pgs.m2ts", "bare.vob"))
+def test_looking_back_leaves_nothing_behind(films, name):
+    """Each jump kept a pipeline and two open files for good; after some 500 of them GStreamer began to fail (audit, 27 December 2026)."""
+    player = Player(films[name])
+    try:
+        stream = player.choose(0).id
+        counts = []
+        for _turn in range(3):
+            for _ in range(12):
+                assert substream.before(films[name], stream, 8.5) is not None
+            counts.append(len(os.listdir("/proc/self/fd")))
+        assert counts[2] <= counts[0] + 1, counts
+    finally:
+        player.close()
+
+
+def test_films_that_were_closed_leave_nothing_open(films):
+    for name in ("bare.vob", "words.mkv"):
+        counts = []
+        for _turn in range(3):
+            for _ in range(5):
+                player = Player(films[name])
+                player.close()
+                player.playbin.get_bus().set_flushing(True)
+                del player
+            gc.collect()
+            counts.append(sum(os.path.basename(os.readlink("/proc/self/fd/" + fd)) == name for fd in os.listdir("/proc/self/fd")
+                              if os.path.islink("/proc/self/fd/" + fd)))
+        assert counts == [0, 0, 0], (name, counts)
+
+
 def test_a_film_without_subtitles_has_nothing_to_read(films):
     player = Player(films["none.mkv"])
     try:
@@ -242,10 +274,38 @@ def test_choosing_another_track_never_stands_still(films, name):
     assert "fine" in done.stdout, done.stderr
 
 
+def test_a_line_around_another_one(films):
+    """After a jump behind the short line inside it, and with drawings and signs beside it (audit, 27 December 2026)."""
+    folder = os.path.dirname(films["none.mkv"])
+    video = make.frames(Gst, make.VP8, 12, (160, 96))
+    path = make.mkv(folder + "/nested.mkv", video, (160, 96), [{"codec": "S_TEXT/UTF8", "packets": [
+        (5, 4, b"two long"), (6, 1, b"inside two"), (10, 1, b"last")]}])
+    player = Player(path)
+    try:
+        stream = player.choose(0)
+        assert until(lambda: here(stream, 6.5) == "two long\ninside two") and here(stream, 8) == "two long"
+        for at in (8, 6.5):
+            player.jump(at)
+            found = substream.before(path, stream.id, at)
+            stream.learn(found[0], found[1], stream.turn)
+            assert here(stream, at) == ("two long" if at == 8 else "two long\ninside two")
+            stream.tidy(int(at * S))
+            assert here(stream, at).startswith("two long")
+    finally:
+        player.close()
+    player = Player(films["styles.mkv"])
+    try:
+        stream = player.choose(0)
+        assert until(lambda: stream.timeline.steps and here(stream, 3) == "2")
+        assert stream.timeline.at(3 * S)[0].picture.high == ("SIGN",)
+    finally:
+        player.close()
+
+
 def test_playbin_is_not_asked_to_show_subtitles():
     with open(os.path.join(APPS, "kite-video"), encoding="utf-8") as f:
         code = f.read()
-    assert "\nFLAGS = 1 | 2 | 16 | 512 " in code and "substream.prepare(self.playbin)" in code and '"current-text"' not in code and "suburi" not in code
+    assert "\nFLAGS = 1 | 2 | 16 | 512 " in code and "text-sink" not in code and '"current-text"' not in code and "suburi" not in code
 
 
 @pytest.mark.parametrize("name, text, said", [
@@ -265,8 +325,22 @@ def test_files_with_words(tmp_path, name, text, said):
     assert abs(words.timeline.steps[0].start - 2 * S) < S // 5 and here(words, 3) == said[0] and here(words, 9) is None
 
 
+@pytest.mark.parametrize("name", ("cp1251", "cp1253", "gb18030", "utf-16-le"))
+def test_letters_of_other_countries(tmp_path, name):
+    said = {"cp1251": "\u041f\u0440\u0438\u0432\u0435\u0442, \u043a\u0430\u043a \u0434\u0435\u043b\u0430? \u042d\u0442\u043e \u043d\u0435 \u043e\u043d.",
+            "cp1253": "\u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1, \u03c4\u03b9 \u03ba\u03ac\u03bd\u03b5\u03b9\u03c2 \u03c3\u03ae\u03bc\u03b5\u03c1\u03b1;",
+            "gb18030": "\u4f60\u597d\uff0c\u4eca\u5929\u5929\u6c14\u5f88\u597d\u3002", "utf-16-le": "\u041f\u0440\u0438\u0432\u0435\u0442 caf\u00e9"}[name]
+    (tmp_path / "a.srt").write_bytes(("1\n00:00:02,000 --> 00:00:04,500\n%s\n\n" % said).encode(name))
+    (tmp_path / "a.ass").write_bytes(("[Events]\nDialogue: 0,0:00:02.00,0:00:04.50,D,,0,0,0,,%s\n" % said).encode(name))
+    for ending in ("srt", "ass"):
+        steps = substream.WordsFile(str(tmp_path / ("a." + ending)), lambda: None)._lines()
+        assert [s.picture.text for s in steps] == [said]
+
+
 def test_a_damaged_file_with_words(tmp_path):
     (tmp_path / "a.srt").write_bytes(b"\0\xff\xfe" * 500)
     words = substream.WordsFile(str(tmp_path / "a.srt"), lambda: None)
     assert words._lines() == []
+    words._read()
+    assert words.failed
     assert substream.before(str(tmp_path / "gone.mkv"), "x", 8) is None

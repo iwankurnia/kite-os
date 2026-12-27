@@ -16,13 +16,14 @@ Owner: "picture subtitles from DVDs and Blu-rays in Video". **Done; for the next
 - `substream.py`: **no subtitle goes on to a sink of GStreamer's, words neither.** They are taken out at the pads before playbin's choice between the tracks and put in one timeline; one timer waits for the next change.
   Found: **choosing other subtitles hung the released Video for good, at the first time when paused, else once in about thirty changes** (GStreamer 1.26: a jump's "flush" is let through for the chosen track only,
   and waits for the thread of the other one, which waits in the sink). Waking the sink by hand made it rarer, not right. 6,000 jumps now without one. `set_property()` keeps Python's lock: never for playbin's tracks with probes in Python.
-- playbin needs a text-sink, although it is not used: without one `.ass` tracks come with their styles as they are.
+- `subwords.py`: words. `.ass` is read by ourselves, in a film too (playbin gives it as it is while it has no text-sink of its own): what is said at the foot, signs at the top, drawings left out. Letters that are not Unicode are guessed.
+- After the audit: docs/lessons/audit-24-video.md. **What a handler or probe in Python keeps must never lead back to its pipeline or pad: neither is freed then.**
 - `picview.py` draws over the hole of `under.py`; `picsub.place()` says where. A canvas of another shape than the film (1920x1080 over 1920x800) is as wide as the film and higher: the letters are as large as they were made and may lie in the black bar;
   what would lie outside the window or under the controls is moved, upper and lower lines each together. (mpv squeezes them into the picture.) DVDs' canvas is 16:9 or 4:3.
 - A jump into the middle of one: `substream.before()` reads the ten seconds before with a second demuxer (words in .mkv too; it replaces subline.py).
 
 ## Found on the way and mended
-- `.ass` and `.ssa` files beside a film never showed anything (GStreamer has no reader for the file): `picsub.styled_lines`, plain words.
+- `.ass` and `.ssa` files beside a film never showed anything (GStreamer has no reader for the file): `subwords.Styled`.
 - A pause while a film was still loading was forgotten.
 
 ## Proved

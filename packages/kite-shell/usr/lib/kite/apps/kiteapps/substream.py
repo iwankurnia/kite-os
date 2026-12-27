@@ -5,7 +5,6 @@
                                 .timeline says what is on (kiteapps/picsub.py: words and pictures)
     before(path, id, seconds)   what is on after a jump into the middle of it: the seconds before it, read once
     WordsFile(path, changed)    a .srt, .ass, .vtt ... beside the film, read once
-    prepare(playbin)            once, before a film is opened
     announce(demuxer, path)     a .vob: its streams and their languages, before the demuxer stops looking for them
 
 Nothing of the subtitles goes on to a sink of GStreamer's: they are taken out before playbin's choice between the tracks.
@@ -13,6 +12,7 @@ A sink waits, for a line's time or for the film to go on, and a jump just after 
 the sink: Video stood still for good, always when paused, once in some thirty changes otherwise (GStreamer 1.26; seen
 with plain words, 27 December 2026).
 """
+import os
 import re
 import sys
 import threading
@@ -21,9 +21,9 @@ import time
 import gi
 
 gi.require_version("Gst", "1.0")
-from gi.repository import Gst  # noqa: E402
+from gi.repository import Gio, GLib, Gst  # noqa: E402
 
-from kiteapps import picfile, picsub  # noqa: E402
+from kiteapps import picfile, picsub, subwords  # noqa: E402
 
 BACK, PATIENCE = 10.0, 3.0              # s: subtitles are seldom on for longer; a slow disk: then there is none
 READY = 4                               # so many pictures are made ready to be drawn ahead of their time
@@ -31,6 +31,7 @@ LARGE = 200000                          # pixels
 UNDECIDED = 1 << 20                     # bytes kept of each track until it is known which one is chosen
 LINES, READING = 100000, 30             # of a file with words; s
 PICTURES = ("subpicture/x-pgs", "subpicture/x-dvd", "subpicture/x-dvb")
+STYLED = ("application/x-ssa", "application/x-ass")     # as they are, while playbin has no text-sink of its own (else as plain lines)
 MATROSKA = (".mkv", ".webm", ".mks")
 DEMUXERS = dict.fromkeys(MATROSKA, "matroskademux") | dict.fromkeys((".ts", ".mts", ".m2ts"), "tsdemux") | dict.fromkeys(
     (".vob", ".mpg", ".mpeg"), "mpegpsdemux")
@@ -50,7 +51,10 @@ def decoder_for(caps, path=None):
     """What reads a stream with these CAPS, or None. PATH: the film, for the colours beside a DVD's .VOB."""
     kind = name_of(caps)
     if kind == "text/x-raw":
-        return picsub.WordsReader()
+        return subwords.Lines()
+    if kind in STYLED:
+        head = caps.get_structure(0)
+        return subwords.Styled(data_of(head.get_value("codec_data")).decode("utf-8", "replace") if head.has_field("codec_data") else "")
     if kind == "subpicture/x-pgs":
         return picsub.Pgs()
     if kind == "subpicture/x-dvb":
@@ -144,7 +148,7 @@ class Stream:
         elif event.type == Gst.EventType.CAPS:
             caps = event.parse_caps()
             if name_of(caps).startswith(("video/", "audio/")):
-                return Gst.PadProbeReturn.REMOVE        # never again (words with styles say "application/x-ass" first)
+                return Gst.PadProbeReturn.REMOVE        # never again
             with self.decoding:
                 self.decoder, self.pictures = decoder_for(caps, self.path), name_of(caps) in PICTURES
         elif event.type == Gst.EventType.STREAM_START:
@@ -214,12 +218,6 @@ class Stream:
         self._add(steps, turn)
 
 
-def prepare(playbin):
-    """A sink that nothing is sent to (its flag "text" stays off): only so are words with styles (.ass) made plain
-    ones, else they come as they are, for an element that draws them into the film."""
-    playbin.set_property("text-sink", Gst.ElementFactory.make("fakesink"))
-
-
 class Tracks:
     """The subtitle tracks of what one playbin plays."""
 
@@ -268,11 +266,13 @@ def before(path, stream, seconds, back=BACK):
     pipeline.add(source)
     pipeline.add(demux)
     source.link(demux)
-    found, segments, known = {"decoder": None, "past": False}, {}, picsub.Timeline()
+    # What these functions keep must not lead back to the pipeline or its pads: Python cannot see such a ring through
+    # GStreamer, and all of it stayed for good, with its open files, after each jump.
+    found, known = {"decoder": None, "past": False, "segment": None}, picsub.Timeline()
 
-    def passed(pad, info):
+    def passed(_pad, info):
         if info.type & Gst.PadProbeType.BUFFER:
-            pts, duration = times(info.get_buffer(), segments.get(pad))
+            pts, duration = times(info.get_buffer(), found["segment"])
             if pts is not None and pts > at:
                 found["past"] = True
             if not found["past"]:
@@ -281,7 +281,7 @@ def before(path, stream, seconds, back=BACK):
             return Gst.PadProbeReturn.OK
         event = info.get_event()
         if event.type == Gst.EventType.SEGMENT:
-            segments[pad] = event.parse_segment().copy()
+            found["segment"] = event.parse_segment().copy()
         elif event.type == Gst.EventType.FLUSH_STOP:
             found["decoder"].reset()
             found["past"] = False
@@ -294,25 +294,13 @@ def before(path, stream, seconds, back=BACK):
         sink.set_property("sync", False)
         pipeline.add(sink)
         sink.sync_state_with_parent()
-        end = sink.get_static_pad("sink")
         if same(pad.get_stream_id(), stream) and found["decoder"] is None:
-            out, caps = pad, pad.get_current_caps()
-            if name_of(caps) in ("application/x-ssa", "application/x-ass"):
-                parse = Gst.ElementFactory.make("ssaparse")
-                if parse is not None:                   # words with their own way of writing styles
-                    pipeline.add(parse)
-                    parse.sync_state_with_parent()
-                    out, end = parse.get_static_pad("src"), parse.get_static_pad("sink")
-                    parse.link(sink)
-                    found["decoder"] = picsub.WordsReader()
-            else:
-                found["decoder"] = decoder_for(caps, path)
+            found["decoder"] = decoder_for(pad.get_current_caps(), path)
             if found["decoder"] is not None:
-                out.add_probe(Gst.PadProbeType.BUFFER | EVENTS, passed)
-        pad.link(end)
+                pad.add_probe(Gst.PadProbeType.BUFFER | EVENTS, passed)
+        pad.link(sink.get_static_pad("sink"))
 
-    demux.connect("pad-added", track)
-    announce(demux, path)
+    handlers = [demux.connect("pad-added", track), announce(demux, path)]
     bus, ends = pipeline.get_bus(), time.monotonic() + PATIENCE
     try:
         pipeline.set_state(Gst.State.PAUSED)
@@ -331,17 +319,20 @@ def before(path, stream, seconds, back=BACK):
         bus.timed_pop_filtered(int(max(0.1, ends - time.monotonic()) * Gst.SECOND), Gst.MessageType.ERROR | Gst.MessageType.EOS)
     finally:
         pipeline.set_state(Gst.State.NULL)
+        for handler in handlers:
+            if handler is not None:
+                demux.disconnect(handler)
     return known.steps, found["decoder"]
 
 
 class WordsFile:
-    """A subtitle file with words. Any of the kinds GStreamer reads, and in any of the ways letters are written that
-    it knows; read once, for a film of three hours has some two thousand lines."""
+    """A subtitle file with words: .ass and .ssa, and any of the kinds GStreamer reads; read once, for a film of three
+    hours has some two thousand lines."""
 
     def __init__(self, path, changed):
         self.path, self.number, self.changed = path, None, changed
         self.timeline, self.lock = picsub.Timeline(LINES), threading.Lock()
-        self.begun = self.closed = False
+        self.begun = self.closed = self.failed = False
 
     def jump(self, _now):
         if not self.begun:
@@ -362,57 +353,66 @@ class WordsFile:
             steps = self._lines()
         except Exception as e:                          # what it says is not to be trusted either
             print("kite-video: %s: %r" % (self.path, e), file=sys.stderr)
-            return
+            steps = []
+        self.failed = not steps                         # nothing can be read in it
         with self.lock:
             self.timeline.add(steps)
         if not self.closed:
             self.changed()
 
     def _lines(self):
+        if not os.path.isfile(self.path):               # a pipe would never answer
+            raise OSError("not a file")
+        with open(self.path, "rb") as f:
+            text = subwords.decoded(f.read(picfile.TEXT))
         if ending(self.path) in (".ass", ".ssa"):
-            with open(self.path, "rb") as f:
-                return picsub.styled_lines(f.read(picfile.TEXT))[:LINES]
-        source, sink = Gst.ElementFactory.make("uridecodebin"), Gst.ElementFactory.make("appsink")
-        if source is None or sink is None:
+            return subwords.Styled().file(text)[:LINES]
+        if not text.strip("\0 \r\n\t"):
             return []
-        source.set_property("uri", Gst.filename_to_uri(self.path))
+        file, source, sink = (Gst.ElementFactory.make(name) for name in ("giostreamsrc", "decodebin", "appsink"))
+        if file is None or source is None or sink is None:
+            return []
+        file.set_property("stream", Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(text.encode("utf-8", "replace"))))
         source.set_property("caps", Gst.Caps.from_string("text/x-raw"))
         sink.set_property("caps", Gst.Caps.from_string("text/x-raw"))
         sink.set_property("sync", False)
         sink.set_property("max-buffers", 64)
         pipeline = Gst.Pipeline()
-        pipeline.add(source)
-        pipeline.add(sink)
+        for element in (file, source, sink):
+            pipeline.add(element)
+        file.link(source)
 
         def track(_source, pad):
             if not sink.get_static_pad("sink").is_linked():
                 pad.link(sink.get_static_pad("sink"))
-        source.connect("pad-added", track)
-        steps, reader, ends, bus = [], picsub.WordsReader(), time.monotonic() + READING, pipeline.get_bus()
+        handler = source.connect("pad-added", track)
+        steps, words, ends, bus = [], subwords.Lines(), time.monotonic() + READING, pipeline.get_bus()
         try:
             pipeline.set_state(Gst.State.PLAYING)
             while time.monotonic() < ends and len(steps) < LINES and not self.closed:
                 sample = sink.emit("try-pull-sample", Gst.SECOND // 5)
                 if sample is not None:
                     pts, duration = times(sample.get_buffer(), sample.get_segment())
-                    steps += reader.feed(data_of(sample.get_buffer()), pts, duration)
+                    steps += words.feed(data_of(sample.get_buffer()), pts, duration)
                 elif sink.get_property("eos") or bus.pop_filtered(Gst.MessageType.ERROR) is not None:
                     break
         finally:
             pipeline.set_state(Gst.State.NULL)
+            source.disconnect(handler)
         return steps
 
 
 def announce(demuxer, path):
     """GStreamer's demuxer for a .vob only takes the streams that begin in the film's first two seconds, and nobody
     speaks there. It takes a list of them too, as from a DVD player: made here from the file itself, with the
-    languages of the .IFO beside it. When its first stream is there, for before that it does not listen."""
+    languages of the .IFO beside it. When its first stream is there, for before that it does not listen.
+    -> the number of the handler, if there is one."""
     factory = demuxer.get_factory()
     if factory is None or factory.get_name() != "mpegpsdemux":
-        return
+        return None
     once = []
 
-    def first(_demux, _pad):
+    def first(demuxer, _pad):                           # (its own argument: the function must not hold the element)
         if once:
             return
         once.append(1)
@@ -439,4 +439,4 @@ def announce(demuxer, path):
             if names.get(n):
                 told.set_value("subpicture-%d-language" % i, names[n])
         demuxer.get_static_pad("sink").send_event(Gst.Event.new_custom(Gst.EventType.CUSTOM_DOWNSTREAM, told))
-    demuxer.connect_after("pad-added", first)
+    return demuxer.connect_after("pad-added", first)

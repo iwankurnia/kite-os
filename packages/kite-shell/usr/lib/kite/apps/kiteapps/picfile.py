@@ -1,17 +1,19 @@
 """Files with subtitles that are pictures, for Video, read without GStreamer (which has no readers for them):
 
     is_picture(path)            .sup (Blu-ray), .idx with its .sub (VobSub); a .sub is one of them or plain text (MicroDVD)
-    tracks(path)                [(language, number)], and which of them is meant to be first: one .idx has all languages
+    reader(path, stop)          the file's Sup or Vobsub, read once for all who ask
+    tracks(path, stop)          [(language, number)], and which of them is meant to be first: one .idx has all languages
     PictureFile(path, number)   the pictures around the moment that is played, read ahead in small pieces
     disc(path)                  what the .IFO beside a DVD's .VOB says: colours and languages
     streams(path)               the numbers of the streams in a .vob, by samples
 
-Slow (disk): not on the main loop. Damaged files: what can be read of them, and never an exception but OSError.
+Slow (disk): not on the main loop. STOP(): asked again and again, true when nobody wants it any more. Damaged files: what can be read of them, and never an exception but OSError.
 """
 import bisect
 import functools
 import os
 import re
+import stat
 import struct
 import sys
 import threading
@@ -23,8 +25,27 @@ TEXT = 16 << 20                 # bytes of an .idx that are read
 PICTURE = 4 << 20               # bytes of a .sub in which one subtitle must end (other languages lie between)
 WHOLE_SUB = 512 << 20           # a .sub without its .idx is read through once, up to here
 SETS = 200000                   # pictures in a file
+MISSES = 50                     # places in an .idx one after the other that have nothing: it is the wrong file
+BLOCK = 256 << 10               # read at a time
 AHEAD = 3                       # steps that are ready before their time
 PACK = b"\0\0\1\xba"
+
+
+class Stopped(Exception):
+    """Nobody wants what was being read."""
+
+
+class Window:
+    """A file that is read from front to back, some bytes here and there."""
+
+    def __init__(self, f):
+        self.f, self.at, self.data = f, 0, b""
+
+    def get(self, at, size):
+        if at < self.at or at + size > self.at + len(self.data):
+            self.f.seek(at)
+            self.at, self.data = at, self.f.read(max(size, BLOCK))
+        return self.data[at - self.at:at - self.at + size]
 
 
 def beside(path, ending):
@@ -41,7 +62,7 @@ def is_picture(path):
     ending = os.path.splitext(path)[1].lower()
     if ending in (".idx", ".sup"):
         return True
-    if ending != ".sub":
+    if ending != ".sub" or not os.path.isfile(path):
         return False
     try:
         with open(path, "rb") as f:
@@ -54,13 +75,15 @@ def is_picture(path):
 class Sup:
     """Blu-ray's pictures one after the other, each piece with "PG" and its time before it."""
 
-    def __init__(self, path):
+    def __init__(self, path, stop=None):
         self.path, self.sets = path, []                 # [(time, where, where it ends, begins anew)]
         with open(path, "rb") as f:
-            begun, at, end = None, 0, os.fstat(f.fileno()).st_size
+            begun, at, end, window, turn = None, 0, os.fstat(f.fileno()).st_size, Window(f), 0
             while at + 13 <= end and len(self.sets) < SETS:
-                f.seek(at)
-                head = f.read(24)
+                turn += 1
+                if stop is not None and not turn & 4095 and stop():
+                    raise Stopped
+                head = window.get(at, 24)
                 if len(head) < 13 or head[:2] != b"PG":
                     break
                 size = head[11] << 8 | head[12]
@@ -76,7 +99,7 @@ class Sup:
         return [("", 0)] if self.sets else [], 0
 
     def steps(self, _number, at):
-        """What is on AT (ns), and everything after it."""
+        """What is on AT (ns), and everything after it. None now and then: a moment to stop at."""
         i = max(0, bisect.bisect_right([s[0] for s in self.sets], at) - 1)
         first = i
         while first and not self.sets[first][3]:
@@ -92,17 +115,17 @@ class Sup:
                     pieces.append(data[k + 10:k + size])
                     k += size
                 decoder.quiet = n < i                   # only what the picture at that moment needs
-                yield from decoder.feed(b"".join(pieces), pts)
+                yield from decoder.feed(b"".join(pieces), pts) or (None,)
 
 
 # ----------------------------------------------------------- .idx + .sub --
 def packets(f, at, end):
     """(where, stream, its piece, time or None) of the private packets of an MPEG programme stream from AT on: the
-    streams 0x20 to 0x3f are subtitles."""
-    pack = at
+    streams 0x20 to 0x3f are subtitles. None now and then: there is much else."""
+    pack, turn = at, 0
+    window = Window(f)
     while at + 4 <= end:
-        f.seek(at)
-        head = f.read(300)
+        head = window.get(at, 300)
         if len(head) < 6 or head[:3] != b"\0\0\1":
             return
         kind = head[3]
@@ -113,18 +136,20 @@ def packets(f, at, end):
         if kind == 0xb9:
             return
         size = head[4] << 8 | head[5]
+        turn += 1
+        if not turn & 1023:
+            yield None
         if kind == 0xbd and len(head) > 9 + head[8] and 9 + head[8] < 6 + size:
             begin, pts = 9 + head[8], None
             if head[7] & 0x80 and head[8] >= 5:
                 pts = (head[9] >> 1 & 7) << 30 | head[10] << 22 | head[11] >> 1 << 15 | head[12] << 7 | head[13] >> 1
             if 0x20 <= head[begin] < 0x40:
-                f.seek(at + begin + 1)
-                yield pack, head[begin] & 31, f.read(6 + size - begin - 1), pts
+                yield pack, head[begin] & 31, window.get(at + begin + 1, 6 + size - begin - 1), pts
         at += 6 + size
 
 
 class Vobsub:
-    def __init__(self, path):
+    def __init__(self, path, stop=None):
         self.palette = self.size = None
         self.lists, self.names, self.first = {}, {}, 0          # number -> [(time, where in the .sub)], language
         if path.lower().endswith(".idx"):
@@ -135,7 +160,7 @@ class Vobsub:
                 self._read(f.read(TEXT).decode("utf-8", "replace"))
         else:
             self.path = path
-            self._search()
+            self._search(stop)
 
     def _read(self, text):
         number, late, always = 0, 0, 0
@@ -164,11 +189,16 @@ class Vobsub:
         for mine in self.lists.values():
             mine.sort()
 
-    def _search(self):
+    def _search(self, stop):
         """No .idx: the .sub's own times, and colours by guess."""
         with open(self.path, "rb") as f:
             end = min(os.fstat(f.fileno()).st_size, WHOLE_SUB)
-            for where, number, _data, pts in packets(f, 0, end):
+            for packet in packets(f, 0, end):
+                if packet is None:
+                    if stop is not None and stop():
+                        raise Stopped
+                    continue
+                where, number, _data, pts = packet
                 mine = self.lists.setdefault(number, [])
                 if pts is not None and len(mine) < SETS:
                     mine.append((pts * SECOND // 90000, where))
@@ -180,19 +210,27 @@ class Vobsub:
         return found, self.first
 
     def steps(self, number, at):
+        """As Sup.steps(). A file of another film, or damaged, may have nothing at its places: it is given up then."""
         mine = self.lists.get(number, [])
         i = max(0, bisect.bisect_right([when for when, _where in mine], at) - 1)
         with open(self.path, "rb") as f:
-            end = os.fstat(f.fileno()).st_size
+            end, misses = os.fstat(f.fileno()).st_size, 0
             for when, where in mine[i:]:
-                decoder, pts = picsub.Dvd(self.palette, self.size), when
-                for _pack, stream, data, _pts in packets(f, where, min(end, where + PICTURE)):
+                decoder, pts, steps = picsub.Dvd(self.palette, self.size), when, []
+                for packet in packets(f, where, min(end, where + PICTURE)):
+                    if packet is None:
+                        yield None
+                        continue
+                    _pack, stream, data, _pts = packet
                     if stream != number:
                         continue
                     steps, pts = decoder.feed(data, pts), None
                     if steps or not decoder.held:
-                        yield from steps
                         break
+                misses = 0 if steps else misses + 1
+                if misses >= MISSES:
+                    return
+                yield from steps or (None,)
 
 
 def _ms(hours, minutes, seconds, thousandths):
@@ -200,15 +238,31 @@ def _ms(hours, minutes, seconds, thousandths):
     return -whole if hours.startswith("-") else whole
 
 
-def reader(path):
-    return Sup(path) if path.lower().endswith(".sup") else Vobsub(path)
+_open, _opening = {}, threading.Lock()                  # the last few files: the menu and the film ask for the same one
 
 
-def tracks(path):
+def reader(path, stop=None):
+    about = os.stat(path)
+    if not stat.S_ISREG(about.st_mode):                 # a pipe would never answer
+        raise OSError("not a file")
+    key = path, about.st_size, about.st_mtime_ns
+    with _opening:
+        if key not in _open:
+            found = (Sup if path.lower().endswith(".sup") else Vobsub)(path, stop)
+            while len(_open) > 3:
+                del _open[next(iter(_open))]
+            _open[key] = found
+        return _open[key]
+
+
+def tracks(path, stop=None):
     try:
-        return reader(path).tracks()
-    except (OSError, ValueError):
+        return reader(path, stop).tracks()
+    except (OSError, ValueError, Stopped):
         return [], 0
+
+
+END = object()
 
 
 class PictureFile:
@@ -220,7 +274,8 @@ class PictureFile:
         self.timeline, self.lock = picsub.Timeline(), threading.Lock()
         self.reader = self.source = None
         self.turn, self.working, self.over = 0, False, False
-        self.start = 0
+        self.start, self.closed = 0, False
+        self.gave, self.failed = False, False           # did anything come of it? Nothing can be read in it
 
     def jump(self, now):
         """From NOW (ns) on."""
@@ -231,6 +286,7 @@ class PictureFile:
         self.more(now)
 
     def close(self):
+        self.closed = True
         with self.lock:
             self.turn += 1
             self.source, self.over = None, True
@@ -260,27 +316,31 @@ class PictureFile:
                         break
                 if source is None:
                     if self.reader is None:
-                        self.reader = reader(self.path)
+                        self.reader = reader(self.path, lambda: self.closed)
                     if self.number is None:
                         found, first = self.reader.tracks()
                         numbers = [n for _language, n in found]
                         self.number = first if first in numbers else (numbers or [0])[0]
                     source = self.reader.steps(self.number, self.start)
-                step = next(source, None)
-                if step is not None and step.picture is not None:
+                step = next(source, END)
+                if step is not None and step is not END and step.picture is not None:
                     step.picture.ready()
                 with self.lock:
                     if turn != self.turn:
                         continue
                     self.source = source
-                    if step is None:
-                        self.over = True
-                    elif not self.timeline.add([step]):
+                    self.gave = self.gave or step not in (None, END)
+                    if step is END:
+                        self.over, self.failed = True, not self.gave
+                    elif step is not None and not self.timeline.add([step]):
                         self.over = True                # (far too much for one moment: not a real file)
+        except Stopped:
+            with self.lock:
+                self.working = False
         except Exception as e:                          # a stick that was pulled out: no more pictures, but the film goes on
             print("kite-video: %s: %s" % (self.path, e), file=sys.stderr)
             with self.lock:
-                self.working, self.over = False, True
+                self.working, self.over, self.failed = False, True, not self.gave
         self.changed()
 
 

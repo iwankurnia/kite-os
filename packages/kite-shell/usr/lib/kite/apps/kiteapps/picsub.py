@@ -7,7 +7,7 @@ through the processor. What comes out here is drawn over the film by the window,
     Dvd(palette, size), Pgs(), Dvb()        .feed(data, pts, duration) -> [Step]; .reset() after a jump
     Step(start, end, picture)               from START (ns) this is on, to END or the next step; picture None: nothing
     Picture                                 its canvas and its parts: one byte a pixel, and the colours
-    Words                                   the same for subtitles that are words, which go the same way (substream.py)
+    Words                                   the same for subtitles that are words, which go the same way (subwords.py)
     Timeline                                the steps that are known: what is on at a moment, and until when
     place(picture, film, area, bottom)      where its parts go in the window
 
@@ -23,6 +23,7 @@ SIDE, PIXELS = 4096, 4096 * 2304        # the largest canvas, and the most pixel
 OBJECTS = 64                            # of one epoch (Blu-ray), regions and objects of a page (television)
 STORED = 16 << 20                       # bytes of packed objects that are kept
 PARTS = 16                              # of one picture
+LOW, HIGH = 6, 3                        # lines of words that are on together, at the foot and at the top
 SEQUENCES = 512                         # changes in one subtitle of a DVD, or pictures in one packet
 WORK, STRINGS = 64 << 20, 192 << 10     # pixels handled for one packet; bytes of television's packing
 KEPT, KEPT_BYTES = 4096, 64 << 20       # steps ahead, and the memory for them
@@ -83,59 +84,39 @@ class Picture:
 
 
 class Words:
-    """One line of words, with Pango's markup if it is any."""
-    __slots__ = ("text",)
+    """Words that are on: LOW at the foot, HIGH at the top (signs, what was asked to stand there); a line each, with Pango's
+    markup if it is any."""
+    __slots__ = ("low", "high")
     parts = ()
 
-    def __init__(self, text):
-        self.text = text
+    def __init__(self, text, top=False):
+        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+        self.low, self.high = ((), (text,)) if top else ((text,), ())
+
+    @classmethod
+    def together(cls, all_of_them):
+        """What is on at the same time, in the order it began. The same line twice (a shadow that is a line of its own) is
+        there once; of too much, what began last."""
+        one = cls("")
+        one.low = tuple(dict.fromkeys(line for words in all_of_them for line in words.low))[-LOW:]
+        one.high = tuple(dict.fromkeys(line for words in all_of_them for line in words.high))[-HIGH:]
+        return one
+
+    @property
+    def text(self):
+        return "\n".join(self.low)
 
     def ready(self):
         pass
 
+    def __eq__(self, other):
+        return isinstance(other, Words) and (self.low, self.high) == (other.low, other.high)
+
+    def __hash__(self):
+        return hash((self.low, self.high))
+
     def __repr__(self):
-        return "Words(%r)" % self.text
-
-
-class WordsReader:
-    """The decoder of streams that are words already: one line a packet."""
-
-    def reset(self):
-        pass
-
-    def feed(self, data, pts, duration=None):
-        text = data.decode("utf-8", "replace").strip("\x00").strip()
-        return [Step(pts, Words(text), pts + (duration or 4 * SECOND))] if text and pts is not None else []
-
-    def learn(self, _older):
-        return []
-
-
-def styled_lines(data):
-    """The steps of an .ass or .ssa file, as plain words: GStreamer reads these only inside a film."""
-    text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
-    if "\ufffd" in text:
-        text = data.decode("cp1252", "replace")
-    order, steps = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"], []
-
-    def when(value):
-        m = re.fullmatch(r"\s*(\d{1,3}):(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\s*", value, re.ASCII)
-        return None if m is None else round((int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + float("0." + (m.group(4) or "0"))) * SECOND)
-    events = False
-    for line in text.splitlines():
-        kind, _colon, rest = line.partition(":")
-        kind = kind.strip().lower()
-        if kind.startswith("["):
-            events = kind == "[events]"
-        elif events and kind == "format":
-            order = [name.strip().lower() for name in rest.split(",")]
-        elif events and kind == "dialogue":
-            fields = dict(zip(order, rest.split(",", max(0, len(order) - 1))))
-            start, end = when(fields.get("start", "")), when(fields.get("end", ""))
-            words = re.sub(r"\{[^}]*\}", "", fields.get("text", "")).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
-            if words and start is not None and end is not None and end > start:
-                steps.append(Step(start, Words(words.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")), end))
-    return steps
+        return "Words(%r%s)" % (self.text, ", %r" % (self.high,) if self.high else "")
 
 
 # --------------------------------------------------------------- colours --
@@ -570,6 +551,7 @@ class Dvb:
     def reset(self):
         self.regions, self.cluts, self.page, self.others = {}, {}, None, set()
         self.canvas, self.corner, self.told, self.drawn, self.work = (720, 576), (0, 0), None, 0, 0
+        self.where = None                               # {object: [(region, x, y)]}, made when it is asked for
 
     def feed(self, data, pts, _duration=None):
         steps, i = [], 2 if data[:1] == b"\x20" else 0
@@ -615,7 +597,7 @@ class Dvb:
         if len(body) < 2 or pts is None:
             return
         if body[1] >> 2 & 3:                            # everything is sent again
-            self.regions, self.cluts = {}, {}
+            self.regions, self.cluts, self.where = {}, {}, None
         self.told = (pts, body[0], [struct.unpack_from(">BxHH", body, i) for i in range(2, len(body) - 5, 6)][:OBJECTS])
 
     def _region(self, body):
@@ -630,7 +612,7 @@ class Dvb:
         region = self.regions.get(number)
         if region is None or flags & 8 or (region.width, region.height, region.depth) != (width, height, depth):
             region = self.regions[number] = _Region(width, height, depth, fill if flags & 8 else 0)
-        region.clut, region.placed, i = clut, [], 10
+        region.clut, region.placed, i, self.where = clut, [], 10, None
         while i + 6 <= len(body) and len(region.placed) < OBJECTS:
             thing, x, y = struct.unpack_from(">HHH", body, i)
             region.placed.append((thing, x & 0xfff, y & 0xfff))
@@ -661,12 +643,17 @@ class Dvb:
             return
         number, top, bottom = body[0] << 8 | body[1], body[3] << 8 | body[4], body[5] << 8 | body[6]
         fields = body[7:7 + top], body[7 + top:7 + top + bottom] or body[7:7 + top]
-        for region in self.regions.values():
-            for thing, x, y in region.placed:
-                self.drawn += len(body) if thing == number else 0
-                if thing == number and self.drawn < STRINGS:
-                    for field, data in enumerate(fields):
-                        self._write(region, x, y + field, data)
+        if self.where is None:
+            self.where = {}
+            for region in self.regions.values():
+                for thing, x, y in region.placed:
+                    self.where.setdefault(thing, []).append((region, x, y))
+        for region, x, y in self.where.get(number, ()):
+            self.drawn += max(64, len(body))
+            if self.drawn > STRINGS:
+                break
+            for field, data in enumerate(fields):
+                self._write(region, x, y + field, data)
 
     @staticmethod
     def _write(region, left, y, data):
@@ -719,7 +706,7 @@ class Dvb:
 
     def learn(self, older):
         """As Pgs.learn: the regions that were made before the jump, for what is written into them later."""
-        self.regions = {**older.regions, **self.regions}
+        self.regions, self.where = {**older.regions, **self.regions}, None
         self.cluts = {**older.cluts, **self.cluts}
         return []
 
@@ -782,18 +769,20 @@ def _strings(data, i, depth):
 
 # ------------------------------------------------------------------ time --
 class Timeline:
-    """The steps that are known, in their order. A step is on until the next one or its own end. KEPT: how many at most."""
+    """The steps that are known, in their order. KEPT: how many at most. A picture is on until the next one or its own
+    end; words until their own end, whatever begins meanwhile."""
 
     def __init__(self, kept=KEPT):
         self.kept = kept
-        self.steps, self.starts, self.size = [], [], 0
+        self.clear()
 
     def clear(self):
         self.steps, self.starts, self.size = [], [], 0
+        self.longest = 0                                # ns: how long the longest of the words are on
 
     @staticmethod
     def _bytes(step):
-        return sum(len(part.pixels) + len(part.drawn or b"") for part in step.picture.parts) if step.picture else 0
+        return sum(5 * len(part.pixels) for part in step.picture.parts) if step.picture else 0     # (ready to be drawn or not)
 
     def add(self, steps):
         """False: there is no room for all of them."""
@@ -801,6 +790,14 @@ class Timeline:
             if len(self.steps) >= self.kept or self.size + self._bytes(step) > KEPT_BYTES:
                 return False
             at = bisect.bisect_left(self.starts, step.start)
+            if isinstance(step.picture, Words):
+                end = bisect.bisect_right(self.starts, step.start)
+                if any(s.picture == step.picture and s.end == step.end for s in self.steps[max(at, end - 32):end]):
+                    continue                            # told again
+                self.longest = max(self.longest, step.end - step.start)
+                self.starts.insert(end, step.start)
+                self.steps.insert(end, step)
+                continue
             if at < len(self.starts) and self.starts[at] == step.start:     # told again, better
                 self.size -= self._bytes(self.steps[at])
                 self.steps[at] = step
@@ -825,12 +822,23 @@ class Timeline:
         after = self.steps[i] if i < len(self.steps) else None
         step = self.steps[i - 1] if i else None
         change = after.start if after else None
+        if step is not None and isinstance(step.picture, Words):
+            on = [s for s in self.steps[self._first(now):i] if s.end > now]
+            if not on:
+                return None, after, change
+            ends = min(s.end for s in on)
+            return (Step(on[-1].start, Words.together([s.picture for s in on]), ends), after,
+                    ends if change is None else min(change, ends))
         if step is not None and step.end is not None:
             if step.end <= now:
                 step = None
             elif change is None or step.end < change:
                 change = step.end
         return (step if step is not None and step.picture else None), after, change
+
+    def _first(self, now):
+        """The number of the first step that can still be on."""
+        return bisect.bisect_left(self.starts, now - self.longest) if self.longest else 0
 
     def knows(self, now):
         """Is it known what is on at NOW (also: nothing)?"""
@@ -840,6 +848,8 @@ class Timeline:
     def forget(self, now):
         """What was over before NOW."""
         i = bisect.bisect_right(self.starts, now) - 1
+        if self.longest:
+            i = min(i, next((n for n in range(self._first(now), i) if self.steps[n].end > now), i))
         if i > 0:
             self.size -= sum(map(self._bytes, self.steps[:i]))
             del self.steps[:i], self.starts[:i]
