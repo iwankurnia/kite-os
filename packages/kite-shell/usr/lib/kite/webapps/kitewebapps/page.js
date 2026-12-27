@@ -128,6 +128,40 @@
     };
   }
 
+  // The number of unread ones at the beginning of the title, "(3) Chat" or "Inbox (3) - ..." (rules.count_of): told when
+  // there are more, and when there have been fewer for a minute. A title that blinks ("(1) Chat", "Ann wrote") is told once.
+  if (typeof document !== "undefined" && globalThis.top === globalThis) {
+    let sent = 0, fewer = -1, since = 0, title = null;
+    const count = (t) => {
+      const m = /^\((\d{1,4})\+?\)/.exec(t) || /^\p{L}+ \((\d{1,4})\+?\)\s*[-\u2013\u2014|\u00b7\u2022]/u.exec(t);
+      const n = m ? Number(m[1]) : 0;
+      return n >= 1900 && n < 2100 ? 0 : n;
+    };
+    const say = (n) => { sent = n; fewer = -1; tell({ k: "count", id: "", n: n }); };
+    const look = () => {
+      const n = count(document.title.trim().slice(0, 80)), now = performance.now();
+      if (fewer >= 0 && now - since > 60000) say(fewer);
+      if (n > sent) say(n);
+      else if (n === sent) fewer = -1;
+      else { if (fewer < 0) since = now; fewer = n; }
+    };
+    const words = new MutationObserver(look);
+    const head = new MutationObserver(() => {
+      const t = document.querySelector("head > title");
+      if (t === title) return;
+      words.disconnect();
+      title = t;
+      if (t) words.observe(t, { childList: true, characterData: true, subtree: true });
+      look();
+    });
+    const page = new MutationObserver(() => {
+      if (!document.head) return;
+      page.disconnect();
+      head.observe(document.head, { childList: true });
+    });
+    page.observe(document, { childList: true, subtree: true });
+  }
+
   // A hidden page gets no animation frames at all, and some sites wait for one or two before they do anything: Telegram's
   // second client stood still, without a connection. In a tab they were seen once at the start. So the first frames are
   // given here, without anything being drawn; after that the page rests as every hidden one does.

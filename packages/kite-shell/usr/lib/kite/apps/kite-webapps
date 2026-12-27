@@ -596,6 +596,7 @@ def make_app():
                 self.starts.pack_start(title, False, False, 0)
                 for address in addresses:
                     choice = Gtk.RadioButton.new_from_widget(group)
+                    choice.set_size_request(-1, 36)             # (a finger's)
                     group = group or choice
                     choice.add(kiteui.label("%s: %s" % ("The page you typed" if address == typed else "The site's own start", address), lines=2))
                     self.starts.pack_start(choice, False, False, 0)
@@ -655,6 +656,11 @@ def make_app():
             choice = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             choice.pack_start(self.background, False, False, 0)
             choice.pack_start(self.explained, False, False, 0)
+            self.better = kiteui.banner("", button=button("Stay connected", self.connect_instead, compact=True))
+            self.better.words = next(w for w in self.labels_of(self.better) if not w.get_text())
+            self.better.show_all()
+            self.better.set_no_show_all(True)
+            choice.pack_start(self.better, False, False, 0)
             self.now = button("Check now", self.check_now, compact=True)
             self.last = kiteui.Row("Messages", " ", control=self.now)
             self.every = kiteui.Row("Look for messages every", control=drop(
@@ -707,6 +713,22 @@ def make_app():
             self.first_icons()
             self.refresh()
             kiteui.run_async(lambda: store.size_of(app["id"]), self.sized)
+
+        @staticmethod
+        def labels_of(widget):
+            found = []
+
+            def walk(w):
+                if isinstance(w, Gtk.Label):
+                    found.append(w)
+                elif isinstance(w, Gtk.Container):
+                    w.forall(walk)
+            walk(widget)
+            return found
+
+        def connect_instead(self):
+            self.background.set_active_id(store.ALWAYS)
+            self.set(background=store.ALWAYS)
 
         @staticmethod
         def saver_words(app):
@@ -763,11 +785,16 @@ def make_app():
             self.named.set_subtitle(app["name"])
             self.where.set_subtitle(app["url"])
             mode = app["background"]
-            self.explained.set_text(words.EXPLAINED[mode])
+            state = store.state(app["id"])
+            others = [(a, store.state(a["id"])["usual"]) for a in store.every_app()]
+            takes, battery = rules.pace(app, others, True)
+            self.explained.set_text(words.explained(app, state["usual"], takes, rules.pace(app, others, False)[1], battery))
+            better = words.better_connected(app, state["usual"])
+            self.better.set_visible(bool(better))
+            self.better.words.set_text(better or "")
             self.card.set_visible(mode != store.OFF)
             for row in (self.every, self.longest, self.now):
                 row.set_visible(mode == store.TIMES)
-            state = store.state(app["id"])
             who = lock.holder(app["id"])
             if state["running"] and who != state["running"]:
                 state["running"] = ""           # it was cut off

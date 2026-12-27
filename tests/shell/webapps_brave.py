@@ -16,7 +16,9 @@ What the page does comes from the address: "#" is not used, the path says it:
   /socket         opens a connection that says something new after 2 s
   /count          shows "(3)" in its title and tells nothing
   /badge          sets a number on its icon
-  /502            is there and says 502
+  /502            is there and says 502 (/404, /429 too)
+  /late-form      shows a field for a password after 0.3 s
+  /new-form       shows one, and loads itself again every 0.5 s
   /form           shows a field for a password
   /reload         loads itself again after 0.3 s and finds nothing
   $FAKE_BRAVE_DOWN (a file): while it is there nothing can be reached
@@ -70,6 +72,7 @@ def event(method, session=None, **params):
 
 
 buffer, targets, binding, laters, at = b"", 0, "", [], ""
+came = 0.0
 
 
 def later(seconds, function):
@@ -118,7 +121,12 @@ def page(url):
         later(2, lambda: event("Network.webSocketFrameReceived", "S2", requestId="77", response={"payloadData": "x" * 400}))
         later(2, lambda: word(id="a", title="Over the socket", body="", tag="", icon="", url=""))
     elif path == "/count":
-        event("Target.targetInfoChanged", targetInfo={"targetId": "T2", "title": os.environ.get("FAKE_BRAVE_TITLE", "(3) Chat"), "type": "page"})
+        if int(os.environ.get("FAKE_BRAVE_COUNT", "3")):
+            word(k="count", id="", n=int(os.environ.get("FAKE_BRAVE_COUNT", "3")))
+    elif path == "/late-form":
+        pass
+    elif path == "/new-form":                   # a sign-in that renews itself
+        later(0.5, lambda: page(url))
     elif path == "/badge":
         word(k="badge", id="", n=5)
     elif path == "/reload":
@@ -140,7 +148,7 @@ def reach(url):
 
 
 def answer(message):
-    global at, targets, binding
+    global at, came, targets, binding
     method, params, session = message["method"], message.get("params") or {}, message.get("sessionId")
     log("ask", method=method, params=params, session=session)
     result = {}
@@ -154,7 +162,8 @@ def answer(message):
         result = {"sessionId": "S1"}
     elif method == "Runtime.evaluate":
         if "querySelectorAll" in params["expression"]:
-            result = {"result": {"value": {"status": 502 if "/502" in at else 200, "title": "", "asks": "/form" in at}}}
+            result = {"result": {"value": {"status": next((n for n in (404, 502, 429) if "/%d" % n in at), 200), "title": "",
+                                           "asks": "/form" in at or "/new-form" in at or "/late-form" in at and time.time() > came + 0.3}}}
         else:
             result = {"result": {"value": {"brands": [{"brand": "Brave", "version": "159"}], "platform": "Linux"}}}
     elif method == "Page.createIsolatedWorld":
@@ -169,6 +178,7 @@ def answer(message):
         binding = params["name"]
     elif method == "Page.navigate":
         url = at = params["url"]
+        came = time.time()
         if "/hang" in url:
             return
         if "/gone" in url or os.path.exists(os.environ.get("FAKE_BRAVE_DOWN", "/nonexistent")):

@@ -5,11 +5,47 @@ BACKGROUND = ((store.OFF, "Off"), (store.TIMES, "Now and then"), (store.ALWAYS, 
 
 EXPLAINED = {
     store.OFF: "Closed is closed: messages come only while its window is open.",
-    store.TIMES: "KiteOS opens the site for a moment without a window, so that it can tell you what is new. That takes little "
-                 "power, and messages come a little later.",
+    store.TIMES: "KiteOS opens the site for a moment without a window, so that it can tell you what is new. Messages come a "
+                 "little later.",
     store.ALWAYS: "Messages come at once. The site stays open without a window while you are signed in, which takes about "
                   "300 MB of memory and a little power all the time.",
 }
+
+OFTEN = "KiteOS opens the site for a moment without a window, so that it can tell you what is new."
+CONNECT_INSTEAD = ("%s takes %s for each check. To stay connected takes less power than looking so often, and its messages come at "
+                   "once. It keeps about 400 to 600 MB of memory for that.")
+CHATTY = 40                     # s: what takes so long has a chat's open connection
+
+
+def about(seconds):
+    """"about 6 minutes", "about 40 seconds"."""
+    return "about %d seconds" % (round(seconds / 10) * 10 or 10) if seconds < 90 else "about " + minutes(round(seconds / 60))
+
+
+def explained(app, usual, takes, mains, battery):
+    """What the page says of a way to look: USUAL seconds a check of APP takes (0: not known); TAKES: a round of all apps;
+    MAINS and BATTERY: how long it really is between two looks at APP."""
+    if app["background"] != store.TIMES:
+        return EXPLAINED[app["background"]]
+    step, usual = rules.interval(app), usual or rules.USUAL
+    part = usual / max(step, battery)
+    text = [OFTEN, "That takes little power, and messages come a little later." if part <= .05 else
+            "One check takes %s, so a browser runs %s of the time for it." % (about(usual), "about a %s" % (
+                "tenth" if part < .15 else "sixth" if part < .22 else "quarter"))]
+    if battery > step * 1.2:
+        real = "every %d minutes on battery" % round(battery / 60)
+        if mains > step * 1.2:
+            real += " and every %d on mains" % round(mains / 60)
+        text.append("With these apps a check takes %s, so each is looked at about %s." % (about(takes), real))
+    return " ".join(text)
+
+
+def better_connected(app, usual):
+    """The hint for an app that is asked so often, and so long each time, that a connection costs less; or None."""
+    if app["background"] == store.TIMES and usual >= CHATTY and usual / rules.interval(app) > .1:
+        return CONNECT_INSTEAD % (app["name"], about(usual))
+    return None
+
 
 LOOK_UP = {
     fetch.ADDRESS: "This is not a web address. One looks like this: chat.example.org",
@@ -94,6 +130,8 @@ def connected(state, clock):
     """The same for an app that stays connected."""
     if state["running"] != "stay":
         return "Not connected now"
+    if not state["result"]:
+        return "Connecting…"
     if state["result"] == rules.OFFLINE:
         return "Waiting for your connection to come back"
     if state["result"] == rules.UNREACHABLE:

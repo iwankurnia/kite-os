@@ -13,9 +13,13 @@ by the shell (kiteshell/webapps.py) at the moments the app's settings say.
 Exit status: 0 done, 1 no such app or no browser, 2 usage, 3 not now (it is
 open, or offline ...), 4 it came to nothing.
 """
-import os
 import signal
-import sys
+
+for _early in (signal.SIGUSR1, signal.SIGUSR2):     # the shell's "the network has gone, is back": before anybody listens they
+    signal.signal(_early, signal.SIG_IGN)           # would end this program
+
+import os  # noqa: E402
+import sys  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.environ.get("KITE_SHELL_DIR") or os.path.join(os.path.dirname(HERE), "shell")]
@@ -86,6 +90,8 @@ def open_window(app, url=None):
     brave.prepare(app)
     with open(window_file(ident), "w") as f:
         f.write("%d\n" % os.getpid())
+    for sig in (signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(sig, signal.SIG_DFL)      # (the browser's own)
     os.dup2(fd, 9)
     os.set_inheritable(9, True)                 # the lock stays with the waiting sh, not with the browser
     env = dict(os.environ, KITE_WEBAPP=ident, KITE_WEBAPP_PROGRAM=ME)

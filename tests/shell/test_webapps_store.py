@@ -89,6 +89,9 @@ def test_a_strangers_text_is_made_whole():
     assert store.whole("x\0y\x1b\u202ez\nnext\tone") == "xyz\nnext\tone" and store.whole(None) == ""
     assert store.whole("שלום\u200f 👩‍💻") == "שלום\u200f 👩‍💻"          # marks that belong to the words stay
     assert HALF not in store.clean("x" + HALF)
+    england = "\U0001f3f4" + "".join(chr(0xE0000 + ord(c)) for c in "gbeng") + "\U000e007f"
+    assert store.clean("face \U0001fae9 \U0001facf " + england) == "face \U0001fae9 \U0001facf " + england     # newer than this Python
+    assert store.clean("a\uffff\ufdd0\ue000\u202e\u200eb") == "ab"
     store.note("chat1", tags={"a" + HALF: 5}, when=7)                     # and what got through all the same does not stop the writing
     assert store.state("chat1")["when"] == 7
 

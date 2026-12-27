@@ -214,19 +214,78 @@ def test_a_bare_number_is_told_once(brave, monkeypatch):
     assert [s["title"] for s in sender.sent] == ["3 unread"] and state["count"] == 3 and state["proved"] and state["messages"] == 1
     _result, state, sender = check("/count")
     assert sender.sent == [] and state["messages"] == 0                 # as before: no news
-    monkeypatch.setenv("FAKE_BRAVE_TITLE", "(4) Chat")
+    monkeypatch.setenv("FAKE_BRAVE_COUNT", "4")
     assert [s["title"] for s in check("/count")[2].sent] == ["4 unread"]
-    monkeypatch.setenv("FAKE_BRAVE_TITLE", "Chat")
+    monkeypatch.setenv("FAKE_BRAVE_COUNT", "0")
     assert check("/count")[1]["count"] == 0
     store.note("chat1", count=-1)                                       # its window was open: nobody knows what was read
-    monkeypatch.setenv("FAKE_BRAVE_TITLE", "(2) Chat")
+    monkeypatch.setenv("FAKE_BRAVE_COUNT", "2")
     _result, state, sender = check("/count")
     assert sender.sent == [] and state["count"] == 2
-    assert [s["title"] for s in check("/badge")[2].sent] == ["5 unread"]
+    _result, state, sender = check("/badge")
+    assert [s["title"] for s in sender.sent] == ["5 unread"] and state["on_icon"]
+    assert rules.closed_with(state, "Chat")["count"] == -1              # the title says nothing about the icon's number
 
 
 def test_a_site_that_is_there_and_says_502(brave):
-    assert check("/502")[0] == rules.UNREACHABLE
+    assert check("/502")[0] == check("/429")[0] == rules.UNREACHABLE
+    assert check("/404")[0] == rules.OK                                 # some sites of one page say so and work
+
+
+def stay(monkeypatch, path, seconds, clock=lambda: 9999.0, **more):
+    """A connection for SECONDS: (what its state said, each time it was another; what was told)."""
+    app = record(store, url="http://chat.example.org" + path, background="always", **more)
+    page, said, results = background.Page(app, BRAVE, None, sender=Sender()), [], []
+    monkeypatch.setattr(background.send, "notify", lambda _a, title, _b="": said.append(title))
+    monkeypatch.setattr(store, "now", clock)
+    store.note("chat1", running="stay", started=1, result="")
+
+    def changed(p):
+        background.stands(p, 1.0)
+        results.append(store.state("chat1")["result"])
+    timer = threading.Timer(seconds, page.stop)
+    timer.start()
+    with pytest.raises(background.Stopped):
+        page.stay(changed)
+    page.close()
+    return results, said, page
+
+
+def test_a_sign_in_that_renews_itself_is_told_once(brave, monkeypatch):
+    monkeypatch.setattr(background, "SETTLED", 0.2)
+    store.note("chat1", proved=True)
+    results, said, _page = stay(monkeypatch, "/new-form", 3)
+    assert results == ["signed-out"] and said == ["Chat wants you to sign in again"]
+    assert stay(monkeypatch, "/new-form", 1.5)[1] == []                 # nor again an hour later
+
+
+def test_nobody_was_signed_in_yet(brave, monkeypatch):
+    """Added a moment ago, connected, and its form appears a little late: neither "connected" nor "again"."""
+    monkeypatch.setattr(background, "SETTLED", 0.6)
+    results, said, _page = stay(monkeypatch, "/late-form", 1.5, clock=lambda: 130.0, created=100)
+    assert results == ["signed-out"] and said == []
+    store.note("chat1", inside=True)
+    assert stay(monkeypatch, "/late-form", 1.5, clock=lambda: 200.0, created=100)[1] == []         # not in its first minutes
+    assert stay(monkeypatch, "/late-form", 1.5, clock=lambda: 900.0, created=100)[1] == ["Chat wants you to sign in again"]
+
+
+def test_a_number_while_connected(brave, monkeypatch):
+    monkeypatch.setattr(background, "SETTLED", 0.2)
+    monkeypatch.setattr(background, "COUNT_LATER", 0.2)
+    _results, _said, page = stay(monkeypatch, "/count", 1.5)
+    assert [s["title"] for s in page.sender.sent] == ["3 unread"] and page.count == 3
+
+
+def test_a_signal_before_anybody_listens(program, brave):
+    record(store, url="http://chat.example.org/quiet", background="always")
+    stays = program("stay", "chat1", wait=False)
+    assert until(lambda: b"kite-webapp" in open("/proc/%d/cmdline" % stays.pid, "rb").read())
+    end = time.monotonic() + 1.5
+    time.sleep(0.06)                                                    # (the interpreter itself: the shell waits 2 s)
+    while time.monotonic() < end:
+        os.kill(stays.pid, signal.SIGUSR1)
+        time.sleep(0.01)
+    assert stays.poll() is None and until(lambda: store.state("chat1")["running"] == "stay")
 
 
 def test_a_field_for_a_password_is_a_sign_in(brave):
@@ -425,14 +484,15 @@ def test_connected_is_said_with_proof_only(program, brave, tmp_path, monkeypatch
     down = tmp_path / "down"
     record(store, url="http://chat.example.org/reload", background="always")
     stays = program("stay", "chat1", wait=False, FAKE_BRAVE_DOWN=str(down))
-    assert until(lambda: result_of_stay() == "ok")
+    assert until(lambda: result_of_stay() == "ok", 25)                  # (looked at after SETTLED)
     down.write_text("")
     assert until(lambda: result_of_stay() == "unreachable")
     os.kill(stays.pid, signal.SIGUSR2)                                  # the shell: there is no network
     assert until(lambda: result_of_stay() == "offline")
     down.unlink()
     os.kill(stays.pid, signal.SIGUSR1)                                  # and it is back
-    assert until(lambda: result_of_stay() == "ok", 5)
+    assert until(lambda: len(asked(brave(), "Page.navigate")) == 2, 5)      # loaded again at once
+    assert until(lambda: result_of_stay() == "ok", 25)
     assert len(asked(brave(), "Page.navigate")) == 2
 
 
