@@ -603,6 +603,8 @@ class Layer:
                     return True
             if kind in ("check", "radio", "sign") or kind == "combo" and not live.field.editable:
                 return False if k in (Gdk.KEY_space, Gdk.KEY_KP_Space, Gdk.KEY_Return, Gdk.KEY_KP_Enter) else True if arrow else None
+            if k in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down) and isinstance(live.entry, Gtk.Entry):
+                return None
             return False if not Gdk.KEY_F1 <= k <= Gdk.KEY_F35 else None
         if focus is not None and not ctrl and focus.get_ancestor(Gtk.Popover) is not None:
             return False                                    # an open list or menu has its own keys
@@ -773,6 +775,13 @@ class Layer:
             tw, th = pdfform.text_size(words or "M", size, width - x - 4)
             return self.unseen(pos, (x, y, min(width - x - 2, max(tw + size, 90.0)), th))
         self._show(live, rect)
+
+    def about_words(self):
+        """Whether the bar's colour is that of words on the page."""
+        if self.live is not None and self.live.field is None or self.win.tool == "text":
+            return True
+        annots = self.win.pdf_annots()
+        return self.chosen is not None and self.chosen < len(annots) and annots[self.chosen][2][0] == "text"
 
     def edit_mark(self, n):
         s, i, mark = self.win.pdf_annots()[n]

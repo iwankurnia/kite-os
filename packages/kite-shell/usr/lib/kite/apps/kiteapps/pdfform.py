@@ -325,6 +325,73 @@ def read(doc, path, password=None, src=0):
     return form if form.groups or form.xfa else None
 
 
+def permissions(doc):
+    """{"fill": , "mark": } what whoever made the PDF allows (all of it to somebody who gave the owner's password)."""
+    from gi.repository import Poppler
+    may, P = doc.get_permissions(), Poppler.Permissions
+    mark = bool(may & P.OK_TO_ADD_NOTES)                    # (it allows filling in as well, says the PDF format)
+    return {"fill": mark or bool(may & P.OK_TO_FILL_FORM), "mark": mark}
+
+
+# ----------------------------------------------------- digital signatures --
+def check_signatures(path, password=None):
+    """[(name, state)] of the digital signatures in a PDF, the last one last: "same", "added" (the signed part is as it
+    was, something came after it), "changed" or "unknown". Nothing is asked of the internet, and whose certificate it
+    is, is not looked at: the name is what the certificate says."""
+    from gi.repository import Gio, GLib, Poppler
+    doc = Poppler.Document.new_from_file(Gio.File.new_for_path(path).get_uri(), password)
+    ends, size = {}, None
+    try:
+        info = pv.pdf_objects(path, password)
+        objects = info["qpdf"][1]
+        for ident, ref in widgets(info).items():
+            v = pv.resolve(objects, _inherits(objects, ref, "/V"))
+            span = pv.resolve(objects, v.get("/ByteRange")) if isinstance(v, dict) else None
+            if isinstance(span, list) and len(span) == 4:
+                ends[ident] = span[2] + span[3]
+        with open(path, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - 64))
+            tail = f.read()
+        size -= len(tail) - len(tail.rstrip())              # an empty line after the end says nothing
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError):
+        pass
+    out, S = [], Poppler.SignatureStatus
+    for field in doc.get_signature_fields():
+        if ends and field.get_id() not in ends:
+            continue                                        # an empty box to sign in
+        try:
+            got = field.signature_validate_sync(Poppler.SignatureValidationFlags(0), None)
+            status, name = got.get_signature_status(), (got.get_signer_name() or "").strip()
+        except (GLib.Error, TypeError):
+            status, name = None, ""
+        end = ends.get(field.get_id())
+        state = "changed" if status == S.DIGEST_MISMATCH else "unknown" if status != S.VALID or size is None or end is None \
+            else "same" if end >= size else "added"
+        out.append((name, state, end or 0))
+    out.sort(key=lambda s: s[2])
+    # what came after a signature is another signature's, when the last one covers the whole file
+    if out and out[-1][1] == "same":
+        out = [(name, "same" if state == "added" else state, end) for name, state, end in out]
+    return [(name, state) for name, state, _end in out]
+
+
+def signed_words(found):
+    """The sentence for check_signatures()."""
+    if not found:
+        return None
+    names = [n for n, _s in found if n]
+    by = "Signed" + (" by " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]) if names else "")
+    states = {s for _n, s in found}
+    if "changed" in states:
+        return by + ", but changed since: it is no longer what was signed."
+    if "unknown" in states:
+        return by + ". Preview cannot check whether it was changed since."
+    if "added" in states:
+        return by + ". Something was added since; what was signed is still as it was."
+    return by + ", and not changed since. Preview does not check whether the name is true."
+
+
 def in_order(fields, tabs):
     """FIELDS as Tab goes through them: as the file lists them, or by rows or columns when the page says so."""
     if tabs not in ("/R", "/C"):
