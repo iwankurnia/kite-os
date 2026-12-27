@@ -112,6 +112,9 @@ window.kite-panel button.task .mark {
 window.kite-panel button.task.running .mark { min-width: 16px; background-color: alpha(@theme_fg_color, 0.45); }
 window.kite-panel button.task.elsewhere .mark { min-width: 6px; background-color: alpha(@theme_fg_color, 0.28); }
 window.kite-panel button.task.focused .mark { min-width: 20px; background-color: @shell_accent; }
+/* a web app whose page asks something unseen: as Windows marks one that wants attention (no blinking: battery) */
+window.kite-panel button.task.asks, .kite-taskbar-more button.task.asks { background-color: alpha(#e8820c, 0.28); }
+window.kite-panel button.task.asks .mark, .kite-taskbar-more button.task.asks .mark { min-width: 20px; background-color: #e8820c; }
 /* "…" (Windows 11's taskbar overflow): the same 40 x 36 button; its mark
  * shows that apps in its card are running. It is never the focused one
  * (the focused app always has a place on the bar), so no fill of its own. */

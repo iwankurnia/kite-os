@@ -21,7 +21,9 @@ class World:
         self.started, self.running, self.followed = [], {}, {}
         self.keeper, self.able, self.views, self.keep = None, True, {}, set()
         self.orders, self.told, self.titles, self.watched = [], [], False, 0
-        self.orderly, self.hand, self.age, self.goes, self.focus = True, False, 99999, False, (1, "Terminal")
+        self.orderly, self.hand, self.age, self.goes, self.focus = True, "", 99999, False, (1, "Terminal", "kite-terminal")
+        self.brave, self.others, self.a_check, self.opened = True, set(), False, set()
+        self.pages, self.asks_first, self.scans = {}, set(), 0          # pid -> s of processor; windows that ask before they go
         self.net, self.is_saving, self.has_browser = (True, False, False), False, True
         self.battery = False
 
@@ -58,6 +60,27 @@ class World:
     def follow(self, pid, done):
         self.followed[pid] = done
         return True
+
+    def is_brave(self):
+        return self.brave
+
+    def in_use(self, app):
+        return app["brave"] not in self.others
+
+    def checking(self):
+        return self.a_check
+
+    def asked_for(self, ident):
+        found = ident in self.opened
+        self.opened.discard(ident)
+        return found
+
+    def renderers(self, _profile):
+        self.scans += 1
+        return dict(self.pages)
+
+    def app_ids(self, pid):
+        return [v["app_id"] for v in self.views.values() if v["pid"] == pid]
 
     def in_order(self, _profile, _pid):
         return self.orderly
@@ -102,13 +125,17 @@ class World:
             self.views[data["view_id"]]["away"] = False
             self.aways()
         elif method == "kite-away/close":
-            self.close(data["view_id"])
+            if data["view_id"] in self.views and data["view_id"] not in self.asks_first:
+                self.close(data["view_id"])
+        elif method == "kite-away/put":
+            self.views[data["view_id"]]["away"] = True
+            self.aways()
 
     def map(self, ident, away=False, pid=500, title="Chat", app_id=None):
         """A window comes; its number."""
         self.number += 1
         view = {"id": self.number, "app_id": app_id or store.window_class(store.load(ident)), "title": title, "pid": pid, "away": away,
-                "geometry": {"x": 10, "y": 20, "width": 800, "height": 600}, "output": 1, "tiled": False, "minimized": False}
+                "geometry": {"x": 10, "y": 20, "width": 800, "height": 600}, "output": 1, "tiled": False, "minimized": False, "asks": False}
         self.views[self.number] = view
         self.keeper.mapped(dict(view))
         if away:
@@ -129,6 +156,10 @@ class World:
             self.aways()
         else:
             self.close(number)
+
+    def asks(self, number, on=True):
+        self.views[number]["asks"] = on
+        self.aways()
 
     def rename(self, number, title):
         self.views[number]["title"] = title
@@ -192,6 +223,7 @@ class World:
         if what == "stay" and code == 0:
             self.map(ident, away=True)
         if what == "open" and code == 0 and not any(v["app_id"] == store.window_class(store.load(ident)) for v in self.views.values()):
+            self.opened.add(ident)
             self.map(ident)
         done(code)
 
@@ -716,7 +748,7 @@ def test_a_connection_to_the_compositor_that_was_cut(world):
     k.read()
     world.keeper = keeping
     other = {"id": 999, "app_id": "brave-two.example.org__-Default", "title": "Two", "pid": 500, "geometry": None, "output": 1, "tiled": False,
-             "minimized": False}
+             "minimized": False, "asks": False}
     k.seen([other], [], list(world.keep))
     assert k.view_of("chat1") is None and k.view_of("chat2")["id"] == 999
     world.go(webapps.LOST + webapps.BACK_OFF[0] + webapps.BETWEEN)
@@ -818,7 +850,7 @@ def test_after_exit_only_the_connected_ones_come_back_and_nobody_says_a_word(wor
 
 def test_ended_in_task_manager_nothing_comes_back_soon(world):
     three(world)
-    world.hand = True
+    world.hand = "ended"
     world.crash()
     world.go(webapps.ENDED - 1)
     assert world.started == [] and world.told == []
@@ -936,7 +968,7 @@ def test_a_click_on_a_message(world, monkeypatch):
     k.read()
     world.close(number)
     webapps.clicked("chat1")
-    world.focus = (2, "Chat - Brave")
+    world.focus = (2, "Chat", "x")
     world.go(2)
     assert len(world.started) == 1
     webapps.clicked("chat1")

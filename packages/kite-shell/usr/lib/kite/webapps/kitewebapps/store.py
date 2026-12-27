@@ -44,6 +44,7 @@ DEFAULTS = {
     "name": "", "url": "", "scope": "", "colour": "", "created": 0,
     "icon": "", "icon_kind": "letter",  # a file of ours or a name of the theme's; theme, site, own, letter
     "profile": DEFAULT,                 # (a record of 2026.12.24 does not say: one of its own, see load())
+    "allowed": "",                      # where a person has said that it may send messages (where()): nothing unseen before
     "brave": "Default",                 # the person's own Brave has several persons, perhaps: the one it was added as
     "background": OFF, "every": 15, "close_after": USUAL_TIME, "sooner": True, "saver": "", "metered": False,
     "notifications": True, "looked_up": True,
@@ -325,7 +326,8 @@ def migrate():
             continue
         one = profile(ident)
         save_profile(dict(one, name=_free_name(app["name"], but=ident)))
-        save(app)
+        save(dict(app, allowed=where(app)))     # (KiteOS had allowed it itself, in the app's own folder)
+        note(ident, opened=True)
         moved.append(ident)
     return moved
 
@@ -334,6 +336,17 @@ def migrate():
 def _value(text):
     """TEXT as a value in a .desktop file."""
     return text.replace("\\", "\\\\").replace("\n", " ").replace("\t", " ").replace("\r", " ")
+
+
+def where(app):
+    """The profile, and the person in it, that a site's permissions are kept for."""
+    return app["profile"] + ("/" + app["brave"] if app["profile"] == DEFAULT else "")
+
+
+def may_send(app):
+    """Has a person said, where the app is now, that it may send messages? Before that no window of it is opened unseen: a
+    site asks for it by itself, nobody answers, and after the fourth time Brave refuses it for a week."""
+    return app["allowed"] == where(app)
 
 
 def _place(url):
@@ -351,8 +364,9 @@ def folder_of(app):
 
 def window_class(app, url=None):
     """The app id of a window that Brave opens for APP with --app=URL. It stays when the site leads on elsewhere."""
+    from . import brave
     host, path = _place(url or app["url"])
-    return "brave-%s_%s-%s" % (host, path, folder_of(app).replace(" ", "_"))
+    return "%s-%s_%s-%s" % (brave.prefix(), host, path, folder_of(app).replace(" ", "_"))
 
 
 def index(apps):
@@ -424,6 +438,7 @@ STATE = {"when": 0, "took": 0, "result": "", "messages": 0, "failed": 0, "told":
          "tag": 0,              # the number of the notification "3 unread", which the next one takes the place of
          "usual": 0,            # s that a check of it takes, mostly
          "opened": False,       # its window has been opened once: where to allow messages has been said
+         "asks": 0,             # when its page asked something that nobody saw: no window unseen before a person has opened it
          "told_out": 0,         # when it was said last that it wants a sign-in
          "ended": 0,            # when a person ended it (Start, Task Manager)
          "proved": False}       # a message or a count has come from it before: it can tell when there is something
@@ -469,22 +484,28 @@ def remove(ident):
         os.rmdir(folder)                        # (with a profile in it, it stays)
     except OSError:
         pass
-    _unlink(*[os.path.join(run_dir(), "%s.%s" % (ident, part)) for part in ("window", "title", "lock", "heard")])
+    _unlink(*[os.path.join(run_dir(), "%s.%s" % (ident, part)) for part in ("window", "title", "lock", "heard", "opening")])
 
 
 def forget_profile(ident):
-    """What the sites have stored in it goes: signed out, as on the first day."""
+    """What the sites have stored in it goes: signed out, as on the first day. OSError when something is left. (A folder
+    that is a link: the link goes. What it leads to is somebody's, and stays.)"""
     if profile(ident) is None:
         return
     for folder in (profile_dir(ident), cache_dir(ident)):
-        shutil.rmtree(folder, ignore_errors=True)
+        if os.path.islink(folder):
+            os.unlink(folder)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+    if os.path.lexists(profile_dir(ident)):
+        raise OSError("Some of it could not be deleted: %s" % profile_dir(ident))
 
 
 def remove_profile(ident):
     """A further profile, with all that is signed in there. Its apps have been moved or removed before."""
     if profile(ident) is None or in_profile(ident):
         return
-    forget_profile(ident)
+    forget_profile(ident)                       # (its record stays when something of it does)
     _unlink(_profile_file(ident))
     try:
         os.rmdir(data_dir(ident))

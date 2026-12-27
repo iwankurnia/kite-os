@@ -9,7 +9,7 @@ NOON = 1_800_000_000                    # on the shared grid (a multiple of 3600
 
 
 def app(**more):
-    return dict(store.DEFAULTS, id="chat1", name="Chat", url="https://chat.example.org/", background=store.TIMES, created=NOON - 9999, **more)
+    return dict(store.DEFAULTS, id="chat1", name="Chat", url="https://chat.example.org/", background=store.TIMES, created=NOON - 9999, allowed="default/Default", **more)
 
 
 def state(**more):

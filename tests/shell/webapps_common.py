@@ -23,4 +23,6 @@ def home(tmp_path, monkeypatch):
 
 
 def record(store, ident="chat1", **more):
-    return store.save(dict({"id": ident, "name": "Chat", "url": "https://chat.example.org/", "created": 1}, **more))
+    """An app, of which a person has said that it may send messages (allowed="": not yet)."""
+    app = store.tidy(dict({"name": "Chat", "url": "https://chat.example.org/", "created": 1}, **more))
+    return store.save(dict(app, id=ident, allowed=more.get("allowed", store.where(app))))
