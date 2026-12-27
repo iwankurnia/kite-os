@@ -49,7 +49,7 @@ class Page:
         self.wake_r, self.wake_w = os.pipe()
         os.set_blocking(self.wake_r, False)
         os.set_blocking(self.wake_w, False)
-        self.b.wake = self.wake_r
+        self.b.wake = self.wake_r, self._woken
         for method, handler in (
                 ("Target.attachedToTarget", self.attached), ("Target.targetCrashed", self.on_crash),
                 ("Debugger.paused", self.on_paused), ("Runtime.bindingCalled", self.on_word),
@@ -255,7 +255,6 @@ class Page:
             if left <= 0:
                 break
             self.b.step(left)
-            self._woken()
             if self.crashed:
                 return rules.BROKEN
         if self.signed_out():
@@ -272,7 +271,6 @@ class Page:
             if left <= 0:
                 return rules.CUT
             self.b.step(left)
-            self._woken()
             if self.crashed:
                 return rules.BROKEN
             if self.online:
@@ -285,6 +283,7 @@ class Page:
                 changed(self)
 
     def close(self):
+        self.b.wake = None
         self.b.close()
         for fd in (self.wake_r, self.wake_w):
             os.close(fd)

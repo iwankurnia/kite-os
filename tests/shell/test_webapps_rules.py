@@ -143,6 +143,7 @@ def test_does_it_ask_who_one_is():
     for end in ("https://chat.example.org/login?next=/inbox", "https://accounts.google.com/v3/x", "https://login.microsoftonline.com/common/oauth2",
                 "https://chat.example.org/users/sign_in", "https://chat.example.org/auth/realms"):
         assert R.looks_signed_out(start, end), end
+    assert not R.looks_signed_out("https://bank.example/", "https://bank.example/accounts/overview")
     for end in (start, start + "/", "https://chat.example.org/inbox/7", "https://chat.example.org/t/author/login-problems", "about:blank"):
         assert not R.looks_signed_out(start, end), end
     assert not R.looks_signed_out("https://a.example/login", "https://a.example/login")
@@ -153,6 +154,7 @@ def test_the_last_checks_line():
     def clock(_when):
         return "14:02"
     assert words.last_check(state(), clock) == "Not checked yet"
+    assert words.last_check(state(when=5), clock) == "Open until 14:02"
     assert words.last_check(state(when=5, took=25.4, bytes=1_230_000, result=R.OK), clock) == "Last check 14:02, 25 seconds, 1.2 MB"
     assert words.last_check(state(when=5, took=1, bytes=300, messages=1, result=R.OK), clock) == "Last check 14:02, 1 second, 1 KB, 1 message"
     assert words.last_check(state(when=5, took=180, result=R.LIMIT), clock) == "Last check 14:02, 3 minutes. It took all its time"

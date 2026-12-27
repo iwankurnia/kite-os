@@ -164,6 +164,17 @@ def test_nothing_while_offline_and_soon_once_when_back(world):
     assert len(world.started) == 1
 
 
+def test_signed_in_while_offline(world):
+    world.net = (False, False, False)
+    k = keeper(world, {"id": "chat1", "background": "times"})
+    world.go(1000)
+    assert world.started == []
+    world.net = (True, False, False)
+    k.changed()
+    world.go(webapps.SOON)
+    assert [s[2] for s in world.started] == ["chat1"]
+
+
 def test_after_a_sleep_it_waits_for_the_network(world):
     keeper(world, {"id": "chat1", "background": "times"})
     when, callback = world.jobs.pop()
@@ -184,7 +195,7 @@ def test_metered_saver_and_an_open_window(world):
     world.end("chat3")
     assert world.names() == []
     world.is_saving = True
-    k.window_gone()
+    k.changed()
     start = len(world.started)
     world.go(3600)
     assert [s[2] for s in world.started[start:]] == ["chat2"]        # twice as rare; chat1 is metered, chat3 not at all
@@ -297,7 +308,7 @@ def test_a_connection_on_money_or_battery(world):
     world.go(webapps.ENDED + 60)
     assert world.names() == []
     world.is_saving = False
-    k.window_gone()
+    k.changed()
     world.go(webapps.BETWEEN)
     assert world.names() == [("stay", "chat1")]
 
@@ -336,6 +347,35 @@ def test_the_end_of_the_session(world):
     world.end("chat1", code=0)
     world.go(9999)
     assert world.names() == []
+
+
+def test_after_the_sign_in_the_desktop_comes_first(world):
+    for n in (1, 2):
+        record(store, "chat%d" % n, background="always")
+    k = webapps.Keeper(world, early=True)
+    k.changed()
+    k.read()
+    world.go(webapps.SIGNED_IN - 1)
+    assert world.started == []
+    world.go(1 + webapps.BETWEEN)
+    assert len(world.names()) == 2
+
+
+def test_one_that_cannot_connect_holds_up_nobody(world):
+    keeper(world, {"id": "chat1", "background": "always"}, {"id": "chat2", "background": "always"})
+    fd = lock.take("chat1", "window")                   # opened in the seconds before its turn
+    world.go(webapps.BETWEEN * 2)
+    os.close(fd)
+    assert world.names() == [("stay", "chat2")]
+
+
+def test_what_is_no_news_does_nothing(world, monkeypatch):
+    k = keeper(world, {"id": "chat1", "background": "always"})
+    asked = []
+    monkeypatch.setattr(k, "connect", lambda: asked.append(1))
+    for _ in range(50):
+        k.changed()                                     # quick.Status tells of each step of the volume
+    assert asked == []
 
 
 # ---- whose is it

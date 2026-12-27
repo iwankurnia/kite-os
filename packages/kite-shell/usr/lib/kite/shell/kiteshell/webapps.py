@@ -27,6 +27,7 @@ LIB = os.environ.get("KITE_WEBAPPS_LIB") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "webapps")
 SOON = 12                       # s after coming online or waking up
 BETWEEN = 4                     # s between two connections that begin
+SIGNED_IN = 25                  # s after the sign-in before the first: the desktop comes first
 BACK_OFF = (10, 60, 600, 1800)  # s before a connection that broke is tried again
 ENDED = 1800                    # s: a person ended it: not back at once
 STEADY = 600                    # s: one that stood so long had not broken at once
@@ -180,8 +181,9 @@ class Connection:
 
 
 class Keeper:
-    def __init__(self, world):
-        self.world = world
+    def __init__(self, world, early=False):
+        """EARLY: the session has just begun."""
+        self.world, self.early = world, early
         self.lock, self.rules, self.store = engine()
         self.apps = {}                  # id -> record, of those that do something in the background
         self.job = None                 # the next moment
@@ -192,7 +194,7 @@ class Keeper:
         self.not_before = {}            # id -> when: it said "not now" by itself
         self.connections = {}           # id -> Connection
         self.beginning = 0              # the timer between two connections
-        self.online = None
+        self.online = self.known = None
         self.ended = False
 
     # ---- the apps ----
@@ -211,6 +213,9 @@ class Keeper:
                 self.world.signal(link.pid, 15)         # begins again with the new settings when it has ended
         self.queue = [i for i in self.queue if i in self.apps]
         self.not_before = {i: w for i, w in self.not_before.items() if i in self.apps}
+        if self.known is None and self.apps:            # how it is now: changed() tells what is news by it
+            self.known = self.world.network(), self.world.saving()
+            self.online = self.known[0][0] and not self.known[0][1]
         self.plan()
         self.connect()
 
@@ -318,7 +323,13 @@ class Keeper:
         """The network, the charger ... (quick.Status tells)."""
         if self.ended or not self.apps:
             return
-        online, portal, _metered = self.world.network()
+        known = self.world.network(), self.world.saving()
+        if known == self.known:
+            return                              # (the volume, the battery's level)
+        if self.known and known[1] != self.known[1]:
+            self.plan()                         # Battery saver came or went
+        self.known = known
+        online, portal, _metered = known[0]
         online = online and not portal
         back, self.online = online and self.online is False, online
         if back:
@@ -359,13 +370,16 @@ class Keeper:
             if why is None and not link.timer and wanted is None:
                 wanted = app
         if wanted is not None and not self.beginning:
-            self.beginning = self.world.after(BETWEEN, lambda: self.begin(wanted["id"]))
+            self.beginning = self.world.after(SIGNED_IN if self.early else BETWEEN, lambda: self.begin(wanted["id"]))
+            self.early = False
 
     def begin(self, ident):
         self.beginning = 0
         app, link = self.apps.get(ident), self.connections.get(ident)
-        if self.ended or app is None or link is None or link.pid or self.why_not(app) is not None:
-            self.connect() if app is None and not self.ended else None
+        if self.ended:
+            return
+        if app is None or link is None or link.pid or self.why_not(app) is not None:
+            self.connect()                      # another one's turn
             return
         link.record, link.since = self.matters(app), self.world.now()
         link.pid = self.world.start([self.store.PROGRAM, "stay", ident], lambda code: self.fell(ident, code))
@@ -427,7 +441,7 @@ class Part:
     """The Keeper, once an app wants it, and the folders that say so."""
 
     def __init__(self, status):
-        self.status, self.keeper, self.monitors, self.due = status, None, [], 0
+        self.status, self.keeper, self.monitors, self.due, self.early = status, None, [], 0, True
         _lock, _rules, self.store = engine()
         self.watch(self.store.config_dir(), self.records)
         self.records()
@@ -444,6 +458,21 @@ class Part:
                 Gio.FileMonitorEvent.RENAMED)
         monitor.connect("changed", lambda _m, file, _o, event: event in done and
                         file.get_basename().endswith((".json", ".window")) and callback())
+        self.monitors.append(monitor)
+
+    def watch_power(self):
+        """Battery saver switched on or off by hand: no charger says so."""
+        from gi.repository import Gio, GLib
+
+        from . import checkin
+        if not os.path.isdir(os.path.dirname(checkin.POWER_STATE)):
+            return
+        try:
+            monitor = Gio.File.new_for_path(checkin.POWER_STATE).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        except GLib.Error as e:
+            log(e.message)
+            return
+        monitor.connect("changed", lambda *_a: self.keeper is not None and self.keeper.changed())
         self.monitors.append(monitor)
 
     def records(self):
@@ -468,10 +497,12 @@ class Part:
         self.due = 0
         self.tidy_pins()
         if self.keeper is None:
+            early, self.early = self.early, False
             if not any((self.store.load(i) or {}).get("background", "off") != "off" for i in self.store.ids()):
                 return False
-            self.keeper = Keeper(Real(self.status))
+            self.keeper = Keeper(Real(self.status), early)
             self.watch(self.store.run_dir(), self.windows)
+            self.watch_power()
             if self.status is not None:
                 self.status.listen(self.keeper.changed)
             self.keeper.changed()

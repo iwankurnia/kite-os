@@ -175,8 +175,8 @@ def fingerprint(words):
     return hashlib.sha256("\0".join(map(str, words)).encode("utf-8", "replace")).hexdigest()[:16]
 
 
-SIGN_IN_WORDS = ("login", "log-in", "log_in", "signin", "sign-in", "sign_in", "sso", "oauth", "oauth2", "accounts", "auth",
-                 "authenticate", "authorize", "welcome", "anmelden")
+SIGN_IN_WORDS = ("login", "log-in", "log_in", "signin", "sign-in", "sign_in", "sso", "oauth", "oauth2", "auth",
+                 "authenticate", "authorize", "anmelden")
 
 
 def looks_signed_out(start, end):

@@ -163,6 +163,20 @@ def test_the_settings_follow_the_choice_and_the_last_check(window):
     assert "Not connected now" in shown(page)                                      # it was cut off: the file still says it runs
 
 
+def test_looking_is_no_news(window):
+    """What the page reads to show its state must not wake it up again, for ever."""
+    record(store, background="times")
+    os.close(lock.take("chat1", "check"))
+    win = window()
+    win.show_app("chat1")
+    turn(0.6)
+    count, real = [], win.page.refresh
+    win.page.refresh = lambda: (count.append(1), real())
+    win.page.refresh()
+    turn(1.5)
+    assert len(count) <= 2
+
+
 def test_a_long_name_and_address_do_not_widen_the_window(window):
     record(store, name="W" * 60, url="https://chat.example.org/" + "long/" * 300)
     win = window()

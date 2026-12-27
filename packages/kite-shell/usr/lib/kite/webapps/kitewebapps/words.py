@@ -73,6 +73,8 @@ def last_check(state, clock):
     """"Last check 14:02, 25 seconds, 1.2 MB": the state's line; CLOCK(unix time) writes the time."""
     if not state["when"]:
         return "Not checked yet"
+    if not state["result"]:                     # nothing was checked: its window was closed then
+        return "Open until %s" % clock(state["when"])
     line = "Last check %s, %s" % (clock(state["when"]), seconds(state["took"]))
     if state["bytes"]:
         line += ", " + size(state["bytes"])

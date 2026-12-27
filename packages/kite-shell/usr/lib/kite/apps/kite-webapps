@@ -111,6 +111,15 @@ def make_app():
         combo.connect("changed", lambda c: c.get_active_id() is not None and changed(values[c.get_active_id()]))
         return combo
 
+    def background_choice(active, changed):
+        """Off, Now and then, Stay connected; a drop-down in a narrow window."""
+        items = list(words.BACKGROUND)
+        group = kiteui.pill_group(items, changed, active)
+        group.set_halign(Gtk.Align.START)
+        choice = kiteui.choice_or_list(group, items)
+        choice.combo.get_accessible().set_name("In the background")
+        return choice
+
     def switch(on, changed):
         s = Gtk.Switch(active=on)
         s.connect("notify::active", lambda w, _p: changed(w.get_active()))
@@ -444,9 +453,7 @@ def make_app():
             self.name.connect("changed", lambda *_: self.named())
             self.name.connect("activate", lambda *_: self.add_it())
             self.start = kiteui.label("", "kite-muted", "kite-small", lines=2)
-            self.background = kiteui.choice_or_list(*[(kiteui.pill_group(items, lambda _i: self.explain()), items)
-                                                      for items in [list(words.BACKGROUND)]][0])
-            self.background.set_halign(Gtk.Align.START)
+            self.background = background_choice(None, lambda _v: self.explain())
             self.explained = kiteui.label("", "kite-muted", "kite-small", wrap=True)
             self.ok = button("Add", self.add_it, suggested=True)
             self.ok.set_halign(Gtk.Align.END)
@@ -612,11 +619,9 @@ def make_app():
             head.pack_start(kiteui.Reflow(text, self.open), True, True, 0)
 
             # -- in the background
-            items = list(words.BACKGROUND)
-            self.background = kiteui.choice_or_list(kiteui.pill_group(items, lambda v: self.set(background=v), app["background"]), items)
+            self.background = background_choice(app["background"], lambda v: self.set(background=v))
             self.explained = kiteui.label("", "kite-muted", "kite-small", wrap=True)
             choice = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            self.background.set_halign(Gtk.Align.START)
             choice.pack_start(self.background, False, False, 0)
             choice.pack_start(self.explained, False, False, 0)
             self.now = button("Check now", self.check_now, compact=True)

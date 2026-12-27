@@ -47,7 +47,7 @@ def read(ident):
     """(who has it: "window", "check", "stay" or None, its pid)."""
     path = os.path.join(store.run_dir(), ident + ".lock")
     try:
-        fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)       # (for writing, who watches the folder would hear each look)
     except OSError:
         return None, 0
     try:

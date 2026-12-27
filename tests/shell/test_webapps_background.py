@@ -338,3 +338,15 @@ def test_who_asked_hears_that_there_is_nothing(program, brave):
     assert words.asked(app, "", state)[0] == "Nothing new from Chat"
     assert words.asked(app, words.REASON["offline"], state) == ("Chat was not looked at", "You are not connected.")
     assert "sign-in" in words.asked(app, "", dict(state, result="signed-out"))[0]
+
+
+def test_told_to_end_while_a_site_does_not_answer(program, brave):
+    """The window is wanted while the page still loads: at once, not after LOADING."""
+    record(store, url="http://chat.example.org/hang")
+    check = program("check", "chat1", "--now", wait=False)
+    assert until(lambda: asked(brave(), "Page.navigate"))
+    started = time.monotonic()
+    program("open", "chat1", wait=False)
+    assert until(lambda: any(e["what"] == "start" and not e["headless"] for e in brave()))
+    assert time.monotonic() - started < 3 and check.wait(5) == 0
+    assert any(e["what"] == "closed" for e in brave())                  # in order, not killed
