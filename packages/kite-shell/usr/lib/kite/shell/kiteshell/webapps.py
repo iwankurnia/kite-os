@@ -157,7 +157,7 @@ def of_message(pid, address, words=""):
     it may be from several), or None: it stays the browser's."""
     if not is_any() or _part is None or _part.keeper is None:
         return None
-    app, sure, same = senders(_part.keeper.world.windows_of(pid), address, words)
+    app, sure, same = senders(_part.keeper.windows_of(pid), address, words)
     if not sure:
         for other in same:                      # (a check that is made just now hears that there was one)
             _part.keeper.count(other["id"])
@@ -325,11 +325,12 @@ class Real:
         wf.order(method, data)
 
     def windows_of(self, pid):
-        """[(app id, title)] of all windows of the program PID, away or not."""
+        """[(app id, title)] of all windows of the program PID, away or not, those too that are only being made: a page may
+        have something to say before its window has its first picture."""
         from . import wf
         try:
             return [(v.get("app-id") or "", v.get("title") or "") for v in wf.call("window-rules/list-views")
-                    if isinstance(v, dict) and v.get("role") == "toplevel" and v.get("mapped", True) and v.get("pid") == pid]
+                    if isinstance(v, dict) and v.get("role") == "toplevel" and v.get("pid") == pid]
         except (wf.Error, AttributeError, TypeError):
             return [("", "")]                   # (not known: the message stays the browser's)
 
@@ -816,6 +817,12 @@ class Keeper:
             elif not (now and (now[2] or "").startswith("brave-browser")):
                 self.world.start([self.store.PROGRAM, "open", ident], lambda _code: None)
         self.after(CLICK / 1000, then)
+
+    def windows_of(self, pid):
+        """[(app id, title)] that a message of the browser PID may be from: those that are there, and those that went a
+        moment ago (a check closes its window while its last messages are on their way)."""
+        now = self.world.steady()
+        return self.world.windows_of(pid) + [(v["app_id"], v["title"]) for t, v in self.recent if v["pid"] == pid and now - t < LOST + NEW]
 
     def is_alone(self, view):
         """Has its browser windows of this app only, or at least of no other that could show the same site?"""

@@ -1683,7 +1683,7 @@ def _make_server(app):
                 self.remember_app(key, note.icon if note.icon and "/" not in note.icon else note.desktop_entry)
             if web and (not web["notifications"] or how == "drop"):
                 return self.not_shown(replaces_id)      # switched off in Web Apps, or a site that sends no end of them
-            if key in self.off and sure:
+            if key in self.off:
                 return self.not_shown(replaces_id)      # switched off in Settings
             what = self.store.add(note, replaces_id.get_uint32())
             self.end(note.id)                   # (changed by its sender while it was only in the list: it is up again)

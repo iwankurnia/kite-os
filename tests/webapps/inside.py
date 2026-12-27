@@ -297,8 +297,10 @@ try:
     say(seen_any == [], "no window of it comes up: %s" % sorted(set(seen_any)))
     say(len(windows()) == count and [v["id"] for v in windows() if v.get("activated")] == front, "nor stays, and nothing took the focus")
     say(all(sorted(os.listdir(os.path.expanduser("~/" + d))) == was for d, was in before.items()), "it saved nothing on the desktop or in the home")
-    say(len(notes()) - count_notes >= 100 and all(n["app_name"] == "App bad01" for n in notes()[:100] if n["summary"].startswith("Spam")),
-        "its messages have its name, and none is kept back while a window of Brave's own is open")
+    spam = [n["app_name"] for n in notes()[:120] if n["summary"].startswith("Spam")]
+    say(len(notes()) - count_notes >= 100 and spam[0] == "App bad01" and set(spam) <= {"App bad01", "Brave"},
+        "its messages have its name (%d of %d: what it said before its window was there is Brave's), and none is kept back "
+        "while a window of Brave's own is open" % (spam.count("App bad01"), len(spam)))
     say(store.state("bad01")["result"] == "asks", "it asked something, and that ended it")
     close(next(v for v in windows() if v["app-id"] == "brave-browser"))
     say(until(lambda: main() is None, 10), "Brave ends with its last window")

@@ -1353,6 +1353,8 @@ def test_a_message_is_the_apps_that_has_a_window(world, messages):
     number = world.map("chat1", app_id="brave-browser")                 # Brave is open all day: likely the app's, not surely
     assert messages("chat.example.org") == ("chat1", False, "Chat") and messages("news.example.org") is None
     world.close(chat)
+    assert messages("chat.example.org") == ("chat1", False, "Chat")     # its last ones are still on their way
+    world.go(webapps.LOST + webapps.NEW)
     assert messages("chat.example.org") is None
     world.close(number)
 

@@ -44,7 +44,7 @@ So a web app is a window of a Brave: of the person's own, or of a further one th
 4. **Messages** come from Brave itself, with the site's address and nothing about the window. `notify.py` shows one as:
    - **the app's** (name, icon, launcher), when the app has a window, open or away, in the browser that sent it and no other app of that host has one. Also while an ordinary Brave window is open: a tab of the same site would be called the app then, which harms nobody;
    - **one of two apps' of a host** (mail and calendar), when a word of its address or its window's title is in the message and not the other's; else with the site's name and the first one's icon;
-   - **Brave's, untouched**, when no app of that host has a window.
+   - **Brave's, untouched**, when no app of that host has a window. (So is what a page says in the tenths of a second before its window is there. One that has just closed still counts for three seconds.)
 
    Nothing is kept back in doubt. "Show its notifications" off, at most 20 a minute, and a greeting that goes to the list only from the second time on: all three count only with no ordinary window of that browser open and one app of the host. Else a silent app's message is shown as Brave made it.
    **A click** goes to Brave. Can nobody else have sent the message, the app's window comes to the front at once. Else Brave has 1.2 s to bring its tab or window (one that is away and asks to be seen is brought), and then the app's window comes. The app is opened only when it has no window, nothing came, and no window of Brave's was in front already. Once Brave has ended, a click in the list opens the app.

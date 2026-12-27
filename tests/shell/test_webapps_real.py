@@ -87,6 +87,12 @@ def test_windows_come_to_the_keepers_ears(world):
     turn(lambda: ("unmapped", number) in ear.heard)
 
 
+def test_a_window_that_is_only_being_made_can_have_sent_a_message(world):
+    with world.lock:
+        world.views[5] = {"id": 5, "app-id": "brave-a.example__-Default", "title": "", "pid": 1, "role": "toplevel", "mapped": False, "leave": world.leave}
+    assert world.real.windows_of(1) == [("brave-a.example__-Default", "")]
+
+
 def test_a_compositor_from_before_the_update(world):
     world.able = False
     assert world.real.watch(Ear()) is False
