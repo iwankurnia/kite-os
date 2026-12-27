@@ -281,6 +281,8 @@ def test_who_signed_and_whether_it_was_changed(tmp_path):
     pdfform.put(d, form, {fields(form)["email"].group: "x"})
     d.save("file://" + out)
     assert pdfform.check_signatures(out) == [("Ann Example", "added")]
+    hidden = write(tmp_path, "f.pdf", data.replace(b"/Contents <30", b"/Contents (3", 1))      # it leaves out more than itself
+    assert pdfform.check_signatures(hidden)[0][1] == "unknown"
     broken = write(tmp_path, "d.pdf", data.replace(b"/Contents <3", b"/Contents <0"))
     assert pdfform.check_signatures(broken)[0][1] == "unknown"
     assert not pdfform.read(doc(write(tmp_path, "e.pdf", formpdf.ordinary().done())), str(tmp_path / "e.pdf")).signed
@@ -288,6 +290,15 @@ def test_who_signed_and_whether_it_was_changed(tmp_path):
     assert words([]) is None and words([("", "unknown")]).startswith("Signed. ")
     assert words([("A", "same"), ("B", "same")]).startswith("Signed by A and B, and not changed since")
     assert "changed since" in words([("A", "changed")]) and "added since" in words([("A", "added")])
+
+
+def test_a_file_whose_table_is_wrong(tmp_path):
+    """Poppler and qpdf find their way in it all the same, and what is saved is sound."""
+    data = formpdf.ordinary().done()
+    path, out = write(tmp_path, "a.pdf", data.replace(b"startxref\n", b"startxref\n9")), str(tmp_path / "b.pdf")
+    filled(path, out, {"name": "日本", "email": "x"}, [(0, ("text", "#1C1C1C", ((9, 9, 50, 20),), "x", (12, 0)))])
+    got = fields(pdfform.read(doc(out), out))
+    assert (got["name"].value, got["email"].value) == ("日本", "x") and sound(out)[0], sound(out)[1]
 
 
 # ------------------------------------------------------------- signatures --
@@ -367,6 +378,10 @@ def test_a_drawn_signature_stays_lines(tmp_path):
                                         {0: (595, 842)}, DATE), out)
     kinds = [o["stream"]["dict"].get("/Subtype") for o in pv.pdf_objects(out)["qpdf"][1].values() if "stream" in o]
     assert "/Form" in kinds and "/Image" not in kinds
+    path = write(tmp_path, "c.pdf", formpdf.ordinary().done())          # in the box to sign in: the next one who opens it sees that
+    pv.update_pdf(path, pdfform.changes(pv.pdf_objects(path), [(0, ("sign", "#1C1C1C", ((330, 410, 76, 36),), "", (art, 0)))],
+                                        {0: (595, 842)}, DATE), out)
+    assert [fields(pdfform.read(doc(p), p))["signature"].covered for p in (path, out)] == [False, True]
     if signatures.have_hand_font():
         assert signatures.from_name("Ann Example")[0] == "path" and signatures.from_name("  ") is None
 
@@ -432,6 +447,14 @@ def body_fill(files):
     win.save()
     until(lambda: win.writing is None)
     out["saved again"] = [fields(pdfform.read(doc(files["form"]), files["form"]))["email"].value, abs(os.path.getsize(files["form"]) - size) < 600]
+    win.insert_files([files["more"]], 1)
+    win.save()
+    until(lambda: win.writing is None)
+    os.unlink(files["more"])                                # it is not needed any more
+    win.rotate_pages(90, [1])
+    win.save()
+    until(lambda: win.writing is None)
+    out["pages added"] = [win.dirty(), [p[0] > p[1] for p in test_print.read(files["form"])]]
     printed = []
     win.print_document(export=files["out"], ended=printed.append)
     until(lambda: printed)
@@ -529,6 +552,7 @@ def check(name, got):
         assert got["taken"] and got["still to save"] == [True, "while it was saved"], got
         assert got["in the file"] == ["Ann Ex", "a@example.org", True, 2, 17], got
         assert got["undone after saving"] == [True, "a@example.org"] and got["saved again"] == ["a@example.org", True], got
+        assert got["pages added"] == [False, [False, True]], got
         assert got["printed"] == [True, True] and got["left behind"] == [], got
     elif name == "marks":
         assert got["nothing yet"] == [0, False] and got["words"] == ["Some words"] and got["no words, no mark"] == 1, got
@@ -546,7 +570,8 @@ def made(folder):
     os.makedirs(folder, exist_ok=True)
     form = formpdf.ordinary().done()
     files = {"form": write(folder, "form.pdf", form), "signed": write(folder, "signed.pdf", formpdf.signed()),
-             "locked": os.path.join(folder, "locked.pdf"), "none": os.path.join(folder, "none.pdf"), "out": os.path.join(folder, "out.pdf")}
+             "locked": os.path.join(folder, "locked.pdf"), "none": os.path.join(folder, "none.pdf"), "out": os.path.join(folder, "out.pdf"),
+             "more": write(folder, "more.pdf", form)}
     subprocess.run(["qpdf", "--encrypt", "geheim", "own", "256", "--", files["form"], files["locked"]], check=True)
     subprocess.run(["qpdf", "--encrypt", "", "own", "256", "--form=n", "--annotate=n", "--", files["form"], files["none"]], check=True)
     return files

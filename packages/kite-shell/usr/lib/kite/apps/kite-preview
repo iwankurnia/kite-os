@@ -756,8 +756,8 @@ def make_app():
             key = (path, gen)
             doc = self.docs.get(key)
             if doc is None:
-                for k in [k for k in self.docs if k[0] == path]:
-                    del self.docs[k]
+                for k in [k for k in self.docs if path == k[0] or gen == k[1]]:     # (gen: the same one, held since)
+                    del self.docs[k], self.put[k]
                 doc = Poppler.Document.new_from_file(file_uri(path), password)
                 self.docs[key] = doc
                 self.put[key] = {}
@@ -769,7 +769,7 @@ def make_app():
             key = (source["path"], source["gen"])
             doc = self._doc(*key, source["password"])
             if any(g not in values for g in self.put[key]):
-                del self.docs[key]
+                del self.docs[key], self.put[key]
                 doc = self._doc(*key, source["password"])
             new = {g: v for g, v in values.items() if g not in self.put[key] or self.put[key][g] != v}
             if new:
@@ -2546,6 +2546,7 @@ def make_app():
             self.notice_button = kiteui.pill_button("Save a copy…", compact=True)
             self.notice_button.connect("clicked", lambda *_: self.export_dialog())
             self.notice_button.set_no_show_all(True)
+            self.notice_words.set_width_chars(20)               # (else it asks for the height of one word a line)
             bar.pack_start(kiteui.Reflow(self.notice_words, self.notice_button), True, True, 0)
             close = kiteui.round_button("window-close-symbolic", "Close")
             close.connect("clicked", lambda *_: self.notice_rev.set_reveal_child(False))
@@ -3571,7 +3572,7 @@ def make_app():
             """Who signed the file, and whether it was changed since."""
             path, password, token = self.path, self.sources[0]["password"], self.token
             kiteui.run_async(lambda: pdfform.signed_words(pdfform.check_signatures(path, password)),
-                             lambda words: self.notice("signed", words) if token == self.token else None)
+                             lambda words: self.notice("signed", words) if token == self.token and not self.gone else None)
 
         def can_mark(self):
             return self.kind == "pdf" and self.sources[0]["may"]["mark"]
@@ -4173,13 +4174,14 @@ def make_app():
                 def work():
                     write_picture(make(), path, pv.format_of_path(path), quality, path, touched)
             else:
-                if "held" not in self.sources[0]:
-                    try:
-                        held = Held(path)
-                    except OSError as e:
-                        kiteui.message(self, "Could not save “%s”" % names.base(path), gerror(e), error=True)
-                        return
-                    self.sources[0].update(held=held, path=held.path)
+                try:
+                    for s in self.sources:                  # (those whose pages were added may be gone by the next Save)
+                        if "held" not in s:
+                            held = Held(s["path"])
+                            s.update(held=held, path=held.path)
+                except OSError as e:
+                    kiteui.message(self, "Could not save “%s”" % names.base(path), gerror(e), error=True)
+                    return
                 writer = self.pdf_writer()
 
                 def work():

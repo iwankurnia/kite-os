@@ -42,7 +42,8 @@ class Field:
         self.fill = self.line = None        # its own background and frame, and the frame's width
         self.width = 1.0
         self.hint = ""                      # "dd/mm/yyyy"
-        self.signed = False
+        self.signed = False                 # digitally
+        self.covered = False                # a picture of a signature lies in it already
 
     def words(self):
         """What it is called, for a tooltip and a screen reader."""
@@ -230,6 +231,17 @@ def _more(field, objects, ref, form):
     return False
 
 
+def _covered(objects, page_ref, box):
+    """Whether a stamp or a drawing stands in the BOX of a field to sign in."""
+    for ref in _list(objects, _dict(objects, page_ref).get("/Annots")):
+        d = _dict(objects, ref)
+        rect = [_number(v) for v in _list(objects, d.get("/Rect"))]
+        if d.get("/Subtype") in ("/Stamp", "/Ink") and len(rect) == len(box) == 4 and \
+                min(box[0::2]) <= sum(rect[0::2]) / 2 <= max(box[0::2]) and min(box[1::2]) <= sum(rect[1::2]) / 2 <= max(box[1::2]):
+            return True
+    return False
+
+
 def has_form(doc):
     """Whether it is worth asking further. (1,000 pages without a form: 2 ms.)"""
     count = doc.get_n_pages()
@@ -297,6 +309,7 @@ def read(doc, path, password=None, src=0):
                 d = _dict(objects, refs[field.id])
                 form.calculates |= _more(field, objects, refs[field.id], acro)
                 if what == "sign":
+                    field.covered = _covered(objects, page_ref, _list(objects, d.get("/Rect")))
                     field.signed = "/Contents" in _dict(objects, _inherits(objects, refs[field.id], "/V"))
                     form.signed |= field.signed
             elif field.name and what in ("check", "radio"):
@@ -339,13 +352,15 @@ def check_signatures(path, password=None):
     is, is not looked at: the name is what the certificate says."""
     from gi.repository import Gio, GLib, Poppler
     doc = Poppler.Document.new_from_file(Gio.File.new_for_path(path).get_uri(), password)
-    ends, size = {}, None
+    ends, seen, size = {}, set(), None
     try:
         info = pv.pdf_objects(path, password)
         objects = info["qpdf"][1]
         for ident, ref in widgets(info).items():
-            span = _list(objects, _dict(objects, _inherits(objects, ref, "/V")).get("/ByteRange"))
-            if len(span) == 4:
+            value = _dict(objects, _inherits(objects, ref, "/V"))
+            span = _list(objects, value.get("/ByteRange"))
+            seen |= {ident} if value else set()
+            if len(span) == 4 and _only_itself_left_out(path, span):
                 ends[ident] = span[2] + span[3]
         with open(path, "rb") as f:
             size = f.seek(0, os.SEEK_END)
@@ -356,7 +371,7 @@ def check_signatures(path, password=None):
         pass
     out, S = [], Poppler.SignatureStatus
     for field in doc.get_signature_fields():
-        if ends and field.get_id() not in ends:
+        if seen and field.get_id() not in seen:
             continue                                        # an empty box to sign in
         try:
             got = field.signature_validate_sync(Poppler.SignatureValidationFlags(0), None)
@@ -372,6 +387,15 @@ def check_signatures(path, password=None):
     if out and out[-1][1] == "same":
         out = [(name, "same" if state == "added" else state, end) for name, state, end in out]
     return [(name, state) for name, state, _end in out]
+
+
+def _only_itself_left_out(path, span):
+    """Whether all that a signature does not speak for, from the file's beginning to the end of what it covers, is its
+    own value. A file can be made to hide something there, and the signature still fits."""
+    with open(path, "rb") as f:
+        f.seek(span[1])
+        gap = f.read(max(0, min(span[2] - span[1], 4 << 20)))
+    return span[0] == 0 and re.fullmatch(rb"<[0-9A-Fa-f\s]*>", gap) is not None
 
 
 def signed_words(found):

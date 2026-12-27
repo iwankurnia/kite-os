@@ -4,6 +4,7 @@ The page draws the fields as a soft tint; only the one that is being filled in i
 its place: that makes 300 fields on a page no slower than none, and yet typing, the on-screen keyboard, a finger, the
 keyboard alone and a screen reader find what they are used to. When it goes, it stays to be seen until the worker
 thread has drawn the page with the new value (a "ghost"): the words do not blink. Nothing here runs by itself."""
+import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -30,6 +31,7 @@ class Live:
         self.before = start if isinstance(start, str) else ""
         self.set = lambda value: None       # shows VALUE in the control
         self.mark = None                    # words on the page: their number among the annotations, None until there are any
+        self.placed = 0                     # the handler that waits for the control to have its place
         self.rect = None                    # its place on the page, when asked
 
 
@@ -242,7 +244,8 @@ class Layer:
     def _look(self, widget, size, family="sans-serif", colour=(0, 0, 0)):
         """Letters as large as the page's, in its colours: a page is white in dark mode too."""
         css = Gtk.CssProvider()
-        css.load_from_data(("* { font-family: %s; font-size: %dpx; color: rgb(%d,%d,%d); caret-color: black; }" % (
+        css.load_from_data(("* { font-family: %s; font-size: %dpx; color: rgb(%d,%d,%d); caret-color: black; } "
+                            "row:selected label { color: white; }" % (
             family, max(9, round(size)), *(round(c * 255) for c in colour))).encode())
         todo = [widget]
         while todo:
@@ -548,8 +551,8 @@ class Layer:
     def stops(self):
         """[(page's place, field)]: where Tab stops. A group of radio buttons is one stop, the arrows go through it."""
         out = []
-        for pos in range(len(self.win.pdf_pages())):
-            for f in self.fields(pos):
+        for pos, (src, _idx, _rot) in enumerate(self.win.pdf_pages()):
+            for f in self.fields(pos) if self.win.sources[src]["may"]["fill"] else ():
                 if f.readonly or f.kind == "push" or f.signed:
                     continue
                 if f.kind == "radio":
@@ -925,8 +928,12 @@ class Layer:
             self.win.say("“%s” cannot be changed" % field.words())
         else:
             self.focus(pos, field, click=True)
-            if field.kind in ("text", "list") and self.live is not None:       # once the control has its place
-                GLib.idle_add(self._where_clicked, self.live, at, priority=GLib.PRIORITY_LOW)
+            live = self.live
+            if field.kind in ("text", "list") and live is not None and not live.placed:
+                def placed(widget, _allocation):
+                    widget.disconnect(live.placed)
+                    GLib.idle_add(self._where_clicked, live, at)
+                live.placed = live.widget.connect_after("size-allocate", placed)
 
     def _where_clicked(self, live, at):
         """The click that opened a field also puts the cursor there, or chooses the line of a list."""
@@ -987,11 +994,13 @@ class Layer:
             if f.readonly or f.kind == "push" or f.signed or x > right or y > bottom or x + w < left or y + h < top:
                 continue
             sign = f.kind == "sign"
-            if sign and any(x <= s[0] + s[2] / 2 <= x + w and y <= s[1] + s[3] / 2 <= y + h for s in signs):
+            if f.covered or sign and any(x <= s[0] + s[2] / 2 <= x + w and y <= s[1] + s[3] / 2 <= y + h for s in signs):
                 continue
+            cr.set_operator(cairo.OPERATOR_MULTIPLY)        # what is written there stays as black as it is
             cr.rectangle(x, y, w, h)
-            cr.set_source_rgba(*((1.0, 0.72, 0.0, 0.16) if sign else (0.10, 0.42, 0.95, 0.11)))
+            cr.set_source_rgb(*((1.0, 0.95, 0.83) if sign else (0.90, 0.935, 0.995)))
             cr.fill()
+            cr.set_operator(cairo.OPERATOR_OVER)
             needed = f.required and self.value(f) in ("", None, 0, ())
             if strong or needed:
                 width = (2.0 if strong else 1.2) / k
