@@ -28,6 +28,7 @@ window or message is this (of_window, of_message).
 import os
 import re
 import sys
+import time
 
 LIB = os.environ.get("KITE_WEBAPPS_LIB") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "webapps")
@@ -81,7 +82,9 @@ def known():
     except OSError:
         return []
     if _index[0] != (store.config_dir(), stamp):
-        _index = (store.config_dir(), stamp), store.index(store.every_app())
+        found = store.index(store.every_app())
+        # (a folder's time goes in steps of some milliseconds: another change may follow within the same one)
+        _index = (store.config_dir(), stamp) if time.time_ns() - stamp > 50_000_000 else None, found
     return _index[1]
 
 
@@ -151,12 +154,10 @@ class Real:
 
     def now(self):
         """The time of day: only to know how old something is that was written down."""
-        import time
         return time.time()
 
     def steady(self):
         """Seconds that nobody can set, and that go on while the computer sleeps."""
-        import time
         return time.clock_gettime(time.CLOCK_BOOTTIME)
 
     def soon_after(self, seconds, window, callback):
@@ -840,13 +841,15 @@ class Keeper:
         app, link = self.apps.get(ident), self.connections.get(ident)
         if self.ended:
             return
-        if app is None or link is None or link.starting or self.view_of(ident) is not None or self.why_not(app) is not None:
+        if app is None or link is None or link.starting or link.timer or self.view_of(ident) is not None or self.why_not(app) is not None:
             self.connect()                      # another one's turn
             return
         link.since, link.ours, link.result = self.world.steady(), False, None
         link.starting = self.world.start([self.store.PROGRAM, "stay", ident], lambda code: self.started(ident, code))
         if not link.starting:
             self.started(ident, 4)
+        else:
+            self.connect()                      # the next one, in a moment
 
     def started(self, ident, code):
         """`stay` is over: the window is there, or it is not (3: not now)."""

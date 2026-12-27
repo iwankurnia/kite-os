@@ -14,13 +14,15 @@ from kitewebapps import store  # noqa: E402
 ID = "kite-webapp-chat1"
 
 
-def test_two_apps_of_one_site_have_two_buttons_whatever_page_they_began_with():
-    index = taskbar.build_index([("brave-browser.desktop", None, "/usr/bin/brave-browser-stable %U"),
-                                 (ID + ".desktop", "brave-a.org__-" + ID, "/usr/lib/kite/webapps/kite-webapp open chat1 %u"),
-                                 ("kite-webapp-chat2.desktop", "brave-a.org__-kite-webapp-chat2", "/usr/lib/kite/webapps/kite-webapp open chat2 %u")])
-    assert taskbar.match_app(["brave-a.org__-kite-webapp-chat1"], index) == ID + ".desktop"
-    assert taskbar.match_app(["brave-a.org__room_7-kite-webapp-chat2"], index) == "kite-webapp-chat2.desktop"
-    assert taskbar.match_app(["brave-a.org__-kite-webapp-gone9"], index) is None
+def test_two_apps_of_one_site_have_two_buttons_whatever_page_they_began_with(tmp_path, monkeypatch):
+    home(tmp_path, monkeypatch)
+    one = store.new_profile("Work")
+    apps = [record(store, url="https://a.org/"), record(store, "chat2", url="https://a.org/", profile=one["id"])]
+    index = taskbar.build_index([("brave-browser.desktop", None, "/usr/bin/brave-browser-stable %U")] + [
+        (store.PREFIX + a["id"] + ".desktop", store.window_class(a), "/usr/lib/kite/webapps/kite-webapp open %s %%u" % a["id"]) for a in apps])
+    assert taskbar.match_app(["brave-a.org__-Default"], index) == ID + ".desktop"
+    assert taskbar.match_app(["brave-a.org__room_7-kite-" + one["id"]], index) == "kite-webapp-chat2.desktop"
+    assert taskbar.match_app(["brave-a.org__-Profile_9"], index) is None
     assert taskbar.match_app(["brave-browser"], index) == "brave-browser.desktop"
 
 
@@ -30,16 +32,19 @@ def test_starts_pins_of_a_removed_app_go_and_others_stay():
     assert startdata.sync_config(cfg, apps)["pinned"] == ["phone.x.desktop", "a.desktop"]
 
 
-def test_ending_one_from_start_ends_only_that_one(monkeypatch):
-    app = {"id": ID + ".desktop", "name": "Chat", "command": "/usr/lib/kite/webapps/kite-webapp open chat1 %u", "wmclass": "brave-a.org__-" + ID}
-    of = {10: ID, 11: ID, 20: "kite-webapp-chat2", 21: "kite-webapp-chat2", 30: None}
-    monkeypatch.setattr(webapps, "of_pid", of.get)
-
-    def process(name, ppid):
-        return {"name": name, "comm": name[:15], "ppid": ppid, "start": 1, "cgroup": ""}
-    procs = {10: process("kite-webapp", 1), 11: process("brave", 10), 20: process("kite-webapp", 1), 21: process("brave", 20), 30: process("brave", 1)}
-    assert startcommands.running(app, procs, own=999) == ([10, 11], 1)
+def test_ending_one_from_start_is_closing_its_windows(tmp_path, monkeypatch):
+    """Its browser has other windows, the person's own among them."""
+    home(tmp_path, monkeypatch)
+    record(store)
+    app = {"id": ID + ".desktop", "name": "Chat", "command": "/usr/lib/kite/webapps/kite-webapp open chat1 %u", "wmclass": "x"}
+    windows = [(30, "brave-browser"), (30, "brave-chat.example.org__-Default"), (30, "brave-chat.example.org__room-Default")]
+    assert startcommands.running(app, {}, windows, own=999) == ([30], 2) and startcommands.running(app, {}, windows[:1], own=999) == ([], 0)
     assert startcommands.short_name(app) == "Chat"
+    from kiteshell import startresults
+    asked = []
+    monkeypatch.setattr(startresults.GLib, "spawn_async", lambda argv: asked.append(argv) or (1,))
+    results = type("R", (), {"app": app})()
+    assert startresults.Results.close_web_app(results) and asked == [[store.PROGRAM, "stop", "chat1"]]
 
 
 # ---- Task Manager
@@ -52,24 +57,43 @@ def tasks():
     return module
 
 
-def test_task_manager_calls_it_by_its_name(tasks, tmp_path, monkeypatch):
+def test_task_manager_calls_a_profile_by_its_name(tasks, tmp_path, monkeypatch):
     home(tmp_path, monkeypatch)
-    record(store, name="Chat at work")
-    index = tasks.AppIndex([os.path.dirname(store.launcher_path("chat1"))])
-    assert index.find_id("brave-chat.example.org__room_7-kite-webapp-chat1")["name"] == "Chat at work"
+    monkeypatch.setattr(tasks, "SHELL_LIB", os.path.join(KITE, "shell"))
+    one, two = store.new_profile("Work"), store.new_profile("Family")
+    record(store, name="Chat at work", profile=one["id"])
+    record(store, "mail1", name="Mail", profile=two["id"])
+    record(store, "news1", name="News", profile=two["id"], url="https://news.example.org/")
+    record(store, "home1", name="Home", url="https://home.example.org/")
+    folder = os.path.dirname(store.launcher_path("chat1"))
+    with open(os.path.join(folder, "brave-browser.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Brave\nExec=/usr/bin/brave-browser-stable\n")
+    index = tasks.AppIndex([folder])
 
     class P:
-        def __init__(self, pid, ppid, exe, *argv):
-            self.pid, self.ppid, self.exe, self.argv, self.uid = pid, ppid, exe, list(argv), 1000
-            self.comm, self.start, self.state, self.cgroup = os.path.basename(exe)[:15], pid, "S", ""
+        def __init__(self, pid, ppid, *argv):
+            self.pid, self.ppid, self.exe, self.argv, self.uid = pid, ppid, "/opt/brave.com/brave/brave", list(argv), 1000
+            self.comm, self.start, self.state, self.cgroup = "brave", pid, "S", ""
     brave = "/opt/brave.com/brave/brave"
     procs = {p.pid: p for p in (
-        P(50, 1, "/usr/bin/python3.13", "/usr/bin/python3", "-I", "/usr/lib/kite/webapps/kite-webapp", "stay", "chat1"),
-        P(51, 50, brave, brave + " --user-data-dir=/home/a/.local/share/kite/webapps/chat1/profile --headless=new"),
-        P(60, 1, brave, brave, "--user-data-dir=/home/a/.config/BraveSoftware"))}
-    groups = {g["key"]: g for g in tasks.group_processes(procs, 1000, index, window_pids=set())}
-    assert groups["50:50"]["name"] == "Chat at work" and groups["50:50"]["pids"] == [50, 51] and groups["50:50"]["kind"] == "background"
-    assert groups["60:60"]["name"] != "Chat at work"
+        P(50, 1, brave + " --user-data-dir=" + store.profile_dir(one["id"]) + " --app=x"), P(51, 50, brave + " --type=renderer"),
+        P(60, 1, brave, "--user-data-dir=" + store.profile_dir(two["id"])), P(70, 1, brave))}
+    groups = {g["key"]: g for g in tasks.group_processes(procs, 1000, index, window_pids={70}, window_apps={70: "brave-home.example.org__-Default"})}
+    assert groups["50:50"]["name"] == "Chat at work" and groups["50:50"]["pids"] == [50, 51]
+    assert groups["60:60"]["name"] == "Web apps: Family"
+    assert groups["70:70"]["name"] == "Brave"                           # not one of the apps that happen to be open in it
+
+
+def test_task_manager_says_that_a_person_ended_it(tasks, tmp_path, monkeypatch):
+    home(tmp_path, monkeypatch)
+    p = type("P", (), {"pid": 77, "argv": ["/opt/brave.com/brave/brave"], "exe": "/opt/brave.com/brave/brave", "comm": "brave"})
+    tasks.ended_by_hand(p)                                              # no web apps: nothing is written
+    os.makedirs(store.run_dir())
+    tasks.ended_by_hand(p)
+    tasks.ended_by_hand(type("Q", (p,), {"pid": 78, "argv": ["/opt/brave.com/brave/brave --type=renderer"]}))
+    assert os.listdir(store.run_dir()) == ["77.ended"]
+    world = webapps.Real.__new__(webapps.Real)
+    assert world.by_hand(77) and not world.by_hand(77) and not world.by_hand(78)
 
 
 # ---- notifications
@@ -83,7 +107,7 @@ def test_a_windows_message_is_the_apps_own():
     notify.as_web_app(n, {"id": "chat1", "name": "Chat", "url": "https://chat.example.org/x", "notifications": True})
     assert (n.app, n.desktop_entry, n.icon, n.body) == ("Chat", ID, "", "hello")
     assert n.actions == ["default", "Activate", "inline-reply", "Reply"] and n.reply is not None
-    n = note(body="elsewhere.example\nhello")                           # (words that only look like it stay)
+    n = note(body="elsewhere.example\nhello")                           # another site's is told
     notify.as_web_app(n, {"id": "chat1", "name": "Chat", "url": "https://chat.example.org/x", "notifications": True})
     assert n.body == "elsewhere.example\nhello"
 

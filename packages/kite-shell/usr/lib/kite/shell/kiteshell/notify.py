@@ -403,7 +403,10 @@ def site_of(note):
 def as_web_app(note, app):
     """NOTE as the message of the web app APP ({"id", "name", "url"}): its browser sent it, and calls itself Brave."""
     note.app, note.desktop_entry, note.icon = app["name"], "kite-webapp-" + app["id"], ""
-    note.body = site_of(note)[1]
+    site, rest = site_of(note)
+    host, own = re.sub(r":\d+$", "", site.lower()), app["url"].split("/")[2].lower()
+    if site and (site.lower() == own or host == re.sub(r":\d+$", "", own) or host.endswith("." + own) or own.endswith("." + host)):
+        note.body = rest                        # (the app's name says it; of another site it is told)
     note.actions = [word for pair in zip(note.actions[::2], note.actions[1::2]) if pair[0] != "settings" for word in pair]
 
 
