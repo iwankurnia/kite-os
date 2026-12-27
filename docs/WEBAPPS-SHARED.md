@@ -95,7 +95,7 @@ IPC methods, all on app ids and view ids as in window-rules/list-views:
 - list-views, and every view in window-rules' events, says `"away": true` for a window that is open and on no screen; its `output-id` is -1 then. It is `mapped` and a `toplevel`, so whoever counts windows has to look (`wf.order_views`). The list the taskbar gets (wlr-foreign-toplevel) does not have it at all.
 - When the shell ends or starts again nothing is lost: the compositor keeps the state; when the plug-in is unloaded, everything away is brought back.
 
-As built (plug-ins 0.5.48, kite-wayfire +kite5):
+As built (plug-ins 0.5.49, kite-wayfire +kite5):
 - **A window is away or it is not.** A program that enters or leaves the full screen while its window is away hears that it is so, and it is so when it is back. Whatever puts such a window on a screen without `bring` has brought it: it is off the list. `bring` answers with an error when it could not.
 - `expect` may be called again for the same app: still one window, for the longer time; `"seconds": 0` calls it off; at most 600. The app id has to be the whole one.
 - A window that was never shown opens in the middle of the work area, as a new one does.

@@ -80,6 +80,7 @@ struct away_t : public wf::custom_data_t
 {
     int64_t since = 0;
     bool placed   = false; // it had a place on a screen
+    bool expected = false; // it has never been on a screen
     bool asks     = false; // for somebody to look at it
     bool floating = false; // of its own: neither maximised nor full screen
     screens::spot_t spot;
@@ -105,8 +106,9 @@ class kite_away : public wf::plugin_interface_t
     own_t own;                    // whose window is the app's own
     uint32_t really_closing = 0;  // the id of the window "close" is asking
     std::vector<uint32_t> to_put; // closed a moment ago: put away on the next idle
+    std::vector<uint32_t> to_fit; // put on a screen by somebody else a moment ago
     std::set<uint32_t> new_here;  // dialogs mapped in this very moment
-    wf::wl_idle_call idle_put, idle_new, idle_tell, idle_lost;
+    wf::wl_idle_call idle_put, idle_new, idle_tell, idle_lost, idle_fit;
 
     // ------------------------------------------------------- the windows --
 
@@ -308,6 +310,12 @@ class kite_away : public wf::plugin_interface_t
         const auto now = view->get_pending_geometry();
         for (auto& [dialog, g] : dialogs)
         {
+            if (dialog->pending_fullscreen())
+            {
+                wf::get_core().default_wm->fullscreen_request(dialog, output, true, ws); // noted while it was away
+                continue;
+            }
+
             dialog->move(g.x + now.x - before.x, g.y + now.y - before.y);
         }
     }
@@ -329,7 +337,9 @@ class kite_away : public wf::plugin_interface_t
             // The first to hear of it: from here on it is on no screen, so
             // those after this one place, animate and focus nothing.
             auto view = wf::toplevel_cast(ev->view);
-            mark(view, std::make_unique<away_t>());
+            auto data = std::make_unique<away_t>();
+            data->expected = true;
+            mark(view, std::move(data));
             take_off(view);
             LOGI("kite-away: ", view, " came, and is away");
         };
@@ -378,7 +388,31 @@ class kite_away : public wf::plugin_interface_t
         ev->view->erase_data(MARK);
         LOGI("kite-away: ", ev->view, " has been brought by somebody else");
         tell();
+        to_fit.push_back(ev->view->get_id());
+        idle_fit.run_once([this] { fit(); }); // (it is only on its way there now)
     };
+
+    /** Full screen and maximised windows fill the screen they have come to,
+     *  which need not be as large as the one they were on. */
+    void fit()
+    {
+        for (auto id : std::exchange(to_fit, {}))
+        {
+            auto view = wf::toplevel_cast(wf::ipc::find_view_by_id(id));
+            if (!view || !view->is_mapped() || !view->get_output())
+            {
+                continue;
+            }
+
+            if (view->pending_fullscreen())
+            {
+                wf::get_core().default_wm->fullscreen_request(view, view->get_output(), true);
+            } else if (view->pending_tiled_edges())
+            {
+                wf::get_core().default_wm->tile_request(view, view->pending_tiled_edges());
+            }
+        }
+    }
 
     /** A dialog of a window that is away is none any more: a window by itself
      *  now, and away as that one is. */
@@ -422,13 +456,13 @@ class kite_away : public wf::plugin_interface_t
         }
     };
 
-    /** Its program wants somebody to look (not with its first frames). */
+    /** Its program wants somebody to look. */
     wf::signal::connection_t<attention_signal> on_attention = [this] (attention_signal *ev)
     {
         auto view   = wf::toplevel_cast(ev->view);
         auto window = view ? wf::find_topmost_parent(view) : nullptr;
         auto *data  = window ? data_of(window) : nullptr;
-        if (data && !data->asks && focus_brings_back(wf::get_current_time() - data->since))
+        if (data && !data->asks && asks_for_somebody(data->expected, wf::get_current_time() - data->since))
         {
             data->asks = true;
             tell();
@@ -693,6 +727,7 @@ class kite_away : public wf::plugin_interface_t
         idle_new.disconnect();
         idle_tell.disconnect();
         idle_lost.disconnect();
+        idle_fit.disconnect();
     }
 };
 }

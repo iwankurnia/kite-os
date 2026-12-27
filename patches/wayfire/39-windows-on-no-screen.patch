@@ -165,7 +165,7 @@ Last-Update: 2026-12-27
      auto wm_geometry = view->get_pending_geometry();
      auto delta    = workspace - output->wset()->get_current_workspace();
      auto scr_size = output->get_screen_size();
-@@ -244,6 +253,24 @@ void window_manager_t::tile_request(wayfire_toplevel_view view,
+@@ -244,6 +253,37 @@ void window_manager_t::tile_request(wayfire_toplevel_view view,
  void window_manager_t::fullscreen_request(wayfire_toplevel_view view,
      wf::output_t *output, bool state, std::optional<wf::point_t> ws)
  {
@@ -173,13 +173,26 @@ Last-Update: 2026-12-27
 +    {
 +        // On no screen (kite-away keeps it, or the window it is a dialog of), and this does not bring it onto one. Its
 +        // program hears that it is so, and it fills a screen when it is on one again.
++        auto active = wf::get_core().seat->get_active_output();
 +        if (state)
 +        {
++            // In the size of the screen it will be on, as far as one can know: it may have none of its own yet.
 +            update_last_windowed_geometry(view);
-+        } else if (view->pending_fullscreen() && !view->pending_tiled_edges())
++            view->toplevel()->pending().geometry =
++                active ? active->get_relative_geometry() : view->get_pending_geometry();
++        } else if (view->pending_fullscreen() && view->pending_tiled_edges())
 +        {
-+            const auto windowed = get_last_windowed_geometry(view);
-+            view->toplevel()->pending().geometry = windowed.value_or(view->get_pending_geometry());
++            view->toplevel()->pending().geometry =
++                active ? active->workarea->get_workarea() : view->get_pending_geometry();
++        } else if (view->pending_fullscreen())
++        {
++            if (const auto windowed = get_last_windowed_geometry(view))
++            {
++                view->toplevel()->pending().geometry = *windowed;
++            } else
++            {
++                view->request_native_size();
++            }
 +        }
 +
 +        view->toplevel()->pending().fullscreen = state;

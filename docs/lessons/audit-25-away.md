@@ -110,3 +110,13 @@ My scenes were run against the Wayfire with this patch 39 and these plug-ins; wh
   moves 49 / 120 and 57 / 119; minimised 0 / 0 and 0 / 0; seen again 67 / 117 and 75 / 117. The wake-ups are the same; the milliseconds follow Brave's own (155 and 178, 211 and 223), and lay the other way round in part of the first look.
 
 What only hardware shows is as listed under "Not proved".
+
+# What was done about 11 to 14 (plug-ins 0.5.49, tests/film/away.py)
+| | Done | Scene |
+|---|---|---|
+| 11 | A window that was *put* away is heard from the first moment. One that was *expected* after half a second: Brave asks for every new window as it makes it, twice, before its first picture (seen in its protocol log), and that is not meant | `away`, `away-rules.cpp` |
+| 12 | Full screen while away is the active screen's size, and maximised the work area's when it is left. Dialogs that have it noted are asked to fill the screen when their window is back | `on_a_screen_or_not` |
+| 13 | Put on a screen by somebody else, a full-screen or maximised window is asked to fill that one, on the next idle | `on_a_screen_or_not` |
+| 14 | The bar listens to changes of parents too, and is drawn anew only when "asks" is no longer as it was drawn | `page_buttons` |
+
+The same scenes against 0.5.48 fail six checks, at least one for each.

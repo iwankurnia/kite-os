@@ -204,5 +204,14 @@ inline bool focus_brings_back(int64_t away_ms)
 {
     return away_ms >= 3000;
 }
+
+/** Its program wants to be looked at (a page's alert()): does somebody have to
+ *  hear of it? Of one that was put away at once. One that was EXPECTED asks as
+ *  every new window does, as it is made (Brave twice, before its first
+ *  picture): that is not meant. */
+inline bool asks_for_somebody(bool expected, int64_t away_ms)
+{
+    return !expected || (away_ms >= 500);
+}
 }
 }

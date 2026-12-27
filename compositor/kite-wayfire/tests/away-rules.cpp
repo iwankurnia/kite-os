@@ -94,5 +94,8 @@ int main()
     check("before it has heard nothing counts", !slow.handed_in(1010, false, true) && !slow.handed_in(1050, false, true));
     slow.handed_in(1090, true, false);
     check("never later than that", slow.deadline() == 1100);
+    check("put away a moment ago, it asks", asks_for_somebody(false, 0));
+    check("a new window that was expected does not mean it", !asks_for_somebody(true, 0) && !asks_for_somebody(true, 499));
+    check("and then it does", asks_for_somebody(true, 500));
     return failed ? 1 : 0;
 }

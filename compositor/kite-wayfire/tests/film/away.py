@@ -220,10 +220,9 @@ def away(s):
         s.c.activation.activate(s.c.token(chat.surface), chat.surface)
         s.settle()
         return ask("kite-away/list")["away"][0]["asks"]
-    s.ok("nor does it ask for anybody", not attention())
-    time.sleep(3)
     heard.all()
-    s.ok("later it does, and who watches is told", attention() and gone() == ["chat"] and has() == "red!" and heard.all()[-1]["away"][0]["asks"])
+    s.ok("it asks for somebody at once, and who watches is told", attention() and gone() == ["chat"] and has() == "red!" and heard.all()[-1]["away"][0]["asks"])
+    time.sleep(3)
     ask("window-rules/focus-view", id=chat.id)
     s.settle()
     s.ok("a later request brings it", not gone() and has() == "chat")
@@ -615,6 +614,13 @@ def on_a_screen_or_not(s):
     put()
     for early in ("", "fullscreen", "maximized"):
         ask_ = s.window("ask", GREEN, parent=chat, size=(200, 120), early=early)
+        if early == "fullscreen":               # in the size of the screen, away and when it is back
+            s.ok("a question that is full screen from its first commit has the screen's size", ask_.drawn == (W, H), str(ask_.drawn))
+            ask("kite-away/bring", view_id=chat.id)
+            s.settle()
+            s.ok("and fills it when it is back", share(s.picture(), GREEN) > 0.8 and s.view("ask")["fullscreen"], f"{share(s.picture(), GREEN)} {s.view('ask')['geometry']}")
+            ask("kite-away/put", view_id=chat.id)
+            s.settle()
         for what in (lambda: ask_.top.set_fullscreen(None), ask_.top.unset_fullscreen):
             what()
             ask_.surface.commit()
@@ -637,6 +643,26 @@ def on_a_screen_or_not(s):
     s.c.sync()
     s.ok("not kept any more it can be closed while it is away", chat.closed)
     ask("kite-away/bring", view_id=chat.id)
+    s.settle()
+
+    # put on a screen of another size by somebody else
+    there = ask("wayfire/create-headless-output", width=640, height=480)["output"]
+    for what, on, off in (("full screen", lambda: chat.top.set_fullscreen(None), chat.top.unset_fullscreen),
+                          ("maximised", chat.top.set_maximized, chat.top.unset_maximized)):
+        on()
+        chat.surface.commit()
+        s.settle()
+        ask("kite-away/put", view_id=chat.id)
+        s.settle()
+        ask("window-rules/configure-view", id=chat.id, output_id=there["id"])
+        s.settle()
+        g = s.view("chat")["geometry"]
+        s.ok(f"{what} it has the size of the screen it has been put on", (g["x"], g["y"], g["width"], g["height"]) == (0, 0, 640, 480), str(g))
+        ask("window-rules/configure-view", id=chat.id, output_id=ask("window-rules/list-outputs")[0]["id"])
+        off()
+        chat.surface.commit()
+        s.settle()
+    ask("wayfire/destroy-headless-output", output=there["name"])
     s.settle()
 
     # expected, and full screen or maximised from its first commit
@@ -798,6 +824,14 @@ def page_buttons(s):
     ask("window-rules/focus-view", id=page.id)
     s.settle()
     s.ok("answered: they are back", ink(bar()) > 0.9 * ink(before) and press(1) == RELOAD, str(s.c.keys))
+    late = s.window("late?", GREEN, size=(200, 120))
+    plain = ink(bar())                          # (paler: it is not the window in front)
+    late.top.set_parent(page.top)
+    late.surface.commit()
+    s.ok("it becomes a question of the page: greyed", ink(bar()) < 0.6 * plain, f"{ink(bar())} {plain}")
+    late.top.set_parent(None)
+    late.surface.commit()
+    s.ok("and is none any more: not greyed", ink(bar()) > 0.9 * plain, f"{ink(bar())} {plain}")
     s.park()
 
 
