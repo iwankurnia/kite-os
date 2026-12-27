@@ -55,6 +55,7 @@
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
 #endif
 
+#include "kite-away-mark.hpp"
 #include "kite-beat.hpp"
 #include "kite-easing.hpp"
 
@@ -319,6 +320,13 @@ class window_animation_t : public wf::custom_data_t
             return;
         }
 
+        if ((kind == kind_t::SHOW) && view->has_data(kite::away::WAKING))
+        {
+            // Nobody saw it, so it did not draw: not before it has (nothing is
+            // shown yet, a movement begins at no opacity).
+            began = beats.of(output).frame();
+        }
+
         const double t = std::clamp((beats.of(output).frame() - began) / length, 0.0, 1.0);
         apply(mix(from, to, windows_decelerate(t)));
         if (t >= 1.0)
@@ -461,6 +469,7 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
         ipc->register_method("kite-animate/frames", on_frames);
 #endif
         init_output_tracking();
+        wf::get_core().connect(&on_back);
     }
 
     void fini() override
@@ -590,8 +599,17 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
     {
         if (!enabled || (duration_ms <= 0) || !view->get_output())
         {
+            if ((kind != kind_t::SHOW) || !view->get_output() ||
+                !(view->has_data(kite::away::TOLD) || view->has_data(kite::away::WAKING)))
+            {
+                drop(view);
+                return;
+            }
+
+            // No movement, but nothing of it either until it has drawn anew.
             drop(view);
-            return;
+            duration_ms = 1;
+            from = hidden_pose(1.0);
         }
 
         if (reduce_motion)
@@ -663,6 +681,12 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
           case role_t::NONE:
             break;
         }
+    };
+
+    /** kite-away brings one back: it opens, as far as one can see. */
+    wf::signal::connection_t<kite::away::back_signal> on_back = [this] (kite::away::back_signal *ev)
+    {
+        animate(ev->view, kind_t::SHOW, hidden_pose(clamped_start_scale()), pose_t{}, open_duration);
     };
 
     wf::signal::connection_t<wf::view_pre_unmap_signal> on_view_pre_unmap =

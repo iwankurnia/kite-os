@@ -26,7 +26,16 @@ So: a web app is a window of the Brave that the person uses anyway. Signed in th
 IPC methods, all on app ids and view ids as in window-rules/list-views:
 - `kite-away/expect {"app_id": ID, "seconds": 20}`: the next new window with this app id is away from its first frame. Once; forgotten after the time.
 - `kite-away/put {"view_id": N}`: puts a window away (its dialogs with it). `kite-away/bring {"view_id": N}`: brings it back, focused and raised, on the workspace in use.
-- `kite-away/keep {"app_id": ID, "on": true}`: closing such a window by its title bar, the taskbar or Alt+F4 puts it away instead of asking it to close. A program that closes its window itself is left alone. `kite-away/close {"view_id": N}`: really closes.
-- `kite-away/list` -> `{"away": [{"id", "app_id", "title", "pid"}], "keep": [ID, ...]}`; events `kite-away/changed` for whoever watches.
-- list-views says `"away": true` where it can be added; else the shell asks `kite-away/list`.
-- When the shell ends or starts again nothing is lost: the compositor keeps the state; when the plug-in is unloaded or the session ends, everything away is brought back or closed in order.
+- `kite-away/keep {"app_id": ID, "on": true}`: closing such a window by its title bar, the taskbar, Task view, Alt+Tab or Alt+F4 puts it away instead of asking it to close. A program that closes its window itself is left alone. `kite-away/close {"view_id": N}`: really closes.
+- `kite-away/list` -> `{"away": [{"id", "app_id", "title", "pid"}], "keep": [ID, ...]}`. `kite-away/watch` on a connection of its own (as `wf.Watch(callback, method="kite-away/watch")`): from then on an event of the same form with `"event": "kite-away/changed"` whenever a window goes away, comes back or ends, or `keep` changes. New titles of windows that are away come as window-rules' `view-title-changed`, as for any window.
+- list-views, and every view in window-rules' events, says `"away": true` for a window that is open and on no screen; its `output-id` is -1 then. It is `mapped` and a `toplevel`, so whoever counts windows has to look (`wf.order_views`). The list the taskbar gets (wlr-foreign-toplevel) does not have it at all.
+- When the shell ends or starts again nothing is lost: the compositor keeps the state; when the plug-in is unloaded, everything away is brought back.
+
+As built (plug-ins 0.5.47, kite-wayfire +kite5):
+- `expect` may be called again for the same app: still one window, for the longer time; `"seconds": 0` calls it off; at most 600. The app id has to be the whole one.
+- A window that was never shown opens in the middle of the work area, as a new one does.
+- **A program may ask for its own window** (xdg-activation: a click on Brave's notification, a second start of the app). In its first three seconds away that is ignored, as every browser window asks with its first frames; later it brings the window back.
+- `close` asks the program as its title bar would. A page with a "Leave site?" question then goes on running, unseen: is it in `list` a few seconds later, bring it back.
+- **Signing out:** a kept window does not close when the shell asks through the taskbar's list or `window-rules/close-view`. Use `kite-away/close`, or call `keep` off first.
+- A Wayfire from before the update has the plug-in without its methods until the next sign-in (`wf.methods()`): then the shell opens and closes web apps as ordinary windows.
+- A minimised window's page is hidden one second after it was minimised, and in Task view and the previews it shows its last picture.

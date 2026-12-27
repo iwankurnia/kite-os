@@ -82,7 +82,8 @@ Description: KiteOS's own Wayfire plug-ins
  of a window that changed to the graphics chip. kite-pen-dot shows a dot for
  the pointer while a pen is in use. kite-screens brings the windows of a screen
  that is unplugged or switched off to one that is left, and back when it
- returns. kite-cover keeps a picture over the
+ returns. kite-away keeps windows of web apps open and on no screen, and tells
+ windows nobody sees that they may rest. kite-cover keeps a picture over the
  screen while the desktop or the lock screen is made ready behind it. Each is
  loaded when listed in [core] plugins. The program kite-splash shows the same
  picture while no compositor runs, between the login screen and the desktop.

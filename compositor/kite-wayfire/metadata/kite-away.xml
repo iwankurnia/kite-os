@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<wayfire>
+	<plugin name="kite-away">
+		<_short>KiteOS windows in the background</_short>
+		<_long>Keeps windows of web apps away: open and running, on no screen, in no list of windows, until the shell brings them back. Tells windows nobody sees that they are suspended, so that their programs rest. All of it over IPC (kite-away/expect, put, bring, keep, close, list, watch).</_long>
+		<category>Window Management</category>
+	</plugin>
+</wayfire>

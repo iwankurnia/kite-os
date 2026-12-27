@@ -108,6 +108,7 @@
 #include <set>
 #endif
 
+#include "kite-away-mark.hpp"
 #include "kite-pixel-grid.hpp"
 #include "kite-popup-box.hpp"
 
@@ -210,6 +211,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         init_output_tracking();
         wf::get_core().connect(&on_plugin_activation);
         wf::get_core().connect(&on_new_xdg_surface);
+        wf::get_core().connect(&on_back);
         drag_helper->connect(&on_drag_hang);
         drag_helper->connect(&on_drag_let_go);
 #ifdef KITE_HAVE_IPC
@@ -227,6 +229,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         on_drag_let_go.disconnect();
         on_plugin_activation.disconnect();
         on_new_xdg_surface.disconnect();
+        on_back.disconnect();
         after_popup.disconnect();
         fresh_popups.clear();
         xdg_watches.clear();
@@ -420,6 +423,16 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
     wf::signal::connection_t<wf::view_mapped_signal> on_mapped = [this] (wf::view_mapped_signal *ev)
     {
         if (wf::toplevel_cast(ev->view))
+        {
+            just_mapped.push_back(ev->view->weak_from_this());
+            after_place.run_once();
+        }
+    };
+
+    /** Kept away from its first frame on (kite-away), and shown for the first time now. */
+    wf::signal::connection_t<away::back_signal> on_back = [this] (away::back_signal *ev)
+    {
+        if (ev->first)
         {
             just_mapped.push_back(ev->view->weak_from_this());
             after_place.run_once();
