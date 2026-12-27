@@ -69,7 +69,12 @@ def _form(order):
     code = _region()
     if code in FORMS:
         return FORMS[code]
-    return _ORDERS.get(order or region_order(), _PLAIN)
+    order = order or region_order()
+    if order == "ymd" == region_order():
+        # year first is how the region writes figures (2026-12-07); its words are December 7, 2026 in
+        # Canada's English, and begin with the day elsewhere (Persian)
+        order = "mdy" if code == "en" else "dmy"
+    return _ORDERS.get(order, _PLAIN)
 
 
 def _day(day):

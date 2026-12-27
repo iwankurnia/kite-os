@@ -43,6 +43,16 @@ def test_english_by_the_order_chosen(monkeypatch):
     assert kitetime.at("%-d %b %Y, ", stamp).startswith("27 Dec 2026, ")
 
 
+def test_year_first_in_figures_is_not_so_in_words(monkeypatch):
+    """Canada's English (2026-12-07) says December 7, 2026; Persian begins with the day."""
+    monkeypatch.setattr(kitedate, "region_order", lambda: "ymd")
+    monkeypatch.setattr(kitedate, "_region", lambda: "en")
+    assert kitedate.date(DAY, "ymd") == kitedate.date(DAY) == "December 27, 2026" and kitedate.month(2026, 12) == "December 2026"
+    monkeypatch.setattr(kitedate, "_region", lambda: "fa")
+    assert kitedate.date(DAY) == "27 December 2026"
+    assert kitedate.date(DAY, "mdy") == "December 27, 2026"         # chosen in Settings: as chosen
+
+
 def test_what_a_region_writes_in_figures():
     assert [kitedate.order_of(f) for f in ("%d/%m/%y", "%m/%d/%Y", "%Y年%m月%d日", "%Oy/%Om/%Od", "%d %b, %Y", "%F", "%x", "")] == \
         ["dmy", "mdy", "ymd", "ymd", "dmy", "ymd", "dmy", "dmy"]

@@ -282,7 +282,10 @@ class Page(BasePage):
         listed.set_selectable(True)
         place = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, max_content_height=220)
         place.add(listed)
-        expander = Gtk.Expander(label="Show all")
+        # (the scroller does not hear how high a label that wraps wants to be: it was two lines, for forty names)
+        line = listed.create_pango_layout("Ag").get_pixel_size()[1]
+        place.set_min_content_height(min(220, line * len(names) + 2))
+        expander = Gtk.Expander(label="Show all", label_fill=True)
         expander.connect("notify::expanded", lambda e, _p: e.set_label("Show fewer" if e.get_expanded() else "Show all"))
         expander.add(place)
         return expander

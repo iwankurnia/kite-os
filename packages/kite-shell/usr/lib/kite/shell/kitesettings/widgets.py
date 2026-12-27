@@ -7,6 +7,7 @@ the system to change.
 """
 import math
 import os
+import re
 import unicodedata
 
 import gi
@@ -498,9 +499,9 @@ def plain(text):
 
 def found(items, typed):
     """Those of ITEMS ([(id, plain words, ...)]) that have every word of TYPED:
-    whole words first, then words that begin so, then the rest, each in their
-    order."""
-    words = plain(typed).split()
+    whole words first, then words that begin so, then the rest; in each a name
+    that begins with what was typed ("Hindi" before "Fiji Hindi"), then their order."""
+    words, whole = plain(typed).split(), plain(typed)
     if not words:
         return list(items)
     out = []
@@ -510,7 +511,8 @@ def found(items, typed):
             rank = 0 if word in has else 1 if any(h.startswith(word) for h in has) else 2 if word in item[1] else 3
             worst = max(worst, rank)
         if worst < 3:
-            out.append((worst, item))
+            names = re.split(r"[(),;·–-]", item[2]) if len(item) > 2 and isinstance(item[2], str) else ()
+            out.append(((worst, not any(plain(name).startswith(whole) for name in names)), item))
     return [item for _rank, item in sorted(out, key=lambda pair: pair[0])]
 
 

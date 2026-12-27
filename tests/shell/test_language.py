@@ -312,6 +312,8 @@ def test_the_list_finds_what_people_type(tmp_path):
              "uk": "en_GB", "usa": "en_US", "zh": "zh_CN", "czechia": "cs_CZ"}
     assert {typed: widgets.found(items, typed)[0][0] for typed in first} == first
     assert widgets.found(items, "zzz") == [] and widgets.found(items, " ") == items
+    both = [("hif_FJ", widgets.plain("Fiji Hindi (Fiji)"), "Fiji Hindi (Fiji)"), ("hi_IN", widgets.plain("हिन्दी · Hindi (India)"), "हिन्दी · Hindi (India)")]
+    assert [i[0] for i in widgets.found(both, "hindi")] == ["hi_IN", "hif_FJ"]
 
 
 def test_missing_words():
