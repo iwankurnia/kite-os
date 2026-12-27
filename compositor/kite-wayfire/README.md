@@ -7,6 +7,35 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
+## Windows that are away, and windows nobody sees (0.5.47, 2026-12-27)
+
+`kite-away` (src/kite-away.cpp, kite-rest.hpp; the design is docs/WEBAPPS-SHARED.md) does two things.
+
+**Away.** A web app that shares Brave goes on in the background as its own window, which is open and on no screen. It
+is not minimised: it is taken off its output, out of the set of windows and out of the scene graph, so Task view,
+Alt+Tab, the previews, the taskbar, the pointer and the keyboard have nothing to leave out, and screens can come, go,
+turn and lock without it. An expected window is taken off by its own listener for `view_mapped`, the first to run,
+so nobody places, animates, lists or focuses it. Whoever goes through all windows (`get_all_views()`) has to look at
+`get_output()`; of ours only kite-hang did not. Wayfire's part is patches/wayfire/39: its list for taskbars and its
+idle inhibitors go by the output, `list-views` says `"away"`, and closing asks the plug-ins first
+(`kite::away::close_request_signal`). A window that is put away closes, as far as one can see (kite-animate's ghost: a
+picture of it, as the window has left the scene), and opens when it comes back.
+
+**Nobody sees it.** Windows that are minimised or away for a second are told that they are suspended (xdg-shell 6).
+One that is seen again is told at once, and is shown when it has drawn anew, 200 ms at the most (`fresh_t` in
+kite-away-rules.hpp): kite-animate holds the first step of its movement. The first picture handed in is not the new
+one: Brave has up to three from before waiting, which one saw for 60 ms until now. It gets its turns at once instead
+of one a frame, so they are through in 5 ms.
+
+Windows on another desktop, or covered by others, are not told. They get no turns to draw anyway
+(`compute_visibility`), a swipe between desktops shows them before anybody could ask, and Chromium from version 160 on
+takes a window without turns for hidden by itself.
+
+IPC: `kite-away/expect, put, bring, keep, close, list, watch`, all in docs/WEBAPPS-SHARED.md. Tests:
+tests/away-rules.cpp; tests/film/away.py (`away`, `away_screens`, `seen_again`, `picked`, `away_crowd`), and requests to
+it among those of `hostile` and `crowd`. Built with `-DKITE_REST_TRACE` it logs how old each picture is of a page that
+draws the time.
+
 ## The phone's lessons (0.5.43, 2026-12-26)
 
 - `kite-touchpad`: a short tap is no right click because the compositor was busy: the lift that is already there is heard before a still finger counts as held (docs/lessons/shell.md, shell 8).

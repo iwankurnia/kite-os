@@ -2,24 +2,37 @@ Description: Windows on no screen: in no taskbar, and who closes them is asked f
  kite-away keeps web apps in the background: windows that are open, and on no
  screen. The list for taskbars (wlr-foreign-toplevel) leaves out windows
  without one; they do not keep the screen on; window-rules/list-views says
- "away". Before a window is told to close, whoever asks for it (its title bar,
- the taskbar, Alt+F4), plug-ins may do something else with it. What kite-away
- needs of Wayfire is marked on the core, so that it offers nothing in a session
- that was begun with an older one.
+ "away" and, for the screen, -1 as it was meant to (it said 4294967295).
+ Before a window is told to close, whoever asks for it (its title bar, the
+ taskbar, Alt+F4), plug-ins may do something else with it. What kite-away needs
+ of Wayfire is marked on the core, so that it offers nothing in a session that
+ was begun with an older one.
 Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Forwarded: not-needed
 Last-Update: 2026-12-27
 
 --- a/plugins/ipc-rules/ipc-rules-common.hpp
 +++ b/plugins/ipc-rules/ipc-rules-common.hpp
-@@ -195,6 +195,7 @@ static inline nlohmann::json view_to_json(wayfire_view view)
+@@ -185,7 +185,7 @@ static inline nlohmann::json view_to_json(wayfire_view view)
+     description["geometry"] =
+         wf::ipc::geometry_to_json(toplevel ? toplevel->get_pending_geometry() : view->get_bounding_box());
+     description["bbox"] = wf::ipc::geometry_to_json(view->get_bounding_box());
+-    description["output-id"]   = view->get_output() ? view->get_output()->get_id() : -1;
++    description["output-id"]   = view->get_output() ? (int)view->get_output()->get_id() : -1;
+     description["output-name"] = output ? output->to_string() : "null";
+     description["last-focus-timestamp"] = wf::get_focus_timestamp(view);
+     description["role"]   = role_to_string(view->role);
+@@ -195,8 +195,9 @@ static inline nlohmann::json view_to_json(wayfire_view view)
      description["fullscreen"]  = toplevel ? toplevel->pending_fullscreen() : false;
      description["minimized"]   = toplevel ? toplevel->minimized : false;
      description["activated"]   = toplevel ? toplevel->activated : false;
 +    description["away"]      = toplevel && view->is_mapped() && !output; // open and on no screen (kite-away)
      description["sticky"]     = toplevel ? toplevel->sticky : false;
-     description["wset-index"] = toplevel && toplevel->get_wset() ? toplevel->get_wset()->get_index() : -1;
+-    description["wset-index"] = toplevel && toplevel->get_wset() ? toplevel->get_wset()->get_index() : -1;
++    description["wset-index"] = toplevel && toplevel->get_wset() ? (int64_t)toplevel->get_wset()->get_index() : -1;
      description["min-size"]   = wf::ipc::dimensions_to_json(
+         toplevel ? toplevel->toplevel()->get_min_size() : wf::dimensions_t{0, 0});
+     description["max-size"] = wf::ipc::dimensions_to_json(
 --- a/plugins/protocols/foreign-toplevel.cpp
 +++ b/plugins/protocols/foreign-toplevel.cpp
 @@ -253,6 +253,7 @@ class wayfire_foreign_toplevel_protocol_impl : public wf::plugin_interface_t

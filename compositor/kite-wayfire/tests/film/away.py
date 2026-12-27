@@ -12,6 +12,19 @@ from film import H, S, W, bounds, differs, share
 RED, GREEN, BLUE = (200, 40, 40), (40, 160, 60), (50, 80, 200)
 
 
+def anything(ask, r, w):
+    """One request to kite-away about W, or a window as W expected. Refused is an answer too."""
+    method, data = r.choice([("put", dict(view_id=w.id)), ("put", dict(view_id=w.id)), ("bring", dict(view_id=w.id)), ("bring", dict(view_id=w.id)),
+                             ("keep", dict(app_id=w.name, on=r.random() < 0.6)), ("close", dict(view_id=w.id)), ("list", {}),
+                             ("expect", dict(app_id=w.name, seconds=r.choice([0, 1, 20])))])
+    try:
+        ask("kite-away/" + method, **data)
+        if r.random() < 0.3:
+            ask(r.choice(["window-rules/close-view", "window-rules/focus-view"]), id=w.id)
+    except RuntimeError:
+        pass
+
+
 class Heard:
     """What a watcher is told."""
 
@@ -294,6 +307,94 @@ def away_screens(s):
     s.settle()
     s.ok("and back", s.view("chat")["geometry"] == before)
 
+    # Its screen goes while it is away; the only one goes; it is turned
+    there = ask("wayfire/create-headless-output", width=640, height=480)["output"]
+    ask("window-rules/configure-view", id=chat.id, output_id=there["id"])
+    s.settle()
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    ask("wayfire/destroy-headless-output", output=there["name"])
+    s.settle()
+    s.ok("still away when its screen has gone", [v["id"] for v in ask("kite-away/list")["away"]] == [chat.id] and s.view("chat")["output-id"] == -1,
+         f"{ask('kite-away/list')} {s.view('chat')}")
+    out = ask("window-rules/list-outputs")[0]
+    ask("wayfire/set-config-options", **{f"output:{out['name']}/transform": "90"})
+    s.settle()
+    ask("kite-away/bring", view_id=chat.id)
+    s.settle()
+    g, wa = s.view("chat")["geometry"], ask("window-rules/list-outputs")[0]["workarea"]
+    s.ok("on the turned screen it is inside the work area", g["x"] >= 0 and g["y"] >= 0 and g["x"] + g["width"] <= wa["width"] and
+         g["y"] + g["height"] <= wa["height"], f"{g} {wa}")
+    ask("wayfire/set-config-options", **{f"output:{out['name']}/transform": "normal"})
+    s.settle()
+
+    # The plug-in goes: nothing stays behind
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    plugins = ask("wayfire/get-config-option", option="core/plugins")["value"]
+    ask("wayfire/set-config-options", **{"core/plugins": plugins.replace(" kite-away", "")})
+    s.wait(lambda: s.view("chat")["output-id"] != -1)
+    s.ok("without the plug-in it is there again", s.view("chat")["output-id"] == out["id"] and "kite-away/list" not in ask("list-methods")["methods"])
+    ask("wayfire/set-config-options", **{"core/plugins": plugins})
+    s.wait(lambda: "kite-away/list" in ask("list-methods")["methods"])
+
+
+def away_crowd(s):
+    """Two hundred windows, some with questions and menus: opened, expected, put away, kept, brought, closed and ended in no order at all."""
+    import random
+    ask = s.ipc.ask
+    r = random.Random(int(time.time()) % 1000)
+
+    def soft(method, **data):
+        try:
+            return ask(method, **data)
+        except RuntimeError:
+            return None
+    f = s.film("-")
+    opened, menus = 0, []
+    while opened < 200 or s.windows:
+        names = list(s.windows)
+        w = s.windows[r.choice(names)] if names else None
+        if opened < 200 and (not w or len(names) < 9 and r.random() < 0.4):
+            opened += 1
+            name = f"a{opened % 12}"
+            if name in s.windows:
+                continue
+            if r.random() < 0.4:
+                ask("kite-away/expect", app_id=name, seconds=5)
+            parent = w if w and r.random() < 0.3 else None
+            n = P.Window(s.c, name, (r.randrange(256), 90, 90), size=(r.randrange(60, 700), r.randrange(60, 500)), parent=parent)
+            n.over, n.id = parent, (s.view(name) or {}).get("id", 0)
+            s.windows[name] = n
+        elif r.random() < 0.15 or opened >= 200:
+            for m in [m for m in menus if m.over is w]:
+                menus.remove(m)
+                m.gone()
+            s.windows.pop(w.name).gone()
+        elif r.random() < 0.12:
+            m = P.Popup(w, (r.randrange(50), 50, 100, 100), grab=False)
+            m.over = w
+            menus.append(m)
+        elif r.random() < 0.1:
+            soft("wm-actions/set-minimized", view_id=w.id, state=r.random() < 0.6)
+        elif r.random() < 0.05:
+            ask("kite-overview/" + r.choice(["open", "close"]))
+        else:
+            anything(ask, r, w)
+        f.step(r.randrange(3), keep=False)
+        if r.random() < 0.8:
+            s.answer()
+        for m in [m for m in menus if m.closed]:
+            menus.remove(m)
+            m.gone()
+    ask("kite-overview/close")
+    for i in range(12):
+        ask("kite-away/keep", app_id=f"a{i}", on=False)
+    s.settle()
+    s.ok("nothing is left of it", ask("kite-away/list") == {"away": [], "keep": []})
+    s.window("after", GREEN, (100, 100, 480, 320))
+    s.ok("a window opens as ever", share(s.picture(), GREEN) > 0.05)
+
 
 def seen_again(s):
     """Nobody sees it: it is told. Seen again it is shown when it has drawn anew, and not what it had before."""
@@ -398,4 +499,4 @@ def picked(s):
         f.sheet(every=2)
 
 
-SCENES = [away, away_screens, seen_again, picked]
+SCENES = [away, away_screens, seen_again, picked, away_crowd]

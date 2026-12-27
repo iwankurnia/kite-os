@@ -602,7 +602,7 @@ def hostile(s):
         for turn in range(260):
             names = list(s.windows)
             w = s.windows[r.choice(names)] if names else None
-            what = r.randrange(25)
+            what = r.randrange(28)
             if what < 4 and len(names) < 7:
                 n += 1
                 w = P.Window(s.c, f"h{seed}.{n}", (r.randrange(256), 90, 90), size=(r.randrange(60, 900), r.randrange(60, 600)))
@@ -671,6 +671,8 @@ def hostile(s):
                     f.step(r.randrange(3), keep=False)
                 if r.random() < 0.8:
                     soft("wayfire/set-config-options", **{f"output:{out}/transform": r.choice(["normal", "90", "180", "270"])})
+            elif what >= 25 and w:
+                away.anything(ask, r, w)
             f.step(r.randrange(4), keep=False)
             if r.random() < 0.8:
                 s.answer()
@@ -681,6 +683,8 @@ def hostile(s):
         soft("kite-switcher/cancel")
         soft("kite-peek/hide")
         soft("kite-overview/close")
+        for w in s.windows.values():
+            soft("kite-away/keep", app_id=w.name, on=False)
         if locked:
             s.c.unlock()
         for p in parts:
