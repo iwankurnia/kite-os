@@ -2071,8 +2071,7 @@ def _make_server(app):
             acted = key != "default" or has_default
             if acted:
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
-                if key == "default" and note.desktop_entry.startswith("kite-webapp-"):
-                    webapps.clicked(note.desktop_entry[len("kite-webapp-"):])       # its window may be put away
+                self.show_web_app(note.desktop_entry, key)
             else:                               # as a click in the list: the app that sent it
                 rec = self.store.past_record(note_id)
                 if rec is not None:
@@ -2080,6 +2079,12 @@ def _make_server(app):
             if not note.resident or not acted:
                 self.close(note_id, DISMISSED)
             self.opened(note_id)                # it stays in the list (a history), read
+
+        @staticmethod
+        def show_web_app(entry, key):
+            """The browser has been told of a click on a web app's message; the app's window may be put away."""
+            if key == "default" and entry.startswith("kite-webapp-"):
+                webapps.clicked(entry[len("kite-webapp-"):])
 
         def invoke_past(self, note_id, key):
             """An action of a notification that is only in the history now
@@ -2097,6 +2102,7 @@ def _make_server(app):
             started = key == "default" and (key not in keys or finished(rec)) and self.start_app(rec)
             if key in keys and not started:
                 self.emit_dbus("ActionInvoked", GLib.Variant("(us)", (note_id, key)))
+                self.show_web_app(rec.get("desktop_entry") or "", key)
             if key in keys or started:
                 self.opened(note_id)
             else:

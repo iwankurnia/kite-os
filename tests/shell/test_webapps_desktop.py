@@ -3,6 +3,7 @@ notifications of an open window, and what a click on a message does."""
 import importlib.machinery
 import importlib.util
 import os
+import shutil
 
 import pytest
 
@@ -141,3 +142,24 @@ def test_a_click_opens_the_app_at_the_address():
     notify.launch(Info(), "https://chat.example.org/room/7", None)
     notify.launch(Info(), "", None)
     assert asked == [["https://chat.example.org/room/7"], []]
+
+
+def test_a_click_shows_the_window_from_the_card_and_from_the_list(tmp_path):
+    """Its browser is told as well: a page that is away shows nothing by itself."""
+    if not shutil.which("dbus-run-session"):
+        pytest.skip("no private bus")
+    from test_notify_reply import CHAT, run
+    out = run("""
+from kiteshell import webapps
+shown = []
+webapps.clicked = shown.append
+notify.finished = lambda rec: False
+send("chat", %r); n = ids["chat"]; told()
+server.store.past_record(n)["desktop_entry"] = "kite-webapp-chat1"
+server.invoke_past(n, "mute"); server.invoke_past(n, "default"); spin(); out["list"] = list(shown), told()
+note = notify.Note(app="Chat", actions=("default", "Open"), desktop_entry="kite-webapp-chat2")
+server.store.add(note, 0)
+server.invoke(note.id, "default"); out["card"] = shown[1:]
+""" % (CHAT,), tmp_path)
+    assert out["list"][0] == ["chat1"] and out["card"] == ["chat2"]
+    assert [t for t in out["list"][1] if t[0] == "ActionInvoked"] == [["ActionInvoked", 1, "mute"], ["ActionInvoked", 1, "default"]]
