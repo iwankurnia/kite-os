@@ -33,3 +33,11 @@ app. On a computer with a cursor plane the screen is not painted for it.
 - An app whose window has another name and another process than what was started (a remote one, a flatpak whose app id differs) turns the ring for ten seconds.
 - Until the next sign-in after the update nothing changes: the Wayfire that runs does not know it, and kite-busy offers nothing.
 - The Chromebook's cursor plane, two screens of different scale, a game's own pointer in full screen.
+
+## Runs
+All films at 125 %: 426 checks, none failed. The sanitiser over `busy_pointer`, `busy_ends`, `away`, `seen_again`, `hostile` three times and `crowd`, both with starts and pointers' pictures at random: nothing. The shell's tests: 4,991 passed. A desk from the unpacked packages, with a web app of Brave (window after 2.2 s and 0.4 s; put away and
+brought).
+
+## For the main session
+- kite-wayfire (still +kite5, patch 40 is new) and kite-wayfire-plugins 0.5.50 go together; kite-shell needs that plug-in version. kite-storage has changed too (App Centre's Open).
+- No new dependency, process, service or setting.
