@@ -30,7 +30,7 @@ def views(): return [v for v in i.ask("window-rules/list-views") if v.get("app-i
 vs = []
 while time.time() < end:
     n += 1
-    k = r.randrange(38)
+    k = r.randrange(41)
     if n % 7 == 0 or not vs: vs = views() or [{"id": 1}]
     v = r.choice(vs)["id"]
     if k < 5: q = ("stipc/move_cursor", dict(x=r.randrange(W), y=r.randrange(H)))
@@ -60,6 +60,10 @@ while time.time() < end:
     elif k == 27: q = ("stipc/tablet/" + r.choice(["tool_proximity", "tool_tip", "tool_button", "tool_axis"]), dict(x=r.randrange(W), y=r.randrange(H), proximity_in=r.random() < .6, state=r.random() < .5, button=331, pressure=.5))
     elif k == 28 and not r.randrange(3): q = ("kite-rotate/prepare", {})
     elif k == 29: q = ("kite-hang/ping", dict(view_id=v))
+    elif k >= 38:
+        q = r.choice([("kite-busy/begin", dict(token="t%d" % r.randrange(5), app=r.choice([str(next((x for x in vs if x["id"] == v), {}).get("app-id")), "nobody"]), seconds=r.choice([1, 3]))),
+                      ("kite-busy/end", dict(token="t%d" % r.randrange(5))), ("kite-busy/process", dict(token="t%d" % r.randrange(5), pid=r.choice([os.getpid(), 1, 99999]))),
+                      ("wayfire/set-config-options", {"input/cursor_theme": r.choice(["Adwaita", "none"])}) if not r.randrange(8) else ("kite-busy/state", {})])
     elif k >= 30:
         app = next((x for x in vs if x["id"] == v), {}).get("app-id") or "x"
         q = r.choice([("kite-away/" + r.choice(["put", "put", "put", "bring", "bring", "close"]), dict(view_id=v)),

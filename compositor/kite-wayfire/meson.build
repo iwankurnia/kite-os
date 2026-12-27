@@ -1,5 +1,5 @@
 project('kite-wayfire', 'c', 'cpp',
-    version: '0.5.49',
+    version: '0.5.50',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -228,7 +228,20 @@ if json.found()
         install: true,
         install_dir: plugin_dir)
     install_data('metadata/kite-away.xml', install_dir: metadata_dir)
+
+    # kite-busy: the pointer while an app is being opened (the shell says what
+    # it opens over IPC).
+    shared_module('kite-busy', 'src/kite-busy.cpp', xdg_shell_header,
+        dependencies: [wayfire, wlroots, wfconfig, json],
+        install: true,
+        install_dir: plugin_dir)
+    install_data('metadata/kite-busy.xml', install_dir: metadata_dir)
 endif
+
+# kite-busy's rules (meson test).
+busy_rules = executable('busy-rules', 'tests/busy-rules.cpp',
+    include_directories: include_directories('src'))
+test('busy-rules', busy_rules)
 
 # kite-away's rules (meson test).
 away_rules = executable('away-rules', 'tests/away-rules.cpp',

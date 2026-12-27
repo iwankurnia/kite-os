@@ -39,8 +39,8 @@ def show_in_files(path):
     else:
         argv = ["gio", "open", os.path.dirname(path)]
     try:
-        GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
-                         | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+        kiteui.opened(argv, GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                                             | GLib.SpawnFlags.STDERR_TO_DEV_NULL))
     except GLib.Error as e:
         print("kite-settings: troubleshoot: %s" % e.message)
 

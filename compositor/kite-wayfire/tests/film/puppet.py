@@ -70,6 +70,8 @@ class Client:
         self.keyboard.dispatcher["enter"] = lambda k, serial, surface, keys: setattr(self, "focus", self._name(surface))
         self.keyboard.dispatcher["leave"] = lambda k, serial, surface: setattr(self, "focus", None)
         self.pointer = self.seat.get_pointer()
+        self.entered = None             # what the pointer is over needs this to give it a picture
+        self.pointer.dispatcher["enter"] = lambda p, serial, surface, x, y: setattr(self, "entered", serial)
         self.pointer.dispatcher["button"] = lambda p, serial, time, button, state: self.presses.append((button, int(state)))
         texts = self.bind(self.ti.ZwpTextInputManagerV3, 1)
         self.new_field = lambda: texts.get_text_input(self.seat)
@@ -93,6 +95,18 @@ class Client:
             return None
         name, there = self.names[cls.name]
         return self.registry.bind(name, cls, min(version, there))
+
+    def look(self, picture):
+        """The pointer over this program's windows: PICTURE, or None for none."""
+        if picture is None:
+            self.pointer.set_cursor(self.entered, None, 0, 0)
+        else:
+            face = Surface(self, "pointer")
+            self.faces = getattr(self, "faces", []) + [face]
+            self.pointer.set_cursor(self.entered, face.surface, 3, 3)
+            if picture is not False:            # (False: a surface without a picture)
+                face.draw(picture, opaque=False)
+        self.sync()
 
     def all_outputs(self):
         """Every screen there has been."""

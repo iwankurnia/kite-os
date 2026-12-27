@@ -14,6 +14,7 @@ import time
 import traceback
 
 import away
+import busy
 import ends
 import film as F
 import puppet as P
@@ -602,7 +603,7 @@ def hostile(s):
         for turn in range(260):
             names = list(s.windows)
             w = s.windows[r.choice(names)] if names else None
-            what = r.randrange(28)
+            what = r.randrange(30)
             if what < 4 and len(names) < 7:
                 n += 1
                 if r.random() < 0.3:
@@ -674,6 +675,8 @@ def hostile(s):
                     f.step(r.randrange(3), keep=False)
                 if r.random() < 0.8:
                     soft("wayfire/set-config-options", **{f"output:{out}/transform": r.choice(["normal", "90", "180", "270"])})
+            elif what >= 28:
+                busy.anything(s, r, w)
             elif what >= 25 and w:
                 away.anything(ask, r, w)
             f.step(r.randrange(4), keep=False)
@@ -962,7 +965,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [windows_move, dialog_closes, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once, *away.SCENES, *ends.ENDS, hostile, crowd]
+SCENES = [windows_move, dialog_closes, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once, *away.SCENES, *busy.SCENES, *ends.ENDS, hostile, crowd]
 
 
 def quiet(e):

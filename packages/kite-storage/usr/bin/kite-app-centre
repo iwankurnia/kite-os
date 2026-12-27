@@ -3029,7 +3029,7 @@ class AppCentre:
                     break
         try:
             if info is not None:
-                info.launch([], Gdk.Display.get_default().get_app_launch_context())
+                info.launch([], kiteui.launch_context() if kiteui else Gdk.Display.get_default().get_app_launch_context())
             else:
                 subprocess.Popen([FLATPAK, "run", app_id], stdin=subprocess.DEVNULL, start_new_session=True)
         except (GLib.Error, OSError, TypeError) as e:
@@ -3050,7 +3050,7 @@ class AppCentre:
     def open_app(self, app):
         try:
             info = Gio.DesktopAppInfo.new_from_filename(app["desktop"])
-            info.launch([], Gdk.Display.get_default().get_app_launch_context())
+            info.launch([], kiteui.launch_context() if kiteui else Gdk.Display.get_default().get_app_launch_context())
         except (GLib.Error, TypeError) as e:
             self.message("%s could not be started." % app["name"], str(e))
 

@@ -1505,8 +1505,8 @@ def make_app():
                 return
             program = "kite-video" if cd.capture_kind(path) == cd.VIDEO else "kite-preview"
             try:
-                GLib.spawn_async([program, path], flags=GLib.SpawnFlags.SEARCH_PATH |
-                                 GLib.SpawnFlags.STDOUT_TO_DEV_NULL | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
+                kiteui.opened([program], GLib.spawn_async([program, path], flags=GLib.SpawnFlags.SEARCH_PATH |
+                                                          GLib.SpawnFlags.STDOUT_TO_DEV_NULL | GLib.SpawnFlags.STDERR_TO_DEV_NULL))
                 return
             except GLib.Error:
                 pass

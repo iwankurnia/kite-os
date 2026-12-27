@@ -195,7 +195,9 @@ class FakeContext:
         self.handlers = []
 
     def connect(self, signal, handler):
-        assert signal == "launched"
+        if signal != "launched":                    # (the busy pointer's, tests/shell/test_busy_pointer.py)
+            assert signal in ("launch-started", "launch-failed")
+            return
         self.handlers.append(handler)
 
     def emit_launched(self, info, platform):
