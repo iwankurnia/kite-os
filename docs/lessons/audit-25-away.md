@@ -56,7 +56,7 @@ other end of the bar.
 | | Done | Scene |
 |---|---|---|
 | 1 | Patch 39: `move_to_workspace()` returns without a screen; `fullscreen_request()` only notes it for a window that is on none. Gone through: every use of a window's output in Wayfire and in our plug-ins. One more was open: `take_snapshot()` (the plug-in view-shot, which KiteOS does not load). The rest asks first, or runs on a signal of the window's own screen | `on_a_screen_or_not`; `hostile`, `away_crowd` and `crowd` have windows that are away, full screen or maximised from the first commit, with dialogs, their programs in and out of the full screen, other screens, desktops and grid slots |
-| 2 | (a) and (b) as suggested. A window that leaves the full screen while it is away has its place from before when it is back | `on_a_screen_or_not`, 13 ways over IPC and all of the program's |
+| 2 | (a) and (b) as suggested. A window that leaves the full screen while it is away has its place and size from before when it is back, also when it draws nothing meanwhile, as Brave (found on the desk) | `on_a_screen_or_not`, 13 ways over IPC and all of the program's |
 | 3 | The app's own window is kept: the one that was expected, or named by `keep {"view_id"}`, or that came while there was none. App ids go on as the key, so the shell need not change | `pop_outs`, `away-rules.cpp` |
 | 4 | kite-peek and kite-switcher lose a window that has no screen any more as one that closes; kite-peek makes no tile for one. kite-hang had it; kite-overview looks at the screen's windows anew; kite-animate and the grid's movement end with the screen; nobody else waits for "unmapped" with a window in hand but kite-phone-frames, which is about its surface | `closed_in_a_card` |
 | 5 | Wayfire says on the core that a parent has changed; such a window is marked as away. `bring` and unloading take any window without a screen, and `bring` answers with an error if there is none afterwards. A dialog whose window *ends* is shown, as before | `on_a_screen_or_not` |
@@ -66,6 +66,9 @@ other end of the bar.
 | 9 | **It does ask:** Brave asks for its window with a token that no click has made (xdg-activation), and Wayfire dropped that. Patch 39 passes it on, and `kite-away/list` says `asks` | `away`; Brave's `alert()` on the desk |
 | 10 | Compared first | `pop_outs` |
 | The wait | 100 ms at most | `away-rules.cpp` |
+
+Runs with all of it: every film at 125 % (one check of `snapped` failed once while the packages were built beside it, and not in four more runs), the sanitiser over the scenes above, `away_crowd` eight times, `hostile` nine seeds and `crowd` six: nothing. Brave 159 on the desk: full
+screen, Alt+F4, out of it after 9 s (stays away, back at its old place); a pop-out closes and the app's own window is put away; `alert()` while away says `asks`; Back and Reload in a window 360 px wide.
 
 **6, pages that take all keys.** Looked for: a key that Chromium takes before the page (in an app's window none was found: F5, Shift+F5, Ctrl+F5, Ctrl+R, Alt+Left and the browser keys all went to the page first, which kept them; tried with Brave 159), the mouse's Back button (a page can take it as well, there is none for Reload, and it would need the pointer inside the page), a request over D-Bus or on the command line (we know
 of none for a window that is open), the debugging pipe (refused on the person's own profile since Chromium 136). So a page that takes all keys keeps these two. "Its own" profiles have the pipe; that would be the shell's to use.
