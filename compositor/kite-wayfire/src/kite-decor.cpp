@@ -318,6 +318,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         view->connect(&on_app_id);
         wf::get_core().connect(&on_question);
         wf::get_core().connect(&on_answer);
+        wf::get_core().connect(&on_family);
         view->connect(&on_activated);
         view->connect(&on_tiled);
         update_size_state();
@@ -705,19 +706,16 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         return ((b == button_t::PAGE_BACK) || (b == button_t::RELOAD)) && asks();
     }
 
-    wf::signal::connection_t<wf::view_mapped_signal> on_question = [this] (wf::view_mapped_signal *ev)
-    {
-        question_changed(ev->view);
-    };
-    wf::signal::connection_t<wf::view_unmapped_signal> on_answer = [this] (wf::view_unmapped_signal *ev)
-    {
-        question_changed(ev->view);
-    };
+    wf::signal::connection_t<wf::view_mapped_signal> on_question = [this] (auto) { question_changed(); };
+    wf::signal::connection_t<wf::view_unmapped_signal> on_answer = [this] (auto) { question_changed(); };
 
-    void question_changed(wayfire_view changed)
+    // (a dialog may get its window, or lose it, while it is open)
+    wf::signal::connection_t<wf::view_parent_changed_signal> on_family = [this] (auto) { question_changed(); };
+
+    bool drawn_asking = false; // as the bar was drawn last
+    void question_changed()
     {
-        auto dialog = wf::toplevel_cast(changed);
-        if (with_web && dialog && dialog->parent && (dialog->parent.get() == view.lock().get()))
+        if (asks() != drawn_asking)
         {
             mark_dirty();
             damage_bar();
@@ -753,7 +751,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
                 return false;
             }
 
-            if (!kite::menus_of(v.get()).empty())
+            if (!kite::popups_of(v.get(), true).empty())
             {
                 return true;
             }
@@ -1307,7 +1305,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         cairo_surface_flush(surface);
         cairo_surface_upload_to_texture(surface, texture);
         cairo_surface_destroy(surface);
-        drawn_scale = scale;
+        drawn_scale  = scale;
+        drawn_asking = asks();
         dirty = false;
     }
 

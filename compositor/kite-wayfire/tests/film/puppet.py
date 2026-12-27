@@ -210,13 +210,17 @@ class Surface:
 class Part:
     """A subsurface of the Surface OVER at X, Y, as a browser's video."""
 
-    def __init__(self, over, x, y, picture):
+    def __init__(self, over, x, y, picture, clicks=True):
         c = self.client = over.client
         self.surface = c.compositor.create_surface()
         self.view = c.viewports.get_viewport(self.surface)
         self.sub = c.subs.get_subsurface(self.surface, over.surface)
         self.sub.set_position(x, y)
         self.sub.set_desync()
+        if not clicks:
+            none = c.compositor.create_region()
+            self.surface.set_input_region(none)
+            none.destroy()
         self.view.set_destination(round(picture.shape[1] / S), round(picture.shape[0] / S))
         self.surface.attach(c.buffer(picture), 0, 0)
         self.surface.damage_buffer(0, 0, picture.shape[1], picture.shape[0])

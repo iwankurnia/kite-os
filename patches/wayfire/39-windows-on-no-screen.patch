@@ -7,7 +7,8 @@ Description: Windows on no screen: in no taskbar, and who closes them is asked f
  taskbar, Alt+F4), plug-ins may do something else with it. Such a window goes
  into the full screen and out of it without coming onto one (Wayfire brought it
  there, or ended the session looking for it), tells the core when its parent
- changes, and is heard when it asks for attention. What kite-away needs
+ changes, is heard when it asks for attention, and keeps its pop-ups (all but
+ menus) open and with it. What kite-away needs
  of Wayfire is marked on the core, so that it offers nothing in a session that
  was begun with an older one.
 Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
@@ -165,7 +166,7 @@ Last-Update: 2026-12-27
      auto wm_geometry = view->get_pending_geometry();
      auto delta    = workspace - output->wset()->get_current_workspace();
      auto scr_size = output->get_screen_size();
-@@ -244,6 +253,24 @@ void window_manager_t::tile_request(wayfire_toplevel_view view,
+@@ -244,6 +253,37 @@ void window_manager_t::tile_request(wayfire_toplevel_view view,
  void window_manager_t::fullscreen_request(wayfire_toplevel_view view,
      wf::output_t *output, bool state, std::optional<wf::point_t> ws)
  {
@@ -173,13 +174,26 @@ Last-Update: 2026-12-27
 +    {
 +        // On no screen (kite-away keeps it, or the window it is a dialog of), and this does not bring it onto one. Its
 +        // program hears that it is so, and it fills a screen when it is on one again.
++        auto active = wf::get_core().seat->get_active_output();
 +        if (state)
 +        {
++            // In the size of the screen it will be on, as far as one can know: it may have none of its own yet.
 +            update_last_windowed_geometry(view);
-+        } else if (view->pending_fullscreen() && !view->pending_tiled_edges())
++            view->toplevel()->pending().geometry =
++                active ? active->get_relative_geometry() : view->get_pending_geometry();
++        } else if (view->pending_fullscreen() && view->pending_tiled_edges())
 +        {
-+            const auto windowed = get_last_windowed_geometry(view);
-+            view->toplevel()->pending().geometry = windowed.value_or(view->get_pending_geometry());
++            view->toplevel()->pending().geometry =
++                active ? active->workarea->get_workarea() : view->get_pending_geometry();
++        } else if (view->pending_fullscreen())
++        {
++            if (const auto windowed = get_last_windowed_geometry(view))
++            {
++                view->toplevel()->pending().geometry = *windowed;
++            } else
++            {
++                view->request_native_size();
++            }
 +        }
 +
 +        view->toplevel()->pending().fullscreen = state;
@@ -253,6 +267,116 @@ Last-Update: 2026-12-27
  
      OpenGL::render_begin();
      target.allocate(bbox.width * scale, bbox.height * scale);
+--- a/src/view/xdg-shell.cpp
++++ b/src/view/xdg-shell.cpp
+@@ -71,7 +71,7 @@ class wayfire_xdg_popup_node : public wf::scene::translation_node_t
+ 
+ bool wayfire_xdg_popup::should_close_on_focus_change(wf::keyboard_focus_changed_signal *ev)
+ {
+-    if (!is_mapped())
++    if (!is_mapped() || !get_output()) // (one that nobody sees is not in anybody's way)
+     {
+         return false;
+     }
+@@ -175,6 +175,12 @@ wayfire_xdg_popup::wayfire_xdg_popup(wlr_xdg_popup *popup) : wf::view_interface_
+         }
+     });
+ 
++    parent_output_changed.set_callback([=] (auto) { this->follow_parent(); });
++    if (wf::toplevel_cast(parent) || dynamic_cast<wayfire_xdg_popup*>(parent.get()))
++    {
++        parent->connect(&this->parent_output_changed);
++    }
++
+     parent->connect(&this->parent_geometry_changed);
+     parent->connect(&this->parent_app_id_changed);
+     parent->connect(&this->parent_title_changed);
+@@ -196,22 +202,17 @@ void wayfire_xdg_popup::map()
+ {
+     LOGC(VIEWS, "Trying to map xdg-popup ", self());
+     auto parent = popup_parent.lock();
+-    if (!get_output() || !parent)
++    // A window that is on no screen (kite-away keeps it) may ask something in a pop-up, as Brave does for a site's
++    // permissions: that is open like the window, not drawn, and there when the window is. A menu is not opened then.
++    const bool waits = parent && !get_output() && parent->is_mapped() && !popup->seat;
++    if (!parent || (!get_output() && !waits))
+     {
+         close();
+         return;
+     }
+ 
+     update_position();
+-
+-    wf::scene::layer parent_layer = wf::get_view_layer({parent}).value_or(wf::scene::layer::WORKSPACE);
+-    auto target_layer = wf::scene::layer::UNMANAGED;
+-    if ((int)parent_layer > (int)wf::scene::layer::WORKSPACE)
+-    {
+-        target_layer = parent_layer;
+-    }
+-
+-    wf::scene::readd_front(get_output()->node_for_layer(target_layer), get_root_node());
++    add_to_scene();
+ 
+     on_surface_commit.disconnect(); // (a second time for one that is shown again)
+     on_surface_commit.connect(&popup->base->surface->events.commit);
+@@ -230,6 +231,44 @@ void wayfire_xdg_popup::map()
+     }
+ }
+ 
++void wayfire_xdg_popup::add_to_scene()
++{
++    auto parent = popup_parent.lock();
++    if (!get_output() || !parent)
++    {
++        return;
++    }
++
++    wf::scene::layer parent_layer = wf::get_view_layer({parent}).value_or(wf::scene::layer::WORKSPACE);
++    auto target_layer = wf::scene::layer::UNMANAGED;
++    if ((int)parent_layer > (int)wf::scene::layer::WORKSPACE)
++    {
++        target_layer = parent_layer;
++    }
++
++    wf::scene::readd_front(get_output()->node_for_layer(target_layer), get_root_node());
++}
++
++/** Its window has come to another screen, or is on none now, or on one again. */
++void wayfire_xdg_popup::follow_parent()
++{
++    auto parent = popup_parent.lock();
++    if (!parent || (parent->get_output() == get_output()))
++    {
++        return;
++    }
++
++    set_output(parent->get_output());
++    if (!get_output())
++    {
++        wf::scene::remove_child(get_root_node());
++    } else if (is_mapped())
++    {
++        add_to_scene();
++        update_position();
++    }
++}
++
+ void wayfire_xdg_popup::unmap()
+ {
+     if (!is_mapped())
+--- a/src/view/xdg-shell.hpp
++++ b/src/view/xdg-shell.hpp
+@@ -21,7 +21,10 @@ class wayfire_xdg_popup : public wf::view_interface_t
+     wf::signal::connection_t<wf::view_title_changed_signal> parent_title_changed;
+     wf::signal::connection_t<wf::view_app_id_changed_signal> parent_app_id_changed;
+     wf::signal::connection_t<wf::keyboard_focus_changed_signal> on_keyboard_focus_changed;
++    wf::signal::connection_t<wf::view_set_output_signal> parent_output_changed;
+ 
++    void follow_parent();
++    void add_to_scene();
+     void unconstrain();
+     void update_position();
+     wayfire_xdg_popup(wlr_xdg_popup *popup);
 --- a/src/view/xdg-shell/xdg-toplevel-view.cpp
 +++ b/src/view/xdg-shell/xdg-toplevel-view.cpp
 @@ -116,7 +116,7 @@ void wf::xdg_toplevel_view_base_t::handle_app_id_changed(std::string new_app_id)
