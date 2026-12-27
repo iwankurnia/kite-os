@@ -5624,3 +5624,14 @@ The list with what was done: **docs/NEXT-2026-12-27.md**; how, per area: **docs/
 - **Not tried on real hardware:** a real hotel, two real screens (Super+P with Task view open; locked with the lid closed), a pen beside a mouse, a real external disk pulled out, a real sssd, a real TV, a finger that drags a file, Orca's voice.
 - **Left out on purpose:** an encrypted home for installed computers; a key for signed releases (only the owner can make it); typing Japanese or Chinese (needs an input method); KiteOS's own words in other languages; the matters of taste at the end of docs/lessons/all-apps.md.
 
+## Web Apps, forms, picture subtitles, and the way out (2026-12-27, for KiteOS 2026.12.24)
+
+RELEASE_LINE
+
+Owner: "filling in and signing PDF forms in Preview", "picture subtitles from DVDs and Blu-rays in Video", "check screen continuity from booting to login screen and from desktop to shutdown/restart", web apps on Brave's engine with a background worker; "Do until you confident then release them all". State while it was made: **docs/NEXT-2026-12-27b.md**. Each part was built by one helper and audited by another, two or three times: **docs/lessons/audit-24-{pdf,video,webapps}.md** say per finding what became of it.
+
+- **Web Apps** (docs/WEBAPPS.md, docs/lessons/web-apps.md): `kite-webapps` is the window, `usr/lib/kite/webapps/kitewebapps` the engine, `kiteshell/webapps.py` the one waker (`Keeper`). A profile per app under ~/.local/share/kite/webapps; Brave without a window over a pipe (two descriptors, no port); messages are taken by `page.js` and sent on by KiteOS. Window and background take turns by a lock. `tests/webapps/run` tries it with the real Brave (not in run-all: the container has none).
+- **Forms in Preview** (docs/PREVIEW.md, docs/lessons/pdf-forms.md): `pdfform.py` (fields, signatures), `formview.py` (controls on the page), `pdffile.py` (holding, checking, limits), `signing.py`, `signatures.py`. A PDF is held open from the start, and nothing takes the old one's place before it was read again. Fields are matched by page, place, name and kind, never by counting. About a signature only what openssl proves is said.
+- **Subtitles in Video** (docs/lessons/picture-subs.md): they no longer pass through GStreamer's selector (it hung): `substream.py` takes them from the demuxer, `picsub.py` decodes, `picfile.py` reads files, `subwords.py` reads words and guesses encodings, `picview.py` draws.
+- **The way out** (docs/lessons/screens.md): `kiteshell/farewell.py`, `kitelock/leaving.py`, kite-farewell.service, `kite-splash --until-off`. The film rig is `tests/vm/film`.
+- **Not tried:** web apps with somebody signed in, their memory limit in effect, real sleep; a real disc's subtitles; Acrobat; the way out on real graphics; a shell that is stopped altogether still costs a shutdown 30 seconds.
