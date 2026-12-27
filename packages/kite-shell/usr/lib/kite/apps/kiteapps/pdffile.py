@@ -64,6 +64,17 @@ def _print(fd):
     return seen.digest()
 
 
+def _digest(fd):
+    """All of a file (117 MB: 0.2 s, off the main loop)."""
+    seen, at = hashlib.blake2b(), 0
+    while True:
+        part = os.pread(fd, 1 << 20, at)
+        if not part:
+            return seen.digest()
+        seen.update(part)
+        at += len(part)
+
+
 class Held:
     """A PDF as it was when it was opened, whatever happens to its name: saving, exporting and printing start from it, what
     was done can still be undone after Save, and the file may be renamed or deleted meanwhile."""
@@ -74,7 +85,7 @@ class Held:
         self.path = own(self.fd)                # stays the same, also when keep() puts a copy behind it
         self.place = os.dup(self.fd)            # the file itself: follows its name
         self.mark, self.print = _mark(os.fstat(self.fd)), _print(self.fd)
-        self.kept = False
+        self.kept, self.all = False, None       # ALL: the digest of the whole file that is to be found at its place
         self.lock = threading.Lock()
 
     def __del__(self):
@@ -98,7 +109,7 @@ class Held:
             if self.kept or self.touched():
                 return
             try:
-                copy, at = Nameless(), 0
+                copy, at, seen = Nameless(), 0, hashlib.blake2b()
                 room = os.fstatvfs(copy.fd)
                 if size > 32 << 20 and room.f_bavail * room.f_frsize < 2 * size + (500 << 20):
                     return                                  # a large one only where there is plenty of room
@@ -106,6 +117,7 @@ class Held:
                     part = os.pread(self.fd, 1 << 20, at)
                     if not part:
                         return
+                    seen.update(part)
                     done = 0
                     while done < len(part):
                         done += os.write(copy.fd, part[done:])
@@ -113,6 +125,7 @@ class Held:
                 if self.touched():                          # while it was copied
                     return
                 self._take(copy)
+                self.all = seen.digest()
             except OSError:
                 pass                                        # no room for it: the file itself has to do
 
@@ -156,15 +169,25 @@ class Held:
         update(self.path, {"qpdf": [head, changed]}, copy.path)
         self._take(copy)
 
-    def whereabouts(self, path):
+    def _the_same(self, fd):
+        """Whether the file FD, of another date, is what was opened or written here, to the last byte."""
+        if os.fstat(fd).st_size != self.mark[2]:
+            return False
+        if self.all is None and os.path.sameopenfile(fd, self.place):
+            return _print(fd) == self.print             # it was written into, and there is no copy: what is known of it
+        return _digest(fd) == (self.all or _digest(self.place))
+
+    def whereabouts(self, path, quick=False):
         """What became of the file opened at PATH: ("same", PATH), ("moved", where it is now), ("other", PATH) when
-        something else is there or it was changed, ("gone", None)."""
+        something else is there or it was changed, ("gone", None). QUICK: ("date", PATH) when it has to be read for that."""
         try:
             if _mark(os.stat(path)) == self.mark:
                 return "same", path
+            if quick and os.stat(path).st_size == self.mark[2]:
+                return "date", path
             fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
             try:
-                same = _print(fd) == self.print
+                same = self._the_same(fd)
                 if same:
                     self.mark = _mark(os.fstat(fd))
                     os.dup2(fd, self.place, inheritable=False)
@@ -186,7 +209,7 @@ class Held:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
         os.dup2(fd, self.place, inheritable=False)
         os.close(fd)
-        self.mark, self.print = _mark(os.fstat(self.place)), _print(self.place)
+        self.mark, self.print, self.all = _mark(os.fstat(self.place)), _print(self.place), _digest(self.place)
         self.kept = True                        # (what is held is the first one, which nobody can reach by a name now)
 
 

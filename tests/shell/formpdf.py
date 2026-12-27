@@ -209,7 +209,7 @@ def signer(name):
         .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=3650)).sign(key, hashes.SHA256())
 
 
-def _seal(data, name, room=16000, gap=0):
+def _seal(data, name, room=16000, gap=0, kind=None):
     """DATA with its hole for a signature filled in by NAME. GAP: so many bytes more than its own value are left out."""
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.serialization import pkcs7
@@ -217,6 +217,11 @@ def _seal(data, name, room=16000, gap=0):
     b = a + room + 2
     data = data.replace(b"[0 0000000001 0000000002 0000000003]", b"[0 %010d %010d %010d]" % (a - gap, b, len(data) - b))
     key, cert = signer(name)
+    if kind == "/adbe.pkcs7.sha1":
+        import hashlib
+        der = pkcs7.PKCS7SignatureBuilder().set_data(hashlib.sha1(data[:a - gap] + data[b:]).digest()).add_signer(
+            cert, key, hashes.SHA256()).sign(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
+        return data[:a + 1] + der.hex().encode().ljust(room, b"0") + data[b - 1:]
     der = pkcs7.PKCS7SignatureBuilder().set_data(data[:a - gap] + data[b:]).add_signer(cert, key, hashes.SHA256()).sign(
         serialization.Encoding.DER, [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary])
     return data[:a + 1] + der.hex().encode().ljust(room, b"0") + data[b - 1:]
@@ -226,7 +231,7 @@ SEAL = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /M 
        "/ByteRange [0 0000000001 0000000002 0000000003] /Contents <%s> >>" % ("0" * 16000)
 
 
-def signed(name="Ann Example", how=None, gap=0):
+def signed(name="Ann Example", how=None, gap=0, kind=None):
     """An ordinary form that bears a digital signature (of a certificate nobody knows). HOW: "small", in a field without
     a size and nothing else to fill in, or "nowhere", in a field that is on no page."""
     if how:
@@ -238,10 +243,10 @@ def signed(name="Ann Example", how=None, gap=0):
             f.fields.append(f.add("<< /FT /Sig /T (s) /V %d 0 R >>" % v))
         return _seal(f.done(), name)
     f = ordinary()
-    v = f.add(SEAL)
+    v = f.add(SEAL.replace("/adbe.pkcs7.detached", kind or "/adbe.pkcs7.detached"))
     n = next(i for i, o in enumerate(f.objects) if b"/FT /Sig" in o)
     f.objects[n] = f.objects[n].replace(b"/FT /Sig", b"/FT /Sig /V %d 0 R" % v)
-    return _seal(f.done(), name, gap=gap)
+    return _seal(f.done(), name, gap=gap, kind=kind)
 
 
 def signed_twice(first, words, second):

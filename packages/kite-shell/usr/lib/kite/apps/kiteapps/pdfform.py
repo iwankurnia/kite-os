@@ -9,11 +9,14 @@ three megabytes into the file for one Japanese word.
 
 Places are those of the page as it is shown, before the person turns it: points, from its top left.
 See docs/PREVIEW.md, "Forms and signatures"."""
+import hashlib
 import io
 import math
 import os
 import re
 import subprocess
+import time
+import unicodedata
 
 from . import pdffile, preview as pv
 
@@ -304,9 +307,9 @@ def _covered(places, box):
     return len(box) == 4 and any(min(box[0::2]) <= x <= max(box[0::2]) and min(box[1::2]) <= y <= max(box[1::2]) for x, y in places)
 
 
-def signature_values(objects, stamps=True):
+def signature_values(objects):
     """What digital signatures there are in the file, wherever they hang: many are on no page, or have no size. Each is
-    (its /ByteRange, its /Contents). STAMPS: also those of an office that only says when it was; nobody signs with them."""
+    (its /ByteRange, its /Contents, its /SubFilter: which kind it is)."""
     out, todo = {}, [o.get("value") for o in objects.values()]
     while todo:
         d = todo.pop()
@@ -314,8 +317,8 @@ def signature_values(objects, stamps=True):
             if "/Contents" in d and ("/ByteRange" in d or d.get("/Type") == "/Sig" or "/SubFilter" in d):
                 span = tuple(v if isinstance(v, int) else -1 for v in (pv.resolve(objects, v) for v in _list(objects, d.get("/ByteRange"))))
                 value = pv.resolve(objects, d["/Contents"])
-                if d.get("/SubFilter") != "/ETSI.RFC3161" or stamps:
-                    out[span, value if isinstance(value, str) else ""] = None
+                kind = pv.resolve(objects, d.get("/SubFilter"))
+                out[span, value if isinstance(value, str) else "", kind if isinstance(kind, str) else ""] = None
             else:
                 todo += d.values()
         elif isinstance(d, list):
@@ -450,12 +453,19 @@ def permissions(doc):
 
 
 # ----------------------------------------------------- digital signatures --
-def check_signatures(path, password=None):
+MOST_SIGNATURES, MOST_SECONDS = 20, 5   # a file can have thousands, made to keep the computer busy
+TIME_STAMP = "/ETSI.RFC3161"            # an office says when the file was there; nobody signs with it
+
+
+def check_signatures(path, password=None, stop=lambda: False):
     """[(name, state)] of the digital signatures in a PDF, the last one last. What is proved, and nothing else:
     "same"      it fits, and it covers the file to its end
     "changed"   it is a true signature, of something else than what it should cover
     "added"     it fits, and something came after it: anything, also another look for a page that was signed
     "unknown"   all else
+    "stamp"     no signature at all, only a time stamp, which is not checked
+    "more"      not looked at: the last ones are, as long as it takes some seconds; the name is their number then
+    STOP() ends it, when nobody waits for the answer any more.
     Name, range and state come from one place, the signature's own object: what it covers is taken out of the file by
     its own range, and what it left out has to be its own value. Which field bears it does not matter, so nobody can be
     led to another's. openssl does the sums; nobody on the internet is asked, and whose certificate it is, is not looked
@@ -465,23 +475,32 @@ def check_signatures(path, password=None):
             info = pdffile.objects(path, password)
         except pdffile.TooMuch:
             info = pdffile.part(path, password, form=True)
-        found = signature_values(info["qpdf"][1], False) or signature_values(info["qpdf"][1])
+        found = signature_values(info["qpdf"][1])
     except (RuntimeError, OSError, ValueError, KeyError):
         return [("", "unknown")]
-    out = []
+    signs = sorted((s for s in found if s[2] != TIME_STAMP), key=lambda s: -sum(s[0][2:]))
+    if found and not signs:
+        return [("", "stamp")]
+    out, began = [], time.monotonic()
     with open(path, "rb") as f:
         size = f.seek(0, os.SEEK_END)
         f.seek(max(0, size - 64))
         tail = f.read()
         size -= len(tail) - len(tail.rstrip())              # an empty line after the end says nothing
-        for span, value in found:
-            name, state, end = _one_signature(f, span, value)
+        for span, value, kind in signs[:MOST_SIGNATURES]:
+            if stop() or out and time.monotonic() - began > MOST_SECONDS:
+                break
+            name, state, end = _one_signature(f, span, value, kind)
             out.append((name, "added" if state == "same" and end < size else state, end))
     out.sort(key=lambda s: s[2])
-    return [(name, state) for name, state, _end in out]
+    left = len(signs) - len(out)
+    return [(name, state) for name, state, _end in out] + ([(str(left), "more")] if left else [])
 
 
-def _one_signature(f, span, value):
+_DIGEST = bytes.fromhex("06092a864886f70d010904")       # a signature that names the digest of what it covers can be proved not to fit
+
+
+def _one_signature(f, span, value, kind):
     """(name, "same" when it fits what it covers, "changed" or "unknown", where that ends) of one signature in the file F."""
     nothing = "", "unknown", 0
     size = f.seek(0, os.SEEK_END)
@@ -493,7 +512,19 @@ def _one_signature(f, span, value):
     if gap is None or re.sub(rb"\s", b"", gap.group(1)).lower() != value[2:].encode().lower():
         return nothing                                      # it left out something else than its own value
     seal, who = pdffile.Nameless(private=True), pdffile.Nameless(private=True)
-    os.write(seal.fd, bytes.fromhex(value[2:]))
+    seal_bytes = bytes.fromhex(value[2:])
+    os.write(seal.fd, seal_bytes)
+    end = span[2] + span[3]
+    if kind == "/adbe.pkcs7.sha1":                          # it signs the range's SHA-1, which is inside it
+        inside, digest = pdffile.Nameless(private=True), hashlib.sha1()
+        run = subprocess.run(["prlimit", "--as=%d" % (512 << 20), "--core=0", "--cpu=60", "--", "openssl", "cms", "-verify", "-noverify",
+                              "-binary", "-inform", "DER", "-in", seal.path, "-signer", who.path, "-out", inside.path],
+                             stdin=subprocess.DEVNULL, capture_output=True)
+        if run.returncode:
+            return nothing
+        for piece in _covered_by(f, span):
+            digest.update(piece)
+        return _signer(who), "same" if os.pread(inside.fd, 64, 0) == digest.digest() else "changed", end
 
     def fits(*more):
         os.ftruncate(who.fd, 0)
@@ -501,20 +532,27 @@ def _one_signature(f, span, value):
                                 "-binary", "-inform", "DER", "-in", seal.path, "-content", "/dev/stdin", "-signer", who.path,
                                 "-out", "/dev/null", *more], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            for at, many in ((0, span[1]), (span[2], span[3])) if not more else ():
-                f.seek(at)
-                while many:
-                    piece = f.read(min(many, 1 << 20))
-                    if not piece:
-                        break
-                    run.stdin.write(piece)
-                    many -= len(piece)
+            for piece in _covered_by(f, span) if not more else ():
+                run.stdin.write(piece)
             run.stdin.close()
         except BrokenPipeError:
             pass
         return run.wait() == 0
-    state = "same" if fits() else "changed" if fits("-no_content_verify") else "unknown"
-    return _signer(who) if state != "unknown" else "", state, span[2] + span[3] if state != "unknown" else 0
+    if kind not in ("/adbe.pkcs7.detached", "/ETSI.CAdES.detached"):
+        return nothing
+    state = "same" if fits() else "changed" if _DIGEST in seal_bytes and fits("-no_content_verify") else "unknown"
+    return (_signer(who), state, end) if state != "unknown" else nothing
+
+
+def _covered_by(f, span):
+    for at, many in ((0, span[1]), (span[2], span[3])):
+        f.seek(at)
+        while many:
+            piece = f.read(min(many, 1 << 20))
+            if not piece:
+                return
+            many -= len(piece)
+            yield piece
 
 
 def _signer(who):
@@ -526,11 +564,20 @@ def _signer(who):
                           capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
     names = {k: v for k, v in re.findall(r"^\s+(\w+)\s*= (.*)$", said, re.M)[::-1]}
     name = names.get("commonName") or names.get("organizationName") or ""
-    return re.sub(r"\s+", " ", name).strip()[:120]
+    return clean_name(name)
+
+
+def clean_name(name):
+    """A name out of a certificate, which anybody can write into one: no signs that nobody sees or that turn the
+    direction of writing, no quotation marks (it stands in ours), and not long enough to say much."""
+    name = "".join(" " if unicodedata.category(c)[0] in "CZ" else "" if c in "“”„‟«»\"" else c for c in name)
+    name = re.sub(r"\s+", " ", name).strip()
+    return name[:59].rstrip() + "…" if len(name) > 60 else name
 
 
 def _names(names):
-    names = [n or "somebody" for n in names]
+    names = ["“%s”" % clean_name(n) if n else "somebody" for n in names]
+    names = names[:5] + ["%d more" % (len(names) - 5)] if len(names) > 6 else names
     return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
 
 
@@ -538,7 +585,10 @@ def signed_words(found):
     """What is said about check_signatures()' answer."""
     if not found:
         return None
-    by = {state: [n for n, s in found if s == state] for state in ("changed", "unknown", "added", "same")}
+    if found == [("", "stamp")]:
+        return "This PDF has a time stamp, not a signature. Preview does not check it."
+    by = {state: [n for n, s in found if s == state] for state in ("changed", "unknown", "added", "same", "more")}
+    found = [f for f in found if f[1] != "more"]
     out = []
     if by["changed"]:
         out.append("Signed by %s, but changed since: it is no longer what was signed." % _names(by["changed"]))
@@ -548,6 +598,8 @@ def signed_words(found):
         out.append("Signed by %s, and not changed since." % _names(by["same"]))
     if by["added"]:
         out.append("Signed by %s. Something was changed or added afterwards: what you see may not be what was signed." % _names(by["added"]))
+    if by["more"]:
+        out.append("%s not checked." % ("1 more signature was" if by["more"][0] == "1" else by["more"][0] + " more signatures were"))
     if any(n for n, _s in found):
         out.append("Preview does not check whether the name is true." if len(found) == 1 else "Preview does not check whether the names are true.")
     return " ".join(out)
