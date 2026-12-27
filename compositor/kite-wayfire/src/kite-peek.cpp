@@ -270,7 +270,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             for (auto& v : wf::get_core().get_all_views())
             {
                 auto t = wf::toplevel_cast(v);
-                if (t && (v->get_id() == id.get<uint32_t>()) && v->is_mapped() &&
+                if (t && (v->get_id() == id.get<uint32_t>()) && v->is_mapped() && v->get_output() &&
                     (std::find(views.begin(), views.end(), t) == views.end()))
                 {
                     views.push_back(t);
@@ -448,6 +448,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             fade.set(1.0, FADE_MS);
             start_hook();
             wf::get_core().connect(&on_unmapped);
+            wf::get_core().connect(&on_away);
             wf::get_core().connect(&on_any_button);
             wf::get_core().connect(&on_any_finger);
             pen.listen();
@@ -547,6 +548,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         }
 
         on_unmapped.disconnect();
+        on_away.disconnect();
         on_any_button.disconnect();
         on_any_finger.disconnect();
         finger = -1;
@@ -1208,7 +1210,21 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
 
     wf::signal::connection_t<wf::view_unmapped_signal> on_unmapped = [this] (wf::view_unmapped_signal *ev)
     {
-        if (peek_target && (ev->view.get() == peek_target.get()))
+        lose(ev->view);
+    };
+
+    /** Put away (kite-away): open, and as good as closed here. */
+    wf::signal::connection_t<wf::view_set_output_signal> on_away = [this] (wf::view_set_output_signal *ev)
+    {
+        if (wf::toplevel_cast(ev->view) && !ev->view->get_output())
+        {
+            lose(ev->view);
+        }
+    };
+
+    void lose(wayfire_view gone)
+    {
+        if (peek_target && (gone.get() == peek_target.get()))
         {
             end_peek(false);
         }
@@ -1216,7 +1232,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
         // (A window that faded away for the peek and closes now keeps its place in FADED, which holds it, until
         // the peek is over: an X11 one can be shown again as the same view, and had stayed invisible.)
         auto it = std::find_if(tiles.begin(), tiles.end(),
-            [&] (auto& t) { return t->preview->view.get() == ev->view.get(); });
+            [&] (auto& t) { return t->preview->view.get() == gone.get(); });
         if (it == tiles.end())
         {
             return;
@@ -1238,7 +1254,7 @@ class kite_peek_t : public wf::plugin_interface_t, public wf::pointer_interactio
             damage_all();
             update_hover();
         }
-    };
+    }
 
     wf::signal::connection_t<wf::output_pre_remove_signal> on_output_removed = [this] (wf::output_pre_remove_signal *ev)
     {
