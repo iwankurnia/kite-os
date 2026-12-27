@@ -67,7 +67,7 @@ other end of the bar.
 | 10 | Compared first | `pop_outs` |
 | The wait | 100 ms at most | `away-rules.cpp` |
 
-Runs with all of it: every film at 125 % (one check of `snapped` failed once while the packages were built beside it, and not in four more runs), the sanitiser over the scenes above, `away_crowd` eight times, `hostile` nine seeds and `crowd` six: nothing. Brave 159 on the desk: full
+Runs with all of it: every film at 125 % (one check of `snapped` failed once while the packages were built beside it, and not in four more runs), the sanitiser over the scenes above, `away_crowd` eight times, `hostile` and `crowd` six seeds each: nothing. Brave 159 on the desk: full
 screen, Alt+F4, out of it after 9 s (stays away, back at its old place); a pop-out closes and the app's own window is put away; `alert()` while away says `asks`; Back and Reload in a window 360 px wide.
 
 **6, pages that take all keys.** Looked for: a key that Chromium takes before the page (in an app's window none was found: F5, Shift+F5, Ctrl+F5, Ctrl+R, Alt+Left and the browser keys all went to the page first, which kept them; tried with Brave 159), the mouse's Back button (a page can take it as well, there is none for Reload, and it would need the pointer inside the page), a request over D-Bus or on the command line (we know
