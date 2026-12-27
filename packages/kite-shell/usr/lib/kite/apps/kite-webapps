@@ -661,6 +661,7 @@ def make_app():
             self.fill(self.found, [])
 
         def fill(self, found, icons):
+            self.found = found
             self.icon.items, self.icon.chosen = {k: self.icon.items[k][0].destroy() for k in list(self.icon.items)} and {}, None
             drawn = drawn_by_kiteos(found.url)
             if drawn:
