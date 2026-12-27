@@ -1654,7 +1654,7 @@ def _make_server(app):
                 as_web_app(note, web)
             key = notifyprefs.app_key(note.app, note.desktop_entry)
             if key:
-                self.remember_app(key, note.icon or note.desktop_entry)
+                self.remember_app(key, note.icon if note.icon and "/" not in note.icon else note.desktop_entry)
             if key in self.off or web and not web["notifications"]:
                 # Switched off in Settings: not shown, not kept; over for the sender.
                 note_id = replaces_id.get_uint32() or self.store.new_id()

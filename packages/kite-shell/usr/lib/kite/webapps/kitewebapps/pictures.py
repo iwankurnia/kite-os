@@ -64,12 +64,29 @@ def limits():
     os.nice(5)
 
 
+def largest_of(raw):
+    """The largest picture in an .ico file when it is a PNG (GdkPixbuf reads the older kind only); else RAW as it is."""
+    import struct
+    best = None
+    count = struct.unpack_from("<H", raw, 4)[0] if len(raw) > 6 else 0
+    for n in range(min(count, 64)):
+        if len(raw) < 6 + 16 * (n + 1):
+            break
+        width, _high, _c, _r, _p, _b, length, at = struct.unpack_from("<BBBBHHII", raw, 6 + 16 * n)
+        part = raw[at:at + length]
+        if part.startswith(b"\x89PNG") and (best is None or (width or 256) > best[0]):
+            best = width or 256, part
+    return best[1] if best else raw
+
+
 def decode(raw, size):
     """RAW as a pixbuf no larger than it need be; ValueError when it is too large or none."""
     import gi
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf, GLib
     kind = kind_of(raw)
+    if kind == "ico":
+        raw = largest_of(raw)
     try:
         if kind == "svg":
             loader = GdkPixbuf.PixbufLoader.new_with_type("svg")

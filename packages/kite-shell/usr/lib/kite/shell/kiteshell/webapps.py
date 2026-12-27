@@ -28,11 +28,12 @@ LIB = os.environ.get("KITE_WEBAPPS_LIB") or os.path.join(
 SOON = 12                       # s after coming online or waking up
 BETWEEN = 4                     # s between two connections that begin
 BACK_OFF = (10, 60, 600, 1800)  # s before a connection that broke is tried again
+ENDED = 1800                    # s: a person ended it: not back at once
 STEADY = 600                    # s: one that stood so long had not broken at once
 LATE = 180                      # s: a check that is so late means the computer slept
 
 _WINDOW = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$", re.I)
-_PROFILE = re.compile(r"^--user-data-dir=.*/kite/webapps/([a-z0-9]{4,24})/profile$")
+_PROFILE = re.compile(r"--user-data-dir=.*?/kite/webapps/([a-z0-9]{4,24})/profile(?=\s|$)")
 
 
 def log(text):
@@ -47,10 +48,10 @@ def of_window(app_id):
 
 def of_command(argv):
     """The desktop id of the web app a process with this command line works for, or None."""
+    found = _PROFILE.search(" ".join(argv[:40]))        # (Brave writes its command line as one word)
+    if found:
+        return "kite-webapp-" + found.group(1)
     for i, word in enumerate(argv[:40]):
-        found = _PROFILE.match(word)
-        if found:
-            return "kite-webapp-" + found.group(1)
         if word.endswith("/kite-webapp") and argv[i + 1:i + 2] and argv[i + 1] in ("check", "stay", "open", "closed") \
                 and re.fullmatch(r"[a-z0-9]{4,24}", (argv[i + 2:i + 3] or [""])[0]):
             return "kite-webapp-" + argv[i + 2]
@@ -327,7 +328,9 @@ class Keeper:
         self.connect()
 
     def window_gone(self):
-        """Something about a window has changed (the files in the runtime folder)."""
+        """A window has opened or gone (the files in the runtime folder)."""
+        for link in self.connections.values():
+            self.calm(link)
         self.plan()
         self.connect()
 
@@ -369,31 +372,35 @@ class Keeper:
             self.connect()                      # the next one, in a moment
 
     def fell(self, ident, code):
-        """A connection has ended. 0: it was asked to (its window opened, other settings) or renews itself; 3: not now."""
+        """A connection has ended. 0: it was asked to: its window opens, it has other settings now, or a person ended it in
+        Task Manager, and then it stays ended for a while; 3: not now."""
         link = self.connections.get(ident)
         if link is None:
             return
         link.pid = 0
         if self.ended or ident not in self.apps:
             return
-        if code == 0:
-            link.broke = 0
+        if code == 0 and link.record != self.matters(self.apps[ident]):
             self.connect()
             return
         link.broke = 0 if self.world.now() - link.since > STEADY else link.broke
-        wait = BACK_OFF[2] if code == 3 else BACK_OFF[min(link.broke, len(BACK_OFF) - 1)]
-        link.broke += 1
+        wait = ENDED if code == 0 else BACK_OFF[2] if code == 3 else BACK_OFF[min(link.broke, len(BACK_OFF) - 1)]
+        link.broke += code != 0
 
         def try_again():
             link.timer = 0
             self.connect()
-        if not link.timer:
-            link.timer = self.world.after(wait, try_again)
+        self.calm(link)
+        link.timer = self.world.after(wait, try_again)
+
+    def calm(self, link):
+        if link.timer:
+            self.world.forget(link.timer)
+            link.timer = 0
 
     def drop(self, ident):
         link = self.connections.pop(ident)
-        if link.timer:
-            self.world.forget(link.timer)
+        self.calm(link)
         if link.pid:
             self.world.signal(link.pid, 15)
 

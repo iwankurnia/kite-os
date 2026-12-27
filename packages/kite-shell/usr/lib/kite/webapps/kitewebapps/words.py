@@ -47,10 +47,8 @@ def every(n):
 
 def seconds(took):
     took = max(1, int(round(took)))
-    if took < 60:
-        return "%d second%s" % (took, "" if took == 1 else "s")
     whole, rest = divmod(took, 60)
-    return minutes(whole) + (" %d seconds" % rest if rest else "")
+    return " ".join(([minutes(whole)] if whole else []) + (["%d second%s" % (rest, "" if rest == 1 else "s")] if rest else []))
 
 
 def size(n):

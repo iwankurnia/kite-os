@@ -237,7 +237,7 @@ def launcher(app):
     host = app["url"].split("/")[2]
     lines = ["[Desktop Entry]", "Type=Application", "Version=1.0",
              "Name=" + _value(clean(app["name"], 60)),
-             "Comment=" + _value("Web app: " + clean(host, 100)),
+             "GenericName=Web app", "Comment=" + _value("Web app: " + clean(host, 100)),
              "Exec=%s open %s %%u" % (PROGRAM, ident), "Icon=" + _value(icon_of(app)), "Terminal=false",
              "StartupWMClass=" + _value(window_class(app)), "StartupNotify=true", "Categories=Network;",
              "Keywords=web app;website;%s;" % _value(clean(host, 100)).replace(";", ""),
