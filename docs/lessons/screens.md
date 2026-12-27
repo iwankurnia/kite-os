@@ -22,3 +22,10 @@ Owner: "please check screen continuity from booting to login screen and from des
 
 The rig: `tests/vm/film/take.sh`, then `read.py DIR` (phases) and `sheet.py OUT.png DIR NAMES...`.
 Cost on battery: nothing runs; one bus signal is waited for.
+
+## After the audit (8 findings, all mended)
+- **logind waits up to 30 seconds for a delay here**, not five: unattended-upgrades sets `InhibitDelayMaxSec=30`. So the delay is given back by a thread of its own after 1.5 s, whatever the main loop does. A shell that is stopped altogether (SIGSTOP) still costs the 30 seconds (filmed): only another process could let go for it.
+- While something else delays the shutdown (an update that finishes), the cover is asked for again every 12 s: it would end by itself after 20 and show a desktop that is about to go. Filmed: the kite for 33 s without a gap.
+- A screen without a picture of its size goes black (`kite-cover/show` with `"black": true`); before, it waited 0.9 s for nothing.
+- Without `splash` on the kernel's line kite-farewell.service does nothing: that person wants the text. Whoever looks at another terminal, or waits two minutes without a shutdown screen, gets the console back.
+- `kite-splash-draw` tries `--until-off` step by step; the tests of farewell.py have a bus that calls from two threads.
