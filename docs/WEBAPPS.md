@@ -50,7 +50,7 @@ An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kit
 2. **Messages over the pipe.** Taken in the page, in frames and workers, from `push`, after a reload. Three things to know:
    - `Runtime.addBinding` is forgotten at the next page unless `Runtime.enable` was called in that session.
    - In a service worker that waits for the debugger, `ServiceWorkerRegistration` is not there yet. It is held once more just before its first own line (`Debugger.setInstrumentationBreakpoint("beforeScriptExecution")`), and there `showNotification` is replaced. Asked "right after it runs" is too early as well.
-   - A worker with a debugger attached is not put to sleep by Brave (about 20 MB; events come at once).
+   - A service worker that is looked at in this way is not put to sleep by Brave: it stays in memory, and events come at once.
 3. **Who it says it is.** Without a window only the word "HeadlessChrome" in the user agent differs; the client hints are the same. But both ways to change the user agent (`--user-agent`, `Emulation.setUserAgentOverride`) wipe the client hints unless they are given with it. So: the browser is asked once per version what it says (`chrome://version` is a secure page and has `navigator.userAgentData`), kept in the cache; `--user-agent` for the first request of workers, the override with the hints for the rest, and the page is opened from about:blank so that its first request has them too. `navigator.webdriver` stays true: the site is told the truth there.
 4. **Keyring.** Window and headless Brave choose gnome-libsecret by themselves (cookies are written "v11" by both) and read each other's cookies and storage. Locked: Brave would show the keyring's question, or start without the cookies' key. So it is asked first over the bus (`Locked` of the default collection, nothing is unlocked): locked or none made yet = no check. No secret service installed at all: neither uses one, checks run.
 5. **Taking turns.** The background ends in 0.1 to 0.25 s in order (storage written), the window is there 0.6 to 1.3 s after the click on this busy laptop. Six starts at once: one browser. Brave killed: the next start 0.5 to 1.1 s. A lock left by a killed Brave, also with another computer name in it, is taken away; a Brave that lives on without its program is ended first. When kite-webapp is killed, its Brave ends within half a second (the pipe closes).
@@ -61,8 +61,9 @@ An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kit
    | one check (20 s at least) | 1.5 s in all: every 15 minutes that is 0.17 % of a core | up to 390 MB for these seconds |
    | connected, one app | 0.1 to 0.2 % of a core | 330 MB at first, 170 to 250 MB after some minutes |
    | connected, three apps | 0.5 % of a core together | 500 to 550 MB |
-   | kite-webapp itself | nothing measurable | 15 MB |
+   | kite-webapp itself | nothing measurable | 22 MB |
    | the shell, with no app in the background | nothing: one file monitor | |
+   | while the window is open: the sh that waits for it | nothing | that of a sh |
 
    Real chats are heavier. **Freezing brings nothing:** `Page.setWebLifecycleState("frozen")` is not applied to such a page (no freeze event, the same figures), and Brave throttles a hidden page by itself: after a minute its timers run once a minute, while a server's message still arrives within 5 ms.
 
