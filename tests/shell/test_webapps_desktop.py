@@ -96,6 +96,18 @@ def test_task_manager_says_that_a_person_ended_it(tasks, tmp_path, monkeypatch):
     assert world.by_hand(77) and not world.by_hand(77) and not world.by_hand(78)
 
 
+def test_a_window_that_is_away_counts_nowhere(tasks):
+    from kiteshell import memorder, wf
+    seen = {"id": 1, "role": "toplevel", "mapped": True, "pid": 5, "app-id": "a", "output-id": 1, "geometry": {"x": 0, "y": 0, "width": 9, "height": 9}}
+    away = dict(seen, id=2, pid=6, away=True, **{"output-id": -1, "app-id": "b", "tiled-edges": 15})
+    assert [v["id"] for v in wf.order_views([away, seen])] == [1] and tasks.app_windows([away, seen]) == {5: "a"}
+    assert memorder.in_sight([away, seen], [{"id": 1, "geometry": {"width": 100}}]) == {1}
+    import sys
+    sys.path.insert(0, os.path.join(KITE, "apps"))
+    from kiteapps import shots
+    assert len(shots.window_rects([away, seen])) == 1
+
+
 # ---- notifications
 def note(**more):
     return notify.Note(**dict({"app": "Brave", "summary": "Ann", "body": "chat.example.org\nhello", "desktop_entry": "brave-browser",
