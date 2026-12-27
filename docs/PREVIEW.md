@@ -23,7 +23,7 @@ worked on*, without opening a heavy editor:
 - **Export to another format.** Save a copy as PNG, JPEG, WebP, TIFF, BMP or PDF.
 - **Print.** Pictures and PDFs, as they are shown.
 - **Slideshow and full screen.**
-- **Share, sign and fill in forms.** These are on the Mac too; see "Later" below.
+- **Sign and fill in forms** (since 27 December 2026, below). **Share** is on the Mac too; see "Later".
 
 Preview is a KiteOS app. It uses the KiteOS toolkit (`kiteui`), its colours, icons and
 words. No other company's names, artwork or wording are copied.
@@ -37,7 +37,10 @@ words. No other company's names, artwork or wording are copied.
 | Zoom | Fit, actual size, width (PDF), whole page (PDF), Ctrl + / −, and a menu on the zoom label. Pages are drawn again at the new size. In a PDF with portrait and landscape pages, Width and Page fit each page on its own, so every page fills the view; a zoom you choose is one size for every page. |
 | Picture edits | Crop to a selection (with handles and a size label), turn, straighten (any angle up to 45° either way, cut to the largest upright rectangle), flip, resize (by pixels, percentage or a preset, aspect kept), Adjust colour (exposure, contrast, saturation, warmth, sharpen), Filters (Original, Mono, Noir, Sepia, Vivid, Fade, Cool, Warm). |
 | Picture markup | Select, pen, line, arrow, box, oval, text, blur, pixelate; three widths, six colours. |
-| PDF markup | Select text and copy it, highlight (four colours), underline and strike out (in the markup colours), notes of several lines. |
+| PDF markup | Select text and copy it, highlight (four colours), underline and strike out (in the markup colours), notes of several lines, words anywhere on the page (four sizes, the markup colours). |
+| PDF forms | Fill in every kind of field, by mouse, finger or keyboard alone; saved as the form's own values. |
+| Signing | Draw, type or photograph a signature, put it on a page or into a form's box, move it and make it larger. Kept for the next time in this account only. |
+| Digital signatures | Says who signed a PDF and whether it was changed since, and asks before a change breaks that. It makes none itself. |
 | PDF pages | Turn, delete, move up or down, drag to reorder, insert pages from another PDF. |
 | Search (Ctrl+F) | Every match on every page, "n of N", next and previous, all matches tinted and the current one stronger. |
 | Inspector (Ctrl+I) | Size, dimensions, dates, PDF title, author, page count and page size, and camera details read from the picture's EXIF. |
@@ -126,6 +129,46 @@ The Chromebook's Celeron N4020 is slower; on its 1366 × 768 screen the copy is 
 million pixels, so a sharpen preview should still take well under a quarter of a second, but
 only the device can tell.
 
+### Forms and signatures (27 December 2026)
+
+**Filling in.** The fields are tinted; one that has to be filled in has a red line while it is empty. A click, a tap or Tab
+goes into a field, Tab and Shift+Tab through all of them in the document's order (by rows or columns where the page says
+so), Enter to the next one, Esc out of it. Arrows choose in a group of radio buttons and in a drop-down, a letter jumps to
+the option that begins with it. Undo goes back a word at a time, also after saving. A date's pattern is shown in the field.
+
+- **How it works** (`kiteapps/formview.py`): the page draws tints, and only the field that is being filled in is a control
+  of GTK's own, laid over its place. So 300 fields scroll as fast as none (3.4 ms a frame), and the on-screen keyboard and a
+  screen reader find an ordinary entry, check box or list, with the words the form has for it. The page is not drawn
+  again with each letter, and the control stays to be seen until the page has been drawn with what was typed.
+- **Reading** (`kiteapps/pdfform.py`): Poppler knows the fields. What it does not tell (comb, required, alignment, scripts, tab
+  order, hidden ones, a page turned in the file) comes from qpdf's JSON, once, and only when there is a form. A PDF without
+  one costs 2 ms for 1,000 pages.
+- **Saving:** Poppler adds the values at the end of the file and leaves the rest as it is. Marks go in through qpdf as before.
+- **Letters outside the usual Latin ones** Preview draws itself, on the screen, on paper and in the file (the field's
+  appearance): Poppler writes Arabic letter by letter from the left, leaves out an emoji and embeds a whole font of 3 MB for
+  one Japanese word. cairo makes a page of each with the letters it needs, and its objects are put into the PDF. The value
+  itself is always the text. A program that draws the fields anew itself uses its own fonts.
+- **Not done, and said:** scripts are never run: a form that works out a sum gets a line about it. A form of Adobe's own kind
+  only (XFA, "Please wait...") cannot be shown; beside an ordinary form, that second copy is taken out when values are saved,
+  as it would show the old ones. Buttons such as Send do nothing.
+- Whoever made the PDF may forbid filling in or adding: a line says so. Encryption and passwords stay as they were.
+- What is typed into a password field is in the file as ordinary text, as in other programs; its tooltip says so.
+
+**A form that is only a picture** (a scan): the **Write on the page** tool (T): click, type, click the next place. A tap or
+click on such words changes them, dragging moves them, a corner makes them larger. Their colour and size are in the bar.
+
+**Signing** (`kiteapps/signing.py`, `signatures.py`): **Sign** in the markup bar and in the More menu, or a click on a form's
+"Sign here". Drawn (a pen's pressure makes the line thicker), typed in the handwriting font that is on the ISO already (Z003,
+with ghostscript; without it there is no "Type"), or from a picture or a photo, from which only the ink is taken. Drawn and
+typed ones stay lines in the PDF. Arrows move the chosen one, Shift and arrows change its size, Delete takes it away.
+
+- Kept in `~/.local/share/kite/signatures`, a file each, 0600 in a folder of 0700. Nothing is sent anywhere.
+- It is a **picture** of a signature, a stamp in the PDF, and the window says so. Preview does not make digital signatures.
+
+**A PDF that bears a digital signature:** a line says who signed it and whether it was changed since. Checked on this
+computer only, without the internet; whether the certificate is to be believed is not checked, and that is said. The first
+change warns, and Save asks: a copy, here anyway, or not.
+
 ### Saving: nothing is overwritten silently
 
 - Changes stay in the window until **Save** (Ctrl+S). The subtitle says "Edited" until then.
@@ -142,7 +185,8 @@ only the device can tell.
   (`kiteapps/keepinfo.py`); the small picture inside goes, and the camera maker's own block when something was cut off
   or painted over. Other kinds keep profile and resolution only.
 - Saving, exporting and copying run on a thread (`write_file`, `common.copy_picture`): work goes on, a second save is
-  not doubled, closing waits for the file. A PDF takes no changes while it is saved, as it is opened again after it.
+  not doubled, closing waits for the file. The window goes on with the PDF it opened (it keeps it open once another file has
+  its place), so that changes can be undone and signatures moved after saving, and each Save starts from the original.
 - Moving a picture to the Trash (Delete) can be undone from the Trash.
 
 ### How PDFs are written
@@ -150,7 +194,7 @@ only the device can tell.
 - **Annotations** (highlights, underlines, strike-outs and notes) are written as real PDF
   annotations, so other PDF readers show them and they can be edited there too.
   - They go in through **qpdf's JSON update**. Preview reads the file's page objects with
-    `qpdf --json=2` and adds new annotation objects. It then extends each page's `/Annots`
+    `qpdf --json=2` and adds new annotation objects, turned with a page that is turned in the file. It then extends each page's `/Annots`
     list and writes the file with `--update-from-json`.
   - The rest of the file is copied as it was.
   - Poppler's GLib binding cannot be used for text markup: from Python its
@@ -159,11 +203,12 @@ only the device can tell.
     missing.
 - **Page changes** (moving, turning, deleting and inserting pages) also go through `qpdf
   --pages`, which copies the pages themselves. Text stays text, and links, fonts and form
-  fields survive.
+  fields survive; bookmarks, attachments, tags and the title are the opened file's. A page
+  that was deleted is not in the file any more.
 - **Without qpdf**, or with a password-protected PDF:
   - if the only change is notes, Poppler writes them;
   - for anything else, the pages are drawn again into a new PDF through cairo. The text
-    survives, but links and form fields do not.
+    survives, but links do not. A PDF with a form is not saved that way: Preview says why instead.
 
 qpdf is in kite-shell's Depends (153 KB to download, 341 KB installed; `libqpdf30` is
 already on the ISO for cups-filters).
@@ -171,7 +216,8 @@ already on the ISO for cups-filters).
 ## Later (not in v1)
 
 - A share menu: send to a phone over Bluetooth, attach to an email.
-- Signatures, filling in PDF forms and form-field editing.
+- Making and changing a form's fields; digital signatures with a certificate; running a form's scripts.
+- Changing marks, words and signatures of an earlier session (they are in the page then, as other programs' are).
 - Merging PDFs by dropping one sidebar onto another window (inserting pages from a file
   works now).
 - Passwords on export, and PDF compression or "reduce file size".
@@ -232,7 +278,9 @@ already on the ISO for cups-filters).
 | Home / End | First / last |
 | Delete | Picture: move it to the Trash. PDF sidebar: delete the chosen pages |
 | S, D, L, A, R, O, T, B, P (markup bar shown, picture) | Select, pen, line, arrow, rectangle, oval, text, blur, pixelate |
-| S, H, U, K, N (markup bar shown, PDF) | Select text, highlight, underline, strike out, note |
+| S, H, U, K, N, T (markup bar shown, PDF) | Select text, highlight, underline, strike out, note, write on the page |
+| Tab / Shift+Tab, Enter, Esc | In a form: the next field / the one before, the next one, out of it |
+| Arrows, Shift+arrows, Delete | A chosen signature or words: move, larger and smaller, take away |
 | Tab, then Left / Right | Reach the tool group and move along it; Space chooses |
 | Ctrl+Enter | Keep a note (Enter starts a new line in it) |
 
@@ -246,6 +294,8 @@ already on the ISO for cups-filters).
     pixelate.
   - PDF page lists, the qpdf commands and annotation objects, coordinates, search order, and
     a small EXIF reader.
+- `.../kiteapps/pdfform.py` (a form's fields, values, drawing and saving; no GTK), `formview.py` (the fields and marks on the
+  page), `signatures.py` (what a signature is, and where it is kept), `signing.py` (its windows).
 - `packages/kite-shell/usr/share/kite/apps/preview.css`: its styling. All colours are
   theme names, so dark mode needs nothing extra.
 - `packages/kite-shell/usr/share/applications/kite-preview.desktop`: the Start entry and
@@ -254,4 +304,4 @@ already on the ISO for cups-filters).
   - `kite-preview`: a page behind a coral picture. `kite-images`, `image-viewer` and
     `org.xfce.ristretto` are now aliases of it.
   - The `kite-preview-*-symbolic` tool icons (Fluent System Icons since 2026-12-23, `artwork/icons/symbols.py`).
-- `tests/shell/test_apps_preview.py`: tests for all of the above.
+- `tests/shell/test_apps_preview.py`, `test_preview_forms.py` (its PDFs are written by `formpdf.py`), `test_save_aside.py`: tests.

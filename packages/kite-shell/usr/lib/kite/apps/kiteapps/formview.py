@@ -539,6 +539,7 @@ class Layer:
         self.ghosts = [g for g in self.ghosts if g[1] is not widget]
         if widget.get_parent() is self.over:
             self.over.remove(widget)
+            self.over.queue_draw()              # (its frame was drawn beside its own place)
 
     def clear(self):
         """Another file, or this one opened again."""
