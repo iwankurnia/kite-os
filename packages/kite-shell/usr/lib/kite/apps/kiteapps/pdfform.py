@@ -87,6 +87,16 @@ def words_of(value):
     return ""
 
 
+def _dict(objects, value):
+    value = pv.resolve(objects, value)
+    return value if isinstance(value, dict) else {}
+
+
+def _list(objects, value):
+    value = pv.resolve(objects, value)
+    return value if isinstance(value, list) else []
+
+
 def _climb(objects, ref):
     """(reference, dictionary) of REF and of what it hangs under, to the top."""
     seen = set()
@@ -112,32 +122,26 @@ def _number(value, other=0):
 
 def the_form(objects):
     """(the catalogue's reference, the AcroForm's or None, the AcroForm)"""
-    root = pv.resolve(objects, "trailer") if "trailer" not in objects else objects["trailer"].get("value", {})
-    root = (root or {}).get("/Root")
-    form = (pv.resolve(objects, root) or {}).get("/AcroForm")
-    d = pv.resolve(objects, form)
-    return root, form if isinstance(form, str) else None, d if isinstance(d, dict) else {}
+    root = _dict(objects, (objects.get("trailer") or {}).get("value")).get("/Root")
+    form = _dict(objects, root).get("/AcroForm")
+    return root, form if isinstance(form, str) else None, _dict(objects, form)
 
 
 def widgets(info):
     """{Poppler's number for a field on a page: its reference}. Poppler counts a page's widgets that hang in the form's
     tree, from 0, and puts the page's number (from 1) above."""
     objects = info["qpdf"][1]
-    known, todo = set(), list(pv.resolve(objects, the_form(objects)[2].get("/Fields")) or [])
+    known, todo = set(), list(_list(objects, the_form(objects)[2].get("/Fields")))
     while todo:
         ref = todo.pop()
-        if not isinstance(ref, str) or ref in known:
-            continue
-        known.add(ref)
-        d = pv.resolve(objects, ref)
-        kids = pv.resolve(objects, d.get("/Kids")) if isinstance(d, dict) else None
-        todo += kids if isinstance(kids, list) else []
+        if isinstance(ref, str) and ref not in known:
+            known.add(ref)
+            todo += _list(objects, _dict(objects, ref).get("/Kids"))
     out = {}
     for n, page in enumerate(info["pages"]):
-        annots = pv.resolve(objects, (pv.resolve(objects, page["object"]) or {}).get("/Annots"))
         count = 0
-        for ref in annots if isinstance(annots, list) else ():
-            if ref in known and (pv.resolve(objects, ref) or {}).get("/Subtype") == "/Widget":
+        for ref in _list(objects, _dict(objects, page["object"]).get("/Annots")):
+            if isinstance(ref, str) and ref in known and _dict(objects, ref).get("/Subtype") == "/Widget":
                 out[((n + 1) << 16) + count] = ref
                 count += 1
     return out
@@ -186,13 +190,12 @@ def _colour(v):
 
 
 def _script(objects, action):
-    d = pv.resolve(objects, action)
-    return words_of(pv.resolve(objects, d.get("/JS"))) if isinstance(d, dict) else ""
+    return words_of(pv.resolve(objects, _dict(objects, action).get("/JS")))
 
 
 def _more(field, objects, ref, form):
     """What Poppler does not tell about FIELD, whose widget is REF."""
-    d = pv.resolve(objects, ref) or {}
+    d = _dict(objects, ref)
     flags = int(_number(_inherits(objects, ref, "/Ff")))
     field.group = terminal(objects, ref)
     field.readonly = bool(flags & READ_ONLY) or field.readonly
@@ -208,19 +211,14 @@ def _more(field, objects, ref, form):
             field.label = words_of(pv.resolve(objects, up.get("/TU"))).strip()
             if field.label or "/T" in up:           # its own; a parent's would be the same for all of a group
                 break
-    mk = pv.resolve(objects, d.get("/MK"))
-    mk = mk if isinstance(mk, dict) else {}
+    mk = _dict(objects, d.get("/MK"))
     field.fill, field.line = _colour(pv.resolve(objects, mk.get("/BG"))), _colour(pv.resolve(objects, mk.get("/BC")))
-    style = pv.resolve(objects, d.get("/BS"))
-    field.width = float(_number((style if isinstance(style, dict) else {}).get("/W"), 1))
+    field.width = float(_number(_dict(objects, d.get("/BS")).get("/W"), 1))
     field.turn = int(_number(pv.resolve(objects, mk.get("/R")))) // 90 * 90 % 360
-    looks = pv.resolve(objects, d.get("/AP"))
-    states = pv.resolve(objects, looks.get("/N")) if isinstance(looks, dict) else None
-    if field.kind in ("check", "radio") and isinstance(states, dict):
-        field.on = next((k for k in states if k != "/Off"), None)
+    if field.kind in ("check", "radio"):
+        field.on = next((k for k in _dict(objects, _dict(objects, d.get("/AP")).get("/N")) if k != "/Off"), None)
     if field.kind in ("combo", "list"):
-        options = pv.resolve(objects, _inherits(objects, ref, "/Opt"))
-        for o in options if isinstance(options, list) else ():
+        for o in _list(objects, _inherits(objects, ref, "/Opt")):
             o = pv.resolve(objects, o)
             field.exports.append(words_of(pv.resolve(objects, o[0]) if isinstance(o, list) and o else o))
     actions = _inherits(objects, ref, "/AA")
@@ -296,11 +294,10 @@ def read(doc, path, password=None, src=0):
                 field.value = bool(f.button_get_state())
             d = {}
             if refs.get(field.id):
-                d = pv.resolve(objects, refs[field.id]) or {}
+                d = _dict(objects, refs[field.id])
                 form.calculates |= _more(field, objects, refs[field.id], acro)
                 if what == "sign":
-                    v = pv.resolve(objects, _inherits(objects, refs[field.id], "/V"))
-                    field.signed = isinstance(v, dict) and "/Contents" in v
+                    field.signed = "/Contents" in _dict(objects, _inherits(objects, refs[field.id], "/V"))
                     form.signed |= field.signed
             elif field.name and what in ("check", "radio"):
                 field.group = what + ":" + field.name       # (Poppler tells of a group's buttons only their name)
@@ -321,7 +318,7 @@ def read(doc, path, password=None, src=0):
             on = next((f.id for f in fields if f.value), 0)
             for f in fields:
                 f.value = on
-    form.calculates |= bool(pv.resolve(objects, acro.get("/CO")))
+    form.calculates |= bool(_list(objects, acro.get("/CO")))
     if "/XFA" in acro:
         form.xfa = "too" if form.groups else "only"
     return form if form.groups or form.xfa else None
@@ -347,9 +344,8 @@ def check_signatures(path, password=None):
         info = pv.pdf_objects(path, password)
         objects = info["qpdf"][1]
         for ident, ref in widgets(info).items():
-            v = pv.resolve(objects, _inherits(objects, ref, "/V"))
-            span = pv.resolve(objects, v.get("/ByteRange")) if isinstance(v, dict) else None
-            if isinstance(span, list) and len(span) == 4:
+            span = _list(objects, _dict(objects, _inherits(objects, ref, "/V")).get("/ByteRange"))
+            if len(span) == 4:
                 ends[ident] = span[2] + span[3]
         with open(path, "rb") as f:
             size = f.seek(0, os.SEEK_END)
@@ -703,7 +699,7 @@ def changes(info, marks, sizes, date, form=None, values=None):
             else:
                 change(top, V="u:" + value, I=None)
             w, h = f.area[2:] if f.turn % 180 == 0 else (f.area[3], f.area[2])
-            own = int(_number((pv.resolve(objects, now(refs[f.id]).get("/MK")) or {}).get("/R"))) % 360
+            own = int(_number(_dict(objects, _dict(objects, now(refs[f.id])).get("/MK")).get("/R"))) // 90 * 90 % 360
             draws.append((w, h, lambda cr, f=f, v=value, w=w, h=h: draw_value(cr, f, v, (0, 0, w, h), 0), own))
             if refs[f.id] != top:                           # Poppler put its empty value into each widget too
                 change(refs[f.id], V=None)

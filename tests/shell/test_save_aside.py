@@ -137,8 +137,9 @@ def body_thumbnails(files):
     out = {"units": [
         (lambda t: [round(t.get_width() / t.get_device_scale()[0]), round(t.get_height() / t.get_device_scale()[1]), t.get_width()])(
             win.renderer._do(("image-thumb", "k", folder + "/p000.png", scale))) for scale in (1.0, 2.0)]}
+    source = {"path": files["pdf"], "gen": 0, "password": None, "form": None, "sizes": [test_print.A4]}
     out["pdf"] = [(lambda t: [round(t.get_height() / t.get_device_scale()[1]), t.get_height()])(
-        win.renderer._do(("pdf-thumb", "k", files["pdf"], 0, None, 0, 0, scale))) for scale in (1.0, 2.0)]
+        win.renderer._do(("pdf-thumb", "k", source, 0, 0, scale, {}))) for scale in (1.0, 2.0)]
     most = 10
     preview_globals(win)["THUMB_CACHE"] = most
     for n in range(60):
@@ -213,10 +214,18 @@ def body_pdf(files):
     win.rotate_pages(90, [1])
     win.save()
     assert win.writing is not None
-    win.rotate_pages(90, [0])                               # refused: the file is opened again after it
+    win.rotate_pages(90, [0])                               # work goes on meanwhile (until 27 December 2026 it was refused)
     until(lambda: win.writing is None)
-    return {"dirty": win.dirty(), "pages": [p[:2] for p in test_print.read(files["pdf"])],
-            "shown": [list(s) for s in win.sources[0]["sizes"]]}
+    out = {"dirty": win.dirty(), "pages": [p[:2] for p in test_print.read(files["pdf"])]}
+    win.save()
+    until(lambda: win.writing is None)
+    out.update(then=[p[:2] for p in test_print.read(files["pdf"])], clean=not win.dirty())
+    win.undo()                                              # and what is saved can be taken back
+    win.undo()
+    win.save()
+    until(lambda: win.writing is None)
+    out["back"] = [p[:2] for p in test_print.read(files["pdf"])]
+    return out
 
 
 def body_paint(files):
@@ -347,7 +356,8 @@ def check(name, got):
     elif name == "copy":
         assert "image/png" in got["kinds"] and got["said"] == ["Picture copied"] and got["export"] == [W, H] and got["hold-up"] < 0.3, got
     elif name == "pdf":
-        assert not got["dirty"] and [p[0] > p[1] for p in got["pages"]] == [False, True, False], got
+        lies = {k: [p[0] > p[1] for p in got[k]] for k in ("pages", "then", "back")}
+        assert got["dirty"] and got["clean"] and lies == {"pages": [False, True, False], "then": [True, True, False], "back": [False] * 3}, got
     elif name == "screenshot":
         assert got["at once"] == [] and got["files"] == 1 and got["waits"] and got["same"] and got["whole"] and got["gone"], got
     elif name == "another":

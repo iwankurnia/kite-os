@@ -159,7 +159,76 @@ def many(count=300):
     return f
 
 
-FILES = {"ordinary": ordinary, "nested": nested, "many": many,
+def odd():
+    """What real files get wrong, and what is allowed but rare."""
+    f = Form(words="Odd")
+    f.text((100, 700, 300, 720), "noda", da=None)
+    f.text((100, 670, 300, 690), "badfont", da="/Nope 12 Tf 0 g")
+    f.text((100, 640, 300, 660), "weird", "old", da="garbage")
+    f.field((100, 610, 300, 630), "/FT /Tx /DA (/Helv 12 Tf 0 g)")                     # without a name
+    f.text((100, 580, 300, 600), "same")
+    f.text((320, 580, 500, 600), "same")
+    f.field((100, 550, 116, 566), "/FT /Btn /T (nolooks) /V /Off")
+    twin = [f.field(r, "/AS /Off", 0, False, f._looks("Yes", 16, 16)) for r in ((100, 520, 116, 536), (130, 520, 146, 536))]
+    f.parent("/FT /Btn /T (twin)", twin)
+    one = [f.field(r, "/AS /Off", 0, False, f._looks(on, 16, 16)) for r, on in (((200, 520, 216, 536), "a"), ((230, 520, 246, 536), "b"))]
+    f.parent("/FT /Btn /T (either)", one)
+    f.radio("unison", [((100 + 30 * n, 490, 116 + 30 * n, 506), on) for n, on in enumerate("xxy")], flags=(1 << 15) | (1 << 25))
+    f.text((100, 460, 300, 480), "rich", "old", entries="/Ff %d /RV (<body>old</body>)" % (1 << 25))
+    f.text((100, 430, 300, 450), "Größe 日本", "x")
+    f.field((100, 400, 300, 420), "/FT /Tx /T (side) /DA (/Helv 12 Tf 0 g) /MK << /R 90 >>")
+    n = f.text((100, 370, 300, 390), "hidden")
+    f.objects[n - 1] = f.objects[n - 1].replace(b"/F 4", b"/F 2")
+    f.fields += [9999, f.font]                          # what is not there, and what is no field
+    return f
+
+
+DAMAGED = {                                             # /AcroForm, whatever comes
+    "null": "null", "number": "7", "empty": "<< >>", "fields": "<< /Fields 12 >>", "nothing": "<< /Fields [99 0 R null 5] >>",
+    "itself": "<< /Fields [@ 0 R] >>", "words": "<< /Fields [(a) /b << >>] /DA 5 /DR [] /XFA 3 /CO 1 >>"}
+
+
+def damaged(kind):
+    f = ordinary()
+    f.done()
+    old = f.objects[f.catalog - 1]
+    loop = f.add("<< /T (loop) /Kids [%d 0 R] /Parent %d 0 R >>" % (len(f.objects) + 1, len(f.objects) + 1))
+    f.objects[f.catalog - 1] = old[:old.index(b"/AcroForm")] + b"/AcroForm " + DAMAGED[kind].replace("@", str(loop)).encode() + b" >>"
+    return f.data(f.catalog)
+
+
+def signer(name):
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    key = rsa.generate_private_key(65537, 2048)
+    who, now = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]), datetime.datetime(2026, 1, 1)
+    return key, x509.CertificateBuilder().subject_name(who).issuer_name(who).public_key(key.public_key()).serial_number(5) \
+        .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=3650)).sign(key, hashes.SHA256())
+
+
+def signed(name="Ann Example"):
+    """An ordinary form that bears a digital signature (of a certificate nobody knows)."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.serialization import pkcs7
+    f, room = ordinary(), 16000
+    v = f.add("<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /M (D:20260301120000Z) "
+              "/ByteRange [0 0000000001 0000000002 0000000003] /Contents <%s> >>" % ("0" * room))
+    n = next(i for i, o in enumerate(f.objects) if b"/FT /Sig" in o)
+    f.objects[n] = f.objects[n].replace(b"/FT /Sig", b"/FT /Sig /V %d 0 R" % v)
+    data = f.done()
+    a = data.index(b"/Contents <" + b"0" * 20) + len(b"/Contents ")
+    b = a + room + 2
+    data = data.replace(b"[0 0000000001 0000000002 0000000003]", b"[0 %010d %010d %010d]" % (a, b, len(data) - b))
+    key, cert = signer(name)
+    der = pkcs7.PKCS7SignatureBuilder().set_data(data[:a] + data[b:]).add_signer(cert, key, hashes.SHA256()).sign(
+        serialization.Encoding.DER, [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary])
+    return data[:a + 1] + der.hex().encode().ljust(room, b"0") + data[b - 1:]
+
+
+FILES = {"ordinary": ordinary, "nested": nested, "many": many, "odd": odd,
          "turned": lambda: ordinary(rotate=90), "offset": lambda: ordinary(box=(50, 100))}
 
 if __name__ == "__main__":
