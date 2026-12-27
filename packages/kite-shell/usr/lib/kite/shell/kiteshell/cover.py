@@ -188,7 +188,9 @@ def farewell(fade=FAREWELL_FADE, limit=20000):
             return False
     except OSError:
         return False
-    return ask("show", {"file": pictures.pattern("boot"), "fade": fade, "limit": limit}) is not None
+    if ask("show", {"file": pictures.pattern("boot"), "fade": fade, "limit": limit, "black": True}) is None:
+        return False
+    return bool((ask("state") or {}).get("active"))     # (a plug-in from before knows no "black")
 
 
 def last():

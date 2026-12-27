@@ -58,6 +58,9 @@ class Leaving(Gtk.DrawingArea):
             self.remove_tick_callback(self.tick)
             self.tick = 0
 
+    def again(self):
+        """It stays until it is told to go."""
+
     def do_draw(self, cr):
         if self.begun is None or self.picture is None:
             return False

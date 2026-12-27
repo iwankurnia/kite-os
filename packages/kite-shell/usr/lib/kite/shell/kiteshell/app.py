@@ -72,6 +72,14 @@ def ending_path():
     return os.path.join(runtime, "kite", ENDING_MARK)
 
 
+def unmark_ending():
+    """It does not end after all (a shutdown that was called off)."""
+    try:
+        os.unlink(ending_path())
+    except OSError:
+        pass
+
+
 def mark_ending():
     """Say to kite-shell-guard that the shell is about to end for the rest
     of the session (signing out), so it is not started again. The guard

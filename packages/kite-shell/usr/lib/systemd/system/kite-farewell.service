@@ -8,7 +8,10 @@ Description=KiteOS: the start screen's picture until the computer is off
 DefaultDependencies=no
 ConditionPathExists=/usr/lib/kite/compositor/kite-splash
 ConditionPathExists=/sys/class/graphics/fb0/state
+# (without the start screen somebody wants to see the text)
+ConditionKernelCommandLine=splash
 ConditionKernelCommandLine=!nosplash
+ConditionKernelCommandLine=!plymouth.enable=0
 Before=plymouth-poweroff.service plymouth-reboot.service plymouth-halt.service plymouth-kexec.service
 
 [Service]

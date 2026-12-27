@@ -65,6 +65,9 @@
 /* ms after the console got the screen: then the whole picture is drawn again */
 static const unsigned settle_at[] = {20, 60, 150};
 #define SETTLES (sizeof(settle_at) / sizeof(settle_at[0]))
+#ifndef AWAY
+#define AWAY 1000u           /* ms Plymouth has, from its terminal in front to its screen */
+#endif
 #define SLOWEST 100u         /* ms: the longest it sleeps */
 #ifndef AFTER
 #define AFTER 3000u          /* ms it goes on once a compositor has the screen */
@@ -559,6 +562,7 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 	 * kernel never carried it to the screen: stripes, then the spinner alone (filmed, 2026-12-27). So everything is
 	 * drawn again when the console gets it, and while the kernel is still changing over. */
 	size_t settled     = SETTLES;
+	uint64_t away      = 0;            /* when another terminal came to the front, with --until-off */
 	int whole          = 1;            /* everything is to be drawn */
 	int hush           = screen.map && (state_fd >= 0);       /* keep the console from drawing */
 	uint32_t shown = 0, again = 0;
@@ -661,6 +665,14 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 		{
 			if (strcmp(front, own))
 			{
+				/* Plymouth's shutdown screen, which takes the screen in a moment, or a person who wants to read? */
+				if (until_off && !compositor_has_it(screen.fd) && (!away || (now - away < AWAY)))
+				{
+					away = away ? away : now;
+					pause_ms(TICK);
+					continue;
+				}
+
 				why = "another terminal is in front";
 				break;
 			}
@@ -669,6 +681,7 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 			own = "";
 		}
 
+		away = 0;
 		if (whole)
 		{
 			whole = !draw(&screen, cover, frame, 0, 0, head->width, head->height);
@@ -679,7 +692,8 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 			shown = frame;
 		}
 
-		if (hush && !whole && !console_quiet(state_fd, 1))
+		/* (With --until-off a compositor that takes the screen may wake the console: the shutdown was called off.) */
+		if (hush && !whole && !taken && !console_quiet(state_fd, 1))
 		{
 			hush = 0;
 		}
@@ -698,12 +712,14 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 		pause_ms((!taken && (rest > TICK)) ? TICK : rest);
 	}
 
-	if (until_off)
+	if (!compositor_has_it(screen.fd))
 	{
-		*quiet = 0;                        /* nobody gives it back */
-	} else if (!compositor_has_it(screen.fd))
-	{
+		/* (With --until-off as well: whoever is still here after two minutes, or looks at another terminal, wants to
+		 * read what the computer is waiting for.) */
 		console_quiet(state_fd, 1);        /* from 1 to 0 the console draws its text anew, over the picture */
+	} else if (until_off)
+	{
+		*quiet = 0;                        /* the shutdown screen has it: nobody gives it back */
 	}
 
 	if (*quiet)

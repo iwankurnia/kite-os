@@ -539,12 +539,12 @@ def test_the_console_may_be_kept_from_drawing_by_the_group_video_only():
 
 
 def test_the_console_is_not_given_back_while_the_computer_goes_off():
-    """--until-off: neither at the limit nor when the program is ended with all others may the text come up."""
+    """--until-off: not when the program is ended with all others, and not while the shutdown screen has the screen."""
     splash = read(SRC, "src", "kite-splash.c")
     assert "if (taken && *quiet && !until_off)" in splash and "if (hush && !until_off && (now - begun >= QUIET))" in splash
     assert "if (*quiet && !until_off)" in splash[splash.index("This one only waits"):]
-    end = splash[splash.index("if (until_off)\n"):]
-    assert end.index("*quiet = 0;") < end.index("console_quiet(state_fd, 1);")
+    draw = read(SRC, "tests", "kite-splash-draw.c")                     # what it does is tried there
+    assert "until_the_end();" in draw[draw.index("int main("):]
 
 
 def test_the_picture_is_drawn_again_when_the_console_gets_the_screen():
