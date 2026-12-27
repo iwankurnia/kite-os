@@ -192,7 +192,8 @@ def call():
     if told.startswith(b"locked"):
         return 0
     print("kite-lock: the screen could not be locked (see ~/.local/state/kite/lock.log)", file=sys.stderr)
-    if told.startswith(b"failed"):
+    from kitelock import covered
+    if told.startswith(b"failed") and not covered.noted():      # (noted: the compositor has locked, only its page is not there)
         say_open()
     return 1
 

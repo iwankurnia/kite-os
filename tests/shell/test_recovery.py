@@ -899,6 +899,21 @@ def test_lock_watcher_before_the_screen_is_locked(lock, tmp_path, monkeypatch, h
     os.close(caller_read)
 
 
+@pytest.mark.parametrize("word, noted, said", [(b"failed", False, True), (b"failed", True, False), (b"refused", False, False),
+                                               (b"", False, False), (b"locked", True, False)])
+def test_whoever_asked_hears_that_the_screen_is_open(lock, tmp_path, monkeypatch, word, noted, said):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    from kitelock import covered
+    monkeypatch.setattr(covered, "noted", lambda: noted)
+    monkeypatch.setattr(lock, "lock_state", lambda: None)
+    heard = []
+    monkeypatch.setattr(lock, "say_open", lambda: heard.append(1))
+    monkeypatch.setattr(lock.subprocess, "Popen", lambda argv, **_k: os.write(int(argv[-1]), word))
+    assert lock.call() == (0 if word == b"locked" else 1)
+    assert bool(heard) == said
+
+
 def test_a_second_kite_lock_waits_for_the_first(lock, tmp_path, monkeypatch):
     """The first may be at its third lock screen: a second watcher beside it would only be refused."""
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
