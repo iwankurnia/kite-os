@@ -179,10 +179,10 @@ def test_damaged_data_never_raises(which):
 
 def memory(work):
     tracemalloc.start()
-    begun = time.monotonic()
+    begun = time.process_time()         # its own time: how busy the computer is besides says nothing
     try:
         kept = work()
-        return tracemalloc.get_traced_memory()[1], time.monotonic() - begun, kept
+        return tracemalloc.get_traced_memory()[1], time.process_time() - begun, kept
     finally:
         tracemalloc.stop()
 
