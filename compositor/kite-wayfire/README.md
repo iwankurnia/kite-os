@@ -34,7 +34,7 @@ takes a window without turns for hidden by itself.
 IPC: `kite-away/expect, put, bring, keep, close, list, watch`, all in docs/WEBAPPS-SHARED.md. Tests:
 tests/away-rules.cpp; tests/film/away.py (`away`, `away_screens`, `seen_again`, `picked`, `away_crowd`), and requests to
 it among those of `hostile` and `crowd`. Built with `-DKITE_REST_TRACE` it logs how old each picture is of a page that
-draws the time.
+draws the time (tests/film/age.html).
 
 ## The phone's lessons (0.5.43, 2026-12-26)
 

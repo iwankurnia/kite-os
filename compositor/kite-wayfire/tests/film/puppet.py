@@ -43,11 +43,12 @@ LAYERS = {"background": 0, "bottom": 1, "top": 2, "overlay": 3}
 class Client:
     def __init__(self, folder):
         self.wl, self.xdg, self.vp, self.sl, self.ti, self.idle, self.act, self.deco, self.layer, self.foreign = protocols(folder)
-        self.names, self.outputs = {}, []
+        self.names, self.outputs, self.no_more = {}, [], set()
         self.display = Display()
         self.display.connect()
         self.registry = self.display.get_registry()
         self.registry.dispatcher["global"] = self._global
+        self.registry.dispatcher["global_remove"] = self._gone
         self.display.roundtrip()
         self.compositor = self.bind(self.wl.WlCompositor, 4)
         self.shm = self.bind(self.wl.WlShm, 1)
@@ -79,6 +80,13 @@ class Client:
         self.names[interface] = (name, version)
         if interface == "wl_output":
             self.outputs.append(name)
+
+    def _gone(self, _registry, name):
+        """A screen has gone: "the" screen is one that is left."""
+        self.no_more.add(name)
+        left = [n for n in self.outputs if n not in self.no_more]
+        if name in self.outputs and left:
+            self.names["wl_output"] = (left[-1], self.names["wl_output"][1])
 
     def bind(self, cls, version):
         if cls.name not in self.names:

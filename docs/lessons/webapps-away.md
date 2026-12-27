@@ -17,9 +17,9 @@ made in compositor/kite-wayfire/README.md. Filmed (tests/film/away.py), with the
 ## What was learnt
 - **Brave 159 is told and does not hide the page.** It answers the state, `visibilityState` stays "visible". Chromium's source: the state reached only the frame source until 159; from **160** on "WaylandWindowOcclusion" (on by default) makes
   it, or three seconds without a turn to draw, hide the page. So design point 5 comes true with the Brave made from Chromium 160, without a change of ours. GTK 4.18 hears it today (`GtkWindow:suspended`).
-- **Until then it saves nothing in Brave.** Processor time of a page that moves 400 circles (desk, software of the laptop, % of one core, Brave / Wayfire): seen 24 to 31 / 5 to 6; minimised before this work 0.5 / 0; minimised now 0.7 / 0; away 1.1 / 0,
-  and 0.7 / 0 in another run. No turn to draw already stops the drawing. What goes on is what the page does by timers: a script that never rests took 80 to 90 before and now. That is what Chromium 160 will cut down.
-- What goes on in a minimised Brave window (15 s and more each): sound (its clock runs on), a download (the same rate), messages from the server (0 to 1 ms), timers at full speed, recording of a canvas and a tone (as many bytes as when it is seen;
+- **Until then it saves nothing in Brave.** Processor time of a page that moves 400 circles (desk, software of the laptop, % of one core, Brave / Wayfire): seen 24 to 31 / 5 to 6; minimised before this work 0.5 / 0; minimised now 0.7 / 0; away 1.1 / 0.
+  No turn to draw already stops the drawing. What goes on is what the page does by timers: a script that never rests took 80 to 100 before, 90 now. That is what Chromium 160 will cut down.
+- What goes on in a minimised Brave window (10 s and more each): sound (its clock runs on), a download (the same rate), messages from the server (0 to 1 ms), timers at full speed, recording of a canvas and a tone (as many bytes as when it is seen;
   this stands for a call: a real WebRTC connection found no address in the desk, which has no network). **All of it has to be looked at again with Chromium 160**, where the page is hidden: timers once a second, after five minutes once a minute.
 - **Brave keeps up to three finished pictures from before it was minimised** and hands them in one a turn: one saw 50 to 60 ms of old picture whenever a window came back, in every release until now. Measured by a page that draws the time in black and
   white squares, read back at each commit (`-DKITE_REST_TRACE`). Given its turns at once, all three are through in 2 to 5 ms, and the new one is there 10 to 26 ms after the window was asked for; the movement begins then. A window that draws nothing
@@ -36,7 +36,7 @@ made in compositor/kite-wayfire/README.md. Filmed (tests/film/away.py), with the
 Nothing runs. One timer for a second when a window is minimised or put away; one of at most 200 ms when it is back. A static window comes back 60 ms later than before.
 
 ## Not done, and what only real hardware or the next Brave shows
-- A Brave from Chromium 160 or later was not tried: is the first new picture whole, or empty for a moment? `NOTHING` and `AT_MOST` in `fresh_t` are the numbers to change; page `x.html` of the trace is described in the README.
+- A Brave from Chromium 160 or later was not tried: is the first new picture whole, or empty for a moment? `NOTHING` and `AT_MOST` in `fresh_t` are the numbers to change; the page is tests/film/age.html.
 - The Chromebook (N4020): whether 200 ms are enough for Brave there; it is shown with its old picture otherwise, as ever.
 - A real call and real push messages while the window is away.
 - A page that asks "Leave site?" when it is really closed does so unseen; the shell has to bring it back (docs/WEBAPPS-SHARED.md).
