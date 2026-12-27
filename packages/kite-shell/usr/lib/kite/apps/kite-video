@@ -156,6 +156,7 @@ def make_app():
             self.pending = None            # what to do once the file is ready: {"start", "play"}
             self.subs = []                 # subtitle files found beside it (and opened)
             self.sub_tracks = {}           # of those with pictures: ([(language, number)], the first one's number)
+            self.sub_bad = set()           # (file, language) in which nothing can be read
             self.sub_file = None           # the one that is chosen: picfile.PictureFile or substream.WordsFile
             self.sub_track = 0             # or this one of the film's own
             self.shape_of = None           # the pad whose shape is followed
@@ -478,6 +479,7 @@ def make_app():
             self.pic_view.hide()                        # until there is one
             if not again:
                 self._hide_chip()                       # what it says is of another film
+                self.sub_bad = set()
                 self.subs, self.sub_tracks, self.sub_track = videodata.find_subtitles(path), {}, 0
                 self._read_tracks(self.subs)
                 self._use_file(self.subs[0] if self.subs else None)
@@ -617,7 +619,7 @@ def make_app():
                                 lambda s=sub: self.use_subtitle_file(s))
                     continue
                 found, _first = self.sub_tracks.get(sub) or ([("", None)], None)
-                for language, number in found:
+                for language, number in self._languages(sub, found):
                     self._radio(box, videodata.picture_label(self.path, sub, language, len(found) > 1),
                                 mine is not None and number in (mine.number, None),
                                 lambda s=sub, n=number: self.use_subtitle_file(s, n), True)
@@ -669,15 +671,25 @@ def make_app():
                 else substream.WordsFile(sub, self._subtitles_came)
             self._sync_wanted()
 
+        def _languages(self, sub, found):
+            """Those of a file's languages (FOUND) that nobody saw to be unreadable."""
+            return [(language, number) for language, number in found if (sub, number) not in self.sub_bad]
+
         def _file_failed(self):
             """Nothing can be read in the file that was chosen (or lay beside the film): it is said, and the film's own come back."""
-            sub = self.sub_file.path
+            sub, number, reader = self.sub_file.path, self.sub_file.number, getattr(self.sub_file, "reader", None)
             name = names.base(sub)
+            self.sub_bad.add((sub, number))
+            others = self._languages(sub, reader.tracks()[0]) if reader is not None else []
             if sub.lower().endswith(".idx") and picfile.beside(sub, ".sub") is None:
                 text = "%s cannot be shown without its .sub file, which is not there" % name
+            elif others:                                # one language of several: the others stay in the menu
+                language = next((videodata.language_name(code) for code, n in reader.tracks()[0] if n == number), "") or "chosen"
+                text = "The %s subtitles in %s cannot be read" % (language, name)
             else:
                 text = "No subtitles can be read in %s" % name
-            self.subs = [s for s in self.subs if s != sub]
+            if not others:
+                self.subs = [s for s in self.subs if s != sub]
             self._use_file(None)
             if self.chip.get_visible() and self.chip_again.get_visible():
                 self._show_chip(self.chip_label.get_text() + "\n" + text)

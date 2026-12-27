@@ -23,6 +23,7 @@ SIDE, PIXELS = 4096, 4096 * 2304        # the largest canvas, and the most pixel
 OBJECTS = 64                            # of one epoch (Blu-ray), regions and objects of a page (television)
 STORED = 16 << 20                       # bytes of packed objects that are kept
 PARTS = 16                              # of one picture
+TOUCH = SECOND // 4                     # words that go no further into the next ones end where those begin
 LOW, HIGH = 6, 3                        # lines of words that are on together, at the foot and at the top
 SEQUENCES = 512                         # changes in one subtitle of a DVD, or pictures in one packet
 WORK, STRINGS = 64 << 20, 192 << 10     # pixels handled for one packet; bytes of television's packing
@@ -86,11 +87,13 @@ class Picture:
 class Words:
     """Words that are on: LOW at the foot, HIGH at the top (signs, what was asked to stand there); a line each, with Pango's
     markup if it is any."""
-    __slots__ = ("low", "high")
+    __slots__ = ("low", "high", "piece")
     parts = ()
 
-    def __init__(self, text, top=False):
-        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+    def __init__(self, text, top=False, piece=False):
+        """PIECE: so short, with a place of its own, that it may be a letter or a syllable of a line that is animated."""
+        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
+        self.piece = piece
         self.low, self.high = ((), (text,)) if top else ((text,), ())
 
     @classmethod
@@ -823,7 +826,9 @@ class Timeline:
         step = self.steps[i - 1] if i else None
         change = after.start if after else None
         if step is not None and isinstance(step.picture, Words):
-            on = [s for s in self.steps[self._first(now):i] if s.end > now]
+            on = self._apart([s for s in self.steps[self._first(now):i] if s.end > now])
+            if any(s.picture.piece for s in on) and self._pieces(i, now):
+                on = [s for s in on if not s.picture.piece]
             if not on:
                 return None, after, change
             ends = min(s.end for s in on)
@@ -835,6 +840,20 @@ class Timeline:
             elif change is None or step.end < change:
                 change = step.end
         return (step if step is not None and step.picture else None), after, change
+
+    @staticmethod
+    def _apart(on):
+        """Without the lines that only just touch the next one: files are often careless there, and two lines for a moment
+        are a flash. A line around another, and two that are said together, stay."""
+        last = {bool(s.picture.high): s for s in on}
+        return [s for s in on for next_ in (last[bool(s.picture.high)],)
+                if not (s.start < next_.start and s.end - next_.start < TOUCH and next_.end > s.end)]
+
+    def _pieces(self, i, now):
+        """Is a line put together from letters or syllables around NOW (step I)? It would be a column of them."""
+        near = [s.picture.text or "".join(s.picture.high) for s in self.steps[max(0, i - 24):i + 24]
+                if isinstance(s.picture, Words) and s.picture.piece and abs(s.start - now) < 3 * SECOND]
+        return len(near) >= 5 or sum(len(text) <= 2 for text in near) >= 3
 
     def _first(self, now):
         """The number of the first step that can still be on."""
@@ -848,11 +867,10 @@ class Timeline:
     def forget(self, now):
         """What was over before NOW."""
         i = bisect.bisect_right(self.starts, now) - 1
-        if self.longest:
-            i = min(i, next((n for n in range(self._first(now), i) if self.steps[n].end > now), i))
         if i > 0:
             self.size -= sum(map(self._bytes, self.steps[:i]))
-            del self.steps[:i], self.starts[:i]
+            still = [s for s in self.steps[:i] if s.end is not None and s.end > now] if self.longest else []     # (words only)
+            self.steps[:i], self.starts[:i] = still, [s.start for s in still]
 
 
 # ----------------------------------------------------------------- place --

@@ -76,6 +76,45 @@ def test_lines_that_are_on_together():
     assert len(known.steps) == 1
 
 
+def test_lines_that_only_touch_do_not_flash():
+    """End 3.08 s, the next one from 3.00 s: files are full of it, and both stood there for a moment."""
+    steps = subwords.subrip("1\n00:00:01,000 --> 00:00:03,080\none\n\n2\n00:00:03,000 --> 00:00:05,000\ntwo\n\n"
+                            "3\n00:00:04,000 --> 00:00:07,000\nsaid with it\n\n4\n00:00:08,000 --> 00:00:09,000\n- both\n\n5\n00:00:08,000 --> 00:00:09,000\n- of them\n")
+    assert [on(steps, t)[0][0] for t in (2.9, 3.04, 4.9, 6, 8.5)] == [("one",), ("two",), ("two", "said with it"), ("said with it",), ("- both", "- of them")]
+    assert on(steps, 3.04)[1] == 4 * S
+
+
+def test_a_long_line_does_not_keep_the_short_ones_that_are_over():
+    known = picsub.Timeline(100)
+    known.add([picsub.Step(0, picsub.Words("a sign", True), 600 * S)])
+    for n in range(1, 3000):
+        known.forget(n * S // 10)
+        assert known.add([picsub.Step(n * S // 10, picsub.Words("line %d" % n), (n + 1) * S // 10)])
+    assert len(known.steps) < 5 and on(known.steps, 299.95)[0] == (("line 2999",), ("a sign",))
+
+
+def test_animated_letters_are_no_column():
+    letters = "".join(line(r"{\pos(%d,40)\fad(9,9)}%s" % (n * 9, c), 2 + n * 0.1, 5, "Sign") for n, c in enumerate("karaoke"))
+    parts = "".join(line(r"{\pos(%d,40)}%s" % (n * 9, c), 2 + n * 0.1, 5, "Sign") for n, c in enumerate(("ki", "mi", "no", "koto", "ga")))
+    said = line("what is said", 1, 6)
+    for pieces in (letters, parts):
+        steps = subwords.Styled().file(HEAD + said + pieces)
+        assert [on(steps, t)[0] for t in (2.1, 3, 4.9)] == [(("what is said",), ())] * 3
+    alone = subwords.Styled().file(HEAD + said + line(r"{\pos(9,40)}BAR", 2, 5, "Sign") + line(r"{\pos(9,90)}No", 2, 5, "Sign"))
+    assert on(alone, 3)[0] == (("what is said",), ("BAR", "No"))
+
+
+def test_subrip():
+    text = ("\n\n1\n00:00:01,000 --> 00:00:09,000\n<font color=\"#ff0000\">the <b>long</b></font> one\n\n2\n00:00:02,000 --> 00:00:03,000  X1:1 X2:2\n{\\an8}inside\n\n"
+            "00:00:04.500-->00:00:05.000\n12\n\nwith a gap <i>& no end\n3\n0:00:10,0 --> 0:00:11,0\nEstrag&oacute;n &lt;3 a < b </i>\n\n4\n00:00:13,000 --> 00:00:12,000\nback\n")
+    for file in (text, text.replace("\n", "\r\n"), text.rstrip()):
+        steps = subwords.subrip(file)
+        assert [(s.start / S, s.end / S, s.picture.low or s.picture.high) for s in steps] == [
+            (1, 9, ("the <b>long</b> one",)), (2, 3, ("inside",)), (4.5, 5, ("12\nwith a gap <i>&amp; no end</i>",)), (10, 11, ("Estragón &lt;3 a &lt; b",))]
+        assert on(steps, 2.5)[0] == (("the <b>long</b> one",), ("inside",)) and on(steps, 6)[0][0] == ("the <b>long</b> one",)
+    assert subwords.subrip("no such file") == [] and subwords.clean("<i><b>x</i></b> &eacute;") == "<i><b>x</b></i> é"
+
+
 def test_too_many_lines_are_a_few():
     steps = [picsub.Step(S + n, picsub.Words("line %d" % n, n % 2), 9 * S) for n in range(5000)]
     known = picsub.Timeline(9999)
@@ -113,8 +152,8 @@ intro
 00:00:11.000 --> 00:00:14.000 line:85%,end
 <lang en><b>low</b></lang>
 
-00:00:16.000 --> 00:00:18.000 line:10%
-high
+00:00:16.000\t-->\t00:00:18.000\tline:10%
+h&iacute;gh
 """
 
 
@@ -122,7 +161,7 @@ def test_web_subtitles():
     for text in (WEB, WEB.replace("\n", "\r\n")):
         steps = subwords.Web().file(text)
         assert [on(steps, t)[0] for t in (3, 8, 12, 17)] == [
-            ((), ("We are in New York City",)), (("- <i>Tom &amp; Jerry</i>\n- second line",), ()), (("<b>low</b>",), ()), ((), ("high",))]
+            ((), ("We are in New York City",)), (("- <i>Tom &amp; Jerry</i>\n- second line",), ()), (("<b>low</b>",), ()), ((), ("h\u00edgh",))]
         assert len(steps) == 4
     words = subwords.Web(headed=True).feed(b"intro\nline:0 align:start\n<v A>one\ntwo", S, S)[0].picture      # as ffmpeg has it
     assert (words.low, words.high) == ((), ("one\ntwo",))
@@ -160,6 +199,31 @@ def test_letters_are_guessed(name):
     for turn in (1, 40):
         text = "".join("%d\r\n00:00:%02d,000 --> 00:00:%02d,500\r\n%s\r\n\r\n" % (n + 1, n, n, TEXTS[name]) for n in range(turn))
         assert subwords.decoded(text.encode(name)) == text
+
+
+ORDINARY = {
+    "cp1252": ["¶¶ la la la ¶¶|Hello there, what is it?|¶¶", "Wait –– no!|I…… do not know", "“Hello,” she said. “It’s me…”|– Yes. – No.|café", "Dov’è",
+               "Dov’è andato? È già l’età dell’oro.|Perché c’è così poca città?", "« Où est-elle ? »|L’été, à l’école… «»|Ça m’étonne ¶¶",
+               "„Schöne Grüße“ – ÄÖÜß|Er heißt Jürgen…", "¿¡Qué!? ¡¡Año!!|«¿Qué pasó, señor?»", "¶¶|“…”|––", "Tere õhtust, mis sa teed?|Šokolaad on žürii töö, nõu ja jõud.",
+               "Það er gott að sjá þig.|Hvað ertu að gera? Ég veit það ekki.", "Não, não é possível. As ações são três.|Você está aí, irmã?"],
+    "cp1250": ["Jó napot! Hogy vagy? Őszintén szólva jól.|Nem tudom, mi történt az esőben, a tűz előtt.", "Bună ziua, ce mai faci? Nu ştiu.|Aşa că am plecat în oraş şi ţara.",
+               "Cześć, jak się masz?|Nie wiem, może później."],
+    "cp1254": ["Günaydın, nasılsın?|Bilmiyorum, şimdi değil."], "cp1253": ["Καλημέρα, τι κάνεις;|Δεν ξέρω."],
+    "cp1251": ["Привет, как дела?|Я не знаю.", "Привет, как дела?|Hello, how are you today?|Я не знаю.|I do not know."],
+    "cp949": ["안녕하세요, 이게 뭐예요?|나는 몰라요."], "cp932": ["こんにちは、元気ですか。|何も分かりません。"], "euc_jp": ["こんにちは、元気ですか。|何も分かりません。"],
+    "gb18030": ["你好，今天怎么样？|我不知道。", "你好", "你好，今天怎么样？|Hello, how are you today?|我不知道。|I do not know."], "big5hkscs": ["你好，今天怎麼樣？|我不知道。", "你好"],
+}
+
+
+@pytest.mark.parametrize("name", ORDINARY)
+def test_ordinary_files_keep_their_letters(name):
+    """An English film with "¶¶" for a song got Korean signs (audit, 27 December 2026)."""
+    def file(lines):
+        return "".join("%d\n00:%02d:%02d,000 --> 00:%02d:%02d,500\n%s\n\n" % (n + 1, n // 60, n % 60, n // 60, n % 60, line) for n, line in enumerate(lines))
+    for lines in ORDINARY[name]:
+        lines = lines.split("|")
+        for text in (file(lines), file(lines * 60)) + ((file(lines + ["And an <i>ordinary</i> line."] * 200),) if name in ("cp1252", "cp1250", "cp1254") else ()):
+            assert subwords.decoded(text.encode(name)) == text
 
 
 def test_letters_that_say_what_they_are():

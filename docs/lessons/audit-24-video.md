@@ -60,3 +60,54 @@ Of what was so in the released app: `{\an8}` stands at the top, a bare "&" is on
 films made by both looked at): GStreamer's demuxer calls it "unknown" and playbin lets it fall, so the track gets the name of plain words before playbin sees it (`substream.name_tracks`; DVB pictures in .mkv the same way). `.vtt` files are read by ourselves:
 who speaks, classes and times are left out, `line:` near the top goes to the top. **A jump reads the seconds before it only when the jumping has stopped** (0.7 s after the last of several), and a look that is under way ends at the next jump: eight quick jumps, two looks.
 The test by ffmpeg itself is passed over in the tests' container, which has none; it was run in one that has. **Stays:** the first picture of ffmpeg's .vob after a paused start (not looked into).
+
+## Second look (27 December 2026, at 168d5844)
+By the auditor of the first look, with the same reproductions, not from the commit messages; the released app beside it again. **All ten hold, 3 not for .srt files beside a film (13). 11 and 12 are worse than the released app and should be mended before the release.**
+
+| | | |
+|---|---|---|
+| 1 | holds | 600 looks back in a row: 4 open files before and after; .vob, .ass, .webm, .m2ts too. In the app 600 jumps through four kinds of film, 501 of them read back: 35 before, 35 after |
+| 2 | holds | The same .idx: 0.3 s of work, then none; paused 0 ms a second |
+| 3 | holds in .mkv, .webm, .ass, .vtt | 5 to 9 s with 6 to 7 s inside: both, then the long one again, also after jumps to 8 and 6.5 s. Not in .srt beside a film: 13 |
+| 4 | holds | Drawing left out, the sentence stays, the sign is at the top; beside a film and inside one |
+| 5 | holds | 1.333, then 1.778 in the same recording |
+| 6 | holds | 10 MB after 20 pictures (-155 before) |
+| 8 | holds | Said for a lonely .idx, a damaged .srt and the .idx of 2; the film's own come back. But see 16 |
+| 9 | holds | The packet of tiny objects 0.01 s. A .sub of 286 MB in packets of 20 bytes still takes 20 s, but ends when nobody wants it |
+| 10 | holds | Nine of ten small files right; two Chinese signs alone came out Korean |
+
+### New
+| | How bad | What |
+|---|---|---|
+| 11 | medium, **worse than released** | **English files with "¶¶", "––" or "……" get Korean signs**: "¶¶ la la la ¶¶" is shown as "떰 la la la 떰". Also in a whole film of 1,200 lines, when these are its only letters beyond ASCII; with some curly quotes and an "é" it was right. Also "Dov’è" alone in a file. Cause: subwords.py:41, `_asian` believes even one pair. Mend: Korean, Chinese and Japanese only with some ten *different* pairs, or when most of the words are of them; pairs of twice the same byte do not count. Icelandic of six lines became Turkish ("Þ" as "Ş"); a longer text was not tried |
+| 12 | low to medium, **worse than released** | **Ordinary .srt files whose lines overlap a little flash**: end 3.08 s, next beginning 3.00 s: for 80 ms both lines stand, then the lower one drops. The released app simply changed the line. Files like that are common. Cause: `Timeline.at` in picsub.py. Mend: a line that goes less than about 0.25 s into the next one ends where that begins |
+| 13 | low, as released | **In a .srt beside a film, a line that begins and ends inside another never comes** (1 to 9 s, 2 to 3 s, 4 to 5 s: only the first). GStreamer's reader drops it before we see it. Mend: read .srt ourselves, as .vtt is now |
+| 14 | low, slow disks | **A look back that runs out of its 3 s is taken as whole**: a picture whose end was not read yet is put up, and stays until the next. With the time cut to 0.02 to 0.035 s, about one in six looks at a .m2ts said "on" for what had ended half a second before; once so with the full 3 s, on a busy laptop. Cause: substream.py:394. Mend: None when the time ran out before the end |
+| 15 | low | Karaoke with an event for each letter (common in openings) stands as a column of the last three letters at the top. Mend: leave out signs of one or two letters when several are on |
+| 16 | low | One damaged language of an .idx takes the whole file out of the menu, the good language too (kite-video:680). Mend: only that language |
+| 17 | low, seldom | `Timeline.forget` stops at a line that is on for minutes: with a sign of 590 s and 12 short ones a second the 4,096 places are full after 342 s and the next lines are lost. Tried with the timeline alone, not with a film. Mend: forget each line that is over, not only the first ones |
+| 18 | low, as released | A .vtt cue with tabs around its times is lost; names such as `&eacute;` are shown as they are |
+
+### Held
+- **Ordinary words against the released app:** .srt beside a film, text in .mkv and .mp4, sound only: the same lines within 0.05 s, but for lines that are on together (more is shown now) and "&", which no longer shows tags.
+- **After ONE jump a line that has to be read back comes after 0.27 to 0.30 s, as released.** A second jump within 0.7 s of the first: 0.73 s, released 0.28; that is the price of reading less.
+- WebVTT in .webm and .mkv: right lines and times, also nested. In a .vtt: title, STYLE, REGION, NOTE, names of cues, hours missing, `line:`, who speaks, classes, times within a line.
+- .ass: slanted, karaoke within a line, remarks, two speakers, a sign that moves 24 times a second (one steady line). 20,000 signs: read in 0.5 s; playing with 20 changes a second 203 ms a second, 28 without subtitles.
+- Letters: 25 of 29 languages right in a file of three to seven lines; wrong were Icelandic, Estonian, Hungarian and Romanian. All others in Windows-1252 right.
+- Paused: 0 ms and 0 wake-ups (words, signs, DVD). 1,000 random actions, 38 films, among them another film while one is read: always an answer, no traceback, 18 threads, 35 open files.
+- Tests: 126 passed, 2 passed over (no ffmpeg here).
+
+## The second look's 11 to 18 and 3, mended by the builder (8d3d91dc)
+Each with a test that was seen to fail without the mend; 16 was also looked at on a desk (its test only reads the code).
+| | |
+|---|---|
+| 11 | An encoding of two bytes a letter needs ten different signs that are a good part of the text (or a text of hardly anything else), and a seventh of them must be the language's commonest; the same byte twice is no sign. Greek, Cyrillic and the like need whole words of high bytes. 29 made-up files in 17 kinds of letters, each short, long and (Latin ones) with 20 plain lines more: all right, Icelandic, Estonian, Hungarian and Romanian too |
+| 12 | A line that goes less than 0.25 s into the next one ends where that begins. Lines around others and lines said together stay |
+| 13, 3 | `.srt` is read by ourselves (`subwords.subrip`): lines inside others come, blank lines within one and missing numbers too. GStreamer reads only the other kinds, and an .srt in which nothing was found |
+| 14 | A look back that ran out of its time says nothing |
+| 15 | Pieces of at most four letters with a place of their own are left out when several come within three seconds; one or two short signs stay |
+| 16 | Only the language that cannot be read leaves the menu, and is named |
+| 17 | Every line that is over is forgotten, not only the first ones |
+| 18 | Tabs around the times; `&eacute;` and all other names are letters, in .srt too |
+
+Still a guess: a file of a few words, and Cyrillic that is hardly any words ("la la").

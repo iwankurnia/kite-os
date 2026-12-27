@@ -221,6 +221,27 @@ def test_a_look_back_ends_when_nobody_wants_it(films):
         player.close()
 
 
+def test_a_look_back_that_ran_out_of_time_says_nothing(films, monkeypatch):
+    """What it had read so far may be over by then: a picture whose end was not read yet was put up."""
+    player = Player(films["pgs.m2ts"])
+    stream = player.choose(0).id
+    player.close()
+    real = time.monotonic
+    whole = substream.before(films["pgs.m2ts"], stream, 9.5)
+    assert whole is not None and whole[0][-1].picture is None            # over since 9 s
+    late = []
+
+    class Clock:                                        # the time runs out as soon as the reading begins
+        @staticmethod
+        def monotonic():
+            return real() + (1000 if late else 0)
+    monkeypatch.setattr(substream, "time", Clock)
+    seek = Gst.Pipeline.seek
+    monkeypatch.setattr(Gst.Pipeline, "seek", lambda *a: late.append(1) or seek(*a))
+    monkeypatch.setattr(substream.picsub.Pgs, "feed", lambda *_a: time.sleep(0.05) or [])
+    assert substream.before(films["pgs.m2ts"], stream, 9.5) is None and late
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg here")
 @pytest.mark.parametrize("ending", ("webm", "mkv"))
 def test_web_subtitles_by_ffmpeg(tmp_path, ending):

@@ -221,6 +221,8 @@ def test_a_shape_that_changes_and_a_file_that_cannot_be_read():
     assert 'pad.connect("notify::caps"' in follow and "self.pic_view.set_film(" in follow and code.count("self._follow_shape()") == 2
     due = code[code.index("def _subtitles_due("):code.index("def _subtitles(")]
     assert "self.sub_file.failed" in due and "self._file_failed()" in due
+    failed = code[code.index("def _file_failed("):code.index("def _source(")]       # one bad language leaves the others in the menu
+    assert "if not others:\n                self.subs = " in failed and code.count("self._languages(sub, ") == 2
 
 
 def test_words_are_put_over_the_controls_outside_the_layout():

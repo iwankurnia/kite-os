@@ -383,9 +383,9 @@ def before(path, stream, seconds, stop=None, back=BACK):
                              max(0, at - int(back * Gst.SECOND)), Gst.SeekType.SET, at + Gst.MSECOND):
             return None
         pipeline.set_state(Gst.State.PLAYING)
-        while time.monotonic() < ends and bus.timed_pop_filtered(20 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS) is None:
-            if stop is not None and stop():
-                return None
+        while bus.timed_pop_filtered(20 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS) is None:
+            if time.monotonic() >= ends or (stop is not None and stop()):
+                return None                             # not read to the end: what seems to be on may be over
     finally:
         pipeline.set_state(Gst.State.NULL)
         for handler in handlers:
@@ -438,8 +438,9 @@ class WordsFile:
             return subwords.Styled().file(text)[:LINES]
         if ending(self.path) == ".vtt":
             return subwords.Web().file(text)[:LINES]
-        if not text.strip("\0 \r\n\t"):
-            return []
+        steps = subwords.subrip(text)[:LINES] if ending(self.path) == ".srt" else []
+        if steps or not text.strip("\0 \r\n\t"):
+            return steps
         file, source, sink = (Gst.ElementFactory.make(name) for name in ("giostreamsrc", "decodebin", "appsink"))
         if file is None or source is None or sink is None:
             return []
