@@ -28,11 +28,11 @@ WINDOW_ID = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$")
 OFF, TIMES, ALWAYS = "off", "times", "always"
 EVERY = (5, 15, 30, 60)                 # minutes between checks
 LONGEST = (1, 3, 5)                     # minutes a check may take
-SAVER = ("rare", "off")                 # in Battery saver: twice as rare, or not at all
+SAVER = ("", "rare", "off")             # in Battery saver: as suits it (rules.saver), twice as rare, or not at all
 DEFAULTS = {
     "name": "", "url": "", "scope": "", "colour": "", "created": 0,
     "icon": "", "icon_kind": "letter",  # a file of ours or a name of the theme's; theme, site, own, letter
-    "background": OFF, "every": 15, "longest": 3, "saver": "rare", "metered": False,
+    "background": OFF, "every": 15, "longest": 3, "saver": "", "metered": False,
     "notifications": True, "looked_up": True,
 }
 _CHOICES = {"background": (OFF, TIMES, ALWAYS), "every": EVERY, "longest": LONGEST, "saver": SAVER,
@@ -90,6 +90,14 @@ def clean(text, most=200):
     return text if len(text) <= most else text[:most - 1].rstrip() + "…"
 
 
+def whole(text):
+    """TEXT from a stranger as it may go anywhere (a file, the bus, the screen), line breaks and all: half a character
+    (sites cut previews by length, and an emoji in two) becomes a sign for it, control signs and those that turn the
+    direction of what follows go."""
+    text = str(text or "").encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    return "".join(c for c in text if c in "\n\t" or not (c < " " or "\x7f" <= c < "\xa0" or c in "\u202d\u202e\ufeff"))
+
+
 def new_id(name, taken=()):
     """"WhatsApp Web" -> "whatsapp3f2a": to be recognised in a list of folders."""
     base = unicodedata.normalize("NFKD", (name or "").split(" ")[0]).encode("ascii", "ignore").decode().lower()
@@ -103,6 +111,7 @@ def new_id(name, taken=()):
 # --------------------------------------------------------------- files --
 def write(path, text, mode=0o600):
     """TEXT to PATH, whole or not at all, and only when it is another one. True when it was written."""
+    text = text.encode("utf-8", "replace").decode("utf-8")      # half a character must not keep the rest from being written
     try:
         with open(path, encoding="utf-8") as f:
             if f.read() == text:
@@ -253,7 +262,9 @@ def write_launcher(app):
 
 # ------------------------------------------------------------- the state --
 STATE = {"when": 0, "took": 0, "bytes": 0, "result": "", "messages": 0, "failed": 0, "told": False,
-         "running": "", "started": 0, "tags": {}, "greeted": [], "inside": False}
+         "running": "", "started": 0, "tags": {}, "greeted": [], "inside": False,
+         "count": 0,            # how many unread the site showed last (its title, its badge); -1: nobody knows
+         "proved": False}       # a message or a count has come from it before: it can tell when there is something
 
 
 def state(ident):
@@ -298,7 +309,7 @@ def remove(ident):
             pass
     for folder in (data_dir(ident), cache_dir(ident)):
         shutil.rmtree(folder, ignore_errors=True)
-    for part in ("window", "background", "lock"):
+    for part in ("window", "title", "lock"):
         try:
             os.unlink(os.path.join(run_dir(), "%s.%s" % (ident, part)))
         except OSError:

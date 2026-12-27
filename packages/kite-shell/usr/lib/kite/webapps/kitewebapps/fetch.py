@@ -21,8 +21,13 @@ from urllib.parse import urljoin, urlsplit
 
 from . import store
 
-AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 "
-         "KiteOS-WebApps")
+# The address is asked for as the browser asks when a person opens it: some sites (WhatsApp) answer "400" to anything
+# less, and others give a page for old browsers. AGENT is what is said when the browser itself has not said who it is yet.
+AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+PAGE, MANIFEST, IMAGE = "document", "manifest", "image"
+ACCEPT = {PAGE: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+          MANIFEST: "application/manifest+json,application/json;q=0.9,*/*;q=0.8",
+          IMAGE: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"}
 TRIPS = 8
 EACH, ALL = 12, 40              # seconds: one request, a whole look-up
 
@@ -80,6 +85,7 @@ class Fetcher:
     def __init__(self, proxies=None, bypass=(), clock=time.monotonic, seconds=ALL):
         self.clock, self.end = clock, clock() + seconds
         self.proxies, self.bypass = proxies or {}, tuple(bypass)
+        self.agent, self.hints, self.page = AGENT, {}, ""       # what brave.learn() says; and the page the rest belongs to
         self.public_only = False        # set once the page itself is known to be on the internet
         me = self
 
@@ -105,29 +111,51 @@ class Fetcher:
         proxies = {urlsplit(p).hostname for p in self.proxies.values()}
         return host in proxies or not any(host == b.lower() or host.endswith("." + b.lower().lstrip(".")) for b in self.bypass)
 
-    def get(self, url, most, accept="*/*", part=False):
-        """An Answer, after redirects. MOST bytes; PART: the first MOST bytes are enough."""
+    def headers(self, url, what):
+        """Those of a browser that opens a page (WHAT: PAGE), or that fetches a page's manifest or picture."""
+        head = {"User-Agent": self.agent, "Accept": ACCEPT[what], "Accept-Encoding": "gzip", "Accept-Language": language()}
+        brands = self.hints.get("brands") or []
+        if brands and urlsplit(url).scheme == "https":
+            head.update({"Sec-CH-UA": ", ".join('"%s";v="%s"' % (b.get("brand"), b.get("version")) for b in brands),
+                         "Sec-CH-UA-Mobile": "?0", "Sec-CH-UA-Platform": '"%s"' % (self.hints.get("platform") or "Linux")})
+        if what == PAGE:
+            head.update({"Upgrade-Insecure-Requests": "1", "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-User": "?1",
+                         "Sec-Fetch-Dest": "document"})
+        else:
+            a, b = urlsplit(self.page), urlsplit(url)
+            here = (a.scheme, a.netloc) == (b.scheme, b.netloc)
+            head.update({"Sec-Fetch-Site": "same-origin" if here else "cross-site", "Sec-Fetch-Dest": what,
+                         "Sec-Fetch-Mode": "cors" if what == MANIFEST else "no-cors"})
+        return head
+
+    def get(self, url, most, what=IMAGE, part=False):
+        """An Answer, after redirects. MOST bytes; WHAT it is asked for as; PART: the first MOST bytes are enough."""
+        url = url.split("#")[0]
         for _trip in range(TRIPS + 1):
             if store.web_address(url) is None:
                 raise Failed(ADDRESS, url)
             left = self.end - self.clock()
             if left <= 0:
                 raise Failed(UNREACHABLE, "it took too long")
-            status, headers, body = self._one(url, most, accept, part, min(EACH, left))
+            status, headers, body = self._one(url, most, what, part, min(EACH, left))
             if status in (301, 302, 303, 307, 308) and headers.get("Location"):
                 there = urljoin(url, headers["Location"].strip().encode("latin-1", "replace").decode("utf-8", "replace"))
                 there = quoted(there.split("#")[0])
-                if urlsplit(url).scheme == "https" and urlsplit(there).scheme == "http":
-                    raise Failed(UNSAFE, "it leads from a safe address to an unsafe one")
+                self.may_go(url, there)
                 url = there
                 continue
             kind = headers.get_content_type() if headers.get("Content-Type") else ""
             return Answer(url, status, kind, headers.get_content_charset() or "", body)
         raise Failed(CIRCLES, url)
 
-    def _one(self, url, most, accept, part, seconds):
-        request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": accept, "Accept-Encoding": "gzip",
-                                                       "Accept-Language": language()})
+    @staticmethod
+    def may_go(here, there):
+        """A site may send one on (a redirect, a page that moves on by itself), but not from a safe address to an unsafe one."""
+        if urlsplit(here).scheme == "https" and urlsplit(there).scheme == "http":
+            raise Failed(UNSAFE, "it leads from a safe address to an unsafe one")
+
+    def _one(self, url, most, what, part, seconds):
+        request = urllib.request.Request(url, headers=self.headers(url, what))
         opener = self.through if self.through and self.proxied(urlsplit(url).hostname) else self.direct
         end = self.clock() + seconds
         try:
@@ -173,14 +201,15 @@ class Fetcher:
 
 
 def quoted(url):
-    """An address as a site may write it (spaces, accents in it) as it goes over the wire."""
+    """An address as a site or a person may write it (spaces, accents in it) as it goes over the wire, "#..." and all."""
     from urllib.parse import quote, urlunsplit
     try:
         p = urlsplit(url)
         host = p.netloc
         if any(ord(c) > 127 for c in host):
             host = host.encode("idna").decode()
-        return urlunsplit((p.scheme, host, quote(p.path, safe="/%:@!$&'()*+,;=~-._"), quote(p.query, safe="/%:@!$&'()*+,;=~-._?"), ""))
+        return urlunsplit((p.scheme, host, quote(p.path, safe="/%:@!$&'()*+,;=~-._"), quote(p.query, safe="/%:@!$&'()*+,;=~-._?"),
+                           quote(p.fragment, safe="/%:@!$&'()*+,;=~-._?#")))
     except (ValueError, UnicodeError):
         return ""
 

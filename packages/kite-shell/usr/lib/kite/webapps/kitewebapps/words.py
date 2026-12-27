@@ -40,14 +40,19 @@ def asked(app, why, state):
         return "%s cannot be reached" % app["name"], "Look at your connection, or try again later."
     if state["result"] == rules.SIGNED_OUT:
         return "%s asks for your sign-in" % app["name"], "Open it and sign in: then KiteOS can look for messages."
-    return "Nothing new from %s" % app["name"], ""
+    if state["count"] > 0:
+        return "%d unread in %s" % (state["count"], app["name"]), "As before: no new message came."
+    if state["proved"] and state["result"] == rules.OK:
+        return "Nothing new from %s" % app["name"], ""
+    # Never anything heard from it: whether anybody is signed in there, or whether it tells at all, is not known.
+    return "%s showed no message" % app["name"], "It was looked at for %s. If you are not signed in there, open it and do so." % seconds(state["took"])
 
 
 def failing(app, result):
     """(title, text) after three checks in a row that came to nothing."""
     if result == rules.SIGNED_OUT:
         return "%s wants you to sign in again" % app["name"], "Until then it cannot look for messages in the background."
-    return "%s cannot be reached" % app["name"], "Its last three checks did not get through. KiteOS keeps trying."
+    return "%s cannot be reached" % app["name"], "It did not answer three times in a row. KiteOS keeps trying."
 
 
 def minutes(n):
@@ -89,8 +94,10 @@ def connected(state, clock):
     """The same for an app that stays connected."""
     if state["running"] != "stay":
         return "Not connected now"
+    if state["result"] == rules.OFFLINE:
+        return "Waiting for your connection to come back"
     if state["result"] == rules.UNREACHABLE:
-        return "The site cannot be reached. It is tried again when the connection is back."
+        return "The site does not answer since %s. KiteOS keeps trying." % clock(state["when"])
     if state["result"] == rules.SIGNED_OUT:
         return "Waiting for your sign-in: open the app"
-    return "Connected since %s" % clock(state["started"])
+    return "Connected since %s" % clock(state["when"] or state["started"])

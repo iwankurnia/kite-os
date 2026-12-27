@@ -12,7 +12,10 @@
   const shown = new Map();              // id -> what getNotifications() gives back
   let number = 0;
   const seed = Math.random().toString(36).slice(2, 10);
-  const cut = (v, n) => String(v === undefined || v === null ? "" : v).slice(0, n);
+  const cut = (v, n) => {               // never half a character at the end
+    const s = String(v === undefined || v === null ? "" : v).slice(0, n);
+    return s.toWellFormed ? s.toWellFormed() : s;
+  };
   const here = () => (globalThis.location && location.href) || "";
 
   // the address a message leads to, when it says so in one of the usual ways
@@ -97,6 +100,16 @@
       }
     });
     Object.defineProperty(Real.prototype, "constructor", { value: globalThis.Notification, configurable: true, writable: true });
+  }
+  // the number on the app's icon (unread, mostly)
+  for (const kind of ["Navigator", "WorkerNavigator"]) {
+    const p = globalThis[kind] && globalThis[kind].prototype;
+    if (!p || !p.setAppBadge) continue;
+    p.setAppBadge = function setAppBadge(n) {
+      tell({ k: "badge", id: "", n: arguments.length ? Math.max(0, Math.min(99999, Math.floor(Number(n) || 0))) : 1 });
+      return Promise.resolve();
+    };
+    p.clearAppBadge = function clearAppBadge() { tell({ k: "badge", id: "", n: 0 }); return Promise.resolve(); };
   }
   const Reg = globalThis.ServiceWorkerRegistration;
   if (Reg && Reg.prototype.showNotification) {

@@ -13,13 +13,27 @@ from . import brave, pipe, rules, send, store
 
 EXCEPT_WORKERS = [{"type": "service_worker", "exclude": True}, {}]      # those come to us from the browser itself
 DENIED = ("audioCapture", "videoCapture", "geolocation", "displayCapture", "midi", "nfc")
-LOADING = 45                    # s until the page must have begun to answer
+LOADING = 45                    # s until the page must have begun to answer (a check: its whole time)
+SETTLED = 15                    # s after a page has come: by then it shows a sign-in when it wants one
+TRY_AGAIN = (60, 300, 900)      # s between two tries of a connection whose site does not answer; the last for ever
+COUNT_LATER = 4                 # s that a message has to come before the bare number of unread ones is told
+FACES, FACES_PER = 12, 60       # pictures of senders decoded at most in so many seconds (each costs a process), and kept: 40
+# What the page itself can say about how it is there. Asked in a world of its own, which the site does not see.
+LOOK = """(() => {
+  const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden"; };
+  const n = performance.getEntriesByType("navigation")[0] || {};
+  return { status: n.responseStatus || 0, title: String(document.title).slice(0, 300),
+           asks: [...document.querySelectorAll("input[type=password], input[autocomplete~=username], input[autocomplete~=webauthn]")].some(seen) };
+})()"""
 AGAIN = 24 * 3600               # s: a connection that has stood so long begins anew (the site has been renewed, memory)
 
 
 def script(way_out):
     with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "page.js"), encoding="utf-8") as f:
         return f.read().replace('"KITE"', json.dumps(way_out))
+
+
+COUNT = "\n count"               # the tag of "3 unread" among the site's own (which have no line break)
 
 
 class Stopped(Exception):
@@ -31,7 +45,7 @@ class Page:
 
     def __init__(self, app, browser, longest=None, start=pipe.Browser, clock=time.monotonic, sender=send, log=None):
         self.app, self.clock, self.sender, self.log = app, clock, sender, log
-        self.stopping, self.online = False, False
+        self.stopping, self.online, self.offline = False, False, False
         self.state = store.state(app["id"])
         self.known = brave.learn(browser)
         brave.prepare(app)
@@ -44,6 +58,10 @@ class Page:
         self.session = self.target = self.frame = None
         self.front = set()
         self.url, self.failed, self.crashed = app["url"], "", False
+        self.asks, self.title, self.badge, self.tries, self.moved = False, "", None, 0, False
+        self.count = self.state["count"]        # the unread ones that are known of
+        self.count_due = self.last_told = None
+        self.faces = []                         # when a picture was decoded
         self.kinds = {}
         self.b = start(brave.hidden_command(browser, app, self.known.get("agent", "")))
         self.wake_r, self.wake_w = os.pipe()
@@ -53,21 +71,30 @@ class Page:
         for method, handler in (
                 ("Target.attachedToTarget", self.attached), ("Target.targetCrashed", self.on_crash),
                 ("Debugger.paused", self.on_paused), ("Runtime.bindingCalled", self.on_word),
-                ("Page.javascriptDialogOpening", self.on_question), ("Page.frameNavigated", self.on_moved),
+                ("Page.javascriptDialogOpening", self.on_question), ("Target.targetInfoChanged", self.on_info),
+                ("Page.loadEventFired", self.on_there), ("Page.frameNavigated", self.on_moved),
                 ("Page.navigatedWithinDocument", self.on_moved_inside)):
             self.b.on(method, handler)
         if self.quiet:
             self.b.on("Network.requestWillBeSent", self.on_request)
             self.b.on("Network.loadingFinished", self.on_loaded)
             self.b.on("Network.loadingFailed", self.on_loaded)
+            self.b.on("Network.dataReceived", self.on_part)
+            self.b.on("Network.webSocketCreated", self.on_socket)
+            self.b.on("Network.webSocketFrameReceived", self.on_frame)
+            self.b.on("Network.webSocketClosed", self.on_loaded)
 
-    # ---- being told to end, or that the network is back
+    # ---- being told to end, that the network has gone, that it is back
     def stop(self, *_):
         self.stopping = True
         self._wake()
 
     def back_online(self, *_):
-        self.online = True
+        self.online, self.offline = True, False
+        self._wake()
+
+    def went_offline(self, *_):
+        self.offline = True
         self._wake()
 
     def _wake(self):
@@ -95,6 +122,7 @@ class Page:
         self.front = {t["targetId"] for t in b.ask("Target.getTargets").get("targetInfos", []) if t.get("type") == "page"}
         self.target = b.ask("Target.createTarget", url="about:blank", background=True).get("targetId")
         b.ask("Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
+        b.tell("Target.setDiscoverTargets", discover=True)          # (its title, each time it changes)
         end = self.clock() + 10
         while self.session is None and self.clock() < end:
             b.step(0.2)
@@ -103,12 +131,35 @@ class Page:
         self.load()
 
     def load(self):
-        self.failed = ""
+        self.failed, self.asks = "", False
+        patience = max(5, self.quiet.left_at_all(self.clock())) if self.quiet else LOADING
         try:
-            answer = self.b.ask("Page.navigate", session=self.session, timeout=LOADING, url=self.app["url"])
+            answer = self.b.ask("Page.navigate", session=self.session, timeout=patience, url=self.app["url"])
         except pipe.Late:
             answer = {"errorText": "it took too long"}
-        self.failed = answer.get("errorText") or answer.get("error") or ""
+        self.failed = self.failed or answer.get("errorText") or answer.get("error") or ""
+        if not self.quiet:
+            self.look()                         # "connected" is said of a site that has answered, not of an error page
+
+    def look(self):
+        """Is the site itself there, and does it ask who one is? What the page's address does not say."""
+        if self.failed or not self.frame:
+            return
+        try:
+            world = self.b.ask("Page.createIsolatedWorld", session=self.session, timeout=10, frameId=self.frame)
+            answer = self.b.ask("Runtime.evaluate", session=self.session, timeout=10, returnByValue=True, expression=LOOK,
+                                contextId=world.get("executionContextId", 0))
+        except pipe.Late:
+            self.failed = "it does not answer"
+            return
+        found = (answer.get("result") or {}).get("value")
+        if not isinstance(found, dict):
+            return                              # (on its way to another page)
+        self.asks = found.get("asks") is True
+        self.title = str(found.get("title") or self.title)
+        status = found.get("status")
+        if isinstance(status, int) and status >= 400:
+            self.failed = "the site says %d" % status
 
     def attached(self, params, _parent):
         info, session = params.get("targetInfo") or {}, params.get("sessionId")
@@ -147,7 +198,7 @@ class Page:
             # own first line (on_paused).
             b.tell("Debugger.enable", session=session)
             b.tell("Debugger.setInstrumentationBreakpoint", session=session, instrumentation="beforeScriptExecution")
-            if self.quiet and kind != "worker":
+            if self.quiet:                      # (some chats hold their connection in a worker)
                 b.tell("Network.enable", session=session, maxTotalBufferSize=0, maxResourceBufferSize=0)
         b.tell("Runtime.runIfWaitingForDebugger", session=session)
 
@@ -167,7 +218,11 @@ class Page:
         frame = params.get("frame") or {}
         if session == self.session and not frame.get("parentId"):
             self.frame = frame.get("id")
-            self.url = frame.get("url") or self.url
+            self.failed = "it cannot be reached" if frame.get("unreachableUrl") or str(frame.get("url")).startswith("chrome-error:") else ""
+            self.asks = False
+            self.moved = True
+            if not self.failed:
+                self.url = frame.get("url") or self.url
             if self.quiet:
                 self.quiet.message(self.clock())
 
@@ -175,26 +230,77 @@ class Page:
         if session == self.session and params.get("frameId") == self.frame:
             self.url = params.get("url") or self.url
 
+    def on_there(self, _params, session):
+        if self.quiet and session == self.session:
+            self.quiet.message(self.clock())    # now its own work begins
+
+    def on_info(self, params, _session):
+        info = params.get("targetInfo") or {}
+        if info.get("targetId") == self.target and info.get("title") != self.title:
+            self.title = str(info.get("title") or "")
+            self.counted()
+
+    # ---- the number of unread ones
+    def unread(self):
+        """What the site shows: the number on its icon, else the one its title begins with."""
+        return self.badge if self.badge is not None else rules.count_of(self.title)
+
+    def counted(self):
+        """It has changed, perhaps: a message may follow, and that says more."""
+        if self.unread() != self.count and self.count_due is None:
+            self.count_due = self.clock() + COUNT_LATER
+            self._wake()
+
+    def tell_count(self):
+        """Told as one message, when there are more than before and no message of the site itself has said so."""
+        self.count_due = None
+        now, before, self.count = self.unread(), self.count, self.unread()
+        if now > 0:
+            self.state["proved"] = True
+        told = self.last_told is not None and self.clock() - self.last_told < 60
+        if now > max(0, before) and before >= 0 and not told and self.app["notifications"]:
+            number = self.sender.notify(self.app, "%d unread" % now, "", replaces=int(self.state["tags"].get(COUNT) or 0))
+            if number:
+                self.state["tags"][COUNT] = number
+                self.told += 1
+
     # ---- is it quiet?
     def on_request(self, params, session):
         request = params.get("request") or {}
-        self.quiet.begin((session, params.get("requestId")), str(request.get("method")), str(request.get("url")), self.clock(),
-                         stream=params.get("type") in ("EventSource", "WebSocket", "Ping"))
+        self.quiet.begin(params.get("requestId"), str(request.get("method")), str(request.get("url")), self.clock(),
+                         str(params.get("type") or "Other"))
 
-    def on_loaded(self, params, session):
-        self.quiet.done((session, params.get("requestId")), self.clock(), params.get("encodedDataLength") or 0)
+    def on_loaded(self, params, _session):
+        self.quiet.done(params.get("requestId"), self.clock(), params.get("encodedDataLength") or 0)
+
+    def on_part(self, params, _session):
+        self.quiet.part(params.get("requestId"), params.get("dataLength") or 0, self.clock())
+
+    def on_socket(self, params, _session):
+        self.quiet.connect(params.get("requestId"), self.clock())
+
+    def on_frame(self, params, _session):
+        self.quiet.part(params.get("requestId"), len((params.get("response") or {}).get("payloadData") or ""), self.clock())
 
     # ---- what the site tells
     def on_word(self, params, _session):
+        """Whatever a site sends, one bad message never ends the check, nor the connection."""
         if params.get("name") != self.way_out:
             return
         try:
             word = json.loads(params.get("payload") or "")
-        except (ValueError, RecursionError):
-            return
-        if not isinstance(word, dict) or not isinstance(word.get("id"), str):
-            return
-        if word.get("k") == "close":
+            if isinstance(word, dict) and isinstance(word.get("id"), str):
+                self.take(word)
+        except (Stopped, pipe.Gone):
+            raise
+        except Exception as e:                  # noqa: BLE001
+            print("kite-webapp: %s: a message that could not be taken: %s" % (self.app["id"], type(e).__name__), flush=True)
+
+    def take(self, word):
+        if word.get("k") == "badge":
+            self.badge = int(word.get("n") or 0)
+            self.counted()
+        elif word.get("k") == "close":
             number = self.numbers.pop(word["id"], 0)
             if number:
                 self.sender.close(number)
@@ -202,8 +308,10 @@ class Page:
             self.show(word)
 
     def show(self, word):
-        title, body, tag, url = (str(word.get(k) or "") for k in ("title", "body", "tag", "url"))
-        now = self.clock()
+        title, body, tag, url = (store.whole(word.get(k)) for k in ("title", "body", "tag", "url"))
+        tag = tag.replace("\n", " ")
+        now = self.last_told = self.clock()
+        self.state["proved"] = True
         how = self.messages.take((tag, title, body), now)
         if self.quiet:
             self.quiet.message(now)
@@ -232,55 +340,87 @@ class Page:
         if not isinstance(packed, str) or not packed or len(packed) > 500_000:
             return None
         key = hash(packed)
-        if key not in self.pictures:
-            if len(self.pictures) >= 12:
-                return None                     # each costs a process: a dozen faces are enough
-            try:
-                self.pictures[key] = self.sender.picture(base64.b64decode(packed))
-            except ValueError:
-                self.pictures[key] = None
-        return self.pictures[key]
+        if key in self.pictures:
+            self.pictures[key] = self.pictures.pop(key)         # used last: forgotten last
+            return self.pictures[key]
+        now = self.clock()
+        self.faces = [t for t in self.faces if now - t < FACES_PER]
+        if len(self.faces) >= FACES:
+            return None
+        self.faces.append(now)
+        try:
+            self.pictures[key] = self.sender.picture(base64.b64decode(packed))
+        except ValueError:
+            self.pictures[key] = None
+        while len(self.pictures) > 40:
+            self.pictures.pop(next(iter(self.pictures)))
+        return self.pictures.get(key)
 
     # ---- how it goes
     def signed_out(self):
-        return rules.looks_signed_out(self.app["url"], self.url)
+        return self.asks or rules.looks_signed_out(self.app["url"], self.url)
 
     def check(self):
         """Until the page is quiet, or the time is up. A result of rules.py."""
         self.open()
-        if self.failed:
-            return rules.UNREACHABLE
-        while True:
+        while not self.failed:
             left = self.quiet.left(self.clock())
             if left <= 0:
                 break
             self.b.step(left)
             if self.crashed:
                 return rules.BROKEN
+        self.look()
+        if self.failed:
+            return rules.UNREACHABLE
+        self.tell_count()
         if self.signed_out():
             return rules.SIGNED_OUT
         return rules.LIMIT if self.clock() >= self.quiet.end else rules.OK
 
     def stay(self, changed=lambda page: None):
-        """Until told to end. CHANGED(page) after a load, and when the page has moved."""
+        """Until told to end. CHANGED(page) whenever it is another case: there, not there, asking for a sign-in, offline.
+        A site that is not there (also when a page that stood has loaded itself again and found nothing) is tried again
+        ever more rarely, and at once when the network comes back; not while there is none."""
         self.open()
-        changed(self)
-        before = self.url
+        settled = None                          # when a page that has come is looked at more closely
+        tries, again = 0, None
+        before = None
         while True:
-            left = AGAIN - (self.clock() - self.began)
-            if left <= 0:
-                return rules.CUT
-            self.b.step(left)
             if self.crashed:
                 return rules.BROKEN
+            now = self.clock()
+            if self.moved:                      # also when the site loads itself again
+                self.moved, settled = False, now + SETTLED
+            if now - self.began >= AGAIN:
+                return rules.CUT
             if self.online:
-                self.online = False
-                if self.failed:
-                    self.load()
-                    changed(self)
-            if self.url != before:
-                before = self.url
+                self.online, tries = False, 0
+                if not self.failed:
+                    self.look()                 # does it still answer?
+                again = now if self.failed else None
+            if self.failed and again is None:
+                again = now + TRY_AGAIN[min(tries, len(TRY_AGAIN) - 1)]
+            elif not self.failed:
+                again = None
+            if again is not None and now >= again and not self.offline:
+                tries, again = tries + 1, None
+                self.load()
+                continue
+            if settled is not None and now >= settled:
+                settled = None
+                self.look()
+                if not self.failed:
+                    tries = 0
+                continue
+            if self.count_due is not None and now >= self.count_due:
+                self.tell_count()
+            case = self.failed != "", self.offline, self.url, self.asks, tries >= 3
+            if case != before:
+                before, self.tries = case, tries
                 changed(self)
+            times = [self.began + AGAIN, settled, self.count_due, None if self.offline else again]
+            self.b.step(max(0, min(t for t in times if t is not None) - self.clock()))
 
     def close(self):
         self.b.wake = None
@@ -310,6 +450,8 @@ def own_scope(ident, what):
     props = [("PIDs", GLib.Variant("au", [os.getpid()])), ("Slice", GLib.Variant("s", appscope.SLICE)),
              ("CollectMode", GLib.Variant("s", "inactive-or-failed")),
              ("Description", GLib.Variant("s", "%s%s (%s)" % (store.PREFIX, ident, what))),
+             # a page that takes too much loses its own process ("broken"), not the browser and us with it
+             ("OOMPolicy", GLib.Variant("s", "continue")),
              ("CPUWeight", GLib.Variant("t", 20)), ("IOWeight", GLib.Variant("t", 20)),
              ("MemoryHigh", GLib.Variant("t", most * 4 // 5)), ("MemoryMax", GLib.Variant("t", most))]
     try:
@@ -331,11 +473,20 @@ def run(app, browser, what, longest=None, page=Page):
         store.note(ident, running=what, started=started)
     here = None
     result = rules.BROKEN
+    ends = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+    def early(*_):
+        raise Stopped                           # what was begun is put away in order: a folder, a browser that was asked who it is
     try:
+        for sig in ends:
+            signal.signal(sig, early)
+        for sig in (signal.SIGUSR1, signal.SIGUSR2):
+            signal.signal(sig, signal.SIG_IGN)
         here = page(app, browser, longest)
-        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        for sig in ends:
             signal.signal(sig, here.stop)
         signal.signal(signal.SIGUSR1, here.back_online)
+        signal.signal(signal.SIGUSR2, here.went_offline)
         if what == "check":
             result = here.check()
         else:
@@ -345,13 +496,14 @@ def run(app, browser, what, longest=None, page=Page):
     except (pipe.Gone, OSError) as e:
         print("kite-webapp: %s: %s" % (ident, e), flush=True)
     finally:
+        for sig in ends + (signal.SIGUSR1, signal.SIGUSR2):
+            signal.signal(sig, signal.SIG_IGN)
         if here is not None:
-            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1):
-                signal.signal(sig, signal.SIG_IGN)
             here.close()
     state = store.state(ident)
     if here is not None:
-        state = dict(state, tags=here.state["tags"], greeted=here.messages.greeted())
+        state = dict(state, tags=here.state["tags"], greeted=here.messages.greeted(), count=here.count,
+                     proved=here.state["proved"])
     if what == "check":
         ended(app, here, state, result, started)
     else:
@@ -378,14 +530,15 @@ def ended(app, here, state, result, started):
 
 
 def stands(page, started):
-    """A connection's state: since when, and whether the site was reached."""
+    """A connection's state: since when, and whether the site is there."""
     state = store.state(page.app["id"])
-    result = rules.UNREACHABLE if page.failed else rules.SIGNED_OUT if page.signed_out() else rules.OK
-    was_inside = state["inside"]
-    if result == rules.SIGNED_OUT and was_inside and not state["told"]:
+    result = rules.OFFLINE if page.offline else rules.UNREACHABLE if page.failed else rules.SIGNED_OUT if page.signed_out() else rules.OK
+    if (result == rules.SIGNED_OUT and state["inside"] or result == rules.UNREACHABLE and page.tries >= 3) and not state["told"]:
         from . import words
         send.notify(page.app, *words.failing(page.app, result))
         state["told"] = True
     if result == rules.OK:
         state.update(inside=True, told=False)
-    store.note(page.app["id"], **dict(state, running="stay", started=started, when=store.now(), result=result, failed=0))
+    if result != state["result"] or state["running"] != "stay":
+        state["when"] = store.now()             # since when it is so
+    store.note(page.app["id"], **dict(state, running="stay", started=started, result=result, failed=0))

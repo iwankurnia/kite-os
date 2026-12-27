@@ -41,6 +41,8 @@ def brave(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_BRAVE_LOG", str(tmp_path / "brave.log"))
     monkeypatch.setattr(rules, "MINIMUM", 0.5)
     monkeypatch.setattr(rules, "QUIET", 0.4)
+    monkeypatch.setattr(rules, "OPEN", 1.0)
+    monkeypatch.setattr(rules, "TALKS", 3.0)
     log = tmp_path / "brave.log"
     return lambda: [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
@@ -48,7 +50,7 @@ def brave(tmp_path, monkeypatch):
 def check(path, sender=None, longest=5, **more):
     app = record(store, url="http://chat.example.org" + path, **more)
     sender = sender or Sender()
-    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1)}
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1, signal.SIGUSR2)}
     try:
         result = background.run(app, BRAVE, "check", longest, page=lambda a, b, n: background.Page(a, b, n, sender=sender))
     finally:
@@ -169,6 +171,124 @@ def test_limits_by_the_computers_memory():
     assert background.limits(4 << 30) == 1 << 30 and background.limits(2 << 30) == 700 << 20 and background.limits(64 << 30) == 2 << 30
 
 
+def test_half_an_emoji_costs_nothing(brave):
+    """Sites cut previews by length, and an emoji in two."""
+    result, state, sender = check("/half")
+    assert result == rules.OK and [s["title"] for s in sender.sent[:2]] == ["Ann \ufffd", "Second"]
+    assert sender.sent[0]["body"] == "see you \ufffd…" and sender.sent[0]["url"] == ""
+    assert len(sender.sent) == 3 and state["tags"] and state["running"] == ""
+
+
+def test_half_an_emoji_on_the_bus(monkeypatch):
+    sent = []
+
+    class Bus:
+        def call_sync(self, *args):
+            sent.append(args[4].unpack())
+            from gi.repository import GLib
+            return GLib.Variant("(u)", (7,))
+    monkeypatch.setattr(background.send, "_bus", Bus)
+    app = {"id": "chat1", "name": "Chat", "icon": "", "icon_kind": "letter"}
+    assert background.send.notify(app, "a\ud83d\0", "b\ud83d\0<b>\u202e", url="https://a/\ud83d", replaces=-1) == 7
+    assert sent[0][3:5] == ("a\ufffd", "b\ufffd&lt;b&gt;")
+
+
+def test_an_error_in_one_message_is_not_the_end(brave):
+    class Broken(Sender):
+        def notify(self, app, title, body="", **more):
+            if title == "Ann":
+                raise RuntimeError("anything")
+            return super().notify(app, title, body, **more)
+    result, _state, sender = check("/messages", Broken())
+    assert result == rules.OK and len(sender.sent) == 1
+
+
+def test_what_comes_over_a_socket_is_waited_for(brave):
+    result, state, sender = check("/socket", longest=8)
+    assert result == rules.OK and [s["title"] for s in sender.sent] == ["Over the socket"] and state["took"] >= 2.9
+
+
+def test_a_bare_number_is_told_once(brave, monkeypatch):
+    _result, state, sender = check("/count")
+    assert [s["title"] for s in sender.sent] == ["3 unread"] and state["count"] == 3 and state["proved"] and state["messages"] == 1
+    _result, state, sender = check("/count")
+    assert sender.sent == [] and state["messages"] == 0                 # as before: no news
+    monkeypatch.setenv("FAKE_BRAVE_TITLE", "(4) Chat")
+    assert [s["title"] for s in check("/count")[2].sent] == ["4 unread"]
+    monkeypatch.setenv("FAKE_BRAVE_TITLE", "Chat")
+    assert check("/count")[1]["count"] == 0
+    store.note("chat1", count=-1)                                       # its window was open: nobody knows what was read
+    monkeypatch.setenv("FAKE_BRAVE_TITLE", "(2) Chat")
+    _result, state, sender = check("/count")
+    assert sender.sent == [] and state["count"] == 2
+    assert [s["title"] for s in check("/badge")[2].sent] == ["5 unread"]
+
+
+def test_a_site_that_is_there_and_says_502(brave):
+    assert check("/502")[0] == rules.UNREACHABLE
+
+
+def test_a_field_for_a_password_is_a_sign_in(brave):
+    assert check("/form")[0] == rules.SIGNED_OUT and not store.state("chat1")["proved"]
+
+
+def test_told_to_end_before_the_browser_is_known(brave, monkeypatch, tmp_path):
+    """The very first check, and the person opens the window: nothing stays in /tmp."""
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    app = record(store, url="http://chat.example.org/quiet")
+    real = background.brave.learn
+
+    def learn(browser):
+        def start(argv):
+            b = pipe.Browser(argv)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return b
+        return real(browser, start=start)
+    monkeypatch.setattr(background.brave, "learn", learn)
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1, signal.SIGUSR2)}
+    try:
+        assert background.run(app, BRAVE, "check", 5) == rules.OPENED
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+    assert os.listdir(tmp_path / "tmp") == [] and store.state("chat1")["running"] == ""
+
+
+def test_twelve_faces_are_not_all_there_will_be(brave):
+    page = background.Page.__new__(background.Page)
+    now = [0.0]
+    page.clock, page.pictures, page.faces = (lambda: now[0]), {}, []
+    page.sender = type("S", (), {"picture": lambda self, raw: raw})()
+    import base64
+    faces = [base64.b64encode(b"%d" % n).decode() for n in range(60)]
+    assert [page.picture(f) is not None for f in faces[:14]] == [True] * 12 + [False] * 2
+    for f in faces:
+        now[0] += 30
+        assert page.picture(f)
+    assert len(page.pictures) == 40
+
+
+def test_too_much_memory_costs_the_page_not_the_browser(monkeypatch, tmp_path):
+    """systemd would end all of the scope otherwise, and that looks like a person's wish."""
+    from kiteshell import appscope
+    calls = []
+
+    class Bus:
+        def call_sync(self, *args):
+            calls.append(args[4].unpack())
+    from gi.repository import Gio
+    monkeypatch.setattr(appscope, "SYSTEMD_RUN", str(tmp_path))
+    monkeypatch.setattr(appscope, "raise_oom", lambda *_a: True)
+    monkeypatch.setattr(background.os, "nice", lambda _n: 0)
+    monkeypatch.setattr(Gio, "bus_get_sync", lambda *_a: Bus())
+    assert background.own_scope("chat1", "check")
+    props = dict(calls[0][2])
+    assert props["OOMPolicy"] == "continue" and props["MemoryMax"] == background.limits()
+
+
 # ---- the program itself, on a bus of its own without a keyring
 @pytest.fixture
 def program(brave, tmp_path):
@@ -266,6 +386,57 @@ def test_a_message_at_another_sites_address_opens_the_app(program, brave):
     assert brave()[-1]["args"][-1] == "--app=http://chat.example.org/room/7"
 
 
+def result_of_stay():
+    return store.state("chat1")["result"]
+
+
+def test_connected_is_said_with_proof_only(program, brave, tmp_path, monkeypatch):
+    """The site goes away and the page loads itself again: not connected; back with the network at once."""
+    down = tmp_path / "down"
+    record(store, url="http://chat.example.org/reload", background="always")
+    stays = program("stay", "chat1", wait=False, FAKE_BRAVE_DOWN=str(down))
+    assert until(lambda: result_of_stay() == "ok")
+    down.write_text("")
+    assert until(lambda: result_of_stay() == "unreachable")
+    os.kill(stays.pid, signal.SIGUSR2)                                  # the shell: there is no network
+    assert until(lambda: result_of_stay() == "offline")
+    down.unlink()
+    os.kill(stays.pid, signal.SIGUSR1)                                  # and it is back
+    assert until(lambda: result_of_stay() == "ok", 5)
+    assert len(asked(brave(), "Page.navigate")) == 2
+
+
+def test_a_site_that_is_away_is_tried_again_by_itself(brave, monkeypatch, tmp_path):
+    down = tmp_path / "down"
+    down.write_text("")
+    monkeypatch.setenv("FAKE_BRAVE_DOWN", str(down))
+    monkeypatch.setattr(background, "TRY_AGAIN", (0.3, 0.4, 0.5))
+    monkeypatch.setattr(background, "SETTLED", 0.2)
+    app = record(store, url="http://chat.example.org/quiet", background="always")
+    page = background.Page(app, BRAVE, None, sender=Sender())
+    said = []
+    monkeypatch.setattr(background.send, "notify", lambda _a, title, _b="": said.append(title))
+    cases = []
+
+    def changed(p):
+        background.stands(p, 1.0)
+        cases.append(store.state("chat1")["result"])
+        if len(asked(brave(), "Page.navigate")) >= 5:
+            down.unlink(missing_ok=True)
+        if cases[-1] == "ok":
+            p.stop()
+    timer = threading.Timer(20, page.stop)
+    timer.start()
+    monkeypatch.setattr(background, "AGAIN", 30)
+    real = page.load
+    page.load = lambda: (real(), down.unlink(missing_ok=True) if len(asked(brave(), "Page.navigate")) >= 5 else None)
+    with pytest.raises(background.Stopped):
+        page.stay(changed)
+    timer.cancel()
+    page.close()
+    assert cases[0] == "unreachable" and cases[-1] == "ok" and said == ["Chat cannot be reached"]
+
+
 def test_what_the_program_refuses(program):
     assert program("check", "../../x")[0] == 1 and program("open", "nosuch1")[0] == 1 and program("dance", "chat1")[0] == 2
     record(store)
@@ -307,7 +478,7 @@ def test_what_networkmanager_says():
 def test_a_stop_in_the_middle_is_no_failure(brave):
     app = record(store, url="http://chat.example.org/busy")
     threading.Timer(0.8, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
-    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1)}
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1, signal.SIGUSR2)}
     try:
         result = background.run(app, BRAVE, "check", 20, page=lambda a, b, n: background.Page(a, b, n, sender=Sender()))
     finally:
@@ -335,7 +506,7 @@ def test_who_asked_hears_that_there_is_nothing(program, brave):
     from kitewebapps import words
     app = record(store)
     state = dict(store.STATE)
-    assert words.asked(app, "", state)[0] == "Nothing new from Chat"
+    assert words.asked(app, "", dict(state, result="ok", proved=True))[0] == "Nothing new from Chat"
     assert words.asked(app, words.REASON["offline"], state) == ("Chat was not looked at", "You are not connected.")
     assert "sign-in" in words.asked(app, "", dict(state, result="signed-out"))[0]
 

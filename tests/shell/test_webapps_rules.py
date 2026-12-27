@@ -29,26 +29,31 @@ def test_what_stands_in_the_way():
     assert R.reason(app(), now(locked=True), asked=True) == R.KEYRING and R.reason(app(), now(window=True), asked=True) == R.WINDOW
 
 
+def moment(a, age):
+    """When APP is looked at, its last round having begun AGE s before NOON."""
+    wait, window = R.due(a, age)
+    return checkin.snap(NOON + wait, window)
+
+
 def test_checks_share_the_moments_of_the_rest_of_the_desktop():
     for minutes in (15, 30, 60):
         a = app(every=minutes)
-        when, window = R.due(a, state(when=NOON + 3))               # the last one began a little late
-        assert checkin.snap(when, window) == NOON + minutes * 60, minutes       # and the next is on the grid again
-        two = R.due(a, state(when=NOON - 200))                      # another app, begun earlier
-        assert checkin.snap(*two) in (NOON + minutes * 60, two[0] + two[1])
-    when, window = R.due(app(every=5), state(when=NOON))
-    assert NOON + 240 <= checkin.snap(when, window) <= NOON + 300
+        assert moment(a, -3) == NOON + minutes * 60, minutes        # the last one began a little late: on the grid again
+        wait, window = R.due(a, 200)
+        assert moment(a, 200) in (NOON + minutes * 60, NOON + wait + window)
+    assert NOON + 240 <= moment(app(every=5), 0) <= NOON + 300
+    assert R.due(app(every=5), 99999)[0] == 0
 
 
-def test_battery_saver_is_twice_as_rare():
+def test_battery_saver_is_twice_as_rare_and_a_connection_ends():
     assert R.interval(app(every=15), True) == 1800 and R.interval(app(every=15)) == 900
-    a, s = app(every=15), state(when=NOON)
-    assert R.is_due(a, s, NOON + 900) and not R.is_due(a, s, NOON + 900, saving=True) and R.is_due(a, s, NOON + 1800, saving=True)
-    assert not R.is_due(dict(a, background=store.ALWAYS), s, NOON + 9999) and not R.is_due(dict(a, background=store.OFF), s, NOON + 9999)
-
-
-def test_a_clock_put_back_does_not_stop_the_checks():
-    assert R.is_due(app(), state(when=NOON + 86400), NOON)
+    a = app(every=15)
+    assert R.is_due(a, 900) and not R.is_due(a, 900, saving=True) and R.is_due(a, 1800, saving=True)
+    assert not R.is_due(dict(a, background=store.ALWAYS), 9999) and not R.is_due(dict(a, background=store.OFF), 9999)
+    # nobody has chosen: what suits each way; chosen: that
+    always = dict(a, background=store.ALWAYS)
+    assert R.reason(always, R.Now(saving=True)) == R.SAVER and R.reason(a, R.Now(saving=True)) is None
+    assert R.reason(dict(always, saver="rare"), R.Now(saving=True)) is None
 
 
 def test_three_in_a_row_are_told_once():
@@ -70,7 +75,7 @@ def quiet(longest=180):
 
 def test_a_page_that_loads_and_is_done():
     q = quiet()
-    q.begin(1, "GET", "https://a/", 0.1)
+    q.begin(1, "GET", "https://a/", 0.1, "Document")
     q.done(1, 2.0, 30_000)
     assert q.left(2.0) == R.MINIMUM - 2.0                           # twenty seconds at least
     q.begin(2, "GET", "https://a/list", 15.0)
@@ -86,9 +91,7 @@ def test_a_message_gives_it_more_time():
 
 def test_what_only_waits_for_news_does_not_count():
     q = quiet()
-    q.begin("stream", "GET", "https://a/events", 1.0, stream=True)
     q.begin("poll", "GET", "https://a/wait?after=7", 1.0)              # an answer that is held back until there is news
-    assert q.loading(5.0) and not q.loading(R.WAITING + 1.1)
     assert q.left(20.0) == 0
     for n in range(40):                                             # every second the same small question
         q.begin(n, "GET", "https://a/new?t=%d" % n, float(n))
@@ -96,6 +99,63 @@ def test_what_only_waits_for_news_does_not_count():
         if q.left(n + 0.1) == 0:
             break
     assert n <= 22
+
+
+def test_a_slow_line_gets_its_time():
+    """A script of 1 MB at 40 KB a second: the page has not begun before it is there."""
+    q = quiet()
+    q.begin(1, "GET", "https://a/", 0.0, "Document")
+    q.done(1, 1.0, 900)
+    q.begin(2, "GET", "https://a/app.js", 1.0, "Script")
+    for t in range(2, 27):
+        assert q.left(float(t)) > 0
+        q.part(2, 40_000, float(t))
+    q.done(2, 27.0, 1_000_000)
+    assert q.left(27.0) == 10.0 and q.left(37.0) == 0
+    q = quiet()                                                     # the first piece takes long, too
+    q.begin(1, "GET", "https://a/app.js", 1.0, "Script")
+    assert q.left(25.0) > 0 and q.left(1.0 + R.STALL) == 0            # but nobody waits for ever for one that never comes
+    q = quiet(60)
+    q.begin(1, "GET", "https://a/", 0.0, "Document")
+    for t in range(1, 60):
+        q.part(1, 16_000, float(t))
+    assert q.left(60.0) == 0                                        # never more than the person's own time
+
+
+def test_an_answer_that_is_still_arriving_is_no_waiting():
+    q = quiet()
+    q.begin(1, "GET", "https://a/history", 5.0)
+    for t in range(6, 40, 3):
+        q.part(1, 9000 + t, float(t))
+        assert q.left(float(t)) > 0
+    assert q.left(39.0) == 10.0
+
+
+def test_an_open_connection_gets_the_time_to_bring_what_is_new():
+    q = quiet()
+    q.connect("ws", 2.0)
+    assert q.left(25.0) == 2.0 + R.OPEN - 25.0 and q.left(2.0 + R.OPEN) == 0     # one that never says a word
+    q = quiet()
+    q.connect("ws", 2.0)
+    for t in range(3, 90):                                          # a ping each second, the message after 26 s
+        q.part("ws", 24, float(t))
+        if t == 26:
+            q.part("ws", 700, 26.0)
+        if q.left(float(t)) == 0:
+            break
+    assert t == 2 + R.TALKS                                         # pings alone do not keep it open longer
+
+
+def test_frames_that_differ_are_life_and_pings_are_not():
+    q = quiet()
+    q.connect("ws", 1.0)
+    for t in range(2, 100, 5):                                      # a chat that fetches its history
+        q.part("ws", 300 + 37 * t, float(t))
+        assert q.left(float(t)) > 0
+    assert q.left(110.0) == 0
+    q = quiet()
+    assert [q.is_regular("ws", 40, t) for t in (0.0, 20.0, 40.0, 60.0, 80.0)] == [False, False, True, True, True]
+    assert not q.is_regular("ws", 40, 83.0)                         # the same size, but out of step: something has happened
 
 
 def test_a_page_that_never_gets_quiet_is_ended():
@@ -106,9 +166,9 @@ def test_a_page_that_never_gets_quiet_is_ended():
         t += 0.5
         assert t < 61
     assert t >= 60
-    q = quiet(60)                                                   # nor does one that hangs hold it for ever
-    q.begin(1, "GET", "https://a/", 0.0)
-    assert 0 < q.left(5.0) <= 15 and q.left(21.0) == 0
+    q = quiet(180)                                                  # nor does a picture that hangs hold it for ever
+    q.begin(1, "GET", "https://ads/pixel.gif", 1.0, "Image")
+    assert q.left(21.0) == 0
 
 
 def test_the_same_address_with_much_in_it_counts():
@@ -118,6 +178,13 @@ def test_the_same_address_with_much_in_it_counts():
         q.begin(n, "POST", "https://a/graphql", n * 2.0)
         q.done(n, n * 2.0 + 0.5, 60_000)
     assert q.left(23.0) > 5
+
+
+def test_the_number_in_a_title():
+    for title, count in (("(3) Chat", 3), ("(12+) WhatsApp", 12), ("Inbox (4) - a@example.org - Mail", 4), ("Chat", 0), ("", 0), (None, 0),
+                         ("Report (2024) - Archive", 0), ("Episode (3)", 0), ("About (12) monkeys", 0), ("(x) Chat", 0), ("((3)) Chat", 0)):
+        assert R.count_of(title) == count, title
+    assert R.closed_with(state(), "(2) Chat")["count"] == 2 and R.closed_with(state(), None)["count"] == -1
 
 
 # ---- messages
@@ -147,6 +214,29 @@ def test_does_it_ask_who_one_is():
     for end in (start, start + "/", "https://chat.example.org/inbox/7", "https://chat.example.org/t/author/login-problems", "about:blank"):
         assert not R.looks_signed_out(start, end), end
     assert not R.looks_signed_out("https://a.example/login", "https://a.example/login")
+    # an app whose own address is one of those
+    assert not R.looks_signed_out("https://account.example.org/", "https://account.example.org/devices")
+    assert not R.looks_signed_out("https://a.example/auth/", "https://a.example/auth/keys")
+    assert R.looks_signed_out("https://account.example.org/", "https://account.example.org/login")
+
+
+def test_nothing_new_is_said_only_of_a_site_that_can_tell():
+    a = app()
+    assert words.asked(a, "", state(result=R.OK, proved=True, took=40))[0] == "Nothing new from Chat"
+    title, text = words.asked(a, "", state(result=R.OK, took=40))
+    assert title == "Chat showed no message" and "signed in" in text
+    assert words.asked(a, "", state(result=R.LIMIT, proved=True, took=180))[0] == "Chat showed no message"
+    assert words.asked(a, "", state(result=R.OK, proved=True, count=3))[0] == "3 unread in Chat"
+    assert "sign-in" in words.asked(a, "", state(result=R.SIGNED_OUT, proved=True))[0]
+
+
+def test_a_connections_line():
+    def clock(when):
+        return "%d:00" % when
+    line = state(running="stay", started=3, when=5, result=R.OK)
+    assert words.connected(line, clock) == "Connected since 5:00" and words.connected(state(), clock) == "Not connected now"
+    for result in (R.UNREACHABLE, R.OFFLINE, R.SIGNED_OUT):
+        assert "Connected" not in words.connected(dict(line, result=result), clock)
 
 
 # ---- words

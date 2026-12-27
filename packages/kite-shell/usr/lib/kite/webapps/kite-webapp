@@ -44,6 +44,18 @@ def bring_forward(ident):
     return False
 
 
+def last_title(ident):
+    """What the app's window was called when it was closed (kiteshell/taskbar.py writes it down), or None."""
+    path = os.path.join(store.run_dir(), ident + ".title")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            title = f.read(500)
+        os.unlink(path)
+        return title
+    except OSError:
+        return None
+
+
 def manage(ident):
     """The app's page in Web Apps, which says what is the matter."""
     os.execvp("kite-webapps", ["kite-webapps", "--app", ident])
@@ -83,7 +95,9 @@ def open_window(app, url=None):
 def closed(ident):
     app = store.load(ident)
     if app is not None:
-        store.note(ident, when=store.now(), took=0, bytes=0, messages=0, result="", failed=0, told=False, running="")
+        from kitewebapps import rules
+        store.note(ident, **rules.closed_with(dict(store.state(ident), when=store.now(), took=0, bytes=0, messages=0, result="",
+                                                   failed=0, told=False, running=""), last_title(ident)))
     try:
         os.unlink(window_file(ident))           # the shell sees this, and connects again when it should
     except OSError:
