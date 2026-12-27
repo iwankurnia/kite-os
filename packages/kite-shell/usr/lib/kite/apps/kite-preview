@@ -34,7 +34,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
-from kiteapps import common, imglist, keepinfo, preview as pv  # noqa: E402
+from kiteapps import common, imglist, keepinfo, pdfform, preview as pv  # noqa: E402
 from kitefiles import names, thumbs  # noqa: E402
 
 APP_ID = "org.kiteos.Preview"
@@ -79,6 +79,7 @@ def make_app():
     import kiteprint
     import kitetouch
     import kiteui
+    from kiteapps import formview, signing
     from kitefiles.grid import Grid
 
     kiteui.init(PRGNAME, extra_css=common.APPS_CSS)
@@ -384,13 +385,37 @@ def make_app():
             keepinfo.save(out, tmp, pv.format_info(fmt)[3], keys, values, original, touched)
         common.write_over(path, write)
 
-    def read_pdf(path, password):
+    def read_pdf(path, password, src=0):
+        """The PDF at PATH as a window keeps it (its source number SRC), its form read too."""
         doc = Poppler.Document.new_from_file(file_uri(path), password)
         count = doc.get_n_pages()
-        return doc, count, [doc.get_page(i).get_size() for i in range(count)]
+        return {"path": path, "password": password, "doc": doc, "count": count,
+                "sizes": [tuple(doc.get_page(i).get_size()) for i in range(count)],
+                "form": pdfform.read(doc, path, password, src), "may": pdfform.permissions(doc)}
+
+    class Held:
+        """A PDF as it was when it was opened, also once Save has put another file in its place: what was done to it can
+        still be undone, a signature moved, and the next Save starts from it again. The file goes with the last user."""
+
+        def __init__(self, path):
+            self.fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+            self.path = "/proc/%d/fd/%d" % (os.getpid(), self.fd)       # (qpdf opens it too)
+
+        def __del__(self):
+            os.close(self.fd)
+
+    def draw_page(cr, source, doc, idx, values, printing=False):
+        """Page IDX of DOC (SOURCE's file, with VALUES put into its form) and the values Preview draws itself."""
+        page = doc.get_page(idx)
+        (page.render_for_printing if printing else page.render)(cr)
+        if values:
+            pdfform.draw_values(cr, source["form"], values, idx)
 
     # ------------------------------------------------------- writing a PDF --
     def draw_annot(cr, a):
+        if a[0] in pdfform.PLACED:
+            pdfform.draw_mark(cr, a)
+            return
         kind, colour, geom, _text = a
         r, g, b = pv.hex_to_rgb(colour)
         if kind == "highlight":
@@ -434,12 +459,13 @@ def make_app():
 
     class PdfWriter:
         """Writes a PDF as it is arranged in the window, on a thread of its own: it has its own list of pages and
-        annotations and opens the files itself (Poppler is not to be used by two at a time)."""
+        annotations, the values of its forms, and opens the files itself (Poppler is not to be used by two at a time)."""
 
-        def __init__(self, sources, pages, annots):
+        def __init__(self, sources, pages, annots, values):
             self.sources = [{k: v for k, v in s.items() if k != "doc"} for s in sources]
-            self.pages, self.annots = pages, annots
+            self.pages, self.annots, self.values = pages, annots, values
             self.unlocked = {}              # source number -> its unlocked copy, while a protected PDF is written
+            self.filled = {}                # source number -> its copy with the form's values in it
 
         def pdf_pages(self):
             return self.pages
@@ -450,13 +476,20 @@ def make_app():
         def pdf_size(self, src, idx):
             return self.sources[src]["sizes"][idx]
 
+        def values_of(self, n):
+            return pv.values_of(self.values, n)
+
         def _fresh_doc(self, n):
-            return Poppler.Document.new_from_file(file_uri(self.sources[n]["path"]), self.sources[n]["password"])
+            """Source N, its form filled in."""
+            doc = Poppler.Document.new_from_file(file_uri(self.sources[n]["path"]), self.sources[n]["password"])
+            if self.values_of(n):
+                pdfform.put(doc, self.sources[n]["form"], self.values_of(n))
+            return doc
 
         def page_picture(self, pos, dpi=150):
             src, idx, rot = self.pdf_pages()[pos]
-            page = self._fresh_doc(src).get_page(idx)
-            w, h = page.get_size()
+            doc = self._fresh_doc(src)
+            w, h = self.pdf_size(src, idx)
             W, H = pv.rotated_size(w, h, rot)
             s = dpi / 72.0
             sw, sh = int(math.ceil(W * s)), int(math.ceil(H * s))
@@ -466,7 +499,7 @@ def make_app():
             cr.paint()
             cr.scale(s, s)
             rotate_ctx(cr, rot, w, h)
-            page.render(cr)
+            draw_page(cr, self.sources[src], doc, idx, self.values_of(src))
             for s_, i_, a in self.pdf_annots():
                 if (s_, i_) == (src, idx):
                     draw_annot(cr, a)
@@ -474,7 +507,7 @@ def make_app():
             return flatten(Gdk.pixbuf_get_from_surface(surf, 0, 0, sw, sh))
 
         def _fresh_docs(self):
-            return [Poppler.Document.new_from_file(file_uri(s["path"]), s["password"]) for s in self.sources]
+            return [self._fresh_doc(n) for n in range(len(self.sources))]
 
         def _add_notes(self, doc, src):
             """Put this window's notes for source SRC into DOC through Poppler
@@ -506,27 +539,40 @@ def make_app():
             JSON update; everything else in the file stays as it was."""
             path = self.source_path(n)
             marks = [(idx, a) for s, idx, a in self.pdf_annots() if s == n]
-            run = subprocess.run(["qpdf", "--json=2", "--json-key=pages", "--json-key=qpdf", path],
-                                 capture_output=True, text=True)
-            if run.returncode not in (0, 3):
-                raise RuntimeError(run.stderr.strip() or "qpdf could not read the file")
-            heights = {idx: self.pdf_size(n, idx)[1] for idx, _a in marks}
-            update = pv.annot_update(json.loads(run.stdout), marks, heights, pv.pdf_date(time.time()))
-            fd, upd = tempfile.mkstemp(prefix="kite-preview-", suffix=".json")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(update, f)
-                run = subprocess.run(["qpdf", path, "--update-from-json=" + upd, out],
-                                     capture_output=True, text=True)
-                if run.returncode not in (0, 3):                  # 3: written, with warnings
-                    raise RuntimeError(run.stderr.strip() or "qpdf failed")
-            finally:
-                os.unlink(upd)
+            sizes = {idx: self.pdf_size(n, idx) for idx, _a in marks}
+            pv.update_pdf(path, pdfform.changes(pv.pdf_objects(path), marks, sizes, pv.pdf_date(time.time()),
+                                                self.sources[n]["form"], self.values_of(n)), out)
+
+        def _more_than_poppler(self, n):
+            """Whether source N needs _annotate: it has marks, or values that Poppler cannot write."""
+            return any(s == n for s, _i, _a in self.pdf_annots()) or \
+                pdfform.needs_changes(self.sources[n]["form"], self.values_of(n))
+
+        def _fill(self, folder):
+            """Copies in FOLDER of the files whose forms were filled in: Poppler adds the values at the end of the
+            file, and leaves all that was in it as it is."""
+            for n, s in enumerate(self.sources):
+                if not self.values_of(n):
+                    continue
+                doc = Poppler.Document.new_from_file(file_uri(self.source_path(n)), None if n in self.unlocked else s["password"])
+                pdfform.put(doc, s["form"], self.values_of(n))
+                fd, name = tempfile.mkstemp(prefix=".kite-preview-", suffix=".pdf", dir=folder)
+                os.close(fd)
+                self.filled[n] = name
+                doc.save(file_uri(name))
+
+        def _unfill(self):
+            for name in self.filled.values():
+                try:
+                    os.unlink(name)
+                except OSError:
+                    pass
+            self.filled = {}
 
         def source_path(self, n):
-            """Source N's file; its unlocked working copy while a protected
+            """Source N's file; its copy with the form filled in, or its unlocked working copy while a protected
             PDF is written."""
-            return self.unlocked.get(n) or self.sources[n]["path"]
+            return self.filled.get(n) or self.unlocked.get(n) or self.sources[n]["path"]
 
         def _write_locked(self, target):
             """A PDF with a password keeps it: worked on as an unlocked copy
@@ -539,16 +585,17 @@ def make_app():
                 unlocked, whole = os.path.join(private, "in.pdf"), os.path.join(private, "out.pdf")
                 pv.unlock_pdf(original, password, unlocked)
                 self.unlocked = {0: unlocked}
+                self._fill(private)
                 if len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"]):
-                    if self.pdf_annots():
+                    if self._more_than_poppler(0):
                         self._annotate(0, whole)
                     else:
-                        whole = unlocked
+                        whole = self.source_path(0)
                 else:
                     self._write_qpdf(whole)
                 common.write_over(target, lambda tmp: pv.lock_pdf(whole, original, password, tmp))
             finally:
-                self.unlocked = {}
+                self.unlocked, self.filled = {}, {}
                 shutil.rmtree(private, ignore_errors=True)
 
         def write_pdf(self, target):
@@ -557,25 +604,35 @@ def make_app():
             they are (links and form fields survive). Without it: notes alone
             through Poppler when the pages are unchanged; otherwise the pages
             are drawn again into a new PDF (cairo), markup drawn in."""
-            pages = self.pdf_pages()
-            plain = len(self.sources) == 1 and pv.pages_unchanged(pages, self.sources[0]["count"])
-            marked = {s for s, _i, _a in self.pdf_annots()}
             if self.sources[0]["password"]:
                 if not have_qpdf:
                     raise RuntimeError("A PDF with a password can only be saved with the package qpdf.")
                 self._write_locked(target)
                 return
-            if have_qpdf:
+            try:
+                self._fill(os.path.dirname(os.path.realpath(target)))
+                self._write(target)
+            finally:
+                self._unfill()
+
+        def _write(self, target):
+            plain = len(self.sources) == 1 and pv.pages_unchanged(self.pdf_pages(), self.sources[0]["count"])
+            if have_qpdf or plain and not self._more_than_poppler(0):
                 try:
                     if plain:
-                        if marked:
+                        if self._more_than_poppler(0):
                             common.write_over(target, lambda tmp: self._annotate(0, tmp))
                         else:
-                            common.write_over(target, lambda tmp: shutil.copyfile(self.sources[0]["path"], tmp))
+                            common.write_over(target, lambda tmp: shutil.copyfile(self.source_path(0), tmp))
                     else:
                         self._write_qpdf(target)
                     return
-                except (RuntimeError, ValueError, KeyError, IndexError, TypeError, OSError) as e:
+                except (RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError, OSError) as e:
+                    if isinstance(e, OSError) and e.errno:      # no room, not allowed: not the PDF's fault
+                        raise
+                    if any(s["form"] for s in self.sources):    # drawn again, its form would be gone
+                        raise RuntimeError("Something in this PDF is damaged, and saving it would lose its form. Print it "
+                                           "to a file instead to keep what you see.") from e
                     print("kite-preview: qpdf failed (%s); drawing the pages" % e, file=sys.stderr)
             if plain and all(a[0] == "note" for _s, _i, a in self.pdf_annots()):
                 try:
@@ -593,7 +650,7 @@ def make_app():
             try:
                 folder = os.path.dirname(os.path.abspath(target))
                 for n, s in enumerate(self.sources):
-                    if any(a[0] == n for a in self.pdf_annots()):
+                    if self._more_than_poppler(n):
                         fd, tmp = tempfile.mkstemp(prefix=".kite-preview-", suffix=".pdf", dir=folder)
                         os.close(fd)
                         temps.append(tmp)
@@ -623,8 +680,7 @@ def make_app():
                 surf = None
                 cr = None
                 for src, idx, rot in pages:
-                    page = docs[src].get_page(idx)
-                    w, h = page.get_size()
+                    w, h = self.pdf_size(src, idx)
                     W, H = pv.rotated_size(w, h, rot)
                     if surf is None:
                         surf = cairo.PDFSurface(tmp, W, H)
@@ -633,7 +689,7 @@ def make_app():
                         surf.set_size(W, H)
                     cr.save()
                     rotate_ctx(cr, rot, w, h)
-                    page.render_for_printing(cr)
+                    draw_page(cr, self.sources[src], docs[src], idx, self.values_of(src), printing=True)
                     for s_, i_, a in annots:
                         if (s_, i_) == (src, idx):
                             draw_annot(cr, a)
@@ -654,7 +710,7 @@ def make_app():
             self.cond = threading.Condition()
             self.pages, self.thumbs = [], []
             self.alive = True
-            self.docs = {}
+            self.docs, self.put = {}, {}     # by (path, gen): the document, and the values that are in its form
             self.thread = threading.Thread(target=self._run, name="kite-preview-render", daemon=True)
             self.thread.start()
 
@@ -700,10 +756,25 @@ def make_app():
             key = (path, gen)
             doc = self.docs.get(key)
             if doc is None:
-                for k in [k for k in self.docs if k[0] == path]:
-                    del self.docs[k]
+                for k in [k for k in self.docs if path == k[0] or gen == k[1]]:     # (gen: the same one, held since)
+                    del self.docs[k], self.put[k]
                 doc = Poppler.Document.new_from_file(file_uri(path), password)
                 self.docs[key] = doc
+                self.put[key] = {}
+            return doc
+
+        def _filled(self, source, values):
+            """SOURCE's document with VALUES in its form. A value that was taken back needs the file as it was: a
+            field has its own look there, which Poppler changes with each value."""
+            key = (source["path"], source["gen"])
+            doc = self._doc(*key, source["password"])
+            if any(g not in values for g in self.put[key]):
+                del self.docs[key], self.put[key]
+                doc = self._doc(*key, source["password"])
+            new = {g: v for g, v in values.items() if g not in self.put[key] or self.put[key][g] != v}
+            if new:
+                pdfform.put(doc, source["form"], new)
+            self.put[key] = dict(values)
             return doc
 
         def _do(self, job):
@@ -730,9 +801,9 @@ def make_app():
                 cr.paint()
                 surf.set_device_scale(k, k)
                 return surf
-            _kind, _key, path, gen, password, index, rotation, scale = job
-            page = self._doc(path, gen, password).get_page(index)
-            w, h = page.get_size()
+            _kind, _key, source, index, rotation, scale, values, *marks = job
+            doc = self._filled(source, values)
+            w, h = source["sizes"][index]
             W, H = pv.rotated_size(w, h, rotation)
             dots = scale
             if kind == "pdf-thumb":
@@ -744,7 +815,9 @@ def make_app():
             cr.paint()
             cr.scale(scale, scale)
             rotate_ctx(cr, rotation, w, h)
-            page.render(cr)
+            draw_page(cr, source, doc, index, values)
+            for mark in marks[0] if marks else ():
+                draw_annot(cr, mark)
             surf.flush()
             if kind == "pdf-thumb":
                 surf.set_device_scale(dots, dots)       # (as a pixbuf it was twice as large at 125 % and more)
@@ -1279,7 +1352,12 @@ def make_app():
             self.area = Gtk.DrawingArea()
             kiteui.add_class(self.area, "kite-canvas", "kite-preview-canvas")
             self.area.set_can_focus(True)
-            self.add(self.area)
+            over = Gtk.Overlay()              # the control of the form's field that is being filled in lies over the page
+            over.add(self.area)
+            self.add(over)
+            # the layer scrolls to a field itself; GTK would scroll to the top of the whole column with each new focus
+            self.get_child().set_focus_vadjustment(Gtk.Adjustment())
+            self.get_child().set_focus_hadjustment(Gtk.Adjustment())
             self.scale = ACTUAL
             self.mode = "width"            # "width", "page" or None (a zoom the person chose)
             self.layout = []               # per position: (x, y, W, H) in pixels
@@ -1287,6 +1365,7 @@ def make_app():
             self.cache = collections.OrderedDict()
             self.anchor = None
             self.press = None
+            self.pointer = None            # the pointer's look now
             self.noting = None             # a note asked for by the button or finger that is down
             self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
                                  Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK |
@@ -1302,6 +1381,7 @@ def make_app():
             self.get_vadjustment().connect("value-changed", self._scrolled)
             self._last_size = None
             self._goal = None
+            self.layer = formview.Layer(win, self, over)
 
         # -- layout --
         def page_dims(self, pos):
@@ -1345,6 +1425,8 @@ def make_app():
                 y += ph + (vh if self.win.slideshow_on else gap)
             same = tuple(self.area.get_size_request()) == (total_w, int(y))
             self.area.set_size_request(total_w, int(y))
+            self.area.get_parent().queue_resize()       # (a control over a page goes with it)
+            self.layer.scaled()
             if same and self.anchor is not None:
                 # no new size, so no new allocation to wait for: go there now
                 # (a place left waiting would be jumped to on some later resize)
@@ -1398,6 +1480,14 @@ def make_app():
                 self._last_size = size
                 if self.mode is not None:
                     GLib.idle_add(lambda: (self.relayout(), False)[1])
+                if self.layer.live is not None:         # the on-screen keyboard came: the field stays in sight
+                    GLib.idle_add(self._keep_field, priority=GLib.PRIORITY_LOW)
+
+        def _keep_field(self):
+            live = self.layer.live
+            if live is not None and live.field is not None:
+                self.layer.reveal(live.pos, live.field.area)
+            return False
 
         def set_mode(self, mode, scale=None):
             self.mode = mode
@@ -1483,6 +1573,7 @@ def make_app():
             top, bottom = (clip.y, clip.y + clip.height) if ok else (0, area.get_allocated_height())
             pages = self.win.pdf_pages()
             sf = area.get_scale_factor()
+            values = self.layer.shown_values()
             jobs, shown = [], []
             for pos, (x, y, w, h) in enumerate(self.layout):
                 if y + h < top or y > bottom:
@@ -1499,7 +1590,8 @@ def make_app():
                 cr.rectangle(x, y, w, h)
                 cr.fill()
                 base = (src, source["gen"], idx, rot)
-                surf, exact = self.surface_for(base, base + (q,))
+                whole = base + (q, self.layer.page_values(values, src, idx))
+                surf, exact = self.surface_for(base, whole)
                 if surf is not None:
                     cr.save()
                     cr.rectangle(x, y, w, h)
@@ -1511,8 +1603,9 @@ def make_app():
                     cr.paint()
                     cr.restore()
                 if not exact:
-                    jobs.append(("pdf-page", base + (q,), source["path"], source["gen"], source["password"],
-                                 idx, rot, self.page_scale(pos) * sf))
+                    jobs.append(("pdf-page", whole, source, idx, rot, self.page_scale(pos) * sf, pv.values_of(values, src)))
+                else:
+                    self.layer.drawn(pos)
                 cr.save()
                 self.page_ctx(cr, pos)
                 self.win.draw_pdf_overlays(cr, pos, src, idx)
@@ -1550,6 +1643,9 @@ def make_app():
                 self.press = None
                 return False
             point = self.to_page(pos, event.x, event.y)
+            if self.layer.press(event, pos, point):
+                self.press = self.noting = None
+                return True
             note = self.win.note_at(pos, point, 10 / self.page_scale(pos))
             if note is not None or self.win.tool == "note":
                 # on the lift: until then a second finger may still make it a pinch
@@ -1578,10 +1674,23 @@ def make_app():
                 self.win.set_text_selection(self.before)
             if second or event.type == Gdk.EventType.TOUCH_CANCEL:
                 self.noting = None
+                self.layer.cancel()
             return False
 
+        def _look_of_pointer(self, event):
+            pos = self.page_at(event.x, event.y)
+            name = self.layer.cursor(pos, self.to_page(pos, event.x, event.y)) if pos is not None else None
+            name = name or ("copy" if self.win.tool == "note" else "text")
+            if name != self.pointer:
+                self.pointer = name
+                self.area.get_window().set_cursor(Gdk.Cursor.new_from_name(self.get_display(), name))
+
         def _motion(self, _w, event):
+            if self.layer.motion(event):
+                return True
             if self.press is None:
+                if not self.win.slideshow_on and (self.layer.any() or self.win.pdf_annots()):
+                    self._look_of_pointer(event)
                 return False
             pos, start = self.press
             end = self.to_page(pos, event.x, event.y)
@@ -1589,6 +1698,8 @@ def make_app():
             return True
 
         def _release(self, _w, event):
+            if event.button == 1 and self.layer.release(event):
+                return True
             noting, self.noting = self.noting, None
             if noting is not None and event.button == 1:
                 note, pos, point, x, y = noting
@@ -2101,7 +2212,7 @@ def make_app():
             cr.arc(w.get_allocated_width() / 2.0, w.get_allocated_height() / 2.0, r - 1, 0, 2 * math.pi)
             cr.set_source_rgb(*pv.hex_to_rgb(w.colour))
             cr.fill_preserve()
-            cr.set_source_rgba(0, 0, 0, 0.25)
+            cr.set_source_rgba(0.5, 0.5, 0.5, 0.7)      # black is seen on a dark bar too, white on a light one
             cr.set_line_width(1)
             cr.stroke()
             return False
@@ -2124,7 +2235,8 @@ def make_app():
                  ("highlight", "Highlight the text you select (H)", "kite-preview-highlight-symbolic", Gdk.KEY_h),
                  ("underline", "Underline the text you select (U)", "format-text-underline-symbolic", Gdk.KEY_u),
                  ("strike", "Strike out the text you select (K)", "format-text-strikethrough-symbolic", Gdk.KEY_k),
-                 ("note", "Add a note: click where it goes (N)", "kite-preview-note-symbolic", Gdk.KEY_n))
+                 ("note", "Add a note: click where it goes (N)", "kite-preview-note-symbolic", Gdk.KEY_n),
+                 ("text", "Write on the page: click where the words go (T)", "insert-text-symbolic", Gdk.KEY_t))
     TEXT_MARKS = ("highlight", "underline", "strike")
 
     # ------------------------------------------------------------- window --
@@ -2153,7 +2265,8 @@ def make_app():
             self.writing = None             # while a file is written: what waits for its end
             self.writing_state = None
             self.gone = False
-            self.pdf_hist = pv.History(((), ()))
+            self.notices, self.break_it = {}, False     # what the line under the bars says; a signed PDF may be saved over
+            self.pdf_hist = pv.History(((), (), {}))         # pages, annotations, the forms' values
             self.text_cache = {}
             self.text_selection = None
             self.search_hits, self.search_index, self.search_token = [], -1, 0
@@ -2271,6 +2384,9 @@ def make_app():
                                             transition_duration=120)
             self.findbar_rev.add(self._build_findbar())
 
+            self.notice_rev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN, transition_duration=120)
+            self.notice_rev.add(self._build_notice())
+
             # the middle
             self.image_view = ImageView(self)
             self.pdf_view = PdfView(self)
@@ -2295,6 +2411,7 @@ def make_app():
             self.stack.add_named(self.pdf_view, "pdf")
             self.overlay = Gtk.Overlay()
             self.overlay.add(self.stack)
+            self.pdf_view.layer.watch(self.overlay)
             self.toast = kiteui.label("", "kite-preview-toast", xalign=0.5, wrap=True)   # solid, so it reads over any page (audit 27)
             self.toast.set_halign(Gtk.Align.CENTER)
             self.toast.set_valign(Gtk.Align.START)
@@ -2337,6 +2454,7 @@ def make_app():
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             body.pack_start(self.toolbar_rev, False, False, 0)
             body.pack_start(self.findbar_rev, False, False, 0)
+            body.pack_start(self.notice_rev, False, False, 0)
             body.pack_start(middle, True, True, 0)
             self.add(body)
 
@@ -2407,6 +2525,7 @@ def make_app():
                 act(img, "object-flip-horizontal-symbolic", "Flip left to right", lambda: self.flip("h")),
                 act(img, "object-flip-vertical-symbolic", "Flip upside down", lambda: self.flip("v")))
             pdf = Gtk.Box(spacing=2)
+            self.sign_button = act(pdf, "signature-symbolic", "Sign…", self.sign)
             act(pdf, "object-rotate-left-symbolic", "Rotate the page left", lambda: self.rotate_pages(-90))
             act(pdf, "object-rotate-right-symbolic", "Rotate the page right", lambda: self.rotate_pages(90))
             act(pdf, "kite-preview-page-insert-symbolic", "Insert pages from a file…", self.insert_dialog)
@@ -2418,6 +2537,34 @@ def make_app():
             # of their own above the rest (small windows, 2026-12-12)
             bar.pack_start(BarLayout(left, self.tools_stack, self.actions_stack), True, True, 0)
             return bar
+
+        def _build_notice(self):
+            """A quiet line about the PDF: who signed it, what its form cannot do here."""
+            bar = Gtk.Box(spacing=8)
+            kiteui.add_class(bar, "kite-preview-notice")
+            self.notice_words = kiteui.label("", wrap=True)
+            self.notice_words.set_max_width_chars(200)          # one line where there is room
+            self.notice_button = kiteui.pill_button("Save a copy…", compact=True)
+            self.notice_button.connect("clicked", lambda *_: self.export_dialog())
+            self.notice_button.set_no_show_all(True)
+            self.notice_words.set_width_chars(20)               # (else it asks for the height of one word a line)
+            bar.pack_start(kiteui.Reflow(self.notice_words, self.notice_button), True, True, 0)
+            close = kiteui.round_button("window-close-symbolic", "Close")
+            close.connect("clicked", lambda *_: self.notice_rev.set_reveal_child(False))
+            bar.pack_end(close, False, False, 0)
+            return bar
+
+        def notice(self, key, words):
+            """Say WORDS (None: no longer) in the line under the bars, beside what it says already."""
+            if self.notices.get(key) == words:
+                return
+            if words:
+                self.notices[key] = words
+            else:
+                self.notices.pop(key, None)
+            self.notice_words.set_text("\n".join(self.notices.values()))
+            self.notice_button.set_visible("breaks" in self.notices)
+            self.notice_rev.set_reveal_child(bool(self.notices))
 
         def _build_findbar(self):
             bar = Gtk.Box(spacing=6)
@@ -2651,7 +2798,8 @@ def make_app():
                           ("Open with…", "document-open-symbolic", self.open_with),
                           ("Move to Trash", "user-trash-symbolic", self.trash_current, True, "Delete")]
             elif self.kind == "pdf":
-                items += [None, ("Open with…", "document-open-symbolic", self.open_with)]
+                items += [None, ("Sign…", "signature-symbolic", self.sign, self.can_mark()),
+                          ("Open with…", "document-open-symbolic", self.open_with)]
             self._menu_box(self.more_pop, self._folded_items() + items)
 
         def _folded_items(self):
@@ -2724,6 +2872,12 @@ def make_app():
                                           active=self.settings["markup_width"])
                 group.set_halign(Gtk.Align.START)
                 box.pack_start(group, False, False, 0)
+            elif key == "text_colour":
+                box.pack_start(kiteui.label("Size", "kite-section"), False, False, 0)
+                group = kiteui.pill_group([(n, str(n)) for n in pv.TEXT_SIZES],
+                                          on_change=lambda n: self._set_setting("text_size", n), active=self.settings["text_size"])
+                group.set_halign(Gtk.Align.START)
+                box.pack_start(group, False, False, 0)
             box.show_all()
             pop.add(box)
 
@@ -2736,6 +2890,8 @@ def make_app():
             if key == self.colour_key():
                 self.colour_swatch.colour = value
                 self.colour_swatch.queue_draw()
+            if self.kind == "pdf":
+                self.pdf_view.layer.recolour(key, value)
 
         # --------------------------------------------------------- opening --
         def open_dialog(self):
@@ -2845,6 +3001,10 @@ def make_app():
             self.selection = None
             self.text_selection = None
             self.search_hits, self.search_index = [], -1
+            self.pdf_view.layer.clear()
+            self.break_it = False
+            for key in list(self.notices):
+                self.notice(key, None)
             self.set_tool(None)
             self.image_tools.set_active(None)
             self.pdf_tools.set_active(None)
@@ -3339,14 +3499,12 @@ def make_app():
             def done(result):
                 if token != self.token + 1:
                     return
-                doc, count, sizes = result
                 self._reset_document()
                 self.kind = "pdf"
                 self.files, self.index, self.path = [path], 0, path
-                self.sources = [{"path": path, "password": password, "doc": doc, "count": count,
-                                 "sizes": sizes, "gen": self._new_gen()}]
+                self.sources = [dict(result, gen=self._new_gen())]
                 self.text_cache = {}
-                self.pdf_hist.reset((pv.pages_identity(count), ()))
+                self.pdf_hist.reset((pv.pages_identity(result["count"]), (), {}))
                 self.sidebar.set_reorderable(True)
                 self.refill_pages()
                 self.stack.set_visible_child_name("pdf")
@@ -3355,6 +3513,7 @@ def make_app():
                 self.pdf_view.get_vadjustment().set_value(0)
                 self.update_ui()
                 self.refresh_inspector()
+                self.about_the_form()
 
             def failed(e):
                 if token != self.token + 1:
@@ -3384,15 +3543,78 @@ def make_app():
         def pdf_annots(self):
             return self.pdf_hist.state[1] if self.kind == "pdf" else ()
 
+        def pdf_values(self):
+            return self.pdf_hist.state[2] if self.kind == "pdf" else {}
+
         def pdf_size(self, src, idx):
             return self.sources[src]["sizes"][idx]
+
+        # -- the form, and signing --
+        def about_the_form(self):
+            """What somebody who opens a PDF has to know of its form and its signatures, said once."""
+            source = self.sources[0]
+            form = source["form"]
+            if form is None:
+                return
+            if form.xfa == "only":
+                self.notice("form", "This form is of a kind that only Adobe’s own programs can show (XFA). Ask whoever sent it "
+                            "for an ordinary PDF.")
+            elif form.groups and not source["may"]["fill"]:
+                self.notice("form", "This PDF has a form, but whoever made it does not allow filling it in.")
+            elif form.calculates:
+                self.notice("form", "In other programs this form works something out by itself, such as a sum. Preview does "
+                            "not: type that in yourself, and check it.")
+            if self.pdf_view.layer.stops() and source["may"]["fill"] and not form.signed:
+                self.say("This PDF has a form: click a field, or press Tab")
+            if form.signed:
+                self.about_signatures()
+
+        def about_signatures(self):
+            """Who signed the file, and whether it was changed since."""
+            path, password, token = self.path, self.sources[0]["password"], self.token
+            kiteui.run_async(lambda: pdfform.signed_words(pdfform.check_signatures(path, password)),
+                             lambda words: self.notice("signed", words) if token == self.token and not self.gone else None)
+
+        def can_mark(self):
+            return self.kind == "pdf" and self.sources[0]["may"]["mark"]
+
+        def may_fill(self):
+            if not all(s["may"]["fill"] for s in self.sources):
+                self.say("Whoever made this PDF does not allow filling it in")
+                return False
+            return True
+
+        def may_mark(self):
+            if not self.can_mark():
+                self.say("Whoever made this PDF does not allow adding to it")
+                return False
+            return True
+
+        def sign(self, pos=None, field=None):
+            """Put a signature on the page, or into FIELD, the box a form has for it."""
+            if self.kind != "pdf" or not (self.may_fill() if field is not None else self.may_mark()):
+                return
+            live = self.pdf_view.layer.live
+
+            def use(art, colour):
+                if self.kind != "pdf":
+                    return
+                self.pdf_view.layer.place_signature(art, colour, pos, field)
+                self.say("Drag it where it belongs. The corners, or Shift with an arrow key, make it larger")
+            if field is None and not self.toolbar_rev.get_reveal_child():
+                self.show_markup(True)              # (its button is what the small window hangs on)
+                GLib.timeout_add(180, lambda: (self.gone or signing.menu(self, self.sign_button, use), False)[1])
+                return
+            signing.menu(self, live.widget if field is not None and live is not None else self.sign_button, use)
 
         def refill_pages(self):
             rows = []
             for n, (src, idx, rot) in enumerate(self.pdf_pages()):
                 w, h = pv.rotated_size(*self.pdf_size(src, idx), rot)
                 f = min(THUMB_W / w, THUMB_H / h)
-                rows.append(((self.sources[src]["gen"], idx, rot), str(n + 1), (w * f, h * f)))
+                look = (self.pdf_view.layer.page_values(self.pdf_values(), src, idx),
+                        tuple(a for s, i, a in self.pdf_annots() if (s, i) == (src, idx)))
+                rows.append(((self.sources[src]["gen"], idx, rot, look), str(n + 1), (w * f, h * f)))
             self.sidebar.fill(rows)
 
         def thumb_job(self, n, key):
@@ -3403,8 +3625,8 @@ def make_app():
                 return None
             src, idx, rot = pages[n]
             s = self.sources[src]
-            return ("pdf-thumb", key, s["path"], s["gen"], s["password"], idx, rot,
-                    float(self.sidebar.get_scale_factor()))
+            return ("pdf-thumb", key, s, idx, rot, float(self.sidebar.get_scale_factor()),
+                    pv.values_of(self.pdf_view.layer.shown_values(), src), key[3][1])
 
         def _delivered(self, job, result):
             if job[0] == "pdf-page":
@@ -3412,28 +3634,26 @@ def make_app():
             else:
                 self.sidebar.take(job, result)
 
-        def pdf_waits(self):
-            """A PDF that is being saved is opened again after it: what was changed meanwhile would be lost."""
-            if self.writing is None or self.kind != "pdf":
-                return False
-            self.say("Wait a moment: it is being saved")
-            return True
-
-        def push_pdf(self, pages=None, annots=None, keep=True):
-            if self.pdf_waits():
-                return
-            old_pages, old_annots = self.pdf_hist.state
+        def push_pdf(self, pages=None, annots=None, keep=True, values=None, amend=False):
+            """A change of the PDF. AMEND: more of the step before (the next letter of a word)."""
+            old_pages, old_annots, old_values = self.pdf_hist.state
             new_pages = tuple(pages) if pages is not None else old_pages
-            self.pdf_hist.push((new_pages, tuple(annots) if annots is not None else old_annots))
+            (self.pdf_hist.amend if amend else self.pdf_hist.push)(
+                (new_pages, tuple(annots) if annots is not None else old_annots, values if values is not None else old_values))
             if new_pages != old_pages:
                 self.after_pages_changed(keep)
             else:
                 self.pdf_view.area.queue_draw()
+            form = self.sources[0]["form"]
+            if form is not None and form.signed:
+                self.notice("breaks", "What you change now breaks the signature once it is saved here. Save a copy to keep the "
+                            "signed file as it is." if self.dirty() and not self.break_it else None)
             self.update_ui()
 
         def after_pages_changed(self, keep=True):
             self.search_hits, self.search_index = [], -1
             self.text_selection = None
+            self.pdf_view.layer.sync()
             self.refill_pages()
             self.pdf_view.relayout(keep=keep)
             if self.findbar_rev.get_reveal_child() and self.find_entry.get_text():
@@ -3491,7 +3711,8 @@ def make_app():
 
         def pdf_menu(self, event, pos, point=None):
             chosen = bool(self.text_selection)
-            items = [("Copy", self.copy, chosen, "edit-copy-symbolic", "Ctrl+C"), None]
+            items = self.pdf_view.layer.menu(pos, point) if pos is not None and point is not None else []
+            items += [("Copy", self.copy, chosen, "edit-copy-symbolic", "Ctrl+C"), None]
             for kind, text, icon in (("highlight", "Highlight", "kite-preview-highlight-symbolic"),
                                      ("underline", "Underline", "format-text-underline-symbolic"),
                                      ("strike", "Strike out", "format-text-strikethrough-symbolic")):
@@ -3576,14 +3797,12 @@ def make_app():
                     self.say("Only PDF pages can be added")
                     continue
                 try:
-                    doc = Poppler.Document.new_from_file(file_uri(path), None)
+                    source = read_pdf(os.path.abspath(path), None, len(self.sources))
                 except GLib.Error as e:
                     kiteui.message(self, "Cannot add “%s”" % names.base(path), e.message, error=True)
                     continue
-                count = doc.get_n_pages()
-                self.sources.append({"path": os.path.abspath(path), "password": None, "doc": doc, "count": count,
-                                     "sizes": [doc.get_page(i).get_size() for i in range(count)],
-                                     "gen": self._new_gen()})
+                count = source["count"]
+                self.sources.append(dict(source, gen=self._new_gen()))
                 pages = pv.pages_insert(pages, at + added, len(self.sources) - 1, count)
                 added += count
             if added:
@@ -3701,10 +3920,15 @@ def make_app():
 
         def draw_pdf_overlays(self, cr, pos, src, idx):
             """In page coordinates (CR is turned and scaled for the page)."""
-            key = (src, idx)
-            for s, i, a in self.pdf_annots():
-                if (s, i) == key:
+            key, layer = (src, idx), self.pdf_view.layer
+            if not self.slideshow_on and self.sources[src]["may"]["fill"]:
+                layer.draw(cr, pos)
+            for n, (s, i, a) in enumerate(self.pdf_annots()):
+                a = layer.mark_shown(n, a) if (s, i) == key else None
+                if a is not None:
                     draw_annot(cr, a)
+            if not self.slideshow_on:
+                layer.draw_chosen(cr, pos)
             for n, (s, i, rect) in enumerate(self.search_hits):
                 if (s, i) == key:
                     current = n == self.search_index
@@ -3790,6 +4014,9 @@ def make_app():
             self.pdf_view.area.queue_draw()
 
         # ------------------------------------------------------ both kinds --
+        def hist(self):
+            return self.pdf_hist if self.kind == "pdf" else self.img_hist
+
         def dirty(self):
             if self.kind == "image":
                 return self.img_hist.dirty
@@ -3798,8 +4025,6 @@ def make_app():
             return False
 
         def undo(self):
-            if self.pdf_waits():
-                return
             if self.kind == "image" and self.img_hist.can_undo:
                 before = self.image_size()
                 self.img_hist.undo()
@@ -3808,12 +4033,11 @@ def make_app():
             elif self.kind == "pdf" and self.pdf_hist.can_undo:
                 pages = self.pdf_pages()
                 self.pdf_hist.undo()
+                self.pdf_view.layer.sync()
                 self.after_pages_changed() if self.pdf_pages() != pages else self.pdf_view.area.queue_draw()
             self.update_ui()
 
         def redo(self):
-            if self.pdf_waits():
-                return
             if self.kind == "image" and self.img_hist.can_redo:
                 before = self.image_size()
                 self.img_hist.redo()
@@ -3821,6 +4045,7 @@ def make_app():
             elif self.kind == "pdf" and self.pdf_hist.can_redo:
                 pages = self.pdf_pages()
                 self.pdf_hist.redo()
+                self.pdf_view.layer.sync()
                 self.after_pages_changed() if self.pdf_pages() != pages else self.pdf_view.area.queue_draw()
             self.update_ui()
 
@@ -3829,9 +4054,12 @@ def make_app():
             if tool != "select":
                 self.selection = None
             self.image_view.set_tool_cursor()
+            if tool in ("highlight", "underline", "strike", "note"):
+                self.pdf_view.layer.leave()
+                self.pdf_view.layer.choose(None)
             win = self.pdf_view.area.get_window()
             if win is not None:
-                name = "copy" if tool == "note" else "text"
+                name = self.pdf_view.pointer = "copy" if tool == "note" else "text"
                 win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), name))
             self.image_view.queue_draw()
             self.update_ui()
@@ -3920,7 +4148,7 @@ def make_app():
         def save(self, then=None):
             """Save in place, then THEN() (at once when there is nothing to write)."""
             if self.writing is not None:
-                if then is not None or self.img_hist.state != self.writing_state:       # (Ctrl+S twice: once is enough)
+                if then is not None or self.hist().state != self.writing_state:       # (Ctrl+S twice: once is enough)
                     self.writing.append(lambda: self.save(then))
                 return
             if self.kind is None or not self.dirty():
@@ -3932,7 +4160,14 @@ def make_app():
                                "Export it as PNG, JPEG or another format instead.")
                 self.export_dialog(then)
                 return
-            path, kind, state = self.path, self.kind, self.img_hist.state
+            if self.kind == "pdf" and not self.break_it and self.sources[0]["form"] is not None and self.sources[0]["form"].signed:
+                answer = self.ask_break()
+                if answer == "copy":
+                    self.export_dialog(then)
+                if answer != "break":
+                    return
+                self.break_it = True
+            path, kind, state = self.path, self.kind, self.hist().state
             self.writing_state = state
             if kind == "image":
                 make, quality, touched = self.picture_maker(), self.settings["jpeg_quality"], pv.touched(state[0])
@@ -3940,15 +4175,22 @@ def make_app():
                 def work():
                     write_picture(make(), path, pv.format_of_path(path), quality, path, touched)
             else:
-                writer, password = self.pdf_writer(), self.sources[0]["password"]
+                try:
+                    for s in self.sources:                  # (those whose pages were added may be gone by the next Save)
+                        if "held" not in s:
+                            held = Held(s["path"])
+                            s.update(held=held, path=held.path)
+                except OSError as e:
+                    kiteui.message(self, "Could not save “%s”" % names.base(path), gerror(e), error=True)
+                    return
+                writer = self.pdf_writer()
 
                 def work():
                     writer.write_pdf(path)
-                    return read_pdf(path, password)
 
             token = self.token
 
-            def done(result):
+            def done(_result):
                 if token != self.token:
                     pass                                        # something else is open by now
                 elif kind == "image":
@@ -3959,7 +4201,7 @@ def make_app():
                     self.sidebar.request()
                     self.refresh_inspector()
                 else:
-                    self.reload_pdf(*result)
+                    self.saved_pdf(state)
                 self.update_ui()
                 self.say("Saved")
                 if then is not None:
@@ -3970,23 +4212,33 @@ def make_app():
                 kiteui.message(self, "Could not save “%s”" % names.base(path), gerror(e), error=True)
             self.write_file(work, done, failed)
 
-        def pdf_writer(self):
-            return PdfWriter(self.sources, self.pdf_pages(), self.pdf_annots())
+        def ask_break(self):
+            """A PDF somebody signed is about to be written over."""
+            dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                       text="Saving breaks the signature in “%s”" % names.base(self.path or ""),
+                                       secondary_text="This PDF is signed. Once it is changed and saved, other programs say that it "
+                                       "is no longer what was signed. Save a copy to keep the signed one as it is.")
+            dialog.add_button("Save here anyway", 1)
+            dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            kiteui.add_class(dialog.add_button("Save a copy…", Gtk.ResponseType.OK), "suggested-action")
+            dialog.set_default_response(Gtk.ResponseType.OK)
+            kiteui.dialog_look(dialog)
+            answer = dialog.run()
+            dialog.destroy()
+            return {Gtk.ResponseType.OK: "copy", 1: "break"}.get(answer, "cancel")
 
-        def reload_pdf(self, doc, count, sizes):
-            """After saving in place: the file now holds the edits."""
-            path, password = self.path, self.sources[0]["password"]
-            pos = self.pdf_view.current_page()
-            self.sources = [{"path": path, "password": password, "doc": doc, "count": count,
-                             "sizes": sizes, "gen": self._new_gen()}]
-            self.text_cache = {}
-            self.text_selection = None
-            self.search_hits, self.search_index = [], -1
-            self.pdf_view.drop_cache()
-            self.pdf_hist.reset((pv.pages_identity(count), ()))
-            self.refill_pages()
-            self.pdf_view.relayout(keep=False)
-            GLib.idle_add(lambda: (self.pdf_view.go_to_page(min(pos, count - 1)), False)[1])
+        def pdf_writer(self):
+            return PdfWriter(self.sources, self.pdf_pages(), self.pdf_annots(), self.pdf_values())
+
+        def saved_pdf(self, state):
+            """The file has STATE now (what was changed since is still to be saved); the window goes on with the one it
+            opened."""
+            self.pdf_hist.mark_saved(state)
+            self.refill_pages()                     # the thumbnails show what is in the file
+            self.sidebar.select(self.pdf_view.current_page())
+            self.notice("breaks", None)
+            if self.sources[0]["form"] is not None and self.sources[0]["form"].signed:
+                self.about_signatures()
             self.refresh_inspector()
 
         def export_dialog(self, then=None):
@@ -4088,18 +4340,16 @@ def make_app():
 
         def _print_pdf(self, export, ended):
             pages, annots = self.pdf_pages(), self.pdf_annots()
-            files = [(s["path"], s["password"]) for s in self.sources]
+            writer = self.pdf_writer()
             sizes = [pv.rotated_size(*self.pdf_size(src, idx), rot) for src, idx, rot in pages]
             docs = {}                   # the drawing thread's own: Poppler is not to be used by two at a time
 
             def draw(cr, n, _chosen):
                 src, idx, rot = pages[n]
                 if src not in docs:
-                    path, password = files[src]
-                    docs[src] = Poppler.Document.new_from_file(file_uri(path), password)
-                page = docs[src].get_page(idx)
-                rotate_ctx(cr, rot, *page.get_size())
-                page.render_for_printing(cr)
+                    docs[src] = writer._fresh_doc(src)
+                rotate_ctx(cr, rot, *writer.pdf_size(src, idx))
+                draw_page(cr, writer.sources[src], docs[src], idx, writer.values_of(src), printing=True)
                 for s, i, a in annots:
                     if (s, i) == (src, idx):
                         draw_annot(cr, a)
@@ -4189,7 +4439,7 @@ def make_app():
                          ("Locked", "With a password" if self.sources[0]["password"] else None)]
                 notes = len(self.pdf_annots())
                 if notes:
-                    info.append(("Your marks", "%d, not saved yet" % notes))
+                    info.append(("Your marks", "%d, not saved yet" % notes if self.dirty() else str(notes)))
             return [("General", [r for r in general if r[1]]), ("Document", [r for r in info if r[1]])]
 
         # -- the bars --
@@ -4280,6 +4530,8 @@ def make_app():
             """Which colour the markup bar's colour button sets: a picture's
             markup colour; in a PDF the highlight colour, but the markup
             colours for underline and strike-out (audit 17)."""
+            if self.kind == "pdf" and self.pdf_view.layer.about_words():
+                return "text_colour"
             if self.kind == "pdf" and self.tool not in ("underline", "strike"):
                 return "highlight_colour"
             return "markup_colour"
@@ -4319,6 +4571,7 @@ def make_app():
             self.crop_button.set_sensitive(kind == "image" and pv.rect_usable(self.selection))
             if pdf:
                 self.delete_page_button.set_sensitive(len(self.pdf_pages()) > 1)
+                self.sign_button.set_sensitive(self.can_mark())
             if not have:
                 self.set_title("Preview")
                 self.title_label.set_text("Preview")
@@ -4458,6 +4711,9 @@ def make_app():
             self.restore = (self.sidebar_rev.get_reveal_child(), self.inspector_rev.get_reveal_child(),
                             self.toolbar_rev.get_reveal_child(), self.findbar_rev.get_reveal_child(),
                             self.pdf_view.mode, self.pdf_view.scale)
+            self.pdf_view.layer.leave()
+            self.noticed = self.notice_rev.get_reveal_child()
+            self.notice_rev.set_reveal_child(False)
             pos = self.pdf_view.current_page() if self.kind == "pdf" else None
             self.slideshow_on, self.slideshow_paused = True, False
             for rev in (self.sidebar_rev, self.inspector_rev, self.toolbar_rev, self.findbar_rev):
@@ -4501,6 +4757,7 @@ def make_app():
                 self.say("Playing")
 
         def stop_slideshow(self):
+            self.notice_rev.set_reveal_child(getattr(self, "noticed", False) and bool(self.notices))
             if not self.slideshow_on:
                 return
             self.slideshow_on = False
@@ -4601,7 +4858,11 @@ def make_app():
             key = event.keyval
             ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
             shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
-            typing = isinstance(self.get_focus(), Gtk.Entry)
+            typing = isinstance(self.get_focus(), (Gtk.Entry, Gtk.TextView))
+            if self.kind == "pdf" and not self.slideshow_on:
+                done = self.pdf_view.layer.key(event)       # a field of a form, or a signature that is chosen
+                if done is not None:
+                    return done
             tool_buttons = list(self.image_tools.buttons.values()) + list(self.pdf_tools.buttons.values())
             if self.slideshow_on:
                 if key == Gdk.KEY_Escape or key == Gdk.KEY_F5:
