@@ -13,6 +13,7 @@ import tempfile
 import time
 import traceback
 
+import away
 import ends
 import film as F
 import puppet as P
@@ -954,7 +955,7 @@ def copies_wait(s):
         s.ipc.ask("kite-power-key/screen-on")
 
 
-SCENES = [windows_move, dialog_closes, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once, *ends.ENDS, hostile, crowd]
+SCENES = [windows_move, dialog_closes, task_view, task_view_lives, cards, snapped, slow_answer, minimised_video, copies_wait, sandboxed, locked, lock_page_dies, dark_screen, field_kinds, x_draws_once, *away.SCENES, *ends.ENDS, hostile, crowd]
 
 
 def quiet(e):

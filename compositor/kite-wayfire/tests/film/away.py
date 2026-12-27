@@ -1,0 +1,288 @@
+"""Windows that are open and on no screen (kite-away), and windows nobody sees."""
+import json
+import socket
+import struct
+import time
+
+import puppet as P
+from film import H, W, bounds, share
+
+RED, GREEN, BLUE = (200, 40, 40), (40, 160, 60), (50, 80, 200)
+
+
+class Heard:
+    """What a watcher is told."""
+
+    def __init__(self, path, method):
+        self.s = socket.socket(socket.AF_UNIX)
+        self.s.settimeout(5)
+        self.s.connect(path)
+        m = json.dumps({"method": method, "data": {}}).encode()
+        self.s.sendall(struct.pack("=I", len(m)) + m)
+        self.next()
+
+    def _read(self, n):
+        b = b""
+        while len(b) < n:
+            b += self.s.recv(n - len(b))
+        return b
+
+    def next(self):
+        return json.loads(self._read(struct.unpack("=I", self._read(4))[0]))
+
+    def all(self):
+        out = []
+        self.s.settimeout(0.2)
+        try:
+            while True:
+                out.append(self.next())
+        except TimeoutError:
+            return out
+
+
+def taskbar(c):
+    """The windows a taskbar is told of now, by title."""
+    names = {}
+    manager = c.bind(c.foreign.ZwlrForeignToplevelManagerV1, 3)
+
+    def here(_m, handle):
+        handle.dispatcher["title"] = lambda h, title: names.__setitem__(h, title)
+        handle.dispatcher["closed"] = lambda h: names.pop(h, None)
+    manager.dispatcher["toplevel"] = here
+    c.sync()
+    c.sync()
+    return names
+
+
+def away(s):
+    """Expected, put away, kept, brought back: never seen, in no list, and nobody else's focus changes."""
+    ask = s.ipc.ask
+    seen = taskbar(s.c)
+    heard = Heard(s.path, "kite-away/watch")
+
+    def listed():
+        s.c.sync()
+        return sorted(seen.values())
+
+    def has():
+        info = ask("window-rules/get-focused-view")["info"]
+        return info and info["title"]
+
+    def gone():
+        return sorted(v["title"] for v in ask("kite-away/list")["away"])
+
+    def bring(w):
+        ask("kite-away/bring", view_id=w.id)
+
+    red = s.window("red", RED, (100, 80, 480, 320))
+    s.ok("the taskbar knows the window", listed() == ["red"], str(listed()))
+
+    # Expected: not one frame of it, and nobody hears of it
+    ask("kite-away/expect", app_id="chat", seconds=20)
+    f = s.film("expected")
+    f.step(2)
+    chat = P.Window(s.c, "chat", BLUE)
+    s.windows["chat"] = chat
+    for _ in range(30):
+        f.step()
+        chat.answer()
+    chat.id = s.view("chat")["id"]
+    s.ok("an expected window is never seen", max(share(p, BLUE) for p in f.frames) == 0)
+    s.ok("nothing at all is painted for it", not any(f.painted[1:]), str(f.painted))
+    s.ok("it is away", gone() == ["chat"], str(gone()))
+    s.ok("and list-views says so", s.view("chat")["away"] and s.view("chat")["mapped"] and not s.view("red")["away"])
+    s.ok("the taskbar hears nothing of it", listed() == ["red"], str(listed()))
+    s.ok("the keyboard stays where it was", has() == "red" and s.c.focus == "red", f"{has()} {s.c.focus}")
+    told = heard.all()
+    s.ok("who watches is told", told and told[-1]["event"] == "kite-away/changed" and [v["app_id"] for v in told[-1]["away"]] == ["chat"], str(told))
+    chat.draw(P.app(480, 320, GREEN))
+    s.ok("what it draws is not seen either", share(s.picture(), GREEN) == 0)
+    s.window("chat2", BLUE, app_id="chat")
+    s.ok("only one window is expected", gone() == ["chat"] and has() == "chat2")
+    s.windows.pop("chat2").gone()
+    s.settle()
+
+    # Task view, Alt+Tab, the taskbar's pop-up
+    ask("kite-overview/open")
+    s.settle()
+    s.ok("Task view does not show it", [w["id"] for w in ask("kite-overview/state")["windows"]] == [red.id])
+    ask("kite-overview/close")
+    s.settle()
+    ask("kite-switcher/next")
+    s.settle()
+    s.ok("nor does Alt+Tab", share(s.picture(), GREEN) == 0)
+    ask("kite-switcher/commit")
+    s.settle()
+    s.ok("the keyboard is where it was", has() == "red", str(has()))
+
+    # Back: in the middle, with the keyboard, what it draws now
+    f = s.film("back")
+    f.step(2)
+    bring(chat)
+    s.wait(lambda: False, 0.3)
+    f.until_still(between=chat.answer)
+    box = bounds(f.frames[-1], GREEN)
+    s.ok("brought back it is there, in the middle", box and abs((box[0] + box[2]) / 2 - W / 2) < 3, str(box))
+    s.ok("with the keyboard", has() == "chat" and s.c.focus == "chat")
+    s.ok("and in the taskbar", listed() == ["chat", "red"], str(listed()))
+    s.ok("and not away", not gone())
+
+    # Put away with a question open, brought back: the same place
+    ask("window-rules/configure-view", id=chat.id, geometry=dict(x=300, y=200, width=500, height=300))
+    s.settle()
+    sure = s.window("sure?", (90, 90, 30), parent=chat, size=(200, 120))
+    before = {t: s.view(t)["geometry"] for t in ("chat", "sure?")}
+    ask("kite-away/put", view_id=sure.id)
+    s.settle()
+    s.ok("put away with its question", gone() == ["chat"] and listed() == ["red"], f"{gone()} {listed()}")
+    s.ok("nothing is left on the screen", share(s.picture(), GREEN) == 0 and share(s.picture(), (90, 90, 30)) == 0)
+    s.ok("the window used before has the keyboard", has() == "red" and s.c.focus == "red", f"{has()} {s.c.focus}")
+    second = s.window("another?", (90, 30, 90), parent=chat, size=(200, 120))
+    s.ok("a question that comes meanwhile is away too, and quiet",
+         share(s.picture(), (90, 30, 90)) == 0 and has() == "red" and gone() == ["chat"] and listed() == ["red"], f"{has()} {listed()}")
+    second.gone()
+    s.windows.pop("another?")
+    bring(chat)
+    s.settle()
+    after = {t: s.view(t)["geometry"] for t in before}
+    s.ok("back where they were", before == after, f"{before} {after}")
+    s.ok("the question has the keyboard", has() == "sure?", str(has()))
+    s.windows.pop("sure?").gone()
+    s.settle()
+
+    # Closed by anybody: put away; by itself, or really: closed
+    ask("kite-away/keep", app_id="chat", on=True)
+    s.ok("it is kept", ask("kite-away/list")["keep"] == ["chat"])
+    ask("window-rules/close-view", id=chat.id)
+    s.settle()
+    s.ok("closed it is put away, and does not hear of it", gone() == ["chat"] and not chat.closed and has() == "red")
+    ask("window-rules/close-view", id=chat.id)
+    s.settle()
+    s.ok("closed once more: nothing", gone() == ["chat"] and not chat.closed)
+    s.ok("minimising it does nothing one could see", ask("wm-actions/set-minimized", view_id=chat.id, state=True) and share(s.picture(), GREEN) == 0)
+    bring(chat)
+    s.settle()
+    s.ok("brought back it is not minimised", not s.view("chat")["minimized"] and has() == "chat")
+    red.top.set_title("red!")
+    ask("window-rules/close-view", id=red.id)
+    s.settle()
+    s.ok("another window hears it", red.closed)
+    question = s.window("sure?", (90, 90, 30), parent=chat, size=(200, 120), app_id="chat")
+    ask("window-rules/close-view", id=question.id)
+    s.c.sync()
+    s.ok("its question is closed as ever", question.closed and not gone())
+    s.windows.pop("sure?").gone()
+    ask("kite-away/close", view_id=chat.id)
+    s.c.sync()
+    s.ok("really closed: it hears it", chat.closed)
+    ask("kite-away/keep", app_id="chat", on=False)
+
+    # Who asks for the focus
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    ask("window-rules/focus-view", id=chat.id)
+    s.settle()
+    s.ok("a request with its first frames does not bring it", gone() == ["chat"] and has() == "red!")
+    time.sleep(3)
+    ask("window-rules/focus-view", id=chat.id)
+    s.settle()
+    s.ok("one later does", not gone() and has() == "chat")
+
+    # A menu open over it; full screen; maximised; another desktop
+    menu = P.Popup(chat, (50, 50, 200, 200), rgb=(30, 90, 90))
+    s.settle()
+    s.ok("(a menu is there)", share(s.picture(), (30, 90, 90)) > 0.01)
+    f = s.film("menu")
+    f.step()
+    ask("kite-away/put", view_id=chat.id)
+    f.until_still(between=chat.answer)
+    s.ok("its menu goes with it", menu.closed and max(share(p, (30, 90, 90)) for p in f.frames[2:]) == 0)
+    menu.gone()
+    bring(chat)
+    s.settle()
+    for what, call in (("fullscreen", dict(state=True)), ("maximised", None)):
+        if call:
+            ask("wm-actions/set-fullscreen", view_id=chat.id, **call)
+        else:
+            ask("wm-actions/set-fullscreen", view_id=chat.id, state=False)
+            chat.top.set_maximized()
+            chat.surface.commit()
+        s.settle()
+        before = s.view("chat")["geometry"], s.view("chat")["fullscreen"], s.view("chat")["tiled-edges"]
+        ask("kite-away/put", view_id=chat.id)
+        s.settle()
+        bring(chat)
+        s.settle()
+        after = s.view("chat")["geometry"], s.view("chat")["fullscreen"], s.view("chat")["tiled-edges"]
+        s.ok(f"{what} it comes back as it was", before == after, f"{before} {after}")
+    chat.top.unset_maximized()
+    chat.surface.commit()
+    s.settle()
+    ask("kite-overview/desktops", names=["One", "Two"])
+    before = s.view("chat")["geometry"]
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    s.desktop(1)
+    s.settle()
+    bring(chat)
+    s.settle()
+    s.ok("it comes to the desktop in use, to its place there",
+         ask("window-rules/list-outputs")[0]["workspace"]["x"] == 1 and s.view("chat")["geometry"] == before, f"{before} {s.view('chat')['geometry']}")
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    s.desktop(0)
+    s.settle()
+    ask("kite-overview/desktops", names=["One"])
+    s.settle()
+    bring(chat)
+    s.settle()
+    s.ok("also when a desktop has gone meanwhile", s.view("chat")["geometry"] == before)
+
+    # Gone, and shown again, while it is away
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    chat.surface.attach(None, 0, 0)
+    chat.surface.commit()
+    s.c.sync()
+    s.settle()
+    s.ok("a window that hides is not away any more", not gone())
+    heard.all()
+    chat.serial, chat.drawn = None, (0, 0)
+    chat.surface.commit()
+    s.settle()
+    s.ok("shown again it is a window like any other", listed() == ["chat", "red!"] and not gone(), f"{listed()} {gone()}")
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    s.windows.pop("chat").gone()
+    s.settle()
+    s.ok("a window that ends while it is away", not gone() and has() == "red!" and heard.all()[-1]["away"] == [])
+    for bad in (dict(), dict(view_id=-1), dict(view_id="x"), dict(view_id=999999)):
+        for method in ("put", "bring", "close"):
+            try:
+                ask("kite-away/" + method, **bad)
+                s.ok(f"{method} {bad} is refused", False)
+            except RuntimeError:
+                pass
+
+
+def away_screens(s):
+    """A screen that goes, comes, or is locked has nothing to do with a window that is away."""
+    ask = s.ipc.ask
+    chat = s.window("chat", BLUE, (300, 200, 500, 300))
+    s.window("red", RED, (60, 60, 300, 200))
+    before = s.view("chat")["geometry"]
+    ask("kite-away/put", view_id=chat.id)
+    s.settle()
+    s.c.lock()
+    s.c.lock_page.draw(P.plain(W, H, GREEN))
+    s.wait(lambda: s.c.locked)
+    s.ok("(locked)", share(s.picture(), GREEN) > 0.95)
+    s.c.unlock()
+    s.settle()
+    s.ok("still away after the lock screen", [v["id"] for v in ask("kite-away/list")["away"]] == [chat.id] and share(s.picture(), BLUE) == 0)
+    ask("kite-away/bring", view_id=chat.id)
+    s.settle()
+    s.ok("and back", s.view("chat")["geometry"] == before)
+
+
+SCENES = [away, away_screens]

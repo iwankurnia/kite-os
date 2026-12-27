@@ -25,7 +25,7 @@ def protocols(folder):
     files = ["/usr/share/wayland/wayland.xml", std + "stable/xdg-shell/xdg-shell.xml", std + "stable/viewporter/viewporter.xml",
              std + "staging/ext-session-lock/ext-session-lock-v1.xml", std + "unstable/text-input/text-input-unstable-v3.xml",
              std + "unstable/idle-inhibit/idle-inhibit-unstable-v1.xml", std + "staging/xdg-activation/xdg-activation-v1.xml",
-             std + "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml", os.path.join(HERE, "protocols", "wlr-layer-shell-unstable-v1.xml")]
+             std + "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml", *(os.path.join(HERE, "protocols", n + "-unstable-v1.xml") for n in ("wlr-layer-shell", "wlr-foreign-toplevel-management"))]
     out = os.path.join(folder, "proto")
     if not os.path.exists(os.path.join(out, "__init__.py")):
         os.makedirs(out, exist_ok=True)
@@ -34,7 +34,7 @@ def protocols(folder):
     sys.path.insert(0, folder)
     return [importlib.import_module("proto." + n) for n in
             ("wayland", "xdg_shell", "viewporter", "ext_session_lock_v1", "text_input_unstable_v3", "idle_inhibit_unstable_v1",
-             "xdg_activation_v1", "xdg_decoration_unstable_v1", "wlr_layer_shell_unstable_v1")]
+             "xdg_activation_v1", "xdg_decoration_unstable_v1", "wlr_layer_shell_unstable_v1", "wlr_foreign_toplevel_management_unstable_v1")]
 
 
 LAYERS = {"background": 0, "bottom": 1, "top": 2, "overlay": 3}
@@ -42,7 +42,7 @@ LAYERS = {"background": 0, "bottom": 1, "top": 2, "overlay": 3}
 
 class Client:
     def __init__(self, folder):
-        self.wl, self.xdg, self.vp, self.sl, self.ti, self.idle, self.act, self.deco, self.layer = protocols(folder)
+        self.wl, self.xdg, self.vp, self.sl, self.ti, self.idle, self.act, self.deco, self.layer, self.foreign = protocols(folder)
         self.names, self.outputs = {}, []
         self.display = Display()
         self.display.connect()
