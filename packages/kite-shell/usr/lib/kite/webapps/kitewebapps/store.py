@@ -264,6 +264,7 @@ def write_launcher(app):
 STATE = {"when": 0, "took": 0, "bytes": 0, "result": "", "messages": 0, "failed": 0, "told": False,
          "running": "", "started": 0, "tags": {}, "greeted": [], "inside": False,
          "count": 0,            # how many unread the site showed last (its title, its badge); -1: nobody knows
+         "home": "",            # the host its page ended at when a message or a count came last: there it knows one
          "proved": False}       # a message or a count has come from it before: it can tell when there is something
 
 

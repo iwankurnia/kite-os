@@ -95,6 +95,7 @@ def test_what_only_waits_for_news_does_not_count():
     assert q.left(20.0) == 0
     for n in range(40):                                             # every second the same small question
         q.begin(n, "GET", "https://a/new?t=%d" % n, float(n))
+        q.part(n, 13, n + 0.04)
         q.done(n, n + 0.05, 40)
         if q.left(n + 0.1) == 0:
             break

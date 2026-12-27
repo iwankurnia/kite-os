@@ -144,6 +144,8 @@ class Quiet:
         request = self.open.get(ident)
         if request is not None:
             request[4] = True
+            if size <= SMALL and request[2] in self.ASKS and self.seen.get(request[1], 0) >= OFTEN:
+                return                          # the same small question once more
             if news or request[2] in self.LOADS:
                 request[3] = self.last = when
 

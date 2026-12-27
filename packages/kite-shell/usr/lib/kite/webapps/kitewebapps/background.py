@@ -15,7 +15,8 @@ EXCEPT_WORKERS = [{"type": "service_worker", "exclude": True}, {}]      # those 
 DENIED = ("audioCapture", "videoCapture", "geolocation", "displayCapture", "midi", "nfc")
 LOADING = 45                    # s until the page must have begun to answer (a check: its whole time)
 SETTLED = 15                    # s after a page has come: by then it shows a sign-in when it wants one
-TRY_AGAIN = (60, 300, 900)      # s between two tries of a connection whose site does not answer; the last for ever
+ONCE_MORE = 8                   # s after which a check that found nobody tries again, once: the network has just come up
+TRY_AGAIN = (10, 60, 300, 900)  # s between two tries of a connection whose site does not answer; the last for ever
 COUNT_LATER = 4                 # s that a message has to come before the bare number of unread ones is told
 FACES, FACES_PER = 12, 60       # pictures of senders decoded at most in so many seconds (each costs a process), and kept: 40
 # What the page itself can say about how it is there. Asked in a world of its own, which the site does not see.
@@ -256,7 +257,7 @@ class Page:
         self.count_due = None
         now, before, self.count = self.unread(), self.count, self.unread()
         if now > 0:
-            self.state["proved"] = True
+            self.knows()
         told = self.last_told is not None and self.clock() - self.last_told < 60
         if now > max(0, before) and before >= 0 and not told and self.app["notifications"]:
             number = self.sender.notify(self.app, "%d unread" % now, "", replaces=int(self.state["tags"].get(COUNT) or 0))
@@ -311,7 +312,7 @@ class Page:
         title, body, tag, url = (store.whole(word.get(k)) for k in ("title", "body", "tag", "url"))
         tag = tag.replace("\n", " ")
         now = self.last_told = self.clock()
-        self.state["proved"] = True
+        self.knows()
         how = self.messages.take((tag, title, body), now)
         if self.quiet:
             self.quiet.message(now)
@@ -358,11 +359,30 @@ class Page:
 
     # ---- how it goes
     def signed_out(self):
-        return self.asks or rules.looks_signed_out(self.app["url"], self.url)
+        """By a field that asks who one is, by the address, or because it ends at another site than when it last had
+        something to tell (Outlook shows www.microsoft.com to strangers)."""
+        return self.asks or rules.looks_signed_out(self.app["url"], self.url) or \
+            bool(self.state["home"]) and self.host() not in ("", self.state["home"])
+
+    def host(self):
+        from urllib.parse import urlsplit
+        try:
+            return urlsplit(self.url).hostname or ""
+        except ValueError:
+            return ""
+
+    def knows(self):
+        """It has told something: somebody is signed in, here."""
+        self.state.update(proved=True, home=self.host())
 
     def check(self):
         """Until the page is quiet, or the time is up. A result of rules.py."""
         self.open()
+        if self.failed and self.quiet.left_at_all(self.clock()) > 2 * ONCE_MORE:
+            end = self.clock() + ONCE_MORE
+            while self.clock() < end:
+                self.b.step(end - self.clock())
+            self.load()
         while not self.failed:
             left = self.quiet.left(self.clock())
             if left <= 0:
@@ -503,7 +523,7 @@ def run(app, browser, what, longest=None, page=Page):
     state = store.state(ident)
     if here is not None:
         state = dict(state, tags=here.state["tags"], greeted=here.messages.greeted(), count=here.count,
-                     proved=here.state["proved"])
+                     proved=here.state["proved"], home=here.state["home"])
     if what == "check":
         ended(app, here, state, result, started)
     else:

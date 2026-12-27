@@ -1,7 +1,8 @@
 // Before the site's own scripts, in the page, its frames and its workers: a
 // notification goes to KiteOS instead of to Brave's own sender, which would
-// call itself Brave and take the message away again when it ends. Everything
-// else is left as it is. KITE is put in by kite-webapp: the name of the way
+// call itself Brave and take the message away again when it ends. And a page
+// that nobody sees gets its first animation frames, or some never begin (the
+// end of this file). Everything else is left as it is. KITE is put in by kite-webapp: the name of the way
 // out (Runtime.addBinding), which is taken from sight before the site can see it.
 (() => {
   const out = globalThis["KITE"];
@@ -124,6 +125,30 @@
     Reg.prototype.getNotifications = function getNotifications(filter) {
       const tag = filter && filter.tag;
       return Promise.resolve([...shown.values()].filter((n) => !tag || n.tag === tag));
+    };
+  }
+
+  // A hidden page gets no animation frames at all, and some sites wait for one or two before they do anything: Telegram's
+  // second client stood still, without a connection. In a tab they were seen once at the start. So the first frames are
+  // given here, without anything being drawn; after that the page rests as every hidden one does.
+  const real = globalThis.requestAnimationFrame;
+  if (typeof document !== "undefined" && real) {
+    let left = 200, number = 1e9;
+    const waiting = new Map(), way = new MessageChannel(), cancel = globalThis.cancelAnimationFrame;
+    way.port1.onmessage = (e) => {
+      const step = waiting.get(e.data);
+      waiting.delete(e.data);
+      if (step) step(performance.now());
+    };
+    globalThis.requestAnimationFrame = function requestAnimationFrame(step) {
+      if (document.visibilityState !== "hidden" || left <= 0 || typeof step !== "function") return real.call(globalThis, step);
+      left--;
+      waiting.set(++number, step);
+      way.port2.postMessage(number);
+      return number;
+    };
+    globalThis.cancelAnimationFrame = function cancelAnimationFrame(n) {
+      if (!waiting.delete(n)) cancel.call(globalThis, n);
     };
   }
 })();

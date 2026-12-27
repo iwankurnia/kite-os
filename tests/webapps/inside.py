@@ -92,7 +92,8 @@ def browsers(ident):
 
 
 os.makedirs(FOLDER, exist_ok=True)
-site = subprocess.Popen([sys.executable, "-B", "/tests/shell/webapps_site.py", str(PORT), FOLDER])
+SITE = [sys.executable, "-B", "/tests/shell/webapps_site.py", str(PORT), FOLDER]
+site = subprocess.Popen(SITE)
 subprocess.run("printf pw | gnome-keyring-daemon --replace --unlock --components=secrets", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
 try:
@@ -137,6 +138,41 @@ try:
     state = store.state("chat1")
     say(code == 0 and state["result"] == "ok" and 18 < state["took"] < 60 and browsers("chat1") == [], "it ends by itself when the page is quiet (%s s, %s bytes)" % (
         state["took"], state["bytes"]))
+
+    print("== what a chat needs")
+
+    def checked(ident, path, longest=3):
+        """One check of that page from its start to its end: (its state, what it sent)."""
+        app(ident, path, longest=longest)
+        before = {n["id"] for n in notes()}
+        subprocess.run([PROGRAM, "check", ident, "--now"], timeout=240, stdout=subprocess.DEVNULL)
+        time.sleep(1.5)
+        return store.state(ident), [n["summary"] for n in notes() if n["id"] not in before]
+    state, sent = checked("half1", "/half")
+    say(state["result"] == "ok" and sorted(sent) == ["Half", "Second"], "half an emoji in a message costs neither it nor the next: %s" % sent)
+    state, sent = checked("sock1", "/socket-page")
+    say(sent == ["Over the socket"] and 55 < state["took"] < 80, "a message after 26 s over a socket comes; the check took %s s" % state["took"])
+    state, sent = checked("slow1", "/slow-page")
+    say("After a slow line" in sent and 24 < state["took"] < 50, "a script that takes 24 s is waited for; the check took %s s" % state["took"])
+    state, sent = checked("count1", "/count")
+    say(sent == ["3 unread"] and state["took"] < 30, "a bare number is told (%s s)" % state["took"])
+    checked("frames1", "/frames")
+    drawn = int((log().rsplit("drawn=", 1) + ["0"])[1].split("\n")[0])
+    say("frames=hidden" in log() and "cancelled" not in log() and 2 < drawn < 210, "a page that waits for its first frames begins, and then rests (%d)" % drawn)
+
+    print("== a connection whose site goes away")
+    app("away1", "/away")
+    link = run("stay", "away1")
+    until(lambda: "away=1" in log(), 20)
+    say(until(lambda: store.state("away1")["result"] == "ok", 10), "connected")
+    site.terminate()
+    site.wait()
+    say(until(lambda: store.state("away1")["result"] == "unreachable", 20), "the site has gone and the page loaded itself again: not connected")
+    site = subprocess.Popen(SITE)
+    until(lambda: subprocess.run(["python3", "-c", "import socket; socket.create_connection(('127.0.0.1', %d))" % PORT], stderr=subprocess.DEVNULL).returncode == 0)
+    started = time.monotonic()
+    say(until(lambda: store.state("away1")["result"] == "ok", 80), "back by itself after %.0f s" % (time.monotonic() - started))
+    subprocess.run([PROGRAM, "stop", "away1"])
 
     print("== taking turns")
     app("chat1", background="always")               # the shell sees the file and connects by itself

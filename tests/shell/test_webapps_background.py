@@ -43,6 +43,7 @@ def brave(tmp_path, monkeypatch):
     monkeypatch.setattr(rules, "QUIET", 0.4)
     monkeypatch.setattr(rules, "OPEN", 1.0)
     monkeypatch.setattr(rules, "TALKS", 3.0)
+    monkeypatch.setattr(background, "ONCE_MORE", 0.3)
     log = tmp_path / "brave.log"
     return lambda: [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
@@ -230,6 +231,26 @@ def test_a_site_that_is_there_and_says_502(brave):
 
 def test_a_field_for_a_password_is_a_sign_in(brave):
     assert check("/form")[0] == rules.SIGNED_OUT and not store.state("chat1")["proved"]
+
+
+def test_a_network_that_has_just_come_up(brave, monkeypatch, tmp_path):
+    down = tmp_path / "down"
+    down.write_text("")
+    monkeypatch.setenv("FAKE_BRAVE_DOWN", str(down))
+    monkeypatch.setattr(background, "ONCE_MORE", 1.0)
+    until_asked = threading.Thread(target=lambda: until(lambda: asked(brave(), "Page.navigate")) and (time.sleep(0.2), down.unlink()))
+    until_asked.start()
+    assert check("/quiet")[0] == rules.OK
+    until_asked.join()
+
+
+def test_a_page_for_strangers_is_a_sign_out(brave):
+    """Outlook sends those it does not know to a page of www.microsoft.com."""
+    assert check("/strangers")[0] == rules.OK                           # never heard from it: that is not known
+    check("/messages")
+    assert store.state("chat1")["home"] == "chat.example.org"
+    result, state, _sender = check("/strangers")
+    assert result == rules.SIGNED_OUT and state["failed"] == 1
 
 
 def test_told_to_end_before_the_browser_is_known(brave, monkeypatch, tmp_path):

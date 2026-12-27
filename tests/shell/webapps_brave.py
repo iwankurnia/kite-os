@@ -105,6 +105,8 @@ def page(url):
         more()
     elif path == "/signin":
         event("Page.frameNavigated", "S2", frame={"id": "F", "url": url.replace("/signin", "/login")})
+    elif path == "/strangers":
+        event("Page.frameNavigated", "S2", frame={"id": "F", "url": "http://www.example.org/buy-it"})
     elif path == "/half":
         word(id="a", title="Ann \ud83d", body="see you \ud83d…", tag="t\ud83d", icon="", url="/x\ud83d")
         word(id="b", title="Second", body="", tag="", icon="", url="")
