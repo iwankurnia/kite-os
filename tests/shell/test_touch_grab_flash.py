@@ -358,10 +358,11 @@ def _files_view(names, mode="icons"):
     view = FolderView(mode)
     view.load(folder)
     ctx = GLib.MainContext.default()
-    for _ in range(400):
+    import time
+    end = time.monotonic() + 15             # by the clock: the folder is read beside, however busy the computer is
+    while time.monotonic() < end and (view.loading or len(view.filter) != len(names)):
         ctx.iteration(False)
-        if not view.loading and len(view.filter) == len(names):
-            break
+        time.sleep(0.002)
     win = Gtk.OffscreenWindow()
     win.set_size_request(640, 420)
     win.add(view)
@@ -369,6 +370,10 @@ def _files_view(names, mode="icons"):
     view._show_page()
     for _ in range(50):
         ctx.iteration(False)
+    last = Gtk.TreePath.new_from_indices([len(names) - 1])
+    while names and time.monotonic() < end and kitetouch.item_rect(view.widget, last) is None:
+        ctx.iteration(False)                # until the items have their places
+        time.sleep(0.002)
     return view, win
 
 
