@@ -118,10 +118,10 @@ try:
     say(len(browsers("chat1")) == 1 and len([v for v in windows() if "chat1" in v["app-id"]]) == 1, "opened again it comes to the front, no second one")
     subprocess.run([PROGRAM, "stop", "chat2"])
 
-    # Back and Reload on the title bar (the compositor's kite-decor), left of minimise, maximise and close
-    def click(right, down):
+    # Back and Reload at the left of the title bar (the compositor's kite-decor)
+    def click(x, y):
         g = window_of("backs1")["geometry"]
-        for call, more in (("move_cursor", {"x": g["x"] + g["width"] - right, "y": g["y"] + down}),
+        for call, more in (("move_cursor", {"x": g["x"] + x, "y": g["y"] + y}),
                            ("feed_button", {"combo": "BTN_LEFT", "mode": "full"})):
             subprocess.run(["kite-wf", "call", "stipc/" + call, json.dumps(more)], stdout=subprocess.DEVNULL)
             time.sleep(0.2)
@@ -131,10 +131,10 @@ try:
     click(300.0, 300.0)
     say(until(lambda: "showntwo=" in log()), "a click leads on")
     count = log().count("showntwo=")
-    click(46 * 3 + 23.0, 15.0)
+    click(46 + 23.0, 15.0)
     say(until(lambda: log().count("showntwo=") > count), "Reload on the title bar loads the page anew")
     count = log().count("shownone=")
-    click(46 * 4 + 23.0, 15.0)
+    click(23.0, 15.0)
     say(until(lambda: log().count("shownone=") > count), "Back on the title bar goes to the page before")
     run("stop", "backs1").wait(10)
 

@@ -162,8 +162,8 @@ enum class button_t
     KEYS,     // a KiteOS Phone window's mapped keys menu, left of the fit switch
     QUALITY,  // a KiteOS Phone window's picture quality menu, left of the keys button
     FULLSCREEN, // a KiteOS Phone window's full screen, left of minimise (F11 leaves it)
-    RELOAD,   // a web app's Reload, left of minimise (owner, 2026-12-27: "give back and reload button on the title bar on the right")
-    PAGE_BACK, // a web app's Back, left of Reload
+    PAGE_BACK, // a web app's Back, at the left (owner, 2026-12-27: "the back and reload button should be on the left")
+    RELOAD,   // a web app's Reload, beside it
 };
 
 enum class part_t
@@ -681,7 +681,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     bool hidden = false;
     uint32_t tiled = 0;         // the edges it is maximised or snapped to (update_size_state)
     bool with_minimize = true;
-    bool with_web  = false;     // a window of Web Apps: Back and Reload, left of minimise
+    bool with_web  = false;     // a web app: Back and Reload at the bar's left
 
     // A dialog has no page of its own to go back in.
     static bool is_web_app(wayfire_toplevel_view v)
@@ -746,7 +746,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
     int button_count() const
     {
-        return (with_minimize ? 3 : 2) + (with_web ? 2 : 0) + (with_back ? 1 : 0) + (with_fit ? 1 : 0) + (with_keys ? 1 : 0) +
+        return (with_minimize ? 3 : 2) + (with_back ? 1 : 0) + (with_fit ? 1 : 0) + (with_keys ? 1 : 0) +
                (with_quality ? 1 : 0);
     }
 
@@ -771,11 +771,6 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             return button_t::MINIMIZE;
         }
 
-        if (with_web)
-        {
-            return (i == base) ? button_t::RELOAD : button_t::PAGE_BACK;
-        }
-
         if (i == base)
         {
             return button_t::FULLSCREEN;
@@ -798,10 +793,20 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         return {size.width - (i + 1) * BUTTON_WIDTH, 0, BUTTON_WIDTH, top()};
     }
 
-    // A phone window's Back, at the bar's left edge.
-    wf::geometry_t back_box() const
+    // At the bar's left edge: a phone window's Back; a web app's Back and Reload.
+    int left_count() const
     {
-        return {0, 0, BUTTON_WIDTH, top()};
+        return with_back ? 1 : (with_web ? 2 : 0);
+    }
+
+    button_t left_button(int i) const
+    {
+        return with_back ? button_t::BACK : ((i == 0) ? button_t::PAGE_BACK : button_t::RELOAD);
+    }
+
+    wf::geometry_t left_box(int i) const
+    {
+        return {i * BUTTON_WIDTH, 0, BUTTON_WIDTH, top()};
     }
 
     // Whether p (inside the window) is on a caption button: they reach the
@@ -809,8 +814,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
     // just outside the window).
     bool on_buttons(wf::pointf_t p) const
     {
-        return (p.y >= 0) && (p.y < top()) && (p.x < size.width) &&
-               (p.x >= button_box(button_count() - 1).x);
+        return (p.y >= 0) && (p.y < top()) && (p.x >= 0) && (p.x < size.width) &&
+               ((p.x >= button_box(button_count() - 1).x) || (p.x < left_count() * BUTTON_WIDTH));
     }
 
     hit_t hit_test(wf::pointf_t p) const
@@ -863,9 +868,9 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
         if (p.y < top())
         {
-            if (with_back && (p.x < BUTTON_WIDTH))
+            if (p.x < left_count() * BUTTON_WIDTH)
             {
-                return {part_t::BUTTON, button_t::BACK, 0};
+                return {part_t::BUTTON, left_button((int)(p.x / BUTTON_WIDTH)), 0};
             }
 
             for (int i = 0; i < button_count(); i++)
@@ -1132,18 +1137,19 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             draw_glyph(cr, b, box, glyph);
         }
 
-        if (with_back)
+        for (int i = 0; i < left_count(); i++)
         {
-            const auto box = back_box();
-            const bool is_hov = (hovered == button_t::BACK), is_pr = (pressed == button_t::BACK);
-            if (is_hov || is_pr)
+            const button_t b = left_button(i);
+            const auto box   = left_box(i);
+            if ((hovered == b) || (pressed == b))
             {
-                kite::preview::set_ink(cr, bg, is_pr ? 0.09 : 0.06, is_pr ? 0.09 : 0.06);
+                const double much = (pressed == b) ? 0.09 : 0.06;
+                kite::preview::set_ink(cr, bg, much, much);
                 cairo_rectangle(cr, box.x, box.y, box.width, box.height);
                 cairo_fill(cr);
             }
 
-            draw_glyph(cr, button_t::BACK, box, fg);
+            draw_glyph(cr, b, box, fg);
         }
 
         // Title, semi-bold in the middle of the bar as KiteOS's and GTK's own
@@ -1151,7 +1157,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         // buttons, then is ellipsised.
         if (auto v = view.lock())
         {
-            const int text_left  = with_back ? (BUTTON_WIDTH + 2) : TITLE_MARGIN;
+            const int text_left  = left_count() ? (left_count() * BUTTON_WIDTH + 2) : TITLE_MARGIN;
             const int text_right = button_box(button_count() - 1).x - 8;
             if (text_right > text_left)
             {
@@ -1192,10 +1198,13 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
             }
         }
 
-        if (with_back && ((hovered == button_t::BACK) || (pressed == button_t::BACK)))
+        for (int i = 0; i < left_count(); i++)
         {
-            const auto box = back_box();
-            cairo_rectangle(cr, box.x, box.y, box.width, box.height);
+            if ((left_button(i) == hovered) || (left_button(i) == pressed))
+            {
+                const auto box = left_box(i);
+                cairo_rectangle(cr, box.x, box.y, box.width, box.height);
+            }
         }
 
         cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);

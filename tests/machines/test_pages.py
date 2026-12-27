@@ -301,3 +301,42 @@ def test_lately_counts_them_all():
     page.show_lately()
     assert "90 containers were deleted" in [label.get_text() for label in widgets(page.lately, Gtk.Label)]
     win.destroy()
+
+
+NO_DRIVER = ("Failed to obtain logs for Container 'efbbdb43c8af30d8b34fba933bb58c9fcf91c9823caa93eeaf43fb5082daa89d': this container is "
+             "using the 'none' log driver, cannot read logs: this container is not logging output")
+
+
+def test_what_the_engine_says_of_a_log_never_makes_the_window_wider():
+    """Owner, 27 December 2026 (a picture): the page went past the edge of the screen."""
+    Gtk = screen()
+    from kitemachines import ui_container_detail as detail
+    ends = []
+    client = types.SimpleNamespace(logs=lambda _i, _data, on_end, **_m: ends.append(on_end) or types.SimpleNamespace(close=lambda: None))
+    sources = [("a" * 64, "web", False)]
+    view = detail.LogsView(types.SimpleNamespace(ctx=None, client=client, name=lambda: "web", running=lambda: True, log_sources=lambda: sources))
+    window = Gtk.Window()
+    window.add(view)
+    window.show_all()
+
+    def wide():
+        return view.get_preferred_width()[0]
+    before = wide()
+    view.start()
+    for text, wanted in ((NO_DRIVER, "keeps no log"), ("Something else went wrong with " + "averylongname" * 30, "Something else")):
+        view.ended(view.generation, RuntimeError(text))
+        assert wanted in view.problem.get_text() and view.problem.get_visible() and view.state.get_text() == ""
+        assert "efbbdb43" not in view.problem.get_text()
+        assert wide() <= max(before, 360), (before, wide())
+        view.stop()
+        view.start()
+        assert not view.problem.get_visible()                       # a new start, nothing is wrong yet
+    sources.append(("b" * 64, "database", False))                   # a project: whose log it is
+    view.stop()
+    view.start()
+    ends[-1](RuntimeError(NO_DRIVER))
+    from gi.repository import GLib
+    while GLib.MainContext.default().iteration(False):
+        pass
+    assert view.problem.get_text().startswith("database keeps no log") and view.state.get_text() == "Following"
+    window.destroy()

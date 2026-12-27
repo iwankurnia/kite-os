@@ -58,6 +58,16 @@ def theme_colour(widget, name, fallback):
     return rgba
 
 
+def no_log(text, name=""):
+    """What the engine says when a log cannot be read, in plain words where it is known. NAME: whose, of several."""
+    who = name or "This container"
+    if re.search(r"'none' log driver|not logging output|driver.*\bnone\b", text):
+        return who + " keeps no log: it was started with its log switched off (log driver \u201cnone\u201d). To have one, start it without that option."
+    if re.search(r"log(ging)? driver does not support reading", text):
+        return who + " sends its log somewhere else, and it cannot be read here. Its log driver is under Inspect."
+    return "%s: %s" % (name, text) if name else text
+
+
 def text_view(name):
     view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
     view.get_accessible().set_name(name)
@@ -247,7 +257,7 @@ class Finder:
 def search_bar(placeholder):
     entry = kiteui.search_entry(placeholder)
     entry.set_size_request(200, -1)
-    count = kiteui.label("", "kite-muted")
+    count = kiteui.label("", "kite-muted", wrap=True)       # "3 matches", or what is wrong with the expression
     return entry, count
 
 
@@ -320,6 +330,12 @@ class LogsView(Gtk.Box):
             buttons.pack_start(button, False, False, 0)
         self.bar = toolbar(bar, self.state, self.timestamps, self.wrap, buttons)
         self.pack_start(self.bar, False, False, 0)
+        # What the engine says is as long as it likes: a line of its own that wraps, never beside the buttons (owner,
+        # 2026-12-27: it pushed the window past the edge of the screen).
+        self.problem = kiteui.label("", "kite-muted", wrap=True, selectable=True)
+        self.problem.set_max_width_chars(-1)
+        self.problem.set_no_show_all(True)
+        self.pack_start(self.problem, False, False, 0)
         self.view = text_view("Log")
         self.view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         buf = self.view.get_buffer()
@@ -445,6 +461,7 @@ class LogsView(Gtk.Box):
         self.stick = True
         self.follow.hide()
         self.state.set_text("Following" if self.detail.running() else "")
+        self.say("")
         sources = self.detail.log_sources()
         stamps = self.timestamps.get_active()
         merger = Merger([name for _i, name, _t in sources], stamps) if len(sources) > 1 else None
@@ -465,23 +482,34 @@ class LogsView(Gtk.Box):
                         self.flush_source = GLib.timeout_add(300 if merger is not None else 100, self.flush)
             return on_data
 
-        def on_end(error):
-            GLib.idle_add(self.ended, generation, error)
+        def on_end(error, name):
+            GLib.idle_add(self.ended, generation, error, name if len(sources) > 1 else "")
         try:
             for ident, name, tty in sources:
                 self.streams.append(self.detail.client.logs(
-                    ident, reader(name, containers.LogDemux(tty)), on_end, follow=True,
+                    ident, reader(name, containers.LogDemux(tty)), lambda error, name=name: on_end(error, name), follow=True,
                     tail=LOG_TAIL if merger is None else max(100, LOG_TAIL // len(sources)), timestamps=stamps or merger is not None))
             self.open = len(self.streams)
         except Exception as e:            # noqa: BLE001
-            self.state.set_text(words(e))
+            self.state.set_text("")
+            self.say(no_log(words(e)))
 
-    def ended(self, generation, error):
+    def say(self, text):
+        self.problem.set_text(text)
+        self.problem.set_visible(bool(text))
+
+    def ended(self, generation, error, name=""):
         if generation != self.generation:
             return False
         self.open -= 1
         if error is not None:
-            self.state.set_text(words(error))
+            text = no_log(words(error), name)
+            said = self.problem.get_text()
+            self.say(said + "\n" + text if said and text not in said else text)
+        if self.open <= 0 and error is not None:
+            self.streams = []
+            self.follow.hide()
+            self.state.set_text("")
         elif self.open <= 0:
             self.streams = []
             self.follow.hide()
