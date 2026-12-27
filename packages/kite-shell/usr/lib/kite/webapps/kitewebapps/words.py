@@ -29,6 +29,20 @@ REASON = {
 }
 
 
+CONNECTED = "It is connected: messages come by themselves."
+
+
+def asked(app, why, state):
+    """(title, text) for somebody who asked for a check in Start or on the taskbar, when no message says it."""
+    if why:
+        return "%s was not looked at" % app["name"], why
+    if state["result"] == rules.UNREACHABLE:
+        return "%s cannot be reached" % app["name"], "Look at your connection, or try again later."
+    if state["result"] == rules.SIGNED_OUT:
+        return "%s asks for your sign-in" % app["name"], "Open it and sign in: then KiteOS can look for messages."
+    return "Nothing new from %s" % app["name"], ""
+
+
 def failing(app, result):
     """(title, text) after three checks in a row that came to nothing."""
     if result == rules.SIGNED_OUT:

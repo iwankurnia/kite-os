@@ -242,7 +242,7 @@ def launcher(app):
              "StartupWMClass=" + _value(window_class(app)), "StartupNotify=true", "Categories=Network;",
              "Keywords=web app;website;%s;" % _value(clean(host, 100)).replace(";", ""),
              "X-Kite-WebApp=" + ident, "Actions=check;settings;", "",
-             "[Desktop Action check]", "Name=Check for messages now", "Exec=%s check %s --now" % (PROGRAM, ident), "",
+             "[Desktop Action check]", "Name=Check for messages now", "Exec=%s check %s --now --tell" % (PROGRAM, ident), "",
              "[Desktop Action settings]", "Name=App settings", "Exec=/usr/bin/kite-webapps --app " + ident, ""]
     return "\n".join(lines)
 

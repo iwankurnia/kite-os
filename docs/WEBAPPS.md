@@ -31,3 +31,57 @@ Owner, 27 December 2026: "why dont we make an apps that utize brave browser engi
 5. **Removing** asks, says that the sign-in and what the site has stored here go, and leaves nothing behind (launcher, icon, profile, cache, pins, background). "Clear its data" keeps the app.
 6. **Safety.** What a site names is a stranger's: names cut and escaped, icons decoded with limits (bytes, pixels, SVG without outside references), redirects not to file: or other schemes, launchers written without anything of the site in `Exec` but the ID. The pipe is only between KiteOS and its own Brave. The same browser with or without a window: user agent and client hints as Brave's own window gives them, nothing else about it is changed. Passwords store the same as the window's (gnome-libsecret).
 7. **Without Brave** (removed): says so, offers App Centre; Chromium is taken when it is there.
+
+## How it is built (27 December 2026)
+
+| Where | What |
+| --- | --- |
+| `usr/lib/kite/webapps/kite-webapp` | the program behind it: `open ID [ADDRESS]`, `check ID [--now [--tell]]`, `stay ID`, `stop ID`, `closed ID` |
+| `usr/lib/kite/webapps/kitewebapps/` | `store` (records, launchers), `rules` (when, how long, what is told), `fetch`, `lookup`, `pictures`, `made`, `words`, `lock`: **no GTK and no browser in these**, KiteOS on the phone can take them as they are. `brave`, `pipe`, `page.js`, `background`, `moment`, `send`: Brave's and the desktop's |
+| `usr/lib/kite/apps/kite-webapps` | the window (in kite-apphost) |
+| `kiteshell/webapps.py` | the one waker, and whose window or process something is |
+| `kiteshell/notify.py` | an open window's messages get the app's name (by the sender's process); the hint `x-kite-address`: a click hands the address to the app's launcher |
+
+An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kite/webapps/ID/` (profile, icon), `~/.cache/kite/webapps/ID`, `~/.local/state/kite/webapps/ID.json` (last check), its launcher; while something runs, `$XDG_RUNTIME_DIR/kite/webapps/ID.lock`. ID: letters and digits only ("whatsapp3f2a").
+
+## What was found out, with the installed Brave 159 (Chromium's numbers may move; tests/webapps/run asks again)
+
+1. **App ids.** `--class`, `--name` and CHROME_DESKTOP count for nothing on Wayland. The app id is `brave-HOST__PATH-PROFILEFOLDER`, so the *profile folder's* name is ours to choose: `--profile-directory=kite-webapp-ID`. Two apps of one address are told apart by the end of the app id, whatever page the window began with (`webapps.of_window`; the same in Task Manager and in the plug-ins' `kite-web-icon.hpp`).
+2. **Messages over the pipe.** Taken in the page, in frames and workers, from `push`, after a reload. Three things to know:
+   - `Runtime.addBinding` is forgotten at the next page unless `Runtime.enable` was called in that session.
+   - In a service worker that waits for the debugger, `ServiceWorkerRegistration` is not there yet. It is held once more just before its first own line (`Debugger.setInstrumentationBreakpoint("beforeScriptExecution")`), and there `showNotification` is replaced. Asked "right after it runs" is too early as well.
+   - A worker with a debugger attached is not put to sleep by Brave (about 20 MB; events come at once).
+3. **Who it says it is.** Without a window only the word "HeadlessChrome" in the user agent differs; the client hints are the same. But both ways to change the user agent (`--user-agent`, `Emulation.setUserAgentOverride`) wipe the client hints unless they are given with it. So: the browser is asked once per version what it says (`chrome://version` is a secure page and has `navigator.userAgentData`), kept in the cache; `--user-agent` for the first request of workers, the override with the hints for the rest, and the page is opened from about:blank so that its first request has them too. `navigator.webdriver` stays true: the site is told the truth there.
+4. **Keyring.** Window and headless Brave choose gnome-libsecret by themselves (cookies are written "v11" by both) and read each other's cookies and storage. Locked: Brave would show the keyring's question, or start without the cookies' key. So it is asked first over the bus (`Locked` of the default collection, nothing is unlocked): locked or none made yet = no check. No secret service installed at all: neither uses one, checks run.
+5. **Taking turns.** The background ends in 0.1 to 0.25 s in order (storage written), the window is there 0.6 to 1.3 s after the click on this busy laptop. Six starts at once: one browser. Brave killed: the next start 0.5 to 1.1 s. A lock left by a killed Brave, also with another computer name in it, is taken away; a Brave that lives on without its program is ended first. When kite-webapp is killed, its Brave ends within half a second (the pipe closes).
+6. **Costs** (a small page with a server's events and a timer each second; PSS):
+
+   | | processor | memory |
+   | --- | --- | --- |
+   | one check (20 s at least) | 1.5 s in all: every 15 minutes that is 0.17 % of a core | up to 390 MB for these seconds |
+   | connected, one app | 0.1 to 0.2 % of a core | 330 MB at first, 170 to 250 MB after some minutes |
+   | connected, three apps | 0.5 % of a core together | 500 to 550 MB |
+   | kite-webapp itself | nothing measurable | 15 MB |
+   | the shell, with no app in the background | nothing: one file monitor | |
+
+   Real chats are heavier. **Freezing brings nothing:** `Page.setWebLifecycleState("frozen")` is not applied to such a page (no freeze event, the same figures), and Brave throttles a hidden page by itself: after a minute its timers run once a minute, while a server's message still arrives within 5 ms.
+
+## Decided on the way
+
+- **Hidden for real:** the empty page Brave starts with stays in front. With it closed, the app's page counts as visible and in focus, and sites do not notify.
+- **Quiet** does not count what only waits for news: event streams, a request that hangs for 10 s, a small answer from an address asked three times already.
+- **A greeting** ("3 new messages") that comes with the same words at each check goes to the list only from the second time on. At most 20 messages a minute.
+- **Not in the background:** sound, microphone, camera, place, downloads, windows, extensions, updates of Brave's parts. Questions of the page are answered with no.
+- **The window is an ordinary Brave** without the pipe. A link to another site opens as Brave does it: in a window of the app's own Brave. Handing it to the everyday browser would need the pipe (and so `navigator.webdriver`) in the window too, which some sites turn away.
+- **Well-known services** get KiteOS's own drawing first (by their address, `lookup.DRAWN`), the site's icons beside it.
+- **A connection that a person ends** in Task Manager stays ended for half an hour, or until its window has been open.
+- **A sign-in that is asked for** counts as a failure only after a check has once been signed in.
+- **Counting:** Brave's usage statistics are off in these profiles: one person with five web apps is one person.
+- **Backup** has the profiles without what is fetched again (usr/share/kite/backup/excludes). The cookies' key is in the keyring, which is in the backup too; restored without it, one signs in again.
+
+## Open
+
+- Web push from a server (Google's service) is off in Brave as KiteOS leaves it; sites that rely on it alone say nothing while hidden. The page itself mostly does. Not tried: no real account, no real push.
+- Real services (WhatsApp Web, Teams, Outlook, Google Chat) were not tried: the tests have no internet. First thing to do on the owner's laptop.
+- Brave keeps lists of its own per profile (Shields): some ten MB each once a window has been open for a while. Not measured, no internet here.
+- An icon that is changed later shows in the window switcher only after the next sign-in (the plug-in keeps pictures by app id).

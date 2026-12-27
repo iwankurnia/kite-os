@@ -2,7 +2,8 @@
 """kite-webapp: the program behind the web apps (docs/WEBAPPS.md).
 
   kite-webapp open ID [ADDRESS]   the app's window (what its launcher does)
-  kite-webapp check ID [--now]    look for messages without a window, once
+  kite-webapp check ID [--now [--tell]]    look for messages without a window, once; NOW: a person asked for it
+                                  TELL: and hears when there was nothing
   kite-webapp stay ID             stay connected without a window
   kite-webapp stop ID             end what runs of it, window or background
   kite-webapp closed ID           its window has gone (open runs this)
@@ -68,6 +69,8 @@ def open_window(app, url=None):
             break
     else:
         return 0
+    if brave.left_over(ident) and bring_forward(ident):
+        return 0                                # only the program that waits for the window was ended: the window is there
     brave.prepare(app)
     with open(window_file(ident), "w") as f:
         f.write("%d\n" % os.getpid())
@@ -95,13 +98,18 @@ def closed(ident):
     return 0
 
 
-def without_window(app, what, asked=False):
-    from kitewebapps import background, moment, rules, words
+def without_window(app, what, asked=False, tell=False):
+    from kitewebapps import background, moment, rules, send, words
     ident = app["id"]
+
+    def answer(why=""):
+        if tell and (why or not store.state(ident)["messages"]):
+            send.notify(app, *words.asked(app, why, store.state(ident)), answer=True)
     now = moment.now(ident)
     why = rules.reason(app, now, asked)
     if why:
         print(words.REASON[why], file=sys.stderr)
+        answer(words.REASON[why])
         return 3
     background.own_scope(ident, what)
     turn = None
@@ -112,26 +120,29 @@ def without_window(app, what, asked=False):
         fcntl.flock(turn, fcntl.LOCK_EX)
     fd = lock.take(ident, what)
     if fd is None:
+        answer(words.CONNECTED if lock.holder(ident) == "stay" else words.REASON[rules.WINDOW])
         return 3
     result = background.run(app, brave.find(), what, app["longest"] * 60 if what == "check" else None)
+    if result != rules.OPENED:
+        answer()
     return 0 if result in (rules.OK, rules.LIMIT, rules.OPENED) else 4
 
 
 def stop(ident):
-    who, pid = lock.read(ident)
+    who, _pid = lock.read(ident)
     if who == "window":
-        try:                                    # "computer-PID": the browser's own note of who has the profile
-            pid = int(os.readlink(os.path.join(store.profile_dir(ident), "SingletonLock")).rsplit("-", 1)[1])
-            with open("/proc/%d/cmdline" % pid, "rb") as f:
-                if store.profile_dir(ident).encode() in f.read():
-                    os.kill(pid, signal.SIGTERM)
-        except (OSError, ValueError, IndexError):
-            pass
+        pid = brave.left_over(ident)            # (the browser's own note of who has the profile)
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
         fd = lock.take(ident, "stop", 6)
     else:
         fd = lock.take_from_background(ident, "stop")
     if fd is None:
         return 4
+    brave.end_left_over(ident)
     os.close(fd)
     return 0
 
@@ -157,7 +168,7 @@ def main(argv):
     if brave.find() is None:
         print("kite-webapp: no browser", file=sys.stderr)
         return 1
-    return without_window(app, what, "--now" in rest)
+    return without_window(app, what, "--now" in rest, "--tell" in rest)
 
 
 if __name__ == "__main__":

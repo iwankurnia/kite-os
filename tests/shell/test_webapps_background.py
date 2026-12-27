@@ -314,3 +314,27 @@ def test_a_stop_in_the_middle_is_no_failure(brave):
         for sig, handler in old.items():
             signal.signal(sig, handler)
     assert result == rules.OPENED and store.state("chat1")["when"] == 0 and store.state("chat1")["running"] == ""
+
+
+def test_never_two_browsers_on_one_profile(program, brave):
+    """kite-webapp is killed, its browser lives on: the next one waits until that has ended."""
+    record(store, url="http://chat.example.org/quiet")
+    window = program("open", "chat1", wait=False)
+    assert until(lambda: any(e["what"] == "start" for e in brave()) and browser.left_over("chat1"))
+    first = browser.left_over("chat1")
+    os.kill(window.pid, signal.SIGKILL)                 # the waiting sh only
+    window.wait()
+    assert lock.holder("chat1") is None and os.path.exists("/proc/%d" % first)
+    program("check", "chat1", "--now", wait=False)
+    assert until(lambda: any(e["what"] == "start" and e["headless"] and "/chat1/profile" in str(e["args"]) for e in brave()))
+    whats = [(e["what"], e["pid"]) for e in brave() if e["what"] in ("start", "window gone")]
+    assert ("window gone", first) in whats and not browser.left_over("chat1")
+
+
+def test_who_asked_hears_that_there_is_nothing(program, brave):
+    from kitewebapps import words
+    app = record(store)
+    state = dict(store.STATE)
+    assert words.asked(app, "", state)[0] == "Nothing new from Chat"
+    assert words.asked(app, words.REASON["offline"], state) == ("Chat was not looked at", "You are not connected.")
+    assert "sign-in" in words.asked(app, "", dict(state, result="signed-out"))[0]

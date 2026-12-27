@@ -1763,9 +1763,16 @@ def _make_start(app):
             entries += [("Add to folder", others + ([None] if others else [])
                          + [("New folder: drag it onto a pinned app", None)]), None,
                         ("Edit launcher…", lambda: self.edit_launcher(key))]
+            if key.startswith("kite-webapp-"):          # Web Apps writes its launcher, and removes it there
+                entries[-1] = ("App settings…", lambda: self.web_app(key))
             if self.can_uninstall(app_):
                 entries.append(("Uninstall in App Centre…", lambda path=app_["info"].get_filename(): self.uninstall(path)))
             return entries
+
+        def web_app(self, key):
+            """Web Apps at the settings of the app KEY: its name, icon, background, removing it."""
+            self.spawn(["kite-webapps", "--app", key[len("kite-webapp-"):-len(".desktop")]], "kite-webapps")
+            self.close()
 
         def taskbar_entry(self, key):
             from . import taskbar

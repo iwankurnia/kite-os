@@ -18,11 +18,13 @@ def _bus():
     return Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
 
-def notify(app, title, body="", url="", replaces=0, quiet=False, urgent=False, picture=None):
-    """Send one; its number, or 0. PICTURE: (width, height, bytes of RGBA)."""
+def notify(app, title, body="", url="", replaces=0, quiet=False, answer=False, picture=None):
+    """Send one; its number, or 0. PICTURE: (width, height, bytes of RGBA). ANSWER: to what a person has just pressed."""
     from gi.repository import GLib
-    hints = {"desktop-entry": GLib.Variant("s", store.PREFIX + app["id"]), "category": GLib.Variant("s", "im.received"),
+    hints = {"desktop-entry": GLib.Variant("s", store.PREFIX + app["id"]), "category": GLib.Variant("s", "x-kite.answer" if answer else "im.received"),
              "urgency": GLib.Variant("y", 1)}
+    if answer:
+        hints["transient"] = GLib.Variant("b", True)
     if quiet:
         hints["x-kite-quiet"] = GLib.Variant("b", True)
     if url:
@@ -34,7 +36,7 @@ def notify(app, title, body="", url="", replaces=0, quiet=False, urgent=False, p
         answer = _bus().call_sync(
             NAME, PATH, NAME, "Notify",
             GLib.Variant("(susssasa{sv}i)", (app["name"], replaces, store.icon_of(app), store.clean(title, 300) or app["name"],
-                                             html.escape(body[:2000], quote=False), [], hints, 0 if urgent else -1)),
+                                             html.escape(body[:2000], quote=False), [], hints, -1)),
             GLib.VariantType.new("(u)"), 0, 5000, None)
         return answer.unpack()[0]
     except GLib.Error as e:

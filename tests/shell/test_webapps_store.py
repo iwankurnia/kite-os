@@ -38,7 +38,7 @@ def test_the_launcher_has_nothing_of_the_site_in_its_commands(monkeypatch):
     text = launcher(app["id"])
     commands = [line for line in text.split("\n") if line.startswith("Exec=")]
     assert commands == ["Exec=%s open %s %%u" % (PROGRAM, app["id"]),
-                        "Exec=%s check %s --now" % (PROGRAM, app["id"]), "Exec=/usr/bin/kite-webapps --app " + app["id"]]
+                        "Exec=%s check %s --now --tell" % (PROGRAM, app["id"]), "Exec=/usr/bin/kite-webapps --app " + app["id"]]
     assert text.count("[Desktop Action") == 2 + 1 and "\n[Desktop Action x]" not in text       # (once in the name, as words)
     from gi.repository import Gio
     info = Gio.DesktopAppInfo.new_from_filename(store.launcher_path(app["id"]))

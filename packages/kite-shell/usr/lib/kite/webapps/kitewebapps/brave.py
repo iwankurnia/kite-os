@@ -15,6 +15,8 @@ computer having been renamed, Brave would ask instead of starting.
 import json
 import os
 import shutil
+import signal
+import time
 
 from . import pipe, store
 
@@ -78,10 +80,38 @@ def settings(app):
              "browser": {"has_seen_welcome_page": True}})
 
 
+def left_over(ident):
+    """The pid of a browser that still has the app's profile though nobody holds the app's lock (its kite-webapp was
+    killed), or 0."""
+    top = store.profile_dir(ident)
+    try:
+        pid = int(os.readlink(os.path.join(top, "SingletonLock")).rsplit("-", 1)[1])
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            return pid if ("--user-data-dir=" + top).encode() in f.read() else 0
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def end_left_over(ident, patience=5.0):
+    """Two browsers on one profile spoil it: such a one is ended before another begins."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        end = time.monotonic() + patience
+        while time.monotonic() < end:
+            pid = left_over(ident)
+            if not pid:
+                return
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                return
+            time.sleep(0.1)
+
+
 def prepare(app):
     """The profile's folder and settings, before a start. The app's lock is held."""
     ident = app["id"]
     top = store.profile_dir(ident)
+    end_left_over(ident)
     os.makedirs(top, mode=0o700, exist_ok=True)
     os.chmod(top, 0o700)
     os.makedirs(store.cache_dir(ident), mode=0o700, exist_ok=True)
