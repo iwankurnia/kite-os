@@ -102,7 +102,7 @@ The same reproductions again: the real Brave on the desk, the Keeper's pretended
 | 1 | holds | both halves of an emoji and the tag: message and "Second" come, "ok" |
 | 2 | holds | the socket page: 60.9 s, its message comes. Small frames at an uneven pace go on to the person's limit |
 | 3 | holds | the script of 24 s: 36 s, its message comes |
-| 4 | holds | "does not answer since", connected again by itself within 12 s of the site's return; 503: said so, tried again more and more rarely |
+| 4 | holds | "does not answer since", connected again by itself within 12 s of the site's return; 503: said so (that the tries grow rarer is by reading) |
 | 5 | holds | the real WhatsApp: name and icons; Gmail, Google Calendar, Teams by their names |
 | 6 | holds for checks, **not for "Stay connected"** | "3 unread" once, not at the second and third check. See 20 to 23 |
 | 7 | holds | clock 30 days back, 30 on, 72 minutes back, each also with a new shell: 24 checks in 6 hours |
@@ -131,7 +131,7 @@ The same reproductions again: the real Brave on the desk, the Keeper's pretended
 
 ### Attacked, and it held
 - **Network gone and back every 5 s for an hour:** 15 checks at a step of 5 minutes, one connection throughout, no timer left over.
-- **Endless pages:** advertisements, a film, uneven small frames: ended at the person's limit (3 minutes). Regular pings: 61 s; small questions every 2 s: 20 s.
+- **Endless pages:** advertisements, a film, uneven small frames: ended at the person's limit (3 minutes) or before. Regular pings: 61 s; small questions every 2 s: 20 s. The rules alone, with made-up events; of these only the uneven frames also with the real Brave (still running after 120 s, when the test stopped it).
 - **Signals to somebody else:** a child's number stays taken until the shell has heard of its end, and an adopted one is followed by a pidfd. By reading; the gap left is some milliseconds.
 - **200 animation frames:** a heavy canvas loop had them within 0.55 s, then rests (201 in 9 s).
 - **checkin.py:** "in an hour" stays an hour when the clock goes 30 days back or 60 on; "at" keeps the clock's time. Its only other user is the backup's reminder, which wants the first. Sleep is counted by both clocks alike (by reading: no real sleep was tried).
