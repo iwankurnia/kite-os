@@ -409,6 +409,25 @@ def test_move_across_drives_copies_then_deletes(tree, monkeypatch):
     assert not os.path.exists(str(src / "folder"))
 
 
+def test_an_end_in_the_middle_is_no_copy(tree, monkeypatch, plain_copy):
+    """2026.12.26: a drive that goes may answer "that was all" in the middle of a file; the half counted as the copy, and the
+    original was deleted."""
+    monkeypatch.setattr(engine, "_same_device", lambda a, b: False)
+    big = tree / "src" / "folder" / "deep" / "c.bin"
+    whole, read, rests = big.read_bytes(), os.read, []
+
+    def cut(fd, n):
+        if os.fstat(fd).st_size != len(whole):
+            return read(fd, n)
+        rests.append(1)
+        return read(fd, n) if len(rests) == 1 else b""
+    monkeypatch.setattr(os, "read", cut)
+    res = job("move", [big], tree / "dst", error=lambda p, m: engine.SKIP).run()
+    monkeypatch.undo()
+    assert len(rests) == 2 and res.failed
+    assert big.read_bytes() == whole and not leftovers(str(tree)) and not (tree / "dst" / "c.bin").exists()
+
+
 def test_move_across_drives_failure_keeps_source(tree, monkeypatch, plain_copy):
     monkeypatch.setattr(engine, "_same_device", lambda a, b: False)
     real_write = os.write
