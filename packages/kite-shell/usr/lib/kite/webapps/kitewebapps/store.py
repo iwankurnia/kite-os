@@ -270,7 +270,7 @@ def profile_name(ident):
     return "Default" if ident == DEFAULT else (profile(ident) or {"name": "Profile"})["name"]
 
 
-def _free_name(name, but=""):
+def free_name(name, but=""):
     """NAME, or "NAME 2": no two profiles are called the same, and none "Default"."""
     taken = {p["name"].casefold() for p in profiles() if p["id"] != but} | {"default"}
     name, n = clean(name, 40) or "Profile", 1
@@ -287,14 +287,14 @@ def save_profile(one):
 
 
 def new_profile(name):
-    name = _free_name(name)
+    name = free_name(name)
     return save_profile({"id": new_id(name, [p["id"] for p in profiles()] + [DEFAULT]), "name": name, "old": False, "created": int(now())})
 
 
 def rename_profile(ident, name):
     one = profile(ident)
     if one is not None and clean(name, 40):
-        save_profile(dict(one, name=_free_name(name, but=ident)))
+        save_profile(dict(one, name=free_name(name, but=ident)))
 
 
 def profile_dir(ident):
@@ -325,7 +325,7 @@ def migrate():
         if app is None:
             continue
         one = profile(ident)
-        save_profile(dict(one, name=_free_name(app["name"], but=ident)))
+        save_profile(dict(one, name=free_name(app["name"], but=ident)))
         save(dict(app, allowed=where(app)))     # (KiteOS had allowed it itself, in the app's own folder)
         note(ident, opened=True)
         moved.append(ident)

@@ -86,6 +86,18 @@ def add(url, name="", kind="letter", source=None, colour="", scope="", looked_up
     return store.load(app["id"])
 
 
+def readdress(app, url):
+    """Another address. At another site it has to be allowed anew; in a further profile KiteOS does that itself."""
+    from . import brave
+    if brave.origin(url) == brave.origin(app["url"]):
+        return store.save(dict(app, url=url))
+    store.note(app["id"], opened=False, proved=False, asks=0)
+    app = store.save(dict(app, url=url, allowed=""))
+    if app["profile"] != store.DEFAULT:
+        brave.prepare(app["profile"])
+    return store.load(app["id"])
+
+
 def rename(app, name):
     """Another name; a letter icon follows it."""
     name = store.clean(name, 60)

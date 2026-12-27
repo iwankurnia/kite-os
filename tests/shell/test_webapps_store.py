@@ -232,6 +232,18 @@ def test_in_a_further_profile_nobody_is_asked(monkeypatch):
     assert not store.may_send(default)                                      # in the person's own Brave they are asked
 
 
+def test_at_another_site_it_has_to_be_allowed_anew(monkeypatch):
+    app = record(store)
+    store.note("chat1", opened=True, proved=True)
+    assert store.may_send(made.readdress(app, "https://chat.example.org/room/7")) and store.state("chat1")["opened"]
+    app = made.readdress(store.load("chat1"), "https://talk.example.org/")
+    assert app["url"] == "https://talk.example.org/" and not store.may_send(app) and not store.state("chat1")["opened"]
+    one = store.new_profile("Work")
+    app = made.add("https://chat.example.org/", name="Chat", profile=one["id"])
+    app = made.readdress(app, "https://talk.example.org/")              # KiteOS's own folder: allowed there at once
+    assert store.may_send(app) and "https://talk.example.org:443,*" in rules_of(one["id"])
+
+
 def test_what_cannot_be_deleted_is_said(tmp_path, monkeypatch):
     one = store.new_profile("Work")
     theirs = tmp_path / "theirs"
@@ -318,6 +330,9 @@ def test_which_process_has_the_page():
     first = {1: 44.0, 2: 0.3, 3: 2.0, 4: 0.03}
     assert brave.page_after(before, first, {**first, 4: 5.0}) == (2, False)           # a tab that somebody opened since
     assert brave.page_after(before, first, {1: 44.0, 3: 2.0, 4: 0.03}) == (0, True)
+    early = dict(first)
+    early[4] = 3.0                                                      # and one that came in the first seconds
+    assert brave.page_after(before, early, early) == (2, False)
     assert brave.page_after(before, {1: 40.0, 2: 0.06, 3: 2.0}, {1: 40.0, 2: 0.9, 3: 2.0, 5: 3.0}) == (2, False)    # a slow start
 
 

@@ -189,3 +189,5 @@ Small, for later:
 - 35: the address of an app is changed to another site: it still counts as allowed (by reading; its first question tells).
 
 **Not proved:** as before, real accounts and sites, and a Brave that stands still by itself.
+
+**After the last check:** 28: of what has worked in the first seconds, the process that was there before the window counts first: Brave gives a page the one it keeps ready, a tab opened since has a newer one. 34: the name it will have is shown at once ("Work 2 (new)"). 35: at another site the app has to be allowed anew; in a further profile the permission is written for the new address. Each with a test.

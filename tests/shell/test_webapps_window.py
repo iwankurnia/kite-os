@@ -241,6 +241,31 @@ def test_a_second_account_gets_another_profile(window, site):
     assert words.DEFAULT_SAID in shown(win.page)
 
 
+def test_a_profile_is_called_what_it_will_be_called(window, site):
+    store.new_profile("Work")
+    win = window()
+    win.show_add()
+    page = win.page
+    page.look_at(site.url("/room/7"))
+    assert turn(20, page.rest.get_visible)
+    win.typed[:] = ["work"]
+    page.profile.combo.set_active_id("+")
+    turn()
+    assert page.profile.combo.get_active_text() == "work 2 (new)"
+    page.add_it()
+    assert [p["name"] for p in store.profiles()] == ["Work", "work 2"]
+
+
+def test_another_address_is_asked_for_anew(window):
+    record(store, background="times")
+    win = window()
+    win.show_app("chat1")
+    win.typed[:] = ["https://talk.example.org/"]
+    win.page.readdress()
+    turn()
+    assert store.load("chat1")["url"] == "https://talk.example.org/" and words.FIRST_OPEN % "Chat" in shown(win.page)
+
+
 def test_moving_to_another_profile_says_what_happens(window):
     one = store.new_profile("Work")
     record(store)

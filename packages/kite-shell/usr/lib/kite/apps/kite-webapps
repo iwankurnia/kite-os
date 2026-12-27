@@ -192,7 +192,7 @@ def make_app():
                 name = kiteui.ask_text(self.window, "New profile", words.NEW_SAID, value="", ok="Create", placeholder="Work")
                 name = store.clean(name, 40) if name else ""
                 if name:
-                    self.new = name
+                    self.new = store.free_name(name)    # ("Work 2", when there is a "Work")
                 self.fill("new" if name else self.active)
                 if not name:
                     return
@@ -1148,7 +1148,8 @@ def make_app():
                         self.window, "Use an address without a safe connection?",
                         "What you type and read there can be seen on the way.", ok="Use it", careful=True):
                     continue
-                self.set(url=url)
+                made.readdress(store.load(self.app["id"]) or self.app, url)
+                self.refresh()
                 return
 
         def remove_app(self):
