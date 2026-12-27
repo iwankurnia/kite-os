@@ -1,7 +1,8 @@
 // Before the site's own scripts, in the page, its frames and its workers: a
 // notification goes to KiteOS instead of to Brave's own sender, which would
-// call itself Brave and take the message away again when it ends. Everything
-// else is left as it is. KITE is put in by kite-webapp: the name of the way
+// call itself Brave and take the message away again when it ends. And a page
+// that nobody sees gets its first animation frames, or some never begin (the
+// end of this file). Everything else is left as it is. KITE is put in by kite-webapp: the name of the way
 // out (Runtime.addBinding), which is taken from sight before the site can see it.
 (() => {
   const out = globalThis["KITE"];
@@ -12,7 +13,10 @@
   const shown = new Map();              // id -> what getNotifications() gives back
   let number = 0;
   const seed = Math.random().toString(36).slice(2, 10);
-  const cut = (v, n) => String(v === undefined || v === null ? "" : v).slice(0, n);
+  const cut = (v, n) => {               // never half a character at the end
+    const s = String(v === undefined || v === null ? "" : v).slice(0, n);
+    return s.toWellFormed ? s.toWellFormed() : s;
+  };
   const here = () => (globalThis.location && location.href) || "";
 
   // the address a message leads to, when it says so in one of the usual ways
@@ -98,6 +102,16 @@
     });
     Object.defineProperty(Real.prototype, "constructor", { value: globalThis.Notification, configurable: true, writable: true });
   }
+  // the number on the app's icon (unread, mostly)
+  for (const kind of ["Navigator", "WorkerNavigator"]) {
+    const p = globalThis[kind] && globalThis[kind].prototype;
+    if (!p || !p.setAppBadge) continue;
+    p.setAppBadge = function setAppBadge(n) {
+      tell({ k: "badge", id: "", n: arguments.length ? Math.max(0, Math.min(99999, Math.floor(Number(n) || 0))) : 1 });
+      return Promise.resolve();
+    };
+    p.clearAppBadge = function clearAppBadge() { tell({ k: "badge", id: "", n: 0 }); return Promise.resolve(); };
+  }
   const Reg = globalThis.ServiceWorkerRegistration;
   if (Reg && Reg.prototype.showNotification) {
     const real = Reg.prototype.showNotification;
@@ -111,6 +125,30 @@
     Reg.prototype.getNotifications = function getNotifications(filter) {
       const tag = filter && filter.tag;
       return Promise.resolve([...shown.values()].filter((n) => !tag || n.tag === tag));
+    };
+  }
+
+  // A hidden page gets no animation frames at all, and some sites wait for one or two before they do anything: Telegram's
+  // second client stood still, without a connection. In a tab they were seen once at the start. So the first frames are
+  // given here, without anything being drawn; after that the page rests as every hidden one does.
+  const real = globalThis.requestAnimationFrame;
+  if (typeof document !== "undefined" && real) {
+    let left = 200, number = 1e9;
+    const waiting = new Map(), way = new MessageChannel(), cancel = globalThis.cancelAnimationFrame;
+    way.port1.onmessage = (e) => {
+      const step = waiting.get(e.data);
+      waiting.delete(e.data);
+      if (step) step(performance.now());
+    };
+    globalThis.requestAnimationFrame = function requestAnimationFrame(step) {
+      if (document.visibilityState !== "hidden" || left <= 0 || typeof step !== "function") return real.call(globalThis, step);
+      left--;
+      waiting.set(++number, step);
+      way.port2.postMessage(number);
+      return number;
+    };
+    globalThis.cancelAnimationFrame = function cancelAnimationFrame(n) {
+      if (!waiting.delete(n)) cancel.call(globalThis, n);
     };
   }
 })();

@@ -12,6 +12,14 @@ What the page does comes from the address: "#" is not used, the path says it:
   /hang           never answers the navigation
   /crash          the page crashes
   /popup          opens a window by itself, asks a question
+  /half           sends half an emoji in a message, then an ordinary one
+  /socket         opens a connection that says something new after 2 s
+  /count          shows "(3)" in its title and tells nothing
+  /badge          sets a number on its icon
+  /502            is there and says 502
+  /form           shows a field for a password
+  /reload         loads itself again after 0.3 s and finds nothing
+  $FAKE_BRAVE_DOWN (a file): while it is there nothing can be reached
 $FAKE_BRAVE_DEAF=1: it does not end when it is asked to."""
 import json
 import os
@@ -61,7 +69,7 @@ def event(method, session=None, **params):
     send(method=method, params=params, **({"sessionId": session} if session else {}))
 
 
-buffer, targets, binding, laters = b"", 0, "", []
+buffer, targets, binding, laters, at = b"", 0, "", [], ""
 
 
 def later(seconds, function):
@@ -97,6 +105,24 @@ def page(url):
         more()
     elif path == "/signin":
         event("Page.frameNavigated", "S2", frame={"id": "F", "url": url.replace("/signin", "/login")})
+    elif path == "/strangers":
+        event("Page.frameNavigated", "S2", frame={"id": "F", "url": "http://www.example.org/buy-it"})
+    elif path == "/half":
+        word(id="a", title="Ann \ud83d", body="see you \ud83d…", tag="t\ud83d", icon="", url="/x\ud83d")
+        word(id="b", title="Second", body="", tag="", icon="", url="")
+        word(id="c", title={"x": 1}, body=[1], tag=7, icon=5, url=None)
+    elif path == "/socket":
+        event("Network.webSocketCreated", "S2", requestId="77", url="ws://x/")
+        for n in range(20):
+            later(n / 10, lambda: event("Network.webSocketFrameReceived", "S2", requestId="77", response={"payloadData": "ping"}))
+        later(2, lambda: event("Network.webSocketFrameReceived", "S2", requestId="77", response={"payloadData": "x" * 400}))
+        later(2, lambda: word(id="a", title="Over the socket", body="", tag="", icon="", url=""))
+    elif path == "/count":
+        event("Target.targetInfoChanged", targetInfo={"targetId": "T2", "title": os.environ.get("FAKE_BRAVE_TITLE", "(3) Chat"), "type": "page"})
+    elif path == "/badge":
+        word(k="badge", id="", n=5)
+    elif path == "/reload":
+        later(0.3, lambda: reach(url))
     elif path == "/crash":
         event("Target.targetCrashed", targetId="T2")
     elif path == "/popup":
@@ -105,8 +131,16 @@ def page(url):
         event("Target.attachedToTarget", sessionId="S5", waitingForDebugger=True, targetInfo={"targetId": "T5", "type": "service_worker", "url": "http://x/sw.js"})
 
 
+def reach(url):
+    """The page is loaded (again): there, or Brave's own page that says it is not."""
+    if os.path.exists(os.environ.get("FAKE_BRAVE_DOWN", "/nonexistent")):
+        event("Page.frameNavigated", "S2", frame={"id": "F", "url": "chrome-error://chromewebdata/", "unreachableUrl": url})
+        return
+    page(url)
+
+
 def answer(message):
-    global targets, binding
+    global at, targets, binding
     method, params, session = message["method"], message.get("params") or {}, message.get("sessionId")
     log("ask", method=method, params=params, session=session)
     result = {}
@@ -119,7 +153,12 @@ def answer(message):
     elif method == "Target.attachToTarget":
         result = {"sessionId": "S1"}
     elif method == "Runtime.evaluate":
-        result = {"result": {"value": {"brands": [{"brand": "Brave", "version": "159"}], "platform": "Linux"}}}
+        if "querySelectorAll" in params["expression"]:
+            result = {"result": {"value": {"status": 502 if "/502" in at else 200, "title": "", "asks": "/form" in at}}}
+        else:
+            result = {"result": {"value": {"brands": [{"brand": "Brave", "version": "159"}], "platform": "Linux"}}}
+    elif method == "Page.createIsolatedWorld":
+        result = {"executionContextId": 9}
     elif method == "Target.setAutoAttach" and session is None:
         send(id=message["id"], result={})
         for n in ("1", "2"):
@@ -129,10 +168,11 @@ def answer(message):
     elif method == "Runtime.addBinding":
         binding = params["name"]
     elif method == "Page.navigate":
-        url = params["url"]
+        url = at = params["url"]
         if "/hang" in url:
             return
-        if "/gone" in url:
+        if "/gone" in url or os.path.exists(os.environ.get("FAKE_BRAVE_DOWN", "/nonexistent")):
+            event("Page.frameNavigated", "S2", frame={"id": "F", "url": "chrome-error://chromewebdata/", "unreachableUrl": url})
             result = {"errorText": "net::ERR_NAME_NOT_RESOLVED"}
         else:
             later(0.02, lambda: page(url))

@@ -14,6 +14,20 @@ def fetcher(proxy=None):
                          [h for h in proxy.get("no_proxy", "").split(",") if h])
 
 
+def introduce(getter):
+    """GETTER says who it is as the installed browser does (which is asked once for each version of it, half a second: on
+    a thread)."""
+    from . import brave, pipe
+    browser = brave.find()
+    try:
+        known = brave.learn(browser) if browser else {}
+    except (OSError, pipe.Gone):
+        known = {}
+    if known.get("agent"):
+        getter.agent, getter.hints = known["agent"], known.get("hints") or {}
+    return getter
+
+
 def _place(ident, source):
     """SOURCE (a PNG of ours) as the app's icon, under a name of its own: what shows it keeps pictures by their name."""
     folder = store.data_dir(ident)
@@ -82,7 +96,7 @@ def look_again(ident, proxy=None):
         return False
     getter = fetcher(proxy)
     try:
-        found = lookup.look_up(app["url"], getter)
+        found = lookup.look_up(app["url"], introduce(getter))
     except fetch.Failed:
         return False
     if found.blocked in (fetch.UNREACHABLE,):
@@ -94,6 +108,8 @@ def look_again(ident, proxy=None):
             return False
         if app["name"] == lookup.host_name(app["url"]) and found.name:
             app["name"] = found.name
+        if not lookup.has_a_place(app["url"]) and found.start:
+            app["url"] = found.start
         app.update(looked_up=True, colour=app["colour"] or found.colour, scope=app["scope"] or found.scope)
         if icons and app["icon_kind"] == "letter":
             dress(app, "site", icons[0]["file"])

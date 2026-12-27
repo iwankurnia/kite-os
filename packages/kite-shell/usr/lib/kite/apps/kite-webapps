@@ -452,7 +452,12 @@ def make_app():
             self.name = line_entry(max_length=60)
             self.name.connect("changed", lambda *_: self.named())
             self.name.connect("activate", lambda *_: self.add_it())
+            # where it starts: said, or chosen when the site wants another page than the one that was typed
             self.start = kiteui.label("", "kite-muted", "kite-small", lines=2)
+            self.start.set_no_show_all(True)
+            self.starts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self.starts.set_no_show_all(True)
+            self.at = []                        # [(its button, the address)]
             self.background = background_choice(None, lambda _v: self.explain())
             self.explained = kiteui.label("", "kite-muted", "kite-small", wrap=True)
             self.ok = button("Add", self.add_it, suggested=True)
@@ -465,6 +470,7 @@ def make_app():
             icon.pack_start(self.icon, False, False, 0)
             named = field("Name", self.name)
             named.pack_start(self.start, False, False, 0)
+            named.pack_start(self.starts, False, False, 0)
             self.rest = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
             for child in (named, icon, back, self.ok):
                 self.rest.pack_start(child, False, False, 0)
@@ -521,7 +527,7 @@ def make_app():
             if url.startswith("http://") and not kiteui.confirm(
                     self.window, "Use an address without a safe connection?",
                     "What you type and read there can be seen on the way. Most sites have a safe address that begins with https.",
-                    ok="Use it"):
+                    ok="Use it", careful=True):
                 return
             self.look_at(url)
 
@@ -535,7 +541,7 @@ def make_app():
             self.say("Looking at %s…" % lookup.host_name(url), busy=True)
 
             def work():
-                found = lookup.look_up(url, getter)
+                found = lookup.look_up(url, made.introduce(getter))
                 return found, lookup.icons(found, folder, getter, stop=lambda: turn != self.turn)
 
             def failed(e):
@@ -570,10 +576,35 @@ def make_app():
             self.name.set_text(found.name)
             self.icon.set_letter(found.name, found.colour)
             self.icon.choose("theme" if drawn else "site0" if icons else "letter")
-            self.start.set_text("Starts at %s" % found.url)
+            self.offer_starts(lookup.starts(found), found.url)
             self.rest.show()
             self.go.get_style_context().remove_class("suggested-action")        # Add is the next thing to press
             self.name.grab_focus()
+
+        def offer_starts(self, addresses, typed):
+            for child in self.starts.get_children():
+                child.destroy()
+            self.at = [(None, addresses[0])]
+            several = len(addresses) > 1
+            self.start.set_visible(not several)
+            self.starts.set_visible(several)
+            self.start.set_text("Starts at %s" % addresses[0])
+            if several:
+                self.at, group = [], None
+                title = kiteui.label("Starts at", "kite-field-label")
+                title.set_margin_top(8)
+                self.starts.pack_start(title, False, False, 0)
+                for address in addresses:
+                    choice = Gtk.RadioButton.new_from_widget(group)
+                    group = group or choice
+                    choice.add(kiteui.label("%s: %s" % ("The page you typed" if address == typed else "The site's own start", address), lines=2))
+                    self.starts.pack_start(choice, False, False, 0)
+                    self.at.append((choice, address))
+                for child in self.starts.get_children():
+                    child.show_all()
+
+        def start_address(self):
+            return next((a for b, a in self.at if b is None or b.get_active()), self.found.url)
 
         def named(self):
             self.ok.set_sensitive(bool(store.clean(self.name.get_text(), 60)))
@@ -590,7 +621,7 @@ def make_app():
             kind, source = self.icon.get()
             found = self.found
             try:
-                app = made.add(found.url, name, kind, source, found.colour, found.scope, background=self.background.get_active_id(),
+                app = made.add(self.start_address(), name, kind, source, found.colour, found.scope, background=self.background.get_active_id(),
                                looked_up=found.blocked != fetch.UNREACHABLE)
             except (OSError, ValueError) as e:
                 self.say("It could not be added: %s." % (getattr(e, "strerror", None) or e), error=True)
@@ -631,7 +662,7 @@ def make_app():
             self.longest = kiteui.Row("Stop looking after", "It stops sooner when the site has nothing more to do.", control=drop(
                 [(m, words.minutes(m)) for m in store.LONGEST], app["longest"], lambda v: self.set(longest=v)))
             self.saver = kiteui.Row("In Battery saver", control=drop(
-                self.saver_words(app), app["saver"], lambda v: self.set(saver=v)))
+                self.saver_words(app), rules.saver(app), lambda v: self.set(saver=v)))
             self.metered = kiteui.Row("Also on a connection paid by use", "Your phone's hotspot, for example", control=switch(
                 app["metered"], lambda v: self.set(metered=v)))
             self.card = kiteui.Card()
@@ -697,6 +728,8 @@ def make_app():
         def set(self, **what):
             if self.filling:
                 return
+            if "background" in what:
+                what["saver"] = ""              # (what was chosen for the other way means something else for this one)
             app = store.change(self.app["id"], **what)
             if app is None:
                 self.window.show_list()
@@ -708,7 +741,7 @@ def make_app():
                 combo.remove_all()
                 for value, text in self.saver_words(app):
                     combo.append(value, text)
-                combo.set_active_id(app["saver"])
+                combo.set_active_id(rules.saver(app))
                 self.filling = False
             self.refresh()
 
@@ -798,7 +831,7 @@ def make_app():
             url, getter, folder = self.app["url"], made.fetcher(kiteproxy.env()), tempfile.mkdtemp(dir=self.folder)
 
             def work():
-                return lookup.icons(lookup.look_up(url, getter), folder, getter, stop=lambda: self.get_parent() is None)
+                return lookup.icons(lookup.look_up(url, made.introduce(getter)), folder, getter, stop=lambda: self.get_parent() is None)
 
             def done(icons):
                 if self.get_parent() is None:
@@ -833,7 +866,7 @@ def make_app():
                     continue
                 if url.startswith("http://") and not self.app["url"].startswith("http://") and not kiteui.confirm(
                         self.window, "Use an address without a safe connection?",
-                        "What you type and read there can be seen on the way.", ok="Use it"):
+                        "What you type and read there can be seen on the way.", ok="Use it", careful=True):
                     continue
                 self.set(url=url)
                 return

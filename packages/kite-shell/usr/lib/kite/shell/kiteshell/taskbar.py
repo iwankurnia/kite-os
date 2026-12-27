@@ -795,6 +795,7 @@ class Taskbar:
 
     def on_closed(self, _screen, window):
         self.uncounted.discard(window)
+        webapps.left_with(window.get_class_ids() or [], window.get_name() or "")
         for handler in self.handlers.pop(window, []):
             window.disconnect(handler)
         if window in self.windows:

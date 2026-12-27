@@ -31,7 +31,8 @@ def look(site, path, seconds=40):
     ("//chat.example.org/x", "https://chat.example.org/x"), ("HTTP://Chat.Example.org", "http://Chat.Example.org/"),
     ("localhost:8000", "https://localhost:8000/"), ("nas:5000/ui", "https://nas:5000/ui"),
     ("192.168.1.5", "https://192.168.1.5/"), ("http://[::1]:8080/", "http://[::1]:8080/"),
-    ("münchen.de/größe", "https://xn--mnchen-3ya.de/gr%C3%B6%C3%9Fe"), ("https://app.example.org/#/home", "https://app.example.org/")])
+    ("münchen.de/größe", "https://xn--mnchen-3ya.de/gr%C3%B6%C3%9Fe"), ("https://app.example.org/#/home", "https://app.example.org/#/home"),
+    ("app.example.org#inbox", "https://app.example.org/#inbox"), ("https://a.example/x?y=1#!/z", "https://a.example/x?y=1#!/z")])
 def test_an_address(typed, address):
     assert lookup.address(typed) == address
 
@@ -49,7 +50,8 @@ def test_no_address(typed):
 def test_the_manifest_says_the_name_the_start_and_the_colour(site):
     found, _getter = look(site, "/")
     assert (found.name, found.colour, found.blocked) == ("Chat Example", "#2E9E6B", "")
-    assert found.url == site.url("/app?from=manifest") and found.scope == site.url("/")
+    assert found.start == site.url("/app?from=manifest") and found.scope == site.url("/")
+    assert lookup.starts(found) == [found.start, site.url("/")]     # nothing but the site was typed: its own start first
     assert "Chat Example for everybody" in found.names
 
 
@@ -96,7 +98,7 @@ def test_names_with_markup_lines_and_turned_letters(site):
     found, _getter = look(site, "/evil")
     assert "\n" not in found.name and "\u202e" not in found.name and "\x07" not in found.name and len(found.name) <= 60
     assert found.name.startswith("<b>Bank</b> Exec=rm")             # words, wherever they are shown
-    assert found.url == site.url("/evil")                           # start_url was another site's
+    assert lookup.starts(found) == [site.url("/evil")]              # start_url was another site's
     assert found.colour == ""
 
 
@@ -194,6 +196,58 @@ def test_nothing_personal_goes_out(site):
         assert "Referer" not in headers and os.environ.get("USER", "?") not in headers["User-Agent"]
 
 
+def test_the_page_that_was_typed_stays(site):
+    found, _getter = look(site, "/room/7?x=1#/inbox")
+    assert found.url == site.url("/room/7?x=1#/inbox") and found.name == "Chat Example"
+    assert lookup.starts(found) == [found.url, site.url("/app?from=manifest")]
+    assert "/room/7?x=1" in [p for p, _h in site.asked]             # what follows # is the browser's own
+
+
+def test_it_asks_as_a_browser_does(site):
+    """WhatsApp answers 400 to anything less."""
+    before = len(site.asked)
+    getter = fetch.Fetcher()
+    getter.agent, getter.hints = "Engine/1", {"brands": [{"brand": "Brave", "version": "159"}], "platform": "Linux"}
+    found = lookup.look_up(site.url("/"), getter)
+    asked = {p: {k.lower(): v for k, v in h.items()} for p, h in site.asked[before:]}
+    page, manifest = asked["/"], asked["/manifest.json"]
+    assert (page["sec-fetch-mode"], page["sec-fetch-dest"], page["sec-fetch-site"], page["sec-fetch-user"]) == ("navigate", "document", "none", "?1")
+    assert page["upgrade-insecure-requests"] == "1" and page["accept"].startswith("text/html") and page["accept-language"]
+    assert page["user-agent"] == "Engine/1" == manifest["user-agent"]
+    assert (manifest["sec-fetch-dest"], manifest["sec-fetch-site"], manifest["sec-fetch-mode"]) == ("manifest", "same-origin", "cors")
+    assert "sec-ch-ua" not in page                                      # (as a browser: over https only)
+    assert '"Brave";v="159"' in getter.headers("https://a.example/", fetch.PAGE)["Sec-CH-UA"]
+    assert found.name and getter.headers("https://b.example/i.png", fetch.IMAGE)["Sec-Fetch-Site"] == "cross-site"
+
+
+def test_well_known_services_are_called_by_their_names():
+    getter = fetch.Fetcher(seconds=0)                                   # nobody can be reached
+    for url, name in (("https://web.whatsapp.com/", "WhatsApp"), ("https://calendar.google.com/", "Google Calendar"), ("https://teams.microsoft.com/v2/", "Teams")):
+        assert lookup.look_up(url, getter).name == name
+    assert set(lookup.DRAWN.values()) - set(lookup.CALLED) <= {"chatgpt", "claude", "github", "netflix", "figma", "trello"}
+
+
+def test_a_page_that_moves_on_by_itself_has_the_rules_of_a_redirect(monkeypatch):
+    with pytest.raises(fetch.Failed) as e:
+        fetch.Fetcher.may_go("https://a.example/", "http://a.example/")
+    assert e.value.why == fetch.UNSAFE
+    fetch.Fetcher.may_go("http://a.example/", "http://b.example/")
+
+
+def test_a_page_on_the_internet_does_not_lead_into_the_home_network(site, monkeypatch):
+    monkeypatch.setattr(fetch, "is_home", lambda host: False)
+    before = len(site.asked)
+    found, getter = look(site, "/refresh")
+    assert getter.public_only and [p for p, _h in site.asked[before:]] == ["/refresh"] and found.blocked == fetch.REFUSED
+
+
+def test_half_a_character_in_a_manifest(site):
+    found = lookup.Found(site.url("/"))
+    body = b'{"name": "Chat \\ud83d", "start_url": "/x\\ud83d", "icons": [{"src": "/i\\ud83d.png"}, {"src": "data:image/png,\\ud83d"}], "theme_color": "\\ud83d"}'
+    assert lookup.read_manifest(found, body, site.url("/m.json"), site.url("/")) and found.names == ["Chat"]
+    lookup.icons(found, "/nonexistent", fetch.Fetcher(seconds=1))
+
+
 # ---- the letter
 def test_a_letter_can_be_read_on_its_colour(tmp_path):
     assert pictures.colour_for("x", "#2E9E6B") == "#2E9E6B" and pictures.colour_for("x", "#FFFF00") in pictures.COLOURS
@@ -210,6 +264,7 @@ def test_added_while_offline_and_looked_up_later(site, tmp_path, monkeypatch):
     assert made.look_again(app["id"])
     app = store.load(app["id"])
     assert (app["name"], app["icon_kind"], app["looked_up"]) == ("Chat Example", "site", True)
+    assert app["url"] == site.url("/app?from=manifest")
     assert len([n for n in os.listdir(store.data_dir(app["id"])) if n.startswith("icon-")]) == 1
     assert not made.look_again(app["id"])                              # once is enough
     mine = made.add(site.url("/"), name="My own name", looked_up=False)

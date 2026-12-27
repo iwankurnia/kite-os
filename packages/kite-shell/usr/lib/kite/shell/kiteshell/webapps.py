@@ -32,6 +32,7 @@ BACK_OFF = (10, 60, 600, 1800)  # s before a connection that broke is tried agai
 ENDED = 1800                    # s: a person ended it: not back at once
 STEADY = 600                    # s: one that stood so long had not broken at once
 LATE = 180                      # s: a check that is so late means the computer slept
+UNLOCKED = 3                    # s after the keyring was opened
 
 _WINDOW = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$", re.I)
 _PROFILE = re.compile(r"--user-data-dir=.*?/kite/webapps/([a-z0-9]{4,24})/profile(?=\s|$)")
@@ -84,6 +85,18 @@ def is_any():
         return False
 
 
+def left_with(app_ids, title):
+    """A window has closed (kiteshell/taskbar.py): a web app's last title says what the person has left unread."""
+    ident = next((i for i in map(of_window, app_ids) if i), None)
+    if ident is None:
+        return
+    store = engine()[2]
+    try:
+        store.write(os.path.join(store.run_dir(), ident[len(store.PREFIX):] + ".title"), title[:300])
+    except OSError as e:
+        log(e)
+
+
 class Real:
     """What Keeper asks of the world; the tests have their own."""
 
@@ -92,11 +105,17 @@ class Real:
         self.status, self.scheduler = status, checkin.default()
 
     def now(self):
+        """The time of day: only to know how old something is that was written down."""
         import time
         return time.time()
 
-    def at(self, when, window, callback):
-        return self.scheduler.at(when, window, callback, name="web apps")
+    def steady(self):
+        """Seconds that nobody can set, and that go on while the computer sleeps."""
+        import time
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def soon_after(self, seconds, window, callback):
+        return self.scheduler.after(seconds, window, callback, name="web apps")
 
     def cancel(self, job):
         self.scheduler.cancel(job)
@@ -174,10 +193,11 @@ class Real:
 class Connection:
     """One app that stays connected, as far as this shell knows of it."""
 
-    __slots__ = ("pid", "since", "broke", "timer", "record")
+    __slots__ = ("pid", "since", "broke", "timer", "record", "ours")
 
     def __init__(self):
         self.pid, self.since, self.broke, self.timer, self.record = 0, 0, 0, 0, None
+        self.ours = False               # it ends because we asked it to
 
 
 class Keeper:
@@ -189,9 +209,10 @@ class Keeper:
         self.job = None                 # the next moment
         self.moment = 0
         self.queue, self.running, self.again = [], None, {}
-        self.waiting = False            # something is due, and the network is not there
         self.soon = 0                   # the timer of SOON
-        self.not_before = {}            # id -> when: it said "not now" by itself
+        self.looked = {}                # id -> (what its state says, when the round of its last check began, steady)
+        self.not_before = {}            # id -> until when (steady), and why
+        self.round = 0
         self.connections = {}           # id -> Connection
         self.beginning = 0              # the timer between two connections
         self.online = self.known = None
@@ -210,9 +231,10 @@ class Keeper:
             if app is None or app["background"] != self.store.ALWAYS:
                 self.drop(ident)
             elif link.pid and link.record is not None and link.record != self.matters(app):
-                self.world.signal(link.pid, 15)         # begins again with the new settings when it has ended
+                self.end(link)                          # begins again with the new settings when it has ended
         self.queue = [i for i in self.queue if i in self.apps]
         self.not_before = {i: w for i, w in self.not_before.items() if i in self.apps}
+        self.looked = {i: w for i, w in self.looked.items() if i in self.apps}
         if self.known is None and self.apps:            # how it is now: changed() tells what is news by it
             self.known = self.world.network(), self.world.saving()
             self.online = self.known[0][0] and not self.known[0][1]
@@ -241,26 +263,38 @@ class Keeper:
             self.job = None
         if self.ended or self.running or self.queue:
             return
-        saving = self.world.saving()
+        saving, now = self.world.saving(), self.world.steady()
         times = []
         for app in self.of(self.store.TIMES):
-            when, window = self.rules.due(app, self.store.state(app["id"]), saving)
-            wait = self.not_before.get(app["id"], 0)
-            times.append((max(when, wait), window))
+            wait, window = self.rules.due(app, self.age(app), saving)
+            times.append((max(wait, self.blocked(app["id"]) - now), window))
         if times:
-            when, window = min(times, key=lambda t: t[0] + t[1])
-            self.moment = max(when, self.world.now()) + window
-            self.job = self.world.at(max(when, self.world.now()), window, self.look)
+            wait, window = min(times, key=lambda t: t[0] + t[1])
+            self.moment = now + wait + window
+            self.job = self.world.soon_after(wait, window, self.look)
+
+    def age(self, app):
+        """Seconds since the round of APP's last check began. The state on the disk says a time of day, and that may be
+        one that is yet to come (the clock was wrong then, or was put back): from now on, then."""
+        when = self.store.state(app["id"])["when"] or app["created"]
+        if self.looked.get(app["id"], (None, 0))[0] != when:
+            self.looked[app["id"]] = when, self.world.steady() - max(0, self.world.now() - when)
+        return self.world.steady() - self.looked[app["id"]][1]
+
+    def blocked(self, ident):
+        return self.not_before.get(ident, (0, ""))[0]
 
     def due(self):
-        now, saving = self.world.now(), self.world.saving()
-        return [a for a in self.of(self.store.TIMES)
-                if self.rules.is_due(a, self.store.state(a["id"]), now, saving) and self.not_before.get(a["id"], 0) <= now]
+        """Those whose time has come, the one that has waited longest first."""
+        now, saving = self.world.steady(), self.world.saving()
+        ages = {a["id"]: self.age(a) for a in self.of(self.store.TIMES)}
+        return sorted((a for a in self.of(self.store.TIMES) if self.rules.is_due(a, ages[a["id"]], saving) and self.blocked(a["id"]) <= now),
+                      key=lambda a: -ages[a["id"]])
 
     def look(self):
         """Its moment has come (checkin's job; False: it is set again by plan())."""
         self.job = None
-        if self.moment and self.world.now() - self.moment > LATE:
+        if self.moment and self.world.steady() - self.moment > LATE:
             self.later()                        # just woken up: the network is not there yet, whatever it says
         else:
             self.go()
@@ -275,21 +309,18 @@ class Keeper:
         self.soon = 0
         if self.ended or self.running or self.queue:
             return
-        self.waiting = False
         for app in self.due():
             why = self.why_not(app)
             if why is None:
                 self.queue.append(app["id"])
             else:
-                self.put_off(app)
-                if why in (self.rules.OFFLINE, self.rules.SIGN_IN):
-                    self.waiting = True         # changed() goes on when there is a network
-        self.again = {}
+                self.put_off(app, why)          # (changed() forgets it when that is over)
+        self.again, self.round = {}, self.world.steady()
         self.next()
 
-    def put_off(self, app):
+    def put_off(self, app, why=""):
         """Not now: at its next moment."""
-        self.not_before[app["id"]] = self.world.now() + self.rules.interval(app) - self.rules.SLACK
+        self.not_before[app["id"]] = self.world.steady() + self.rules.interval(app) - self.rules.SLACK, why
 
     def next(self):
         self.running = None
@@ -314,8 +345,11 @@ class Keeper:
                     self.queue.append(ident)
                 else:
                     self.put_off(app)
-            elif code == 3 or self.rules.is_due(app, state, self.world.now(), self.world.saving()):
-                self.put_off(app)
+            elif code == 3:                     # the keyring is locked, mostly: unlocked() forgets it
+                self.put_off(app, self.rules.KEYRING)
+            else:
+                # The whole round counts from its beginning: the next one is one waking up again, not one for each app.
+                self.looked[ident] = state["when"] or app["created"], self.round
         self.next()
 
     # ---- the world has changed ----
@@ -326,19 +360,47 @@ class Keeper:
         known = self.world.network(), self.world.saving()
         if known == self.known:
             return                              # (the volume, the battery's level)
-        if self.known and known[1] != self.known[1]:
-            self.plan()                         # Battery saver came or went
         self.known = known
         online, portal, _metered = known[0]
         online = online and not portal
-        back, self.online = online and self.online is False, online
-        if back:
+        was, self.online = self.online, online
+        if online is not was and was is not None:
             for link in self.connections.values():
-                if link.pid:
-                    self.world.signal(link.pid, 10)     # SIGUSR1: tries again what it could not load
-            if self.waiting:
-                self.not_before = {}
-                self.later()
+                if link.pid:                    # SIGUSR1: look whether the site is there; SIGUSR2: there is no network
+                    self.world.signal(link.pid, 10 if online else 12)
+        self.free(back=online and was is False)
+        self.connect()
+
+    def free(self, *also, back=False):
+        """What was put off for a reason that is over is looked at soon; a connection that waited to be tried again too.
+        ALSO: reasons that are over and that why_not() does not know."""
+        over = [i for i, (_until, why) in self.not_before.items() if i in self.apps and why and
+                (why in also or why != self.rules.KEYRING and self.why_not(self.apps[i]) != why)]
+        for ident in over:
+            del self.not_before[ident]
+        if over or back or self.due():          # (after Battery saver the step is shorter again)
+            self.later()
+        else:
+            self.plan()
+        if back or also:
+            for link in self.connections.values():
+                self.calm(link)
+
+    def unlocked(self):
+        """The keyring has been opened (or something else about it has changed)."""
+        if any(why == self.rules.KEYRING for _until, why in self.not_before.values()) or \
+                any(link.timer for link in self.connections.values()):
+            self.free(self.rules.KEYRING)
+            self.connect()
+
+    def woke(self):
+        """The computer has slept: what stood is asked whether it still does, what waited is tried soon."""
+        if self.ended or not self.apps:
+            return
+        for link in self.connections.values():
+            self.calm(link)
+            if link.pid and self.online:
+                self.world.signal(link.pid, 10)
         self.connect()
 
     def window_gone(self):
@@ -359,12 +421,12 @@ class Keeper:
             why = self.why_not(app)
             if link.pid:
                 if why in (self.rules.METERED, self.rules.SAVER, self.rules.NO_BROWSER):
-                    self.world.signal(link.pid, 15)
+                    self.end(link)
                 continue
             who, pid = self.lock.read(app["id"])
             if who == "stay":                   # an earlier shell began it
                 if self.world.follow(pid, lambda i=app["id"]: self.fell(i, 0)):
-                    link.pid, link.since = pid, self.world.now()
+                    link.pid, link.since = pid, self.world.steady()
                     link.record = self.matters(app)
                 continue
             if why is None and not link.timer and wanted is None:
@@ -381,26 +443,33 @@ class Keeper:
         if app is None or link is None or link.pid or self.why_not(app) is not None:
             self.connect()                      # another one's turn
             return
-        link.record, link.since = self.matters(app), self.world.now()
+        link.record, link.since, link.ours = self.matters(app), self.world.steady(), False
         link.pid = self.world.start([self.store.PROGRAM, "stay", ident], lambda code: self.fell(ident, code))
         if not link.pid:
             self.fell(ident, 4)
         else:
             self.connect()                      # the next one, in a moment
 
+    def end(self, link):
+        """Ask a connection to end; it is not a person who does."""
+        if not link.ours:
+            link.ours = True
+            self.world.signal(link.pid, 15)
+
     def fell(self, ident, code):
-        """A connection has ended. 0: it was asked to: its window opens, it has other settings now, or a person ended it in
-        Task Manager, and then it stays ended for a while; 3: not now."""
+        """A connection has ended. 0: it was asked to: by us, or its window opens, or a person ended it in Task Manager, and
+        then it stays ended for a while; 3: not now."""
         link = self.connections.get(ident)
         if link is None:
             return
         link.pid = 0
         if self.ended or ident not in self.apps:
             return
-        if code == 0 and link.record != self.matters(self.apps[ident]):
-            self.connect()
+        ours, link.ours = link.ours, False
+        if ours:
+            self.connect()                      # (as soon as nothing stands in its way: changed() asks again)
             return
-        link.broke = 0 if self.world.now() - link.since > STEADY else link.broke
+        link.broke = 0 if self.world.steady() - link.since > STEADY else link.broke
         wait = ENDED if code == 0 else BACK_OFF[2] if code == 3 else BACK_OFF[min(link.broke, len(BACK_OFF) - 1)]
         link.broke += code != 0
 
@@ -442,6 +511,7 @@ class Part:
 
     def __init__(self, status):
         self.status, self.keeper, self.monitors, self.due, self.early = status, None, [], 0, True
+        self.heard, self.keyring = [], 0
         _lock, _rules, self.store = engine()
         self.watch(self.store.config_dir(), self.records)
         self.records()
@@ -475,6 +545,34 @@ class Part:
         monitor.connect("changed", lambda *_a: self.keeper is not None and self.keeper.changed())
         self.monitors.append(monitor)
 
+    def listen(self):
+        """Waking up (logind), and the keyring that is opened (it starts nothing: signals only)."""
+        from gi.repository import Gio, GLib
+        none = Gio.DBusSignalFlags.NONE
+        for kind, name, interface, signal, heard in (
+                (Gio.BusType.SYSTEM, "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep", self.on_sleep),
+                (Gio.BusType.SESSION, "org.freedesktop.secrets", "org.freedesktop.Secret.Service", "CollectionChanged", self.on_keyring),
+                (Gio.BusType.SESSION, "org.freedesktop.secrets", "org.freedesktop.DBus.Properties", "PropertiesChanged", self.on_keyring)):
+            try:
+                bus = Gio.bus_get_sync(kind, None)
+                self.heard.append((bus, bus.signal_subscribe(name, interface, signal, None, None, none, heard)))
+            except GLib.Error as e:
+                log(e.message)
+
+    def on_sleep(self, _bus, _sender, _path, _interface, _signal, params, *_data):
+        if not params.unpack()[0]:
+            from gi.repository import GLib
+            GLib.timeout_add_seconds(SOON, lambda: (self.keeper.woke(), False)[1])
+
+    def on_keyring(self, *_args):
+        from gi.repository import GLib
+        if not self.keyring:                    # (several signals for one opening)
+            def now():
+                self.keyring = 0
+                self.keeper.unlocked()
+                return False
+            self.keyring = GLib.timeout_add_seconds(UNLOCKED, now)
+
     def records(self):
         """Read them again, a moment after the last change."""
         from gi.repository import GLib
@@ -503,6 +601,7 @@ class Part:
             self.keeper = Keeper(Real(self.status), early)
             self.watch(self.store.run_dir(), self.windows)
             self.watch_power()
+            self.listen()
             if self.status is not None:
                 self.status.listen(self.keeper.changed)
             self.keeper.changed()
@@ -517,6 +616,10 @@ class Part:
         if self.due:
             GLib.source_remove(self.due)
             self.due = 0
+        if self.keyring:
+            GLib.source_remove(self.keyring)
+        for bus, number in self.heard:
+            bus.signal_unsubscribe(number)
         for monitor in self.monitors:
             monitor.cancel()
         if self.keeper is not None:

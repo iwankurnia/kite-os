@@ -17,3 +17,12 @@ Owner, 27 December 2026: "When the whole idea is complete please inform kite os 
   - The network says "connected" for some seconds after waking up: wait 12 s, and count no failure while offline.
   - A check that was cut off (memory) is seen by what it left written ("running") and made again once, after the others.
   - The engine's own name for itself has to be the same with and without a window, client hints included.
+- **Learned from the audit and from real sites (docs/lessons/audit-24-webapps.md), true there too:**
+  - Half an emoji (previews are cut by length) broke JSON, D-Bus and the state file. Every text from a page through `store.whole()` once, and no message may end the browser.
+  - A chat over a WebSocket needs 60 s and more: WhatsApp's check lasts 70 s, Telegram's 85 to 100, a news page 21. `rules.Quiet` wants: when requests begin, when pieces and frames arrive, when they end. WebKitGTK gives resources by `resource-load-started`/`received-data`/`finished`, but no WebSocket frames: there a page with an open connection needs a fixed time (60 to 90 s), or a script that counts messages.
+  - **A page hidden from the start gets no animation frames**, and Telegram's client "k" then never begins. WebKit does the same. Give it the first ones (the end of page.js), or let it be mapped for a moment.
+  - The number in the title or `setAppBadge` is all that some sites tell.
+  - Say "Connected" and "Nothing new" only when that is known. A site that reloads itself while it is away leaves the engine's error page standing for ever.
+  - Count intervals by CLOCK_BOOTTIME: phones start with a wrong clock.
+  - Look the site up with the headers of a browser (`Sec-Fetch-*`): WhatsApp answers 400 to anything less.
+  - What puts a check off is waited for by its signal, not by the next step of the interval; one round for all apps counts from its first.

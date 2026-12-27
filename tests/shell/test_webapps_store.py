@@ -81,6 +81,18 @@ def test_windows_are_told_apart_by_the_end_of_their_app_id():
         assert store.of_window(other) is None
 
 
+HALF = "\ud83d"                    # half an emoji, as a site leaves it that cuts a preview by its length
+
+
+def test_a_strangers_text_is_made_whole():
+    assert store.whole("a" + HALF + "…") == "a\ufffd…" and store.whole("\ud83d\ude00") == "\U0001f600"
+    assert store.whole("x\0y\x1b\u202ez\nnext\tone") == "xyz\nnext\tone" and store.whole(None) == ""
+    assert store.whole("שלום\u200f 👩‍💻") == "שלום\u200f 👩‍💻"          # marks that belong to the words stay
+    assert HALF not in store.clean("x" + HALF)
+    store.note("chat1", tags={"a" + HALF: 5}, when=7)                     # and what got through all the same does not stop the writing
+    assert store.state("chat1")["when"] == 7
+
+
 def test_removing_leaves_nothing(tmp_path):
     app = made.add("https://chat.example.org/", name="Chat")
     brave.prepare(app)

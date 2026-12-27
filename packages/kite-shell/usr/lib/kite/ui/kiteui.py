@@ -1646,14 +1646,14 @@ def _footer_to_edges(dialog, footer):
         kids[-1].set_margin_bottom(kids[-1].get_margin_bottom() + bottom)
 
 
-def confirm(parent, title, text=None, ok="OK", cancel="Cancel", destructive=False):
-    """Ask; True when the person chose OK."""
+def confirm(parent, title, text=None, ok="OK", cancel="Cancel", destructive=False, careful=False):
+    """Ask; True when the person chose OK. CAREFUL: Enter alone means Cancel."""
     dialog = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=Gtk.MessageType.QUESTION,
                                text=title, secondary_text=text)
     dialog.add_button(cancel, Gtk.ResponseType.CANCEL)
     button = dialog.add_button(ok, Gtk.ResponseType.OK)
     add_class(button, "destructive-action" if destructive else "suggested-action")
-    dialog.set_default_response(Gtk.ResponseType.CANCEL if destructive else Gtk.ResponseType.OK)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL if destructive or careful else Gtk.ResponseType.OK)
     dialog_look(dialog)
     if destructive:
         # The second press of a double click on the question before lands on this one's button, which comes up at the

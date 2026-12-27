@@ -19,6 +19,16 @@ PAGE, MANIFEST = 1 << 20, 1 << 20       # bytes read at most (a page's head is a
 LINKS, TRIED, OFFERED = 40, 8, 6        # icons looked at in the page, fetched, offered
 MOVES = 2                               # pages that send the browser on by themselves (<meta refresh>)
 
+# What well-known services are called where their own page does not say it ("Teams (PWA)", "Google Workspace", or nothing at all)
+CALLED = {
+    "whatsapp": "WhatsApp", "gmail": "Gmail", "google-calendar": "Google Calendar", "google-drive": "Google Drive",
+    "google-keep": "Google Keep", "google-photos": "Google Photos", "google-maps": "Google Maps", "google-docs": "Google Docs",
+    "google-sheets": "Google Sheets", "google-slides": "Google Slides", "google-contacts": "Google Contacts",
+    "google-chat": "Google Chat", "youtube-music": "YouTube Music", "youtube": "YouTube", "spotify": "Spotify",
+    "outlook": "Outlook", "teams": "Teams", "telegram": "Telegram", "discord": "Discord", "slack": "Slack", "messenger": "Messenger",
+    "instagram": "Instagram", "facebook": "Facebook", "x-twitter": "X", "linkedin": "LinkedIn", "reddit": "Reddit",
+    "onedrive": "OneDrive", "element": "Element", "notion": "Notion",
+}
 # KiteOS's own drawings of well-known services (artwork/icons), by where they live
 DRAWN = {
     "web.whatsapp.com": "whatsapp", "mail.google.com": "gmail", "calendar.google.com": "google-calendar",
@@ -51,13 +61,13 @@ def address(text):
         raise fetch.Failed(fetch.ADDRESS, "")
     if not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)", text):
         text = "https://" + text.lstrip("/")
-    text = fetch.quoted(text.split("#")[0] if "#!" not in text and "#/" not in text else text)
+    text = fetch.quoted(text)
     parts = urlsplit(text) if text else None
     host = parts.hostname if parts else None
     if not host or store.web_address(text) is None or not (
             "." in host or ":" in host or host == "localhost" or re.fullmatch(r"[a-z0-9-]+", host) and parts.port):
         raise fetch.Failed(fetch.ADDRESS, text)
-    return text if parts.path else text + "/"
+    return text if parts.path else parts._replace(path="/").geturl()
 
 
 # ------------------------------------------------------------- the page --
@@ -126,10 +136,11 @@ def read_head(text):
 
 
 class Found:
-    """What a look-up brought: url, scope, name, names (others it goes by), colour, icons (addresses), blocked (why the
-    site could not be read, or "")."""
+    """What a look-up brought: url (as it was asked for), start (the address the site itself wants to start at, or ""),
+    scope, name, names (others it goes by), colour, icons (addresses), blocked (why the site could not be read, or "")."""
 
     def __init__(self, url):
+        self.start = ""
         self.url, self.scope, self.name, self.names, self.colour = url, "", "", [], ""
         self.icons, self.blocked = [], ""
 
@@ -190,7 +201,7 @@ def read_manifest(found, body, url, page):
     found.names = [n for n in dict.fromkeys(names) if n] + found.names
     start = fetch.quoted(urljoin(url, _text(data.get("start_url")))) if _text(data.get("start_url")) else ""
     if start and store.web_address(start) and _same_site(start, page):
-        found.url = start
+        found.start = start
         scope = fetch.quoted(urljoin(url, _text(data.get("scope")) or urljoin(start, ".")))
         if store.web_address(scope) and _same_site(scope, start) and urlsplit(start).path.startswith(urlsplit(scope).path):
             found.scope = scope
@@ -210,6 +221,19 @@ def read_manifest(found, body, url, page):
     return True
 
 
+def has_a_place(url):
+    """Does URL name a page of its own, not just the site?"""
+    parts = urlsplit(url)
+    return parts.path not in ("", "/") or bool(parts.query) or bool(parts.fragment)
+
+
+def starts(found):
+    """The addresses the app may start at, the one to choose first: what a person typed stays when it names a page of its
+    own; else the site's own start."""
+    both = [found.url, found.start] if has_a_place(found.url) else [found.start, found.url]
+    return list(dict.fromkeys(u for u in both if u))
+
+
 def look_up(url, fetcher):
     """Found for URL. What cannot be read leaves the host's name and no icons, and "blocked" says why; only an address
     that is none raises."""
@@ -217,11 +241,16 @@ def look_up(url, fetcher):
         raise fetch.Failed(fetch.ADDRESS, url)
     found = Found(url)
     found.name = host_name(url)
+    known = CALLED.get(drawn(url) or "")
+    found.name = known or found.name
     page, head = url, None
     try:
         for _move in range(MOVES + 1):
-            answer = fetcher.get(page, PAGE, "text/html,application/xhtml+xml,*/*;q=0.8", part=True)
-            page = answer.url
+            answer = fetcher.get(page, PAGE, fetch.PAGE, part=True)
+            page = fetcher.page = answer.url
+            # Before anything the page names is followed: a site on the internet does not lead into the home network.
+            host = urlsplit(page).hostname or ""
+            fetcher.public_only = not fetcher.proxied(host) and not fetch.is_home(host)
             if answer.kind not in ("text/html", "application/xhtml+xml", ""):
                 found.blocked = fetch.NOT_A_PAGE
                 break
@@ -229,8 +258,9 @@ def look_up(url, fetcher):
             onward = fetch.quoted(urljoin(page, head.move)) if head.move else ""
             if answer.status >= 400:
                 found.blocked = fetch.REFUSED
-            if not onward or store.web_address(onward) is None or onward == page:
+            if not onward or store.web_address(onward) is None or onward.split("#")[0] == page:
                 break
+            fetcher.may_go(page, onward)
             page = onward
     except fetch.Failed as e:
         if e.why == fetch.ADDRESS:
@@ -238,7 +268,6 @@ def look_up(url, fetcher):
         found.blocked = e.why
         if head is None:
             return found
-    fetcher.public_only = not fetch.is_home(urlsplit(page).hostname or "") if not fetcher.proxied(urlsplit(page).hostname) else False
     if head is None or found.blocked == fetch.REFUSED:
         return found
     base = fetch.quoted(urljoin(page, head.base)) if head.base else page
@@ -253,7 +282,7 @@ def look_up(url, fetcher):
     if manifest:
         there = fetch.quoted(urljoin(base, manifest))
         try:
-            answer = fetcher.get(there, MANIFEST, "application/manifest+json,application/json,*/*;q=0.8")
+            answer = fetcher.get(there, MANIFEST, fetch.MANIFEST)
             if answer.status < 400:
                 read_manifest(found, answer.body, answer.url, page)
         except fetch.Failed:
@@ -268,6 +297,8 @@ def look_up(url, fetcher):
         found.icons.append((kind, size, href if href.startswith("data:") else fetch.quoted(urljoin(base, href))))
     for kind, size, path in (("touch", 180, "/apple-touch-icon.png"), ("link", 32, "/favicon.ico")):
         found.icons.append((kind, size, urljoin(page, path)))
+    if known:
+        found.names.insert(0, known)
     found.name = next(iter(found.names), "") or found.name
     found.names = list(dict.fromkeys(found.names + [host_name(page)]))
     return found
@@ -288,8 +319,8 @@ def _data(url):
     head, _, rest = url[5:].partition(",")
     if len(rest) > 1 << 20:
         return b""
-    raw = unquote_to_bytes(rest)
     try:
+        raw = unquote_to_bytes(rest)
         return base64.b64decode(raw, validate=False) if head.endswith(";base64") else raw
     except ValueError:
         return b""
@@ -310,7 +341,7 @@ def icons(found, folder, fetcher, stop=lambda: False):
             raw = _data(url)
         else:
             try:
-                answer = fetcher.get(url, pictures.BYTES, "image/svg+xml,image/png,image/*;q=0.8,*/*;q=0.5")
+                answer = fetcher.get(url, pictures.BYTES)
             except fetch.Failed:
                 continue
             raw = answer.body if answer.status < 400 else b""

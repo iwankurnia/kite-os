@@ -98,7 +98,8 @@ def test_empty_then_an_app_by_its_address(window, site):
     assert win.answers == ["Use an address without a safe connection?"]         # (http, and no other word about it)
     assert turn(20, page.rest.get_visible)
     assert page.name.get_text() == "Chat Example" and page.icon.chosen == "site0" and len(page.icon.items) == 6
-    assert "Starts at " + site.url("/app?from=manifest") in shown(page)
+    assert [a for _b, a in page.at] == [site.url("/app?from=manifest"), site.url("/")] and page.at[0][0].get_active()
+    assert "The site's own start: " + site.url("/app?from=manifest") in shown(page)
     page.background.group.foreach(lambda b: b.set_active(True) if b.kite_item == "times" else None)
     assert words.EXPLAINED["times"] in shown(page)
     page.name.set_text("  Chat\tof mine ")
@@ -110,6 +111,20 @@ def test_empty_then_an_app_by_its_address(window, site):
     folder = page.folder
     turn(0.3)
     assert not os.path.exists(folder)                                               # nothing of the look-up stays
+
+
+def test_the_page_that_was_typed_can_be_the_start(window, site):
+    win = window()
+    win.show_add()
+    page = win.page
+    page.look_at(site.url("/room/7#/x"))
+    assert turn(20, page.rest.get_visible)
+    assert page.start_address() == site.url("/room/7#/x") and "The page you typed" in shown(page)
+    page.at[1][0].set_active(True)
+    assert page.start_address() == site.url("/app?from=manifest")
+    page.at[0][0].set_active(True)
+    page.add_it()
+    assert store.every_app()[0]["url"] == site.url("/room/7#/x")
 
 
 def test_another_address_while_one_is_looked_at(window, site):
@@ -153,8 +168,9 @@ def test_the_settings_follow_the_choice_and_the_last_check(window):
     page.set(background="always")
     turn()
     assert "Look for messages every" not in shown(page) and page.saver.control.get_active_text() == "Disconnect"
+    assert store.load("chat1")["saver"] == ""                                       # what was chosen for the other way does not count
     assert "Not connected now" in shown(page)
-    store.note("chat1", running="stay", started=store.now())
+    store.note("chat1", running="stay", started=store.now(), result="ok")
     fd = lock.take("chat1", "stay")
     page.refresh()
     assert "Connected since" in shown(page)
@@ -187,7 +203,8 @@ def test_a_long_name_and_address_do_not_widen_the_window(window):
     assert win.get_preferred_width()[0] <= 360 and win.get_preferred_height()[0] <= 400
     win.show_add("chat.example.org/" + "x" * 500)
     turn(0.1)
-    win.page.fill(type("Found", (), {"url": store.load("chat1")["url"], "name": "W" * 60, "colour": ""})(), [])
+    win.page.fill(type("Found", (), {"url": store.load("chat1")["url"], "name": "W" * 60, "colour": "",
+                                    "start": "https://chat.example.org/" + "y" * 900})(), [])
     turn(0.1)
     assert win.get_preferred_width()[0] <= 360
 

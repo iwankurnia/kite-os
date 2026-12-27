@@ -73,6 +73,22 @@ window.onbeforeunload = () => 'no';
 </script>"""
 
 
+SOCKET = """<!doctype html><title>Socket</title><script>
+const say = (k, v) => fetch('/log?' + k + '=' + encodeURIComponent(v)); navigator.serviceWorker.register('/sw.js');
+const w = new WebSocket('ws://' + location.host + '/socket'); const t = performance.now();
+w.onmessage = (e) => { if (e.data != 'ping') { new Notification(e.data); say('socket', Math.round((performance.now() - t) / 1000)); } };
+</script>"""
+FRAMES = """<!doctype html><title>Frames</title><script>
+requestAnimationFrame(() => requestAnimationFrame(() => fetch('/log?frames=' + document.visibilityState)));
+let n = 0; const on = () => { n++; requestAnimationFrame(on); }; on(); setTimeout(() => fetch('/log?drawn=' + n), 5000);
+const off = requestAnimationFrame(() => fetch('/log?cancelled=no')); cancelAnimationFrame(off);
+</script>"""
+HALF = """<!doctype html><title>Half</title><script>
+const words = 'x'.repeat(33) + '\\u{1F600}'; new Notification('Half', { body: words.slice(0, 34) + '…', tag: words.slice(0, 34) });
+setTimeout(() => new Notification('Second'), 500);
+</script>"""
+
+
 def answer(path, query, site):
     """(status, headers, body) for PATH, or None for 404."""
     html = {"Content-Type": "text/html; charset=utf-8"}
@@ -137,6 +153,20 @@ def answer(path, query, site):
     if path == "/never":                    # a page that never gets quiet
         return 200, html, "<title>Never</title><script>let i=0;setInterval(()=>fetch('/log?i='+(i++)+'&'+'x'.repeat(3000)).then(r=>r.text()),200);" \
                           "setInterval(()=>fetch('/new/'+(i++)),900)</script>"
+    if path == "/socket-page":              # says nothing but "ping" for 26 s
+        return 200, html, SOCKET
+    if path == "/frames":
+        return 200, html, FRAMES
+    if path == "/half":
+        return 200, html, HALF
+    if path == "/slow-page":
+        return 200, html, "<title>Slow</title><script src=/slow.js></script>"
+    if path == "/slow.js":                  # 24 s for its 960 KB
+        return 200, {"Content-Type": "text/javascript", "Pause": "1", "Stream": "24"}, "/*" + "x" * 39996 + "*/"
+    if path == "/count":
+        return 200, html, "<title>(3) Count</title><script>navigator.setAppBadge && setTimeout(() => navigator.setAppBadge(3), 1000)</script>"
+    if path == "/away":                     # loads itself again; the test takes the site away meanwhile
+        return 200, html, "<title>Away</title><script>fetch('/log?away=1'); setTimeout(() => location.reload(), 6000)</script>"
     if path == "/naughty":
         return 200, html, NAUGHTY
     if path == "/file.bin":
@@ -166,6 +196,8 @@ class Site:
                 path, _, query = self.path.partition("?")
                 site.asked.append((self.path, dict(self.headers)))
                 site.cookie = self.headers.get("Cookie") or ""
+                if path == "/socket":
+                    return self.socket()
                 if path == "/say":
                     found = 200, {}, json.dumps({"words": site.words()})
                 elif path == "/log":
@@ -182,15 +214,37 @@ class Site:
                 try:
                     self.send_response(status)
                     for name, value in headers.items():
-                        if name != "Stream":
+                        if name not in ("Stream", "Pause"):
                             self.send_header(name, value)
                     if times == 1:
                         self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     for _n in range(times):
                         self.wfile.write(body)
+                        time.sleep(float(headers.get("Pause", 0)))
+                    if "Pause" in headers:
+                        self.wfile.write(b"new Notification('After a slow line');")
                 except OSError:
                     pass
+
+            def socket(self):
+                import base64
+                import hashlib
+                key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                self.send_response(101)
+                for name, value in (("Upgrade", "websocket"), ("Connection", "Upgrade"),
+                                    ("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())):
+                    self.send_header(name, value)
+                self.end_headers()
+                self.close_connection = True
+                try:
+                    for n in range(1, 400):
+                        time.sleep(1)
+                        words = b"Over the socket" if n == 26 else b"ping"
+                        self.wfile.write(bytes((0x81, len(words))) + words)
+                        self.wfile.flush()
+                except OSError:
+                    site.note("socket-cut=%d" % n)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]

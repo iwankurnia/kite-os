@@ -16,14 +16,18 @@ NOON = 1_800_000_000
 class World:
     def __init__(self):
         self.time, self.jobs, self.timers, self.number = NOON, [], {}, 0
+        self.set = 0                            # how far somebody has set the clock from the time that passes
         self.started, self.running, self.signals, self.followed = [], {}, [], []
         self.net, self.is_saving, self.has_browser = (True, False, False), False, True
 
     def now(self):
+        return self.time + self.set
+
+    def steady(self):
         return self.time
 
-    def at(self, when, window, callback):
-        job = (checkin.snap(when, window, checkin.grid_for("saving" if self.is_saving else "")), callback)
+    def soon_after(self, seconds, window, callback):
+        job = (checkin.snap(self.time + seconds, window, checkin.grid_for("saving" if self.is_saving else "")), callback)
         self.jobs.append(job)
         return job
 
@@ -87,7 +91,7 @@ class World:
             if result == "killed":
                 store.note(ident, running="check")
             elif code == 0:
-                store.note(ident, when=self.time, result=result, running="")
+                store.note(ident, when=self.now() - 1, result=result, running="")
         self.time += took
         done(code)
 
@@ -142,6 +146,113 @@ def test_a_check_that_was_cut_off_is_made_again_once(world):
     before = len(world.started)
     world.go(600)
     assert len(world.started) == before
+
+
+def test_a_round_is_one_waking_up_all_day(world):
+    """Three apps of 40 s each: not the first on the quarter and the others each at a time of its own."""
+    keeper(world, *({"id": "chat%d" % n, "background": "times", "every": 15} for n in range(3)))
+    wakings = 0
+    for _ in range(96):
+        world.go(900 - world.time % 900 if world.time % 900 else 0)
+        if not world.running:
+            world.go(900)
+        wakings += 1
+        while world.running:
+            world.end(next(iter(world.running.values()))[1], took=40)
+        assert len(world.jobs) == 1 and world.jobs[0][0] % 900 == 0
+    counts = [len([s for s in world.started if s[2] == "chat%d" % n]) for n in range(3)]
+    assert counts == [96, 96, 96]
+
+
+def test_too_many_for_one_round_take_turns(world):
+    """Twenty apps every five minutes, 40 s each: nobody waits for ever, nobody is asked twice as often."""
+    keeper(world, *({"id": "chat%02d" % n, "background": "times", "every": 5} for n in range(20)))
+    while world.time < NOON + 6 * 3600:
+        if world.running:
+            world.end(next(iter(world.running.values()))[1], took=40)
+        else:
+            world.go(30)
+    counts = [len([s for s in world.started if s[2] == "chat%02d" % n]) for n in range(20)]
+    assert max(counts) - min(counts) <= 1 and min(counts) > 20
+
+
+@pytest.mark.parametrize("by", [-30 * 86400, -3600, 30 * 86400])
+def test_a_clock_that_is_set_stops_nothing(world, by):
+    k = keeper(world, {"id": "chat1", "background": "times"})
+    world.go(900)
+    world.end("chat1")
+    world.set = by
+    k.read()                                            # (another shell, a changed setting)
+    before = len(world.started)
+    for _ in range(8):
+        world.go(900)
+        if world.running:
+            world.end("chat1")
+    assert 7 <= len(world.started) - before <= 9
+    again = webapps.Keeper(world)                       # and the same after a new sign-in
+    again.changed()
+    again.read()
+    before = len(world.started)
+    world.go(1300)
+    assert len(world.started) > before
+
+
+def test_a_state_from_the_future(world):
+    """The clock was wrong when it was written down, and a new session finds it."""
+    record(store, "chat1", background="times", created=NOON)
+    store.note("chat1", when=NOON + 30 * 86400, result="ok")
+    k = webapps.Keeper(world)
+    k.changed()
+    k.read()
+    world.go(1300)
+    assert world.names() == [("check", "chat1")]
+
+
+def test_who_has_waited_longest_is_first(world):
+    for n, ago in enumerate((1000, 5000, 3000)):
+        record(store, "chat%d" % n, background="times", created=NOON - ago)
+    k = webapps.Keeper(world)
+    k.changed()
+    k.read()
+    world.go(1300)
+    for _ in range(3):
+        world.end(next(iter(world.running.values()))[1])
+    assert [s[2] for s in world.started] == ["chat1", "chat2", "chat0"]
+
+
+def test_after_battery_saver_or_a_paid_connection_it_goes_on_soon(world):
+    k = keeper(world, {"id": "chat1", "background": "times", "every": 60}, {"id": "chat2", "background": "times", "saver": "off"})
+    world.net = (True, False, True)
+    k.changed()
+    world.go(3700)
+    assert world.started == []
+    world.net = (True, False, False)
+    k.changed()
+    world.go(60)
+    assert world.names() == [("check", "chat1")] or world.names() == [("check", "chat2")]
+    while world.running:
+        world.end(next(iter(world.running.values()))[1])
+    world.is_saving = True
+    k.changed()
+    before = len(world.started)
+    world.go(2000)
+    assert len(world.started) == before
+    world.is_saving = False
+    k.changed()
+    world.go(60)
+    assert world.names() == [("check", "chat2")]
+
+
+def test_an_opened_keyring_is_noticed(world):
+    k = keeper(world, {"id": "chat1", "background": "times", "every": 60}, {"id": "chat2", "background": "always"})
+    world.go(webapps.BETWEEN)
+    world.end("chat2", code=3, took=0)
+    world.go(3700)
+    world.end("chat1", code=3, took=0)
+    world.end("chat2", code=3, took=0) if ("stay", "chat2") in world.names() else None
+    k.unlocked()
+    world.go(60)
+    assert sorted(world.names()) == [("check", "chat1"), ("stay", "chat2")]
 
 
 def test_nothing_while_offline_and_soon_once_when_back(world):
@@ -305,11 +416,11 @@ def test_a_connection_on_money_or_battery(world):
     world.end("chat1", code=0, took=0)
     world.net, world.is_saving = (True, False, False), True
     k.changed()
-    world.go(webapps.ENDED + 60)
+    world.go(600)
     assert world.names() == []
     world.is_saving = False
     k.changed()
-    world.go(webapps.BETWEEN)
+    world.go(webapps.BETWEEN)                                           # at once: it was not a person who ended it
     assert world.names() == [("stay", "chat1")]
 
 
@@ -318,11 +429,13 @@ def test_back_online_it_is_told(world):
     world.go(webapps.BETWEEN)
     world.net = (False, False, False)
     k.changed()
-    assert world.signals == []                                          # it stands: the site itself finds its way back
+    assert [s for _p, s in world.signals] == [12]                       # "Connected" is not said any more
     world.net = (True, False, False)
     k.changed()
     k.changed()
-    assert [s for _p, s in world.signals] == [10]
+    assert [s for _p, s in world.signals] == [12, 10]
+    k.woke()
+    assert [s for _p, s in world.signals] == [12, 10, 10]               # after a sleep: does the site still answer?
 
 
 def test_a_shell_that_starts_again_finds_its_connections(world):
@@ -379,6 +492,14 @@ def test_what_is_no_news_does_nothing(world, monkeypatch):
 
 
 # ---- whose is it
+def test_the_last_title_says_what_was_left_unread(tmp_path, monkeypatch):
+    home(tmp_path, monkeypatch)
+    webapps.left_with(["brave-a.example__-kite-webapp-chat1"], "(2) Chat")
+    webapps.left_with(["brave-browser"], "(9) Not ours")
+    webapps.left_with([], "x")
+    assert os.listdir(store.run_dir()) == ["chat1.title"]
+
+
 def test_whose_window_and_whose_process():
     assert webapps.of_window("brave-a.example.org__room_7-kite-webapp-chat3f2a") == "kite-webapp-chat3f2a"
     assert webapps.of_window("brave-browser") is None and webapps.of_window(None) is None
