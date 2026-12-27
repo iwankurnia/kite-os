@@ -2,6 +2,7 @@
 Wayfire or an old build can be shown to fall over each; most need the address sanitiser to be caught every time."""
 import json
 import os
+import re
 import signal
 import socket
 import struct
@@ -417,25 +418,29 @@ def raw(s):
 
 
 def read(k):
-    """Messages until the connection ends; whether each of them was whole."""
-    data, out = b"", []
+    """The messages until the connection ends, or nothing comes for three seconds; and whether it has ended."""
+    data, out, ended = b"", [], False
+    k.settimeout(3)
     try:
         while True:
             part = k.recv(1 << 20)
             if not part:
+                ended = True
                 break
             data += part
     except TimeoutError:
-        return out, False
+        pass
+    except ConnectionResetError:
+        ended = True
     while len(data) >= 4 and len(data) >= 4 + struct.unpack("=I", data[:4])[0]:
         n = struct.unpack("=I", data[:4])[0]
         out.append(json.loads(data[4:4 + n]))
         data = data[4 + n:]
-    return out, True
+    return out, ended
 
 
 def odd_requests(s):
-    """Requests over IPC that cannot be used are answered; who does not read is cut off, and not left with a part."""
+    """Requests over IPC that cannot be used are answered; who reads late has lost nothing; who never reads is cut off, and not left with a part."""
     k, ask = raw(s)
     ipc = F.Ipc(s.path)
     for method, data in ((5, {}), (None, {}), ("window-rules/list-views", 3), ("window-rules/focus-view", {"id": "x"}), ("wayfire/set-config-options", [1])):
@@ -449,16 +454,38 @@ def odd_requests(s):
     k, ask = raw(s)
     ask(method="window-rules/events/watch", data={"events": ["view-title-changed"]})
     w = s.window("talks", BLUE)
-    for n in range(600):                        # nobody reads
+    for n in range(600):                        # nobody reads for a while
         w.top.set_title(f"talks {n}")
         if n % 20 == 0:
             s.c.sync()
     s.c.sync()
     s.settle()
     got, ended = read(k)
-    s.ok("who stood still is cut off", ended and 20 < len(got) < 600, f"{len(got)} {ended}")
     names = [m["view"]["title"] for m in got if "view" in m and m["view"]["title"].startswith("talks ")]
-    s.ok("and has heard all until then", names == [f"talks {n}" for n in range(len(names))], str(names[:3]))
+    s.ok("who stood still for a while hears all of it", not ended and names == [f"talks {n}" for n in range(600)], f"{len(names)} {ended}")
+    ask(method="window-rules/list-outputs")
+    s.ok("and is answered as before", len(read(k)[0]) == 1)
+    k.close()
+
+    k, ask = raw(s)
+    for _ in range(1500):                       # many questions at once, and the answers are read later
+        ask(method="window-rules/list-outputs")
+    s.wait(lambda: False, 1)
+    got, ended = read(k)
+    s.ok("1,500 questions, 1,500 answers", not ended and len(got) == 1500 and all(isinstance(m, list) and m for m in got), f"{len(got)} {ended}")
+    k.close()
+
+    k, ask = raw(s)
+    asked = 0
+    try:
+        for asked in range(20000):              # nobody ever reads
+            ask(method="list-methods")
+            if asked % 50 == 0:
+                ipc.ask("window-rules/list-outputs")
+    except OSError:
+        pass
+    got, ended = read(k)
+    s.ok("who never reads is cut off", asked < 19999 and ended and len(got) > 20, f"{asked} {len(got)} {ended}")
     k.close()
     s.reset()
     stands(s, "the others go on")
@@ -557,4 +584,120 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back]
+def menus_never_shown(s):
+    """Menus that a program makes and throws away again before it shows them: each is let go of by the listener that hears of its
+    end (the sanitiser sees when that is done in the middle of a search)."""
+    w = s.window("with menus", GREY, (100, 100, 400, 300))
+    c = s.c
+    for order in ((0, 1, 2, 3), (3, 2, 1, 0), (1, 3, 0, 2)):
+        made = []
+        for n in range(4):
+            place = c.wm.create_positioner()
+            place.set_size(100, 100)
+            place.set_anchor_rect(10 * n, 10, 1, 1)
+            surface = c.compositor.create_surface()
+            xs = c.wm.get_xdg_surface(surface)
+            made.append((xs.get_popup(w.xs, place), xs, surface))
+            place.destroy()
+        c.sync()
+        for n in order:
+            for part in made[n]:
+                part.destroy()
+            c.sync()
+    menu = P.Popup(w, (150, 150, 100, 100), rgb=RED)
+    s.settle()
+    s.ok("the next menu is shown", not menu.closed and F.share(s.picture(), RED) > 0.005)
+    menu.gone()
+    stands(s, "windows open as ever")
+
+
+def x_program(display):
+    """An X11 program with a window, without a library that asks for more than that -> (connection, window, pen)."""
+    c = socket.socket(socket.AF_UNIX)
+    c.settimeout(30)
+    c.connect("/tmp/.X11-unix/X" + display.split(":")[1].split(".")[0])
+    c.sendall(struct.pack("<BxHHHHxx", 0x6c, 11, 0, 0, 0))
+    head = c.recv(8, socket.MSG_WAITALL)
+    if head[:1] != b"\1":
+        raise OSError("not greeted: %r" % head)
+    setup = c.recv(4 * struct.unpack("<H", head[6:8])[0], socket.MSG_WAITALL)
+    base, vendor, formats = struct.unpack("<I", setup[4:8])[0], struct.unpack("<H", setup[16:18])[0], setup[21]
+    root = struct.unpack("<I", setup[32 + (vendor + 3) // 4 * 4 + 8 * formats:][:4])[0]
+    window = base + 1
+    c.sendall(struct.pack("<BBHIIhhHHHHII", 1, 0, 8, window, root, 0, 0, 200, 200, 0, 1, 0, 0) + struct.pack("<BxHI", 8, 2, window)
+              + struct.pack("<BxHIIII", 55, 5, base + 2, window, 4, 0x3366cc))
+    return c, window, base + 2
+
+
+def xwaylands():
+    """Those that live (one that has ended waits for its parent)."""
+    found = []
+    for n in os.listdir("/proc"):
+        try:
+            with open(f"/proc/{n}/stat", encoding="ascii") as f:
+                if n.isdigit() and re.match(r"\d+ \(Xwayland\) [^Z]", f.read()):
+                    found.append(int(n))
+        except OSError:
+            pass
+    return found
+
+
+def strangers(pid):
+    """What the event loop of PID waits for under a number that is not its own any more: an event for freed memory, sooner or later.
+    (The kernel says of each entry which number it was given and which file that was.)"""
+    folder, wrong = f"/proc/{pid}/", []
+    for n in os.listdir(folder + "fd"):
+        try:
+            if "eventpoll" not in os.readlink(folder + "fd/" + n):
+                continue
+            with open(folder + "fdinfo/" + n, encoding="ascii") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for number, inode in re.findall(r"^tfd:\s*(\d+).*?ino:([0-9a-f]+)", text, re.M):
+            try:
+                real = os.stat(folder + "fd/" + number).st_ino
+            except OSError:
+                real = None
+            if real != int(inode, 16):
+                wrong.append(f"{number}: {'closed' if real is None else 'another file'}")
+    return wrong
+
+
+def xwayland_goes_while_busy(s):
+    """Xwayland ends ten seconds after the last X11 program, and the compositor hears of it when it has time again (three times), or is
+    killed: only its own files are closed, and the next X11 program has its window. From the phone project."""
+    display = s.ipc.ask("stipc/get_xwayland_display")["display"]
+    wayfire = int(subprocess.run(["pgrep", "-x", "wayfire"], capture_output=True, text=True).stdout.split()[0])
+    many = []
+    for how in ("busy", "busy", "killed", "busy"):
+        c, window, pen = x_program(display)
+        s.ok(f"{how}: an X11 program is greeted", s.wait(xwaylands, 10))
+        s.wait(lambda: False, 6.5)              # (wlroots begins none again that lived for less than five seconds)
+        # Programs take all low numbers that are free: the next file the compositor opens gets the one that was closed last.
+        for _ in range(12):
+            many.append(F.Ipc(s.path))
+            many[-1].ask("list-methods")
+        waiting = F.Ipc(s.path)
+        m = json.dumps({"method": "film/busy", "data": {"seconds": 14 if how == "busy" else 1.5}}).encode()
+        waiting.s.sendall(struct.pack("=I", len(m)) + m)
+        time.sleep(0.3)
+        c.sendall(struct.pack("<BxHIIhhHH", 70, 5, window, pen, 10, 10, 100, 100))       # it says something to the compositor first
+        time.sleep(0.3)
+        if how == "killed":
+            os.kill(xwaylands()[0], signal.SIGKILL)
+        c.close()
+        waiting.read()
+        s.ok(f"{how}: (Xwayland has gone)", s.wait(lambda: not xwaylands(), 14), str(xwaylands()))
+        s.wait(lambda: False, 0.5)
+        wrong = strangers(wayfire)
+        s.ok(f"{how}: the compositor waits for its own files only", not wrong, str(wrong))
+    for c in many:
+        c.s.close()
+    c, _window, _pen = x_program(display)
+    s.ok("and X11 programs come as ever", s.wait(lambda: any(v["pid"] == os.getpid() and v["type"] == "toplevel" for v in s.ipc.ask("window-rules/list-views")) or xwaylands(), 5))
+    c.close()
+    stands(s, "windows open as ever")
+
+
+ENDS = [closed_menu, menus_never_shown, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back, xwayland_goes_while_busy]

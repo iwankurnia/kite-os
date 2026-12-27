@@ -1,0 +1,66 @@
+Description: The file to Xwayland is closed once
+ wlroots 0.18 gives the window manager's connection to xcb, which closes it, and
+ closes the same number again when Xwayland ends, ten seconds after the last X11
+ program. When the compositor heard of both at once, that number was another
+ file by then: the X11 socket it listens on for the next program. The session
+ ended over an event for something that had been freed. Mended in wlroots as
+ 879243e3 "xwm: Fix double-close", which is in no 0.18; here the number is
+ forgotten once the window manager has the file, so that wlroots stays Debian's.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2026-12-28
+
+--- a/src/view/xwayland.cpp
++++ b/src/view/xwayland.cpp
+@@ -1,3 +1,4 @@
++#include <fcntl.h>
+ #include <wayfire/util/log.hpp>
+ #include <wayfire/nonstd/wlroots-full.hpp>
+ #include "wayfire/core.hpp"
+@@ -223,6 +224,23 @@ class xwayland_view_controller_t
+ static wlr_xwayland *xwayland_handle = nullptr;
+ static wf::wl_listener_wrapper on_xwayland_surface_created;
+ static wf::wl_listener_wrapper on_xwayland_ready;
++static wf::wl_listener_wrapper on_xserver_ready;
++
++/**
++ * The window manager's connection to Xwayland belongs to xcb from here on, which closes the file with it. wlroots 0.18
++ * keeps the number, and closes that as well when Xwayland ends: twice, and by the second time it may be the number of
++ * something else, such as the socket on which it listens for the next X11 program. The session ended over that. (Mended
++ * in wlroots' 879243e3, for later versions.)
++ */
++static void xserver_let_go_of_wm_fd(wlr_xwayland *xwayland)
++{
++    auto server = xwayland->server;
++    if ((server->wm_fd[0] >= 0) && (xwayland->xwm || (fcntl(server->wm_fd[0], F_GETFD) == -1)))
++    {
++        // (without a window manager xcb may have had it or not: then nobody has got the number meanwhile)
++        server->wm_fd[0] = -1;
++    }
++}
+ #endif
+ 
+ void wf::init_xwayland(bool lazy)
+@@ -265,6 +283,14 @@ void wf::init_xwayland(bool lazy)
+     {
+         on_xwayland_surface_created.connect(&xwayland_handle->events.new_surface);
+         on_xwayland_ready.connect(&xwayland_handle->events.ready);
++        // After wlroots' own, which was there first: that one makes the window manager.
++        on_xserver_ready.set_callback([] (void*) { xserver_let_go_of_wm_fd(xwayland_handle); });
++        on_xserver_ready.connect(&xwayland_handle->server->events.ready);
++        if (xwayland_handle->server->ready)
++        {
++            xserver_let_go_of_wm_fd(xwayland_handle);
++        }
++
+         wf::xw::init_x11_plane(xwayland_handle);
+     }
+ 
+@@ -278,6 +304,7 @@ void wf::fini_xwayland()
+     {
+         on_xwayland_surface_created.disconnect();
+         on_xwayland_ready.disconnect();
++        on_xserver_ready.disconnect();
+         wf::xw::fini_x11_plane();
+         wlr_xwayland_destroy(xwayland_handle);
+     }

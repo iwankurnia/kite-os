@@ -109,6 +109,7 @@
 #endif
 
 #include "kite-away-mark.hpp"
+#include "kite-let-go.hpp"
 #include "kite-pixel-grid.hpp"
 #include "kite-popup-box.hpp"
 
@@ -612,7 +613,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             auto watch = std::make_unique<rounding_t::watch_t>();
             watch->on_commit.set_callback([this, weak] (void*) { round_soon(weak); });
             watch->on_commit.connect(&surface->events.commit);
-            watch->on_destroy.set_callback([data, surface] (void*) { data->surfaces.erase(surface); });
+            watch->on_destroy.set_callback([data, surface] (void*) { kite::let_go_of(data->surfaces, surface); });
             watch->on_destroy.connect(&surface->events.destroy);
             data->surfaces[surface] = std::move(watch);
         }
@@ -1010,8 +1011,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
             fresh_popup_t *raw = fresh.get();
             fresh->on_destroy.set_callback([this, raw] (void*)
             {
-                fresh_popups.erase(std::remove_if(fresh_popups.begin(), fresh_popups.end(),
-                    [raw] (const auto& f) { return f.get() == raw; }), fresh_popups.end());
+                kite::let_go(fresh_popups, [raw] (const auto& f) { return f.get() == raw; });
             });
             fresh->on_destroy.connect(&popup->events.destroy);
             fresh->on_commit.set_callback([this] (void*) { after_popup.run_once(); });
@@ -1021,7 +1021,7 @@ class kite_place_t : public wf::plugin_interface_t, private wf::per_output_track
         watch->on_new_popup.connect(&surface->events.new_popup);
         watch->on_destroy.set_callback([this, surface] (void*)
         {
-            xdg_watches.erase(surface);
+            kite::let_go_of(xdg_watches, surface);
         });
         watch->on_destroy.connect(&surface->events.destroy);
         xdg_watches[surface] = std::move(watch);

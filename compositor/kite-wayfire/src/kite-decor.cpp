@@ -53,6 +53,7 @@
 // window's own shadow does).
 #include "kite-phone-back.hpp"
 #include "kite-hang-mark.hpp"
+#include "kite-let-go.hpp"
 #include "kite-menus.hpp"
 #include "kite-pen.hpp"
 #include "kite-preview.hpp"
@@ -1767,7 +1768,7 @@ class undecided_t
                 }
             });
             one->on_commit.connect(&deco->toplevel->base->surface->events.commit);
-            one->on_destroy.set_callback([this, deco] (void*) { known.erase(deco); });
+            one->on_destroy.set_callback([this, deco] (void*) { kite::let_go_of(known, deco); });
             one->on_request.connect(&deco->events.request_mode);
             one->on_destroy.connect(&deco->events.destroy);
             answer(deco);
@@ -2029,9 +2030,8 @@ class kite_decor_t : public wf::plugin_interface_t
         end = std::make_unique<wf::wl_listener_wrapper>();
         end->set_callback([this, tool] (void*)
         {
-            const auto gone = tool;
-            theme->tools_near.goes(gone);
-            tool_ends.erase(gone); // this very listener: nothing after it
+            theme->tools_near.goes(tool);
+            kite::let_go_of(tool_ends, tool); // this very listener: nothing after it
         });
         end->connect(&tool->events.destroy);
     };

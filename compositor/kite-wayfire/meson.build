@@ -1,5 +1,5 @@
 project('kite-wayfire', 'c', 'cpp',
-    version: '0.5.50',
+    version: '0.5.51',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -134,6 +134,11 @@ foreach name : ['overview-layout', 'overview-rules']
         include_directories: include_directories('src'))
     test(name, overview_test)
 endforeach
+
+# What a listener takes away that lives in it (kite-let-go.hpp, meson test).
+let_go = executable('let-go', 'tests/let-go.cpp',
+    include_directories: include_directories('src'))
+test('let-go', let_go)
 
 # kite-place's box for a window's pop-ups (the work area, meson test).
 popup_box = executable('popup-box', 'tests/popup-box.cpp',

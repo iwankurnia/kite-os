@@ -38,8 +38,10 @@ extern "C" {
 #include <wlr/interfaces/wlr_output.h>
 }
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 class film_t : public wf::plugin_interface_t
@@ -60,6 +62,7 @@ class film_t : public wf::plugin_interface_t
         ipc->register_method("film/end", on_end);
         ipc->register_method("film/unplug", on_unplug);
         ipc->register_method("film/pointer", on_pointer);
+        ipc->register_method("film/busy", on_busy);
         ipc->register_method("film/sandbox", on_sandbox);
         wf::get_core().output_layout->connect(&on_gone);
     }
@@ -73,7 +76,7 @@ class film_t : public wf::plugin_interface_t
     {
         on_gone.disconnect();
         point_camera(nullptr);
-        for (auto m : {"start", "step", "end", "unplug", "sandbox", "pointer"})
+        for (auto m : {"start", "step", "end", "unplug", "sandbox", "pointer", "busy"})
         {
             ipc->unregister_method(std::string("film/") + m);
         }
@@ -198,6 +201,13 @@ class film_t : public wf::plugin_interface_t
         kite::test_sandbox_signal ev;
         ev.pid = j.value("pid", 0);
         wf::get_core().emit(&ev);
+        return wf::ipc::json_ok();
+    };
+
+    /** The compositor has no time for so many seconds: what happens meanwhile it hears of at once. */
+    wf::ipc::method_callback on_busy = [] (json_t j)
+    {
+        usleep(useconds_t(std::min(30.0, j.value("seconds", 1.0)) * 1e6));
         return wf::ipc::json_ok();
     };
 

@@ -37,7 +37,7 @@ export WLR_RENDER_DRM_DEVICE=${WLR_RENDER_DRM_DEVICE:-$(find /dev/dri -name 'car
 KITE_WAYFIRE_PLUGINS=$BUILD/b /usr/bin/kite-shell-config build
 conf=$HOME/.config/kite/wayfire.ini
 sed -i '/^\[command\]/,/^\[/{/^\[command\]/d;/^\[/!d}' "$conf"
-sed -i -E '/^plugins = /{s/ autostart / /; s/$/ stipc input-method-v1 kite-film/}; s/^xwayland = .*/xwayland = true/
+sed -i -E '/^plugins = /{s/ autostart / /; s/$/ stipc input-method-v1 kite-film/}; s/^xwayland = .*/xwayland = '"${FILM_X:-lazy}"'/
     s/^cursor_theme = .*/cursor_theme = none/; s/^(dpms|screensaver)_timeout = .*/\1_timeout = -1/' "$conf"
 printf '\n[output:HEADLESS-1]\nmode = %s@60000\nscale = %s\n' "$FILM_SIZE" "$FILM_SCALE" >>"$conf"
 cp "$conf" "$OUT/wayfire.ini"
