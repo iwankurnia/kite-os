@@ -59,7 +59,8 @@ def windows(app, known=None):
         pass                                    # (an older compositor)
     there = {v["id"] for v in found}
     for v in call(VIEWS):
-        if isinstance(v, dict) and v.get("role") == "toplevel" and v.get("id") not in there:
+        # (one that is not mapped is only being made: whether it will be away is not said yet)
+        if isinstance(v, dict) and v.get("role") == "toplevel" and v.get("mapped", True) and v.get("id") not in there:
             found.append({"id": v["id"], "app_id": v.get("app-id") or "", "title": v.get("title") or "", "pid": v.get("pid") or 0,
                           "away": v.get("away") is True})
     return sorted((v for v in found if (store.find(v.get("app_id"), known) or {}).get("id") == app["id"]), key=lambda v: v["away"])
@@ -96,7 +97,8 @@ def close(app, only_away=False, wait=0.0):
                     call(SHUT, id=view["id"])
         end = time.monotonic() + wait
         while wait and windows(app):
-            if time.monotonic() > end:
+            if time.monotonic() > end:          # it asks something ("Leave site?"): a person has to see it
+                bring(app)
                 return False
             time.sleep(0.1)
     except Gone:
@@ -284,7 +286,7 @@ def check(app, window=Window):
     ident, started = app["id"], store.now()
     store.note(ident, running="check", started=started)
     result, title, messages, here = rules.BROKEN, "", 0, None
-    ends = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    ends = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
 
     def early(*_):
         raise Stopped
@@ -307,6 +309,8 @@ def check(app, window=Window):
             here.close()                        # (the one that is away: a person's stays)
             here.end()
         _listen(ident, False)
+        for sig, before in ends.items():
+            signal.signal(sig, before)
     ended(app, result, title, messages, started)
     return result
 

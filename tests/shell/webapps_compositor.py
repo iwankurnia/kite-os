@@ -58,6 +58,9 @@ class Compositor:
             if m is None:
                 self.watchers.pop(s, None)
                 return
+            if m["method"] == "test/open":
+                send(s, {"id": self.open(**m["data"])})
+                continue
             with self.lock:
                 name = m["method"]
                 if name not in ("window-rules/list-views", "kite-away/list"):
@@ -83,8 +86,6 @@ class Compositor:
         elif name in ("kite-away/close", "window-rules/close-view"):
             if not self.stubborn:
                 self.close(data.get("view_id", data.get("id")))
-        elif name == "test/open":
-            return {"id": self.open(**data)}
         elif name != "window-rules/focus-view":
             return {"error": "no such method"}
         return ok
@@ -108,12 +109,21 @@ class Compositor:
         """LEAVE: a file; the pretended browser ends when it is there (nobody here sends signals to a number)."""
         with self.lock:
             self.number += 1
-            self.views[self.number] = {"id": self.number, "app-id": app_id, "title": title, "pid": pid, "role": "toplevel", "geometry": {}, "leave": leave}
+            number = self.number
+            self.views[number] = {"id": number, "app-id": app_id, "title": title, "pid": pid, "role": "toplevel", "geometry": {}, "leave": leave,
+                                  "mapped": False}
+            self.tell("window-rules/events/watch", {"event": "view-title-changed", "view": self.views[number]})
+        time.sleep(0.15)                # its first picture takes a while: it is in the list, and not mapped
+        with self.lock:
+            self.views[number]["mapped"] = True
             if self.expected.pop(app_id, 0) > time.monotonic():
-                self.away.add(self.number)
-            self.tell("window-rules/events/watch", {"event": "view-mapped", "view": self.views[self.number]})
+                self.away.add(number)
+            self.tell("window-rules/events/watch", {"event": "view-mapped", "view": self.views[number]})
             self.changed()
-            return self.number
+            return number
+
+    def mapped(self):
+        return [n for n, v in self.views.items() if v["mapped"]]
 
     def close(self, number):
         with self.lock:

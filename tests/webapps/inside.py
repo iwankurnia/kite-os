@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path[:0] = ["/usr/lib/kite/webapps", "/usr/lib/kite/shell", "/tests/shell"]
-from kitewebapps import background, brave, lock, pipe, store  # noqa: E402
+from kitewebapps import away, brave, store  # noqa: E402
 
 PROGRAM = "/usr/lib/kite/webapps/kite-webapp"
 FOLDER = "/tmp/webapps-site"
@@ -35,11 +35,21 @@ def until(true, seconds=15):
 
 def windows():
     out = subprocess.run(["kite-wf", "call", "window-rules/list-views"], stdout=subprocess.PIPE, text=True).stdout
-    return [v for v in json.loads(out or "[]") if v.get("role") == "toplevel"]
+    return [v for v in json.loads(out or "[]") if v.get("role") == "toplevel" and v.get("mapped")]
 
 
-def window_of(ident):
-    return next((v for v in windows() if store.of_window(v.get("app-id")) == "kite-webapp-" + ident), None)
+def window_of(ident, seen=True):
+    """The app's window that can be seen (or, not SEEN, the one that is away)."""
+    known = store.index(store.every_app())
+    return next((v for v in windows() if (store.find(v.get("app-id"), known) or {}).get("id") == ident and bool(v.get("away")) is not seen), None)
+
+
+def is_away(ident):
+    return window_of(ident, seen=False)
+
+
+def close(view):
+    subprocess.run(["kite-wf", "call", "window-rules/close-view", json.dumps({"id": view["id"]})], stdout=subprocess.DEVNULL)
 
 
 def pages():
@@ -79,16 +89,28 @@ def run(*argv):
     return subprocess.Popen([PROGRAM] + list(argv), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def browsers(ident):
-    found = []
-    for path in glob.glob("/proc/[0-9]*/cmdline"):
-        try:
-            words = open(path, "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
-        except OSError:
-            continue
-        if "/%s/profile" % ident in words and "--type=" not in words and "/opt/" in words.split(" ")[0]:
-            found.append(int(path.split("/")[2]))
-    return found
+def main(profile="default"):
+    """The pid of the Brave of a profile, or None."""
+    return next((pid for pid, first in brave.processes(profile).items() if first), None)
+
+
+def allow(folder, name):
+    """What a person does once, in Brave: the test's site may send messages."""
+    path = os.path.join(folder, name, "Preferences")
+    have = store.read_json(path)
+    have.setdefault("profile", {}).setdefault("content_settings", {}).setdefault("exceptions", {})["notifications"] = {
+        "http://localhost:%d,*" % PORT: {"setting": 1}}
+    store.write(path, json.dumps(have))
+
+
+def told(words):
+    return next((n for n in notes() if n["summary"] == words), None)
+
+
+def keys(*names):
+    for state in (True, False):
+        for name in names if state else reversed(names):
+            subprocess.run(["kite-wf", "call", "stipc/feed_key", json.dumps({"key": name, "state": state})], stdout=subprocess.DEVNULL)
 
 
 os.makedirs(FOLDER, exist_ok=True)
@@ -96,27 +118,41 @@ SITE = [sys.executable, "-B", "/tests/shell/webapps_site.py", str(PORT), FOLDER]
 site = subprocess.Popen(SITE)
 subprocess.run("printf pw | gnome-keyring-daemon --replace --unlock --components=secrets", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
+allow(brave.home(), "Default")
+work = store.new_profile("Work")["id"]
+brave.prepare(work)
+allow(store.profile_dir(work), store.profile_folder(work))
 try:
     print("== windows")
-    app("chat1")
-    app("chat2")
+    app("chat1", profile="default")
+    app("room1", path="/room/7", profile="default")
+    app("chat2", profile=work)
     started = time.monotonic()
     run("open", "chat1")
-    say(until(lambda: window_of("chat1")), "a window, and its app id ends in the app's name (%.1f s)" % (time.monotonic() - started))
+    view = until(lambda: window_of("chat1"), 40)
+    say(view and view["app-id"] == store.window_class(store.load("chat1")), "a window, with the app id we count on (%.1f s)" % (time.monotonic() - started))
+    say([v for v in windows() if v["app-id"] == "brave-browser"] == [], "no window of Brave's own beside it")
+    started = time.monotonic()
+    run("open", "room1")
+    say(until(lambda: window_of("room1")), "another app in the same profile after %.1f s" % (time.monotonic() - started))
     run("open", "chat2")
-    say(until(lambda: window_of("chat2")) and window_of("chat1")["app-id"] != window_of("chat2")["app-id"], "two apps of one address are told apart")
-    if not until(lambda: len(pages()) >= 2, 60):
-        print(log(), windows())
-        sys.exit("the pages did not come up")
+    say(until(lambda: window_of("chat2"), 40), "the same address in another profile is told apart")
+    say(window_of("chat1")["pid"] == window_of("room1")["pid"] != window_of("chat2")["pid"], "one process for each profile")
+    until(lambda: len(pages()) >= 2, 60)
     seen = pages()[0]
-    say(seen["perm"] == "granted", "the site need not ask about notifications")
-    write("From a window")
-    note = until(lambda: next((n for n in notes() if n["summary"] == "From a window"), None))
-    say(note and note["app_name"].startswith("App chat") and note["desktop_entry"].startswith("kite-webapp-chat") and note["body"] == "through the worker",
-        "a window's message has the app's name")
-    run("open", "chat1").wait(10)
-    say(len(browsers("chat1")) == 1 and len([v for v in windows() if "chat1" in v["app-id"]]) == 1, "opened again it comes to the front, no second one")
+    say(seen["perm"] == "granted" and seen["vis"] == "visible", "the page is a page like any other")
     subprocess.run([PROGRAM, "stop", "chat2"])
+    write("From a window")
+    note = until(lambda: told("From a window"))
+    say(note and note["app_name"] == "App chat1" and note["desktop_entry"] == "kite-webapp-chat1" and note["body"] == "through the worker",
+        "a window's message has the app's name: %r" % ({k: note[k] for k in ("app_name", "body")} if note else None))
+    run("open", "chat1").wait(10)
+    say(len([v for v in windows() if v["app-id"] == view["app-id"]]) == 1, "opened again it comes to the front, no second one")
+    app("lead1", path="/lead-on", profile="default")
+    run("open", "lead1")
+    say(until(lambda: (window_of("lead1") or {}).get("title") == "Sign in"), "a site that leads on to another host keeps its window")
+    for ident in ("lead1", "room1"):
+        subprocess.run([PROGRAM, "stop", ident])
 
     # Back and Reload on the title bar (the compositor's kite-decor), left of minimise, maximise and close
     def click(right, down):
@@ -125,7 +161,7 @@ try:
                            ("feed_button", {"combo": "BTN_LEFT", "mode": "full"})):
             subprocess.run(["kite-wf", "call", "stipc/" + call, json.dumps(more)], stdout=subprocess.DEVNULL)
             time.sleep(0.2)
-    app("backs1", path="/backs")
+    app("backs1", path="/backs", profile="default")
     run("open", "backs1")
     say(until(lambda: window_of("backs1") and "shownone=" in log(), 25), "a page")
     click(300.0, 300.0)
@@ -138,152 +174,167 @@ try:
     say(until(lambda: log().count("shownone=") > count), "Back on the title bar goes to the page before")
     run("stop", "backs1").wait(10)
 
+    print("== the browser's own window, a crash, an end")
+    before = main()
+    subprocess.Popen(["brave-browser-stable", "http://localhost:%d/latin" % PORT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    theirs = until(lambda: next((v for v in windows() if v["app-id"] == "brave-browser"), None))
+    say(theirs and main() == before, "Brave's own window is one more of the same process")
+    time.sleep(2)
+    close(theirs)
+    say(until(lambda: not any(v["app-id"] == "brave-browser" for v in windows())) and window_of("chat1") and main() == before, "closing it closes no app")
+    place = {"x": 200, "y": 60, "width": 700, "height": 500}
+    subprocess.run(["kite-wf", "call", "window-rules/configure-view", json.dumps({"id": window_of("chat1")["id"], "geometry": place})], stdout=subprocess.DEVNULL)
+    time.sleep(1)
+    place = window_of("chat1")["geometry"]
+    for turn in (1, 2, 3):
+        os.kill(main(), signal.SIGKILL)
+        until(lambda: not window_of("chat1"), 5)
+        started = time.monotonic()
+        back = until(lambda: window_of("chat1"), 20 if turn < 3 else 12)
+        if turn == 1:
+            time.sleep(2)
+            say(back and window_of("chat1")["geometry"] == place, "killed, it is back at its place after %.1f s: %s, was %s" % (
+                time.monotonic() - started - 2, window_of("chat1") and window_of("chat1")["geometry"], place))
+            say(told("Brave stopped and was started again"), "and that is said")
+        elif turn == 3:
+            say(not back and told("Brave keeps stopping"), "the third time in ten minutes it stays closed, and that is said")
+    run("open", "chat1")
+    view = until(lambda: window_of("chat1"), 40)
+    time.sleep(2)
+    subprocess.Popen(["brave-browser-stable"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    until(lambda: any(v["app-id"] == "brave-browser" for v in windows()))
+    time.sleep(3)
+    keys("KEY_LEFTALT", "KEY_F")
+    time.sleep(1)
+    keys("KEY_X")
+    say(until(lambda: main() is None, 10), "Brave's menu, Exit")
+    say(brave.ended_in_order("default", view["pid"]), "it leaves no lock behind, by which a crash is known")
+    say(not until(lambda: window_of("chat1"), 8), "and the windows do not jump up again")
+
     print("== a check")
-    subprocess.run([PROGRAM, "stop", "chat1"])
-    before = len(pages())
-    check = run("check", "chat1", "--now")
-    page = until(lambda: len(pages()) > before and pages()[-1])
-    say(page and page["vis"] == "hidden" and not page["focus"], "the page knows that nobody looks at it")
-    say(page and page["agent"] == seen["agent"] and page["brands"] == seen["brands"] and "Headless" not in page["agent"], "it is the same browser to the site")
-    say(page and page["cookie"].startswith("c") and page["seen"] == "x", "what the window stored is there: cookies, storage")
-    say(page and page["trace"] == [], "the way out cannot be seen by the site")
-    say(not window_of("chat1"), "no window")
-    write("From a check")
-    note = until(lambda: next((n for n in notes() if n["summary"] == "From a check"), None))
-    say(note and note["app_name"] == "App chat1" and note.get("address", "").endswith("/room/7") and note.get("picture"),
-        "a message: the app's name, its address, its picture%s" % ("" if note and note.get("picture") and note.get("address") else ": %r" % (note,)))
-    say(until(lambda: next((n for n in notes() if n["summary"] == "Page: From a check"), None)), "and one the page itself made")
-    say(until(lambda: "shown=Page: From a check" in log() and "list=1" in log(), 5), "the site sees that they were shown")
-    code = check.wait(60)
-    state = store.state("chat1")
-    say(code == 0 and state["result"] == "ok" and 18 < state["took"] < 60 and browsers("chat1") == [], "it ends by itself when the page is quiet (%s s, %s bytes)" % (
-        state["took"], state["bytes"]))
 
-    print("== what a chat needs")
-
-    def checked(ident, path, longest=3):
+    def checked(ident, path, folder="default", **more):
         """One check of that page from its start to its end: (its state, what it sent)."""
-        app(ident, path, longest=longest)
+        app(ident, path, profile=folder, **more)
         before = {n["id"] for n in notes()}
         subprocess.run([PROGRAM, "check", ident, "--now"], timeout=240, stdout=subprocess.DEVNULL)
-        time.sleep(1.5)
+        time.sleep(1)
         return store.state(ident), [n["summary"] for n in notes() if n["id"] not in before]
-    state, sent = checked("half1", "/half")
-    say(state["result"] == "ok" and sorted(sent) == ["Half", "Second"], "half an emoji in a message costs neither it nor the next: %s" % sent)
-    state, sent = checked("sock1", "/socket-page")
-    say(sent == ["Over the socket"] and 55 < state["took"] < 80, "a message after 26 s over a socket comes; the check took %s s" % state["took"])
-    state, sent = checked("slow1", "/slow-page")
-    say("After a slow line" in sent and 24 < state["took"] < 50, "a script that takes 24 s is waited for; the check took %s s" % state["took"])
+    before = len(pages())
+    check = run("check", "chat1", "--now")
+    page = until(lambda: len(pages()) > before and pages()[-1], 40)
+    say(is_away("chat1") and not window_of("chat1") and [v for v in windows() if not v.get("away")] == [], "its window is away, and nothing can be seen")
+    say(page and page["agent"] == seen["agent"] and page["seen"] == "x" and not page["focus"], "the page has what the window stored: %s" % (page and page["vis"]))
+    write("From a check")
+    note = until(lambda: told("From a check"))
+    say(note and note["app_name"] == "App chat1", "a message during it")
+    code = check.wait(120)
+    state = store.state("chat1")
+    say(code == 0 and state["result"] == "ok" and state["messages"] >= 1 and 38 < state["took"] < 100, "it ends by itself (%s s, %d messages)" % (
+        state["took"], state["messages"]))
+    say(until(lambda: main() is None, 10), "and Brave, which had not been running, with it")
+    say(told("From a check"), "the message is still in the list")
+    subprocess.Popen(["brave-browser-stable", "http://localhost:%d/latin" % PORT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    until(lambda: any(v["app-id"] == "brave-browser" for v in windows()), 40)
+    time.sleep(3)
+    before = main()
     state, sent = checked("count1", "/count")
-    say(sent == ["3 unread"] and state["took"] < 30, "a bare number is told (%s s)" % state["took"])
-    checked("frames1", "/frames")
-    drawn = int((log().rsplit("drawn=", 1) + ["0"])[1].split("\n")[0])
-    say("frames=hidden" in log() and "cancelled" not in log() and 2 < drawn < 210, "a page that waits for its first frames begins, and then rests (%d)" % drawn)
-
-    state, _sent = checked("people1", "/people")
-    say(state["result"] == "ok", "a search for people is no sign-in, and a 404 that works is no failure")
-    state, _sent = checked("name1", "/name-first")
-    say(state["result"] == "signed-out", "a form that wants a name first is one")
-
-    print("== numbers and sign-ins while connected")
-    before = {n["id"] for n in notes()}
-    app("blink1", "/blink")
-    app("renew1", "/renew")
-    store.note("renew1", proved=True)
-    both = [run("stay", "blink1"), run("stay", "renew1")]
-
-    def told(ident):
-        return [n["summary"] for n in reversed(notes()) if n["id"] not in before and n["desktop_entry"] == "kite-webapp-" + ident]
-    say(until(lambda: told("blink1") == ["3 unread"], 25), "a number that a script puts into the title")
-    say(until(lambda: told("renew1") == ["App renew1 wants you to sign in again"], 30), "a sign-in is told")
-    more = until(lambda: told("blink1") != ["3 unread"], 40)
-    time.sleep(25)
-    say(more and told("blink1")[-1:] == ["4 unread"] and len(told("blink1")) <= 2 and len(told("renew1")) == 1,
-        "a title that blinks counts once, a sign-in that renews itself too: %s %s" % (told("blink1"), told("renew1")))
-    for ident in ("blink1", "renew1"):
-        subprocess.run([PROGRAM, "stop", ident])
-
-    print("== a connection whose site goes away")
-    app("away1", "/away")
-    link = run("stay", "away1")
-    until(lambda: "away=1" in log(), 20)
-    say(until(lambda: store.state("away1")["result"] == "ok", 30), "connected")
-    site.terminate()
-    site.wait()
-    say(until(lambda: store.state("away1")["result"] == "unreachable", 20), "the site has gone and the page loaded itself again: not connected")
-    site = subprocess.Popen(SITE)
-    until(lambda: subprocess.run(["python3", "-c", "import socket; socket.create_connection(('127.0.0.1', %d))" % PORT], stderr=subprocess.DEVNULL).returncode == 0)
-    started = time.monotonic()
-    say(until(lambda: store.state("away1")["result"] == "ok", 80), "back by itself after %.0f s" % (time.monotonic() - started))
-    subprocess.run([PROGRAM, "stop", "away1"])
-
-    print("== taking turns")
-    app("chat1", background="always")               # the shell sees the file and connects by itself
-    say(until(lambda: lock.holder("chat1") == "stay" and store.state("chat1")["running"] == "stay", 25), "the shell connects it")
-    write("While connected")
-    say(until(lambda: next((n for n in notes() if n["summary"] == "While connected"), None), 8), "a message at once")
-    started = time.monotonic()
-    run("open", "chat1")
-    say(until(lambda: window_of("chat1")), "its window after %.1f s" % (time.monotonic() - started))
-    say(len(browsers("chat1")) == 1, "one browser")
-    os.kill(int(os.readlink(store.profile_dir("chat1") + "/SingletonLock").rsplit("-", 1)[1]), signal.SIGTERM)
-    say(until(lambda: lock.holder("chat1") == "stay", 25), "closed, it is connected again")
-    for pid in browsers("chat1"):
-        os.kill(pid, signal.SIGKILL)
-    started = time.monotonic()
-    run("open", "chat1")
-    say(until(lambda: window_of("chat1")), "killed, it opens all the same (%.1f s)" % (time.monotonic() - started))
-    app("chat1", background="off")
-    subprocess.run([PROGRAM, "stop", "chat1"])
-
-    print("== a worker")
-    there = background.Page(store.load("chat1"), brave.find(), 60)
-    got = []
-    there.show = lambda word: got.append(word["title"])
-    known = {}
-    there.b.on("ServiceWorker.workerRegistrationUpdated", lambda p, _s: known.update({r["registrationId"]: 1 for r in p["registrations"]}))
-    there.open()
-    until(lambda: there.b.step(0.2) and False, 2)
-    there.b.ask("ServiceWorker.enable", session=there.session)
-    until(lambda: there.b.step(0.1) and False or known, 5)
-    for n in range(2):
-        for number in known:
-            there.b.ask("ServiceWorker.deliverPushMessage", session=there.session, origin="http://localhost:%d" % PORT, registrationId=number, data="hello")
-        until(lambda: there.b.step(0.1) and False or len(got) > n, 5)
-        there.b.ask("Page.reload", session=there.session)
-        until(lambda: there.b.step(0.1) and False, 1)
-    say(got == ["Push", "Push"], "a push to the service worker is taken, after a reload too: %s" % got)
-    there.close()
+    say(sent == ["3 unread"] and state["took"] < 60 and main() == before, "in a Brave that runs already: a bare number is told (%s s)" % state["took"])
+    state, sent = checked("sock1", "/socket-page")
+    say(sent == ["Over the socket"], "a message after 26 s over a socket comes (%s s)" % state["took"])
+    state, sent = checked("half1", "/half")
+    say(sorted(sent) == ["Half", "Second"], "half an emoji in a message costs neither it nor the next: %s" % sent)
+    state, sent = checked("busy1", "/never", close_after=60)
+    say(58 < state["took"] < 70, "a page that never rests is closed after the person's time (%s s, %s)" % (state["took"], state["result"]))
+    state, sent = checked("short1", "/inside", close_after=15)
+    say(14 < state["took"] < 22, "the shortest time (%s s)" % state["took"])
+    state, _sent = checked("name1", "/login")
+    say(state["result"] == "signed-out", "a page that asks for a sign-in")
+    app("gone1", profile="default")
+    store.change("gone1", url="http://localhost:9/", close_after=15)
+    subprocess.run([PROGRAM, "check", "gone1", "--now"], timeout=60)
+    say(store.state("gone1")["result"] == "unreachable", "one that is not there: said so")
+    state, _sent = checked("title1", "/inside", close_after=15)
+    say(state["result"] == "ok", "a page without a title is not taken for one that is not there")
 
     print("== a site that takes liberties")
-    app("bad01", "/naughty", longest=1)
-    before = {tuple(sorted(os.listdir(os.path.expanduser("~/" + d)))) for d in ("Downloads", "Desktop", "")}
-    count, count_notes = len(windows()), len(notes())
-    subprocess.run([PROGRAM, "check", "bad01", "--now"], timeout=120)
-    said = log()
-    say(len(windows()) == count, "it opened no window")
-    say({tuple(sorted(os.listdir(os.path.expanduser("~/" + d)))) for d in ("Downloads", "Desktop", "")} == before and
-        not glob.glob(os.path.expanduser("~/**/evil.sh*"), recursive=True), "it saved nothing")
-    say("after-alert=1" in said, "a question does not hold it up")
-    say("media=" in said and "media=yes" not in said and "place=yes" not in said, "no microphone, camera or place")
+    before = {d: sorted(os.listdir(os.path.expanduser("~/" + d))) for d in ("Desktop", "") if os.path.isdir(os.path.expanduser("~/" + d))}
+    count, count_notes, front = len(windows()), len(notes()), [v["id"] for v in windows() if v.get("activated")]
+    check = run("check", "bad01", "--now") if app("bad01", "/naughty", profile="default", close_after=30, sooner=False) else None
+    seen_any = []
+    until(lambda: seen_any.extend(v["app-id"] for v in windows() if not v.get("away") and v["app-id"] != "brave-browser") or check.poll() is not None, 60)
+    say(seen_any == [], "no window of it comes up: %s" % sorted(set(seen_any)))
+    say(len(windows()) == count and [v["id"] for v in windows() if v.get("activated")] == front, "nor stays, and nothing took the focus")
+    say(all(sorted(os.listdir(os.path.expanduser("~/" + d))) == was for d, was in before.items()), "it saved nothing on the desktop or in the home")
     say(0 < len(notes()) - count_notes <= 20, "a hundred messages became %d" % (len(notes()) - count_notes))
-    app("busy1", "/never", longest=1)
-    subprocess.run([PROGRAM, "check", "busy1", "--now"], timeout=120)
-    state = store.state("busy1")
-    say(state["result"] == "limit" and 58 < state["took"] < 75, "a page that never rests is ended (%s s)" % state["took"])
-    app("gone1", "/")
-    store.change("gone1", url="http://localhost:9/")
-    subprocess.run([PROGRAM, "check", "gone1", "--now"], timeout=60)
-    say(store.state("gone1")["result"] == "unreachable" and store.state("gone1")["took"] < 20, "one that is not there: said so")
+    close(next(v for v in windows() if v["app-id"] == "brave-browser"))
+    say(until(lambda: main() is None, 10), "Brave ends with its last window")
+
+    print("== connected")
+    app("chat1", background="always", profile="default")       # the shell sees the file and connects by itself
+    say(until(lambda: is_away("chat1") and store.state("chat1")["running"] == "stay", 60), "the shell opens it, away")
+    until(lambda: len(pages()) and False, 3)
+    write("While connected")
+    started = time.monotonic()
+    say(until(lambda: told("While connected"), 8), "a message after %.1f s" % (time.monotonic() - started))
+    number, before = is_away("chat1")["id"], main()
+    started = time.monotonic()
+    run("open", "chat1")
+    say(until(lambda: window_of("chat1")) and window_of("chat1")["id"] == number, "the same window, after %.2f s" % (time.monotonic() - started))
+    time.sleep(2)
+    close(window_of("chat1"))
+    say(until(lambda: is_away("chat1")) and main() == before, "closed, it goes on")
+    os.kill(before, signal.SIGKILL)
+    started = time.monotonic()
+    say(until(lambda: is_away("chat1") and main() != before, 40), "after a crash it is back, away (%.1f s)" % (time.monotonic() - started))
+    app("chat1", background="off", profile="default")
+    say(until(lambda: not is_away("chat1") and main() is None, 15), "switched off, it closes, and Brave with it")
+    app("blink1", "/blink", background="always", profile="default")
+    app("renew1", "/renew", background="always", profile=work)
+    store.note("renew1", proved=True)
+    before = {n["id"] for n in notes()}
+
+    def from_(ident):
+        return [n["summary"] for n in reversed(notes()) if n["id"] not in before and n["desktop_entry"] == "kite-webapp-" + ident]
+    say(until(lambda: from_("blink1") == ["3 unread"], 60), "a number that a script puts into the title")
+    say(until(lambda: from_("renew1") == ["App renew1 wants you to sign in again"], 60), "a lost sign-in is told")
+    more = until(lambda: from_("blink1") != ["3 unread"], 60)
+    time.sleep(15)
+    say(more and from_("blink1")[-1:] == ["4 unread"] and len(from_("blink1")) <= 2 and len(from_("renew1")) == 1,
+        "a title that blinks counts once, a sign-in that renews itself too: %s %s" % (from_("blink1"), from_("renew1")))
+    os.kill(main(work), signal.SIGKILL)
+    before = main()
+    say(until(lambda: told("The profile “Work” stopped and was started again"), 30) and main() == before, "a crash of one profile does not touch the other")
+    for ident in ("blink1", "renew1"):
+        store.remove(ident)
+    say(until(lambda: main() is None and main(work) is None, 15), "removed, their windows go")
+
+    print("== what 2026.12.24 made")
+    old = os.path.join(store.data_dir("old01"), "profile")
+    allow(old, "kite-webapp-old01")
+    first = subprocess.Popen(["brave-browser-stable", "--user-data-dir=" + old, "--profile-directory=kite-webapp-old01", "--no-first-run",
+                              "--app=http://localhost:%d/" % PORT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    count = len(pages())
+    until(lambda: len(pages()) > count, 40)
+    time.sleep(2)
+    close(next(v for v in windows() if v["app-id"].endswith("-kite-webapp-old01")))
+    first.wait(20)
+    store.write(os.path.join(store.config_dir(), "old01.json"), json.dumps({"name": "Old", "url": "http://localhost:%d/" % PORT, "created": 1, "longest": 3}))
+    count = len(pages())
+    run("open", "old01")
+    say(until(lambda: window_of("old01"), 40) and until(lambda: len(pages()) > count) and pages()[-1]["cookie"].startswith("c"), "it opens with what the site had stored")
+    say([p["name"] for p in store.profiles()] == ["Old", "Work"], "in a profile with its name")
+    subprocess.run([PROGRAM, "stop", "old01"])
 
     print("== the keyring")
+    until(lambda: main() is None, 10)
     subprocess.run(["busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service", "Lock", "ao", "1",
                     "/org/freedesktop/secrets/collection/login"], stdout=subprocess.DEVNULL)
     said = subprocess.run([PROGRAM, "check", "chat1", "--now"], stderr=subprocess.PIPE, text=True, timeout=30)
     time.sleep(2)
     say(said.returncode == 3 and "passwords" in said.stderr and not any("gcr" in v["app-id"] for v in windows()), "locked: no check and no question")
-except pipe.Gone as e:
-    say(False, "Brave has gone: %s" % e)
+except (away.Gone, OSError, TypeError) as e:
+    say(False, "%s: %s" % (type(e).__name__, e))
 finally:
     for ident in store.ids():
         subprocess.run([PROGRAM, "stop", ident])

@@ -1269,7 +1269,7 @@ def app_windows(views):
     process."""
     out = {}
     for v in views or ():
-        if not isinstance(v, dict) or v.get("role") != "toplevel":
+        if not isinstance(v, dict) or v.get("role") != "toplevel" or v.get("away"):     # (away: on no screen, a web app's)
             continue
         try:
             pid = int(v.get("pid") or 0)

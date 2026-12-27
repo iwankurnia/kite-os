@@ -95,7 +95,7 @@ def test_a_busy_page_gets_more_time_and_never_more_than_the_persons(world, monke
 
 def test_the_browser_that_runs_already_stays_as_it_was(world):
     away.start(app_in("mail1", url="https://mail.example.org/"))
-    soon(lambda: world.views)
+    soon(world.mapped)
     before = brave.processes(PROFILE["id"])
     assert len(before) == 2 and away.check(app_in()) == rules.OK
     assert [v["app-id"] for v in world.views.values()] == ["brave-mail.example.org__-kite-work1a2b"] and brave.processes(PROFILE["id"]) == before
@@ -113,7 +113,7 @@ def test_unread_in_the_title_is_told_once_unless_a_message_said_it(world, monkey
     monkeypatch.setenv("TITLE", "(3) Chat")
 
     def message():
-        soon(lambda: world.views)
+        soon(world.mapped)
         with open(away.heard_file("chat1"), "a") as f:      # (the shell does this, kiteshell/webapps.py)
             f.write(".")
     t = threading.Thread(target=message)
@@ -154,7 +154,7 @@ def test_a_browser_that_shows_nothing_or_goes(world, monkeypatch):
     monkeypatch.setattr(away, "COMES", 10)
 
     def gone():
-        soon(lambda: world.views)
+        soon(world.mapped)
         world.close(next(iter(world.views)))
     t = threading.Thread(target=gone)
     t.start()
@@ -201,12 +201,12 @@ def test_connected_is_its_window_away_and_a_second_time_does_nothing(world):
 def test_opening(world):
     app_in()
     assert program("open", "chat1").returncode == 0
-    soon(lambda: world.views)
+    soon(world.mapped)
     assert program("open", "chat1").returncode == 0 and len(starts()) == 1      # its window comes to the front
     assert world.log[-1] == ("window-rules/focus-view", {"id": 1})
     assert program("open", "chat1", "https://evil.example/").returncode == 0 and len(starts()) == 1
     program("open", "chat1", "https://chat.example.org/room/7")                  # what an old message leads to
-    soon(lambda: len(world.views) == 2)
+    soon(lambda: len(world.mapped()) == 2)
     assert starts()[1][-1] == "--app=https://chat.example.org/room/7" and store.state("chat1")["opened"]
     assert program("stop", "chat1").returncode == 0 and world.views == {} and store.state("chat1")["ended"]
 
@@ -214,7 +214,7 @@ def test_opening(world):
 def test_stopping_one_that_asks_first(world):
     app_in()
     program("open", "chat1")
-    soon(lambda: world.views)
+    soon(world.mapped)
     world.stubborn = True
     assert program("stop", "chat1").returncode == 4 and len(world.views) == 1
 
@@ -244,7 +244,7 @@ def test_a_compositor_from_before_the_update(world, monkeypatch):
     monkeypatch.setattr(moment, "keyring_locked", lambda: False)
     assert rules.reason(app, moment.now(app), True) == rules.NEW_SESSION
     program("open", "chat1")
-    soon(lambda: world.views)
+    soon(world.mapped)
     assert away.where(app) == "open" and away.bring(app) and away.close(app, wait=2)
 
 
@@ -254,7 +254,7 @@ def test_the_moment(world, monkeypatch):
     monkeypatch.setattr(moment, "keyring_locked", lambda: True)
     assert rules.reason(app, moment.now(app)) == rules.KEYRING
     away.start(app_in("mail1", url="https://mail.example.org/"))
-    soon(lambda: world.views)
+    soon(world.mapped)
     assert rules.reason(app, moment.now(app)) is None                    # one that runs has its passwords
     away.start(app)
     soon(lambda: away.where(app) == "open")

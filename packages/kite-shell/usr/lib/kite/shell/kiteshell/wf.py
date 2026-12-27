@@ -260,8 +260,9 @@ def ask(method, data=None, timeout=2.0):
 
 
 def order_views(views):
-    """App windows only, the most recently focused first."""
-    apps = [v for v in views if v.get("role") == "toplevel" and v.get("mapped", True)]
+    """App windows only, the most recently focused first. Not those that are away: a web app's that goes on in the
+    background is open and on no screen (kite-away)."""
+    apps = [v for v in views if v.get("role") == "toplevel" and v.get("mapped", True) and not v.get("away")]
     return sorted(apps, key=lambda v: v.get("last-focus-timestamp", 0), reverse=True)
 
 

@@ -229,7 +229,7 @@ class Real:
             if self.able:
                 answer = wf.call("kite-away/list")
                 away, keep = answer.get("away") or [], answer.get("keep") or []
-            views = [v for v in wf.call("window-rules/list-views") if isinstance(v, dict) and v.get("role") == "toplevel"]
+            views = [v for v in wf.call("window-rules/list-views") if isinstance(v, dict) and v.get("role") == "toplevel" and v.get("mapped", True)]
         except (wf.Error, AttributeError, TypeError) as e:
             log(e)
             return
