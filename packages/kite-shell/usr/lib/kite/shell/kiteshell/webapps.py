@@ -116,35 +116,60 @@ def _host(address):
         return address
 
 
-def senders(app_ids, address):
-    """Whose message is it, for the site ADDRESS, from a browser that has windows with these APP_IDS? (the app or None, the
-    others it may be from). One app only when nobody else can have sent it: a tab of an ordinary window at the same
-    address, or a second app of it, look the same from outside. Then it stays the browser's."""
+def fitting(apps, titles, words):
+    """The one of APPS, all of one site, that a message with these WORDS is from: a word of its address or of its window's
+    title (TITLES: id -> title) that the others do not have is in it ("mail", "calendar"). None when that says nothing."""
+    from urllib.parse import unquote, urlsplit
+
+    def marks(app):
+        return set(re.findall(r"[^\W\d_]{4,}", (unquote(urlsplit(app["url"]).path) + " " + titles.get(app["id"], "")).casefold()))
+    mine, said = {a["id"]: marks(a) for a in apps}, set(re.findall(r"[^\W\d_]{4,}", words.casefold()))
+    fit = [a for a in apps if said & mine[a["id"]].difference(*[mine[o["id"]] for o in apps if o is not a])]
+    return fit[0] if len(fit) == 1 else None
+
+
+def senders(windows, address, words=""):
+    """Whose message is it, for the site ADDRESS, from a browser with these WINDOWS [(app id, title)]? (the app or None, is
+    it SURE, all it may be from). A tab of an ordinary window at the same address looks the same from outside, and so does
+    a second app of the site: then the app is likely, not sure, and nothing may be kept from the person for it."""
     find, host = engine()[1].find, _host(address)
     if not host:
-        return None, []                         # (the browser's own: a download is ready)
-    apps, ordinary = {}, False
-    for app_id in app_ids:
+        return None, False, []                  # (the browser's own: a download is ready)
+    apps, titles, ordinary = {}, {}, False
+    for app_id, title in windows:
         app = find(app_id, known())
         if app is None:
             ordinary = True
         else:
-            apps[app["id"]] = app
+            apps[app["id"]], titles[app["id"]] = app, title
     same = [a for a in apps.values() if a["url"].split("/")[2].lower() == host]
-    if ordinary or len(same) > 1 or not same and len(apps) != 1:
-        return None, same
-    return (same or list(apps.values()))[0], []
+    if len(same) > 1:
+        return fitting(same, titles, words), False, same
+    if same:
+        return same[0], not ordinary, same
+    if len(apps) == 1 and not ordinary:         # where its page was led on to
+        return next(iter(apps.values())), True, []
+    return None, False, []
 
 
-def of_message(pid, address):
-    """The web app (its record) that a message of the browser PID for the site ADDRESS is from, or None. The one of a
-    browser with no other window than the app's has everything it says."""
+def of_message(pid, address, words=""):
+    """What a message of the browser PID for the site ADDRESS is shown as: (the app, is it surely its, the name it has when
+    it may be from several), or None: it stays the browser's."""
     if not is_any() or _part is None or _part.keeper is None:
         return None
-    app, others = senders(_part.keeper.world.app_ids(pid), address)
-    for other in others:                        # (a check that is made just now hears that there was one)
-        _part.keeper.count(other["id"])
-    return app
+    there = _part.keeper.world.windows_of(pid)
+    app, sure, same = senders(there, address, words)
+    for gone in _part.keeper.just_gone(pid) if not same else ():
+        found = senders([gone], address)
+        if found[2]:                            # its last ones are still on their way
+            app, sure, same = found[0], senders(there + [gone], address)[1], found[2]
+            break
+    if not sure:
+        for other in same:                      # (a check that is made just now hears that there was one)
+            _part.keeper.count(other["id"])
+    if app is None and same:
+        return min(same, key=lambda a: a["id"]), False, _host(address)
+    return (app, sure, app["name"]) if app else None
 
 
 def asking():
@@ -162,13 +187,12 @@ def browser_clicked():
 
 
 def heard(app, words):
-    """A message of APP has come (kiteshell/notify.py): "show", "quiet" (to the list only) or "drop"."""
+    """A message that is surely APP's has come (kiteshell/notify.py): "show", "quiet" (to the list only) or "drop"."""
     return _part.keeper.heard(app["id"], words) if _part is not None and _part.keeper is not None else "show"
 
 
 def clicked(ident):
-    """A message of the app was clicked and its browser told. Its window comes to the front; without one the browser may
-    have shown the page otherwise, else the app is opened. False when there is no such app."""
+    """A message of the app was clicked and its browser told. False when there is no such app."""
     keeper = _part.keeper if _part is not None else None
     if keeper is None or ident not in keeper.every:
         return False
@@ -306,14 +330,15 @@ class Real:
                 return
         wf.order(method, data)
 
-    def app_ids(self, pid):
-        """Of all windows of the program PID, away or not."""
+    def windows_of(self, pid):
+        """[(app id, title)] of all windows of the program PID, away or not, those too that are only being made: a page may
+        have something to say before its window has its first picture."""
         from . import wf
         try:
-            return [v.get("app-id") or "" for v in wf.call("window-rules/list-views")
-                    if isinstance(v, dict) and v.get("role") == "toplevel" and v.get("mapped", True) and v.get("pid") == pid]
+            return [(v.get("app-id") or "", v.get("title") or "") for v in wf.call("window-rules/list-views")
+                    if isinstance(v, dict) and v.get("role") == "toplevel" and v.get("pid") == pid]
         except (wf.Error, AttributeError, TypeError):
-            return [""]                         # (not known: the message stays the browser's)
+            return [("", "")]                   # (not known: the message stays the browser's)
 
     def front(self):
         """What is in front: to see whether anything has happened."""
@@ -779,20 +804,41 @@ class Keeper:
             pass
 
     def clicked(self, ident):
+        """The browser brings what the message is from: a tab, a window; one that is away asks to be seen, and is brought
+        (questions()). When nothing has come, the app's window does; without one the app is opened, unless a window of the
+        browser's own was in front already and may have shown it."""
         view = self.view_of(ident)
-        if view is not None:
-            if view["away"]:
-                self.world.order("kite-away/bring", view_id=view["id"])
-            else:
-                self.world.order("window-rules/focus-view", id=view["id"])
+        if view is not None and self.is_alone(view):
+            self.show(view)                     # nobody else can have sent it: at once
             return
         front = self.world.front()
+        self.browser_clicked()
 
         def then():
-            now = self.world.front()
-            if self.view_of(ident) is None and now == front and not (now and (now[2] or "").startswith("brave-browser")):
+            now, there = self.world.front(), self.view_of(ident)
+            if now != front:
+                return
+            if there is not None:
+                self.show(there)
+            elif not (now and (now[2] or "").startswith("brave-browser")):
                 self.world.start([self.store.PROGRAM, "open", ident], lambda _code: None)
         self.after(CLICK / 1000, then)
+
+    def just_gone(self, pid):
+        """[(app id, title)] of the apps' windows of the browser PID that closed a moment ago, the last one first."""
+        now = self.world.steady()
+        return [(v["app_id"], v["title"]) for t, v in reversed(self.recent) if v["pid"] == pid and now - t < LOST + NEW]
+
+    def is_alone(self, view):
+        """Has its browser windows of this app only, or at least of no other that could show the same site?"""
+        address = self.every[view["ident"]]["url"].split("/")[2] if view["ident"] in self.every else ""
+        return senders(self.world.windows_of(view["pid"]), address)[1]
+
+    def show(self, view):
+        if view["away"]:
+            self.world.order("kite-away/bring", view_id=view["id"])
+        else:
+            self.world.order("window-rules/focus-view", id=view["id"])
 
     # ---- its messages ----
     def count(self, ident):

@@ -79,8 +79,8 @@ class World:
         self.scans += 1
         return dict(self.pages)
 
-    def app_ids(self, pid):
-        return [v["app_id"] for v in self.views.values() if v["pid"] == pid]
+    def windows_of(self, pid):
+        return [(v["app_id"], v["title"]) for v in self.views.values() if v["pid"] == pid]
 
     def in_order(self, _profile, _pid):
         return self.orderly
@@ -123,6 +123,7 @@ class World:
             (self.keep.add if data["on"] else self.keep.discard)(data["app_id"])
         elif method == "kite-away/bring":
             self.views[data["view_id"]]["away"] = False
+            self.focus = data["view_id"], self.views[data["view_id"]]["title"], self.views[data["view_id"]]["app_id"]
             self.aways()
         elif method == "kite-away/close":
             if data["view_id"] in self.views and data["view_id"] not in self.asks_first:
@@ -1261,23 +1262,53 @@ def test_messages_are_counted_for_a_check(world):
     assert away.heard("chat1") == 0
 
 
-def test_a_click_on_a_message(world, monkeypatch):
-    k, number = two(world)
+def click(monkeypatch, k, ident="chat1"):
     monkeypatch.setattr(webapps, "_part", type("Part", (), {"keeper": k}))
-    assert webapps.clicked("chat1") and world.shown(False) == ["chat.example.org"]
+    return webapps.clicked(ident)
+
+
+def test_a_click_shows_the_app_at_once_when_nobody_else_can_have_sent_it(world, monkeypatch):
+    k, number = two(world)
+    assert click(monkeypatch, k) and world.shown(False) == ["chat.example.org"]
     world.orders.clear()
-    webapps.clicked("chat1")
-    assert world.orders == [("focus-view", {"id": number})]
-    assert not webapps.clicked("gone1")
-    # its window has gone: the browser shows it otherwise, or the app is opened
+    click(monkeypatch, k)
+    assert world.orders == [("focus-view", {"id": number})] and not click(monkeypatch, k, "gone1")
+
+
+def test_a_click_with_brave_open_is_left_to_brave_first(world, monkeypatch):
+    k, number = two(world)
+    world.map("chat1", app_id="brave-browser")
+    click(monkeypatch, k)
+    assert world.shown(True) == ["chat.example.org"]
+    world.asks(number)                                                  # its page asks for its window
+    assert world.shown(False) == ["brave-browser"[6:], "chat.example.org"] and world.told == []
+    world.by_person(number)
+    world.asks(number, on=False)
+    world.go(10)
+    click(monkeypatch, k)                                               # a tab of Brave's comes to the front: it was that one's
+    world.focus = (9, "Chat - Brave", "brave-browser")
+    world.go(2)
+    assert world.shown(True) == ["chat.example.org"]
+    click(monkeypatch, k)                                               # and when nothing comes, the app does
+    world.go(2)
+    assert world.shown(True) == []
+
+
+def test_a_click_when_its_window_has_gone(world, monkeypatch):
+    k, number = two(world)
     store.change("chat1", background="off")
     k.read()
-    world.close(number)
-    webapps.clicked("chat1")
+    assert number not in world.views
+    click(monkeypatch, k)
     world.focus = (2, "Chat", "x")
     world.go(2)
-    assert len(world.started) == 1
-    webapps.clicked("chat1")
+    assert len(world.started) == 1                                      # something has come
+    world.focus = (3, "Chat - Brave", "brave-browser")
+    click(monkeypatch, k)
+    world.go(2)
+    assert len(world.started) == 1                                      # the tab in front may have it
+    world.focus = (4, "Files", "org.kiteos.Files")
+    click(monkeypatch, k)
     world.go(2)
     assert world.started[-1][1:] == ("open", "chat1")
 
@@ -1293,51 +1324,80 @@ def test_whose_window(tmp_path, monkeypatch):
     assert webapps.of_window("brave-chat.example.org__-Default") is None
 
 
-def test_whose_message(world, monkeypatch):
-    """An app's only when nobody else can have sent it."""
+@pytest.fixture
+def messages(world, monkeypatch):
+    """A profile with a chat, an office's mail and calendar, and more; whose(address, words) -> (id, sure, name) or None."""
     one = store.new_profile("Work")
-    k = keeper(world, {"id": "chat1"}, {"id": "mail1", "url": "https://office.example.org/mail/"}, {"id": "cal01", "url": "https://office.example.org/calendar/"},
-               {"id": "umlaut", "url": "https://xn--mller-kva.example/"}, {"id": "local", "url": "http://localhost:8000/"},
-               {"id": "chat2", "profile": one["id"]}, {"id": "gmail", "url": "https://gmail.example/", "profile": one["id"]})
-    monkeypatch.setattr(webapps, "_part", type("Part", (), {"keeper": k}))
+    world.k = keeper(world, {"id": "chat1"}, {"id": "mail1", "url": "https://office.example.org/mail/", "name": "Mail"},
+                     {"id": "cal01", "url": "https://office.example.org/calendar/", "name": "Calendar"}, {"id": "umlaut", "url": "https://xn--mller-kva.example/"},
+                     {"id": "local", "url": "http://localhost:8000/"}, {"id": "chat2", "profile": one["id"]},
+                     {"id": "gmail", "url": "https://gmail.example/", "profile": one["id"]})
+    monkeypatch.setattr(webapps, "_part", type("Part", (), {"keeper": world.k}))
 
-    def whose(address, pid=500):
-        return (webapps.of_message(pid, address) or {"id": None})["id"]
-    assert whose("chat.example.org") is None                            # a tab of Brave's: the app has no window
+    def whose(address, words="", pid=500):
+        found = webapps.of_message(pid, address, words)
+        return found and (found[0]["id"], found[1], found[2])
+    return whose
+
+
+def test_a_message_is_the_apps_that_has_a_window(world, messages):
+    assert messages("chat.example.org") is None                         # a tab of Brave's: the app has no window
     chat = world.map("chat1", away=True)
-    assert whose("chat.example.org") == "chat1" and whose("chat.example.org", pid=77) is None
-    assert whose("") is None                                            # Brave's own: "Download complete"
+    assert messages("chat.example.org") == ("chat1", True, "Chat") and messages("chat.example.org", pid=77) is None
+    assert messages("") is None                                         # Brave's own: "Download complete"
     world.map("umlaut")
     world.map("local")
-    assert whose("chat.example.org") == "chat1" and whose("müller.example") == "umlaut" and whose("http://localhost:8000/") == "local"
+    assert messages("müller.example")[0] == "umlaut" and messages("http://localhost:8000/")[0] == "local"
     for other in ("eu.chat.example.org", "example.org", "evil-chat.example.org", "localhost:9000", "localhost"):
-        assert whose(other) is None, other                              # only the same host
-    world.map("mail1")
-    assert whose("office.example.org") == "mail1"
-    world.map("cal01", away=True)
-    assert whose("office.example.org") is None                          # one of two, nobody knows which
-    number = world.map("chat1", app_id="brave-browser")                 # a tab may have the same page open
-    assert whose("chat.example.org") is None
-    world.close(number)
-    assert whose("chat.example.org") == "chat1"
+        assert messages(other) is None, other                           # only the same host
+    number = world.map("chat1", app_id="brave-browser")                 # Brave is open all day: likely the app's, not surely
+    assert messages("chat.example.org") == ("chat1", False, "Chat") and messages("news.example.org") is None
     world.close(chat)
-    assert whose("chat.example.org") is None
-    # a profile with the window of one app only: whatever address its page is led on to
+    assert messages("chat.example.org") == ("chat1", False, "Chat")     # its last ones are still on their way
+    world.go(webapps.LOST + webapps.NEW)
+    assert messages("chat.example.org") is None
+    world.close(number)
+
+
+def test_a_message_of_one_of_two_apps_of_a_site(world, messages):
+    world.map("mail1", title="Inbox - Outlook")
+    assert messages("office.example.org", "Lunch?") == ("mail1", True, "Mail")
+    world.map("cal01", away=True, title="Week 53 - Outlook")
+    assert messages("office.example.org", "New mail from Ann") == ("mail1", False, "Mail")       # a word of its address
+    assert messages("office.example.org", "Calendar: Lunch in 15 minutes") == ("cal01", False, "Calendar")
+    assert messages("office.example.org", "Outlook: new mail")[0] == "mail1"                      # (a word that both have says nothing)
+    assert messages("office.example.org", "3 new in your inbox") == ("mail1", False, "Mail")     # of its window's title
+    for doubtful in ("Lunch?", "", "Outlook", "The mail about the calendar"):
+        assert messages("office.example.org", doubtful) == ("cal01", False, "office.example.org"), doubtful
+
+
+def test_one_that_has_just_closed_counts_only_when_there_is_no_other(world, messages):
+    mail, calendar = world.map("mail1"), world.map("cal01")
+    world.close(calendar)
+    assert messages("office.example.org", "Lunch?") == ("mail1", True, "Mail")
+    world.go(1)
+    world.close(mail)
+    assert messages("office.example.org", "Lunch?")[0] == "mail1"       # the last that went
+
+
+def test_a_profile_with_the_window_of_one_app_only(world, messages):
     world.map("gmail", pid=600)
-    assert whose("mail.example", pid=600) == "gmail"
+    assert messages("mail.example", pid=600) == ("gmail", True, "Chat")                          # where its page was led on to
+    number = world.map("gmail", pid=600, app_id="brave-browser")                                # "Open in Brave"
+    assert messages("mail.example", pid=600) is None and messages("gmail.example", pid=600) == ("gmail", False, "Chat")
+    world.close(number)
     world.map("chat2", pid=600)
-    assert whose("mail.example", pid=600) is None and whose("chat.example.org", pid=600) == "chat2"
+    assert messages("mail.example", pid=600) is None and messages("chat.example.org", pid=600) == ("chat2", True, "Chat")
 
 
-def test_a_message_in_doubt_is_counted_by_a_check_all_the_same(world, monkeypatch):
+def test_a_message_in_doubt_is_counted_by_a_check_all_the_same(world, messages):
     """Nobody is told "3 unread" beside the message that said so."""
     from kitewebapps import away
-    k = keeper(world, {"id": "chat1"})
-    monkeypatch.setattr(webapps, "_part", type("Part", (), {"keeper": k}))
-    world.map("chat1", away=True)
+    world.map("mail1", away=True)
+    world.map("cal01")
     world.map("chat1", app_id="brave-browser")
-    away._listen("chat1", True)
-    assert webapps.of_message(500, "chat.example.org") is None and away.heard("chat1") == 1
+    away._listen("mail1", True)
+    assert messages("office.example.org")[1] is False and away.heard("mail1") == 1
 
 
 def test_the_part_loads_nothing_without_an_app(tmp_path, monkeypatch):
