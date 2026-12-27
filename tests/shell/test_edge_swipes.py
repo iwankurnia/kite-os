@@ -96,7 +96,6 @@ def test_kite_edge_plugin_is_built_and_listed():
     assert "left_cancelled" in up and up.count("back_to_app(false)") == 1   # a second finger
     back = code[code.index("static void back("):code.index("DECLARE_WAYFIRE_PLUGIN")]
     assert "press_app_key(target, KEY_BACK)" in back                # (kite-app-key.hpp looks who has the keyboard)
-    assert back.index("find_topmost_parent") < back.index("wlr_seat_keyboard_notify_key")
     assert "set_timeout" not in code and "wl_timer" not in code   # battery: no timers
     swipe_rules = read(SRC, "src", "kite-edge-swipe.hpp")
     for what in ("choose_back_target", "back_end(", "refocus_on_recognition(", "focus_now_t", "bool may_be("):

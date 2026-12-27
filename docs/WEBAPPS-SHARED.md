@@ -21,3 +21,12 @@ So: a web app is a window of the Brave that the person uses anyway. Signed in th
 4. **Messages** come from Brave itself with the site's name in them: KiteOS gives them the app's name, icon and launcher by the site's address (notify.py), a click goes to Brave while it runs and opens the app at the address otherwise. The site's permission: asked by Brave as usual, once; the app's page explains it, and its switch "Notifications" is KiteOS's own (what the app shows).
 5. **Suspended** for all minimised and put-away windows (a patch to kite-wayfire, with every toplevel that knows xdg-shell 6): saves power in every app that listens. Sound goes on; check that calls, music and downloads in a minimised Brave window do.
 6. Nothing of the person's profile is read or written by KiteOS, but through Brave itself. Removing a shared app removes the launcher and its settings only, and says that the sign-in stays in Brave.
+
+## Between the two halves (compositor plug-in `kite-away`, shell and Web Apps)
+IPC methods, all on app ids and view ids as in window-rules/list-views:
+- `kite-away/expect {"app_id": ID, "seconds": 20}`: the next new window with this app id is away from its first frame. Once; forgotten after the time.
+- `kite-away/put {"view_id": N}`: puts a window away (its dialogs with it). `kite-away/bring {"view_id": N}`: brings it back, focused and raised, on the workspace in use.
+- `kite-away/keep {"app_id": ID, "on": true}`: closing such a window by its title bar, the taskbar or Alt+F4 puts it away instead of asking it to close. A program that closes its window itself is left alone. `kite-away/close {"view_id": N}`: really closes.
+- `kite-away/list` -> `{"away": [{"id", "app_id", "title", "pid"}], "keep": [ID, ...]}`; events `kite-away/changed` for whoever watches.
+- list-views says `"away": true` where it can be added; else the shell asks `kite-away/list`.
+- When the shell ends or starts again nothing is lost: the compositor keeps the state; when the plug-in is unloaded or the session ends, everything away is brought back or closed in order.
