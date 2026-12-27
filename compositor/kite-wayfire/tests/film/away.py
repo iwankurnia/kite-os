@@ -4,8 +4,10 @@ import socket
 import struct
 import time
 
+import numpy as np
+
 import puppet as P
-from film import H, W, bounds, share
+from film import H, S, W, bounds, differs, share
 
 RED, GREEN, BLUE = (200, 40, 40), (40, 160, 60), (50, 80, 200)
 
@@ -49,6 +51,7 @@ def taskbar(c):
         handle.dispatcher["title"] = lambda h, title: names.__setitem__(h, title)
         handle.dispatcher["closed"] = lambda h: names.pop(h, None)
     manager.dispatcher["toplevel"] = here
+    c.taskbar = manager             # (or it goes with this function, and hears nothing more)
     c.sync()
     c.sync()
     return names
@@ -95,6 +98,7 @@ def away(s):
     s.ok("the keyboard stays where it was", has() == "red" and s.c.focus == "red", f"{has()} {s.c.focus}")
     told = heard.all()
     s.ok("who watches is told", told and told[-1]["event"] == "kite-away/changed" and [v["app_id"] for v in told[-1]["away"]] == ["chat"], str(told))
+    chat.rgb = GREEN
     chat.draw(P.app(480, 320, GREEN))
     s.ok("what it draws is not seen either", share(s.picture(), GREEN) == 0)
     s.window("chat2", BLUE, app_id="chat")
@@ -153,8 +157,14 @@ def away(s):
     # Closed by anybody: put away; by itself, or really: closed
     ask("kite-away/keep", app_id="chat", on=True)
     s.ok("it is kept", ask("kite-away/list")["keep"] == ["chat"])
+    f = s.film("closes")
+    f.step(1)
     ask("window-rules/close-view", id=chat.id)
-    s.settle()
+    f.until_still()
+    saw = [differs(p, f.frames[-1])[0] for p in f.frames]
+    fades = [v for v in saw if v > 2]
+    s.ok("it closes as windows do, by and by", 4 <= len(fades) <= 14 and all(b <= a for a, b in zip(saw, saw[1:])), str(saw))
+    f.sheet()
     s.ok("closed it is put away, and does not hear of it", gone() == ["chat"] and not chat.closed and has() == "red")
     ask("window-rules/close-view", id=chat.id)
     s.settle()
@@ -249,7 +259,7 @@ def away(s):
     heard.all()
     chat.serial, chat.drawn = None, (0, 0)
     chat.surface.commit()
-    s.settle()
+    s.wait(lambda: "chat" in listed())
     s.ok("shown again it is a window like any other", listed() == ["chat", "red!"] and not gone(), f"{listed()} {gone()}")
     ask("kite-away/put", view_id=chat.id)
     s.settle()
@@ -356,4 +366,36 @@ def seen_again(s):
     s.ok("one that ends as it comes back", not ask("kite-away/list")["away"])
 
 
-SCENES = [away, away_screens, seen_again]
+def picked(s):
+    """A minimised window chosen in Task view or with Alt+Tab: once there, it does not fade again."""
+    ask = s.ipc.ask
+    red = s.window("red", RED, (300, 120, 600, 420))
+    s.window("green", GREEN, (60, 60, 300, 200))
+    for way in ("Task view", "Alt+Tab"):
+        ask("wm-actions/set-minimized", view_id=red.id, state=True)
+        s.ok("(told)", s.wait(lambda: red.suspended, 2))
+        if way == "Task view":
+            ask("kite-overview/open")
+            s.settle()
+            at = next(w for w in ask("kite-overview/state")["windows"] if w["id"] == red.id)
+            ask("stipc/move_cursor", x=at["x"] + at["width"] / 2, y=at["y"] + at["height"] / 2)
+            s.settle()
+            ask("stipc/feed_button", combo="BTN_LEFT", mode="full")
+            s.park()
+        else:
+            ask("kite-switcher/next")
+            s.settle()
+            ask("kite-switcher/commit")
+        f = s.film("picked-" + way[0])
+        for _ in range(45):
+            f.step()
+            time.sleep(0.014)
+            red.answer()
+        off = [int(np.abs(p[int(330 * S), int(700 * S)].astype(int) - RED).max()) for p in f.frames]
+        there = next((i for i, d in enumerate(off) if d <= 12), None)
+        s.ok(f"{way}: it comes", there is not None and off[-1] <= 3, str(off))
+        s.ok(f"{way}: and stays", there is not None and max(off[there:]) <= 12, str(off))
+        f.sheet(every=2)
+
+
+SCENES = [away, away_screens, seen_again, picked]
