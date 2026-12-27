@@ -13,7 +13,7 @@ from . import cameradata, common, signatures  # noqa: E402
 
 WHERE = "Your signatures stay on this computer, in your account only."
 WHAT = "This is a picture of your signature, not a digital signature with a certificate."
-PAD_W, PAD_H = 460, 180
+PAD_H = 150
 MOUSE, THIN, THICK = 3.4, 1.4, 6.0          # the line's width in pixels: without a pen's pressure, and from least to most of it
 
 
@@ -187,8 +187,7 @@ class Maker(Gtk.Dialog):
         self.ok = self.add_button("Use it", Gtk.ResponseType.OK)
         kiteui.add_class(self.ok, "suggested-action")
         self.set_default_response(Gtk.ResponseType.OK)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        kiteui.add_class(box, "kite-sign-maker")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.pack_start(kiteui.label("New signature", "kite-dialog-title"), False, False, 0)
         ways = [("draw", "Draw")] + ([("type", "Type")] if signatures.have_hand_font() else []) + [("picture", "Picture")]
         self.ways = kiteui.pill_group(ways, on_change=self._way)
@@ -196,7 +195,7 @@ class Maker(Gtk.Dialog):
         inks = [(c, name) for name, c in signatures.COLOURS]
         self.inks = kiteui.pill_group(inks, on_change=self._ink)
         box.pack_start(kiteui.Reflow(self.ways, self.inks), False, False, 0)
-        self.stack = Gtk.Stack(hhomogeneous=True, vhomogeneous=True)
+        self.stack = Gtk.Stack(hhomogeneous=True, vhomogeneous=True)       # (the dialog keeps its size)
 
         draw = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.pad = Pad(self._changed)
@@ -217,7 +216,7 @@ class Maker(Gtk.Dialog):
         self.stack.add_named(typed, "type")
 
         picture = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.picture_view = preview(None, self.colour, 280, PAD_H - 60)
+        self.picture_view = preview(None, self.colour, 280, PAD_H - 66)
         self.said = kiteui.label("Sign on white paper with a dark pen, and take a picture of it in good light. The paper is "
                                  "taken away, only the ink stays.", "kite-muted", wrap=True)
         self.said.set_max_width_chars(50)
@@ -232,6 +231,8 @@ class Maker(Gtk.Dialog):
         picture.pack_start(self.said, False, False, 0)
         picture.pack_start(buttons, False, False, 0)
         self.stack.add_named(picture, "picture")
+        for page in (draw, typed, picture):
+            page.set_border_width(2)            # room for the frame of what has the focus
         box.pack_start(self.stack, True, True, 0)
 
         self.keep = Gtk.CheckButton()
@@ -247,7 +248,7 @@ class Maker(Gtk.Dialog):
         area.set_border_width(20)
         # in a small window it scrolls rather than run past the screen's edge
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_width=True, propagate_natural_height=True)
-        scroller.set_max_content_height(max(260, (win.get_screen().get_height() if win.get_screen() else 768) - 190))
+        scroller.set_max_content_height(max(260, (win.get_screen().get_height() if win.get_screen() else 768) - 150))
         scroller.add(box)
         area.pack_start(scroller, True, True, 0)
         kiteui.dialog_look(self)

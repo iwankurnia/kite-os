@@ -30,7 +30,7 @@ class Field:
 
     def __init__(self, src, page, ident, kind, name, area):
         self.src, self.page, self.id, self.kind, self.name, self.area = src, page, ident, kind, name, area
-        self.group = ident
+        self.group = str(ident)
         self.value = None                   # as in the file
         self.label = ""                     # the words the form has for it (its tooltip)
         self.readonly = self.required = self.multiline = self.password = self.comb = self.rich = False
@@ -302,6 +302,8 @@ def read(doc, path, password=None, src=0):
                     v = pv.resolve(objects, _inherits(objects, refs[field.id], "/V"))
                     field.signed = isinstance(v, dict) and "/Contents" in v
                     form.signed |= field.signed
+            elif field.name and what in ("check", "radio"):
+                field.group = what + ":" + field.name       # (Poppler tells of a group's buttons only their name)
             field.turn = (turn - field.turn) % 360
             if what == "text" and field.name or what in ("combo", "list") and field.name:
                 field.group = what + ":" + field.name       # the same name twice is one field, whatever the file says

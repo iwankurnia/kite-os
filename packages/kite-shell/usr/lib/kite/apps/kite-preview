@@ -2211,7 +2211,7 @@ def make_app():
             cr.arc(w.get_allocated_width() / 2.0, w.get_allocated_height() / 2.0, r - 1, 0, 2 * math.pi)
             cr.set_source_rgb(*pv.hex_to_rgb(w.colour))
             cr.fill_preserve()
-            cr.set_source_rgba(0, 0, 0, 0.25)
+            cr.set_source_rgba(0.5, 0.5, 0.5, 0.7)      # black is seen on a dark bar too, white on a light one
             cr.set_line_width(1)
             cr.stroke()
             return False
@@ -2410,6 +2410,7 @@ def make_app():
             self.stack.add_named(self.pdf_view, "pdf")
             self.overlay = Gtk.Overlay()
             self.overlay.add(self.stack)
+            self.pdf_view.layer.watch(self.overlay)
             self.toast = kiteui.label("", "kite-preview-toast", xalign=0.5, wrap=True)   # solid, so it reads over any page (audit 27)
             self.toast.set_halign(Gtk.Align.CENTER)
             self.toast.set_valign(Gtk.Align.START)
@@ -2541,6 +2542,7 @@ def make_app():
             bar = Gtk.Box(spacing=8)
             kiteui.add_class(bar, "kite-preview-notice")
             self.notice_words = kiteui.label("", wrap=True)
+            self.notice_words.set_max_width_chars(200)          # one line where there is room
             self.notice_button = kiteui.pill_button("Save a copy…", compact=True)
             self.notice_button.connect("clicked", lambda *_: self.export_dialog())
             self.notice_button.set_no_show_all(True)
@@ -3643,7 +3645,7 @@ def make_app():
             form = self.sources[0]["form"]
             if form is not None and form.signed:
                 self.notice("breaks", "What you change now breaks the signature once it is saved here. Save a copy to keep the "
-                            "signed file as it is." if self.dirty() else None)
+                            "signed file as it is." if self.dirty() and not self.break_it else None)
             self.update_ui()
 
         def after_pages_changed(self, keep=True):
@@ -3707,7 +3709,8 @@ def make_app():
 
         def pdf_menu(self, event, pos, point=None):
             chosen = bool(self.text_selection)
-            items = [("Copy", self.copy, chosen, "edit-copy-symbolic", "Ctrl+C"), None]
+            items = self.pdf_view.layer.menu(pos, point) if pos is not None and point is not None else []
+            items += [("Copy", self.copy, chosen, "edit-copy-symbolic", "Ctrl+C"), None]
             for kind, text, icon in (("highlight", "Highlight", "kite-preview-highlight-symbolic"),
                                      ("underline", "Underline", "format-text-underline-symbolic"),
                                      ("strike", "Strike out", "format-text-strikethrough-symbolic")):
@@ -4705,6 +4708,9 @@ def make_app():
             self.restore = (self.sidebar_rev.get_reveal_child(), self.inspector_rev.get_reveal_child(),
                             self.toolbar_rev.get_reveal_child(), self.findbar_rev.get_reveal_child(),
                             self.pdf_view.mode, self.pdf_view.scale)
+            self.pdf_view.layer.leave()
+            self.noticed = self.notice_rev.get_reveal_child()
+            self.notice_rev.set_reveal_child(False)
             pos = self.pdf_view.current_page() if self.kind == "pdf" else None
             self.slideshow_on, self.slideshow_paused = True, False
             for rev in (self.sidebar_rev, self.inspector_rev, self.toolbar_rev, self.findbar_rev):
@@ -4748,6 +4754,7 @@ def make_app():
                 self.say("Playing")
 
         def stop_slideshow(self):
+            self.notice_rev.set_reveal_child(getattr(self, "noticed", False) and bool(self.notices))
             if not self.slideshow_on:
                 return
             self.slideshow_on = False

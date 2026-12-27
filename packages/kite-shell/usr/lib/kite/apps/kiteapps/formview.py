@@ -44,6 +44,19 @@ class Layer:
         view.area.set_has_tooltip(True)
         view.area.connect("query-tooltip", self._tooltip)
 
+    def watch(self, above):
+        """A finger scrolls the page: GTK's scrolled window takes each touch before the page sees it. ABOVE it, this
+        looks where the finger comes down: on the chosen mark it moves the mark."""
+        self.finger = Gtk.GestureDrag(widget=above, touch_only=True, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        self.finger.connect("begin", self._finger_down, above)
+
+    def _finger_down(self, gesture, sequence, above):
+        on, x, y = gesture.get_point(sequence)
+        spot = above.translate_coordinates(self.view.area, int(x), int(y)) if on and self.chosen is not None else None
+        pos = self.view.page_at(*spot) if spot else None
+        self.view.set_kinetic_scrolling(not (pos is not None and (
+            self.corner_at(pos, *spot) is not None or self.mark_at(pos, self.view.to_page(pos, *spot)) == self.chosen)))
+
     # ------------------------------------------------------ what is where --
     def form(self, src):
         return self.win.sources[src]["form"] if src < len(self.win.sources) else None
@@ -209,7 +222,16 @@ class Layer:
     def _show(self, live, rect):
         """Lay LIVE's control over RECT() of its page and give it the keyboard."""
         def at():
-            return self.pixels(live.pos, rect()) if live.pos < len(self.view.layout) else None
+            if live.pos >= len(self.view.layout):
+                return None
+            x, y, w, h = self.pixels(live.pos, rect())
+            field = live.field
+            if field is not None and field.kind in ("text", "combo", "list") and \
+                    (field.turn + self.view.page_dims(live.pos)[2]) % 180:
+                # its words stand on their side: one types level all the same, over the page beside it
+                w, h = h, w
+                x = max(0, min(x, self.view.area.get_allocated_width() - w))
+            return x, y, w, h
         live.widget.kite_at = at
         self.live, live.rect = live, rect
         self.over.add_overlay(live.widget)
@@ -611,6 +633,9 @@ class Layer:
             return False                                    # an open list or menu has its own keys
         if focus is not None and focus is not self.view.area or ctrl or alt:
             return None
+        if live is not None and k == Gdk.KEY_Escape:        # (a menu that closed took the keyboard from it)
+            self.leave()
+            return True
         if self.chosen is not None:
             if k in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete, Gdk.KEY_BackSpace):
                 self.remove_mark(self.chosen)
@@ -664,6 +689,17 @@ class Layer:
         annots = list(self.win.pdf_annots())
         annots[n] = annots[n][:2] + (mark,)
         self.win.push_pdf(annots=annots, amend=more)
+
+    def menu(self, pos, point):
+        """The right-click menu's lines for the mark at POINT."""
+        n = self.mark_at(pos, point)
+        if n is None:
+            return []
+        self.leave()
+        self.choose(n)
+        words = self.win.pdf_annots()[n][2][0] == "text"
+        return ([("Change the words", lambda: self.edit_mark(n), True, "document-edit-symbolic")] if words else []) + [
+            ("Delete the words" if words else "Delete the signature", lambda: self.remove_mark(n), True, "edit-delete-symbolic", "Delete"), None]
 
     def remove_mark(self, n):
         annots = list(self.win.pdf_annots())
@@ -945,10 +981,11 @@ class Layer:
         """The fields of a page, under the marks: a soft tint, a stronger line where it has to be filled in."""
         k, strong = self.view.page_scale(pos), kiteui.high_contrast()
         signs = [a[2][0] for _n, a in self.marks(pos) if a[0] == "sign"]
+        left, top, right, bottom = cr.clip_extents()
         for f in self.fields(pos):
-            if f.readonly or f.kind == "push" or f.signed:
-                continue
             x, y, w, h = f.area
+            if f.readonly or f.kind == "push" or f.signed or x > right or y > bottom or x + w < left or y + h < top:
+                continue
             sign = f.kind == "sign"
             if sign and any(x <= s[0] + s[2] / 2 <= x + w and y <= s[1] + s[3] / 2 <= y + h for s in signs):
                 continue
