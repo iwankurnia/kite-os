@@ -751,7 +751,7 @@ def one_desktop():
         return
     by_id = {o.get("id"): o for o in outputs if isinstance(o, dict)}
     for v in views if isinstance(views, list) else []:
-        if v.get("role") != "toplevel" or v.get("sticky"):
+        if v.get("role") != "toplevel" or v.get("sticky") or v.get("away"):
             continue
         o = by_id.get(v.get("output-id")) or {}
         width = (o.get("geometry") or {}).get("width", 0)

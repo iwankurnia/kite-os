@@ -1,15 +1,23 @@
-"""The web apps' records and where everything of theirs lies. No GTK, no browser.
+"""The web apps' records, the profiles they are in, and where everything of theirs lies. No GTK, no browser.
 
     ~/.config/kite/webapps/ID.json          what the person chose (DEFAULTS)
-    ~/.local/share/kite/webapps/ID/         profile/ (the browser's: signed in, 0700), icon-*.png
-    ~/.cache/kite/webapps/ID/               the browser's cache
+    ~/.config/kite/webapps/profiles/ID.json a further profile: its name
+    ~/.local/share/kite/webapps/ID/         icon-*.png
+    ~/.local/share/kite/webapps/profiles/ID/        a further profile's folder: a Brave of its own (signed in, 0700)
+    ~/.cache/kite/webapps/ID/               its cache (ID: the profile's)
     ~/.local/state/kite/webapps/ID.json     the last check
     ~/.local/share/applications/kite-webapp-ID.desktop
-    $XDG_RUNTIME_DIR/kite/webapps/          ID.lock (one browser at a time), ID.window, ID.background
+    $XDG_RUNTIME_DIR/kite/webapps/          ID.window ("open", "away"), ID.heard (messages while it is looked at)
 
-An ID is letters and digits only: it is the one thing of an app that gets into
-a command line, a file name and a window's app id (which ends in
-"-kite-webapp-ID", as the browser's profile folder is called that).
+Each app is in one profile: DEFAULT is the person's own Brave, each other one a
+Brave process with a folder of its own that all its apps share. In 2026.12.24
+each app had a folder to itself, ID/profile: that is a profile with the app's
+name now, where it lies (its record says "old").
+
+An ID is letters and digits only: it is the one thing of an app or a profile
+that gets into a command line and a file name. Whose a window is says its app
+id, which Chromium makes of the address it began with and its profile's folder:
+"brave-chat.example.org__room_7-kite-work1a2b" (window_class, find).
 """
 import json
 import os
@@ -23,19 +31,24 @@ import unicodedata
 PREFIX = "kite-webapp-"
 PROGRAM = "/usr/lib/kite/webapps/kite-webapp"
 ID = re.compile(r"[a-z0-9]{4,24}")
-WINDOW_ID = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$")
+FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,60}")
+BROWSERS = re.compile(r"(?:brave|chrome|chromium|msedge|vivaldi)-", re.I)
 
+DEFAULT = "default"                     # the profile that is the person's own Brave
 OFF, TIMES, ALWAYS = "off", "times", "always"
 EVERY = (5, 15, 30, 60)                 # minutes between checks
-LONGEST = (1, 3, 5)                     # minutes a check may take
+CLOSE_AFTER = (30, 60, 120, 180, 300, 600)      # seconds after which a check is closed: offered; any other from ... to
+SHORTEST, LONGEST, USUAL_TIME = 15, 1800, 180
 SAVER = ("", "rare", "off")             # in Battery saver: as suits it (rules.saver), twice as rare, or not at all
 DEFAULTS = {
     "name": "", "url": "", "scope": "", "colour": "", "created": 0,
     "icon": "", "icon_kind": "letter",  # a file of ours or a name of the theme's; theme, site, own, letter
-    "background": OFF, "every": 15, "longest": 3, "saver": "", "metered": False,
+    "profile": DEFAULT,                 # (a record of 2026.12.24 does not say: one of its own, see load())
+    "brave": "Default",                 # the person's own Brave has several persons, perhaps: the one it was added as
+    "background": OFF, "every": 15, "close_after": USUAL_TIME, "sooner": True, "saver": "", "metered": False,
     "notifications": True, "looked_up": True,
 }
-_CHOICES = {"background": (OFF, TIMES, ALWAYS), "every": EVERY, "longest": LONGEST, "saver": SAVER,
+_CHOICES = {"background": (OFF, TIMES, ALWAYS), "every": EVERY, "saver": SAVER,
             "icon_kind": ("theme", "site", "own", "letter")}
 
 
@@ -63,22 +76,12 @@ def run_dir():
     return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "kite", "webapps")
 
 
-def profile_dir(ident):
-    return os.path.join(data_dir(ident), "profile")
-
-
 def launcher_path(ident):
     return os.path.join(_base("XDG_DATA_HOME", ".local", "share"), "applications", PREFIX + ident + ".desktop")
 
 
 def is_id(text):
     return isinstance(text, str) and ID.fullmatch(text) is not None
-
-
-def of_window(app_id):
-    """The desktop id ("kite-webapp-ID") of a window whose app id is APP_ID, or None."""
-    found = WINDOW_ID.match(app_id or "")
-    return found.group(1) if found else None
 
 
 # --------------------------------------------------------------- words --
@@ -156,6 +159,8 @@ def read_json(path):
 def tidy(record):
     """RECORD with every key there and nothing in it that could not be."""
     out = dict(DEFAULTS)
+    if "close_after" not in record and record.get("longest") in (1, 3, 5) and not isinstance(record["longest"], bool):
+        record = dict(record, close_after=record["longest"] * 60)       # (2026.12.24 had minutes)
     for key, default in DEFAULTS.items():
         value = record.get(key, default)
         if key in _CHOICES:
@@ -165,6 +170,12 @@ def tidy(record):
             out[key] = value
     out["name"] = clean(out["name"], 60) or "Web app"
     out["url"] = web_address(out["url"]) or ""
+    if type(record.get("close_after", 0)) is not int or not SHORTEST <= out["close_after"] <= LONGEST:
+        out["close_after"] = USUAL_TIME
+    if not is_id(out["profile"]):
+        out["profile"] = DEFAULT
+    if not FOLDER.fullmatch(out["brave"]):
+        out["brave"] = "Default"
     return out
 
 
@@ -191,6 +202,8 @@ def load(ident):
     record = read_json(os.path.join(config_dir(), ident + ".json"))
     if not record:
         return None
+    if "profile" not in record:
+        record["profile"] = ident           # (2026.12.24: each had its own; migrate() writes it down)
     record = tidy(record)
     return dict(record, id=ident) if record["url"] else None
 
@@ -222,18 +235,155 @@ def change(ident, **what):
     return save(dict(app, **what)) if app else None
 
 
+# ------------------------------------------------------------- profiles --
+def _profile_file(ident):
+    return os.path.join(config_dir(), "profiles", ident + ".json")
+
+
+def profile(ident):
+    """{"id", "name", "old", "created"} of a further profile; None when there is none (and for DEFAULT)."""
+    if not is_id(ident) or ident == DEFAULT:
+        return None
+    have = read_json(_profile_file(ident))
+    if not have:
+        old = read_json(os.path.join(config_dir(), ident + ".json"))
+        if not old or "profile" in old:
+            return None
+        have = {"name": old.get("name"), "old": True, "created": old.get("created")}
+    created = have.get("created")
+    return {"id": ident, "name": clean(have.get("name"), 40) or "Profile", "old": have.get("old") is True,
+            "created": int(created) if isinstance(created, (int, float)) else 0}
+
+
+def profiles():
+    """The further ones, by name."""
+    try:
+        names = os.listdir(os.path.join(config_dir(), "profiles"))
+    except OSError:
+        names = []
+    found = {n[:-5] for n in names if n.endswith(".json")} | {a["profile"] for a in every_app()}
+    return sorted(filter(None, map(profile, found)), key=lambda p: (p["name"].casefold(), p["id"]))
+
+
+def profile_name(ident):
+    return "Default" if ident == DEFAULT else (profile(ident) or {"name": "Profile"})["name"]
+
+
+def _free_name(name, but=""):
+    """NAME, or "NAME 2": no two profiles are called the same, and none "Default"."""
+    taken = {p["name"].casefold() for p in profiles() if p["id"] != but} | {"default"}
+    name, n = clean(name, 40) or "Profile", 1
+    out = name
+    while out.casefold() in taken:
+        n += 1
+        out = "%s %d" % (name[:36], n)
+    return out
+
+
+def save_profile(one):
+    write(_profile_file(one["id"]), json.dumps({k: one[k] for k in ("name", "old", "created")}, ensure_ascii=False, sort_keys=True) + "\n")
+    return one
+
+
+def new_profile(name):
+    name = _free_name(name)
+    return save_profile({"id": new_id(name, [p["id"] for p in profiles()] + [DEFAULT]), "name": name, "old": False, "created": int(now())})
+
+
+def rename_profile(ident, name):
+    one = profile(ident)
+    if one is not None and clean(name, 40):
+        save_profile(dict(one, name=_free_name(name, but=ident)))
+
+
+def profile_dir(ident):
+    """The folder of a further profile."""
+    one = profile(ident)
+    return os.path.join(data_dir(ident), "profile") if one and one["old"] else data_dir(os.path.join("profiles", ident))
+
+
+def profile_folder(ident):
+    """What the profile is called in its folder: the end of its windows' app ids."""
+    one = profile(ident)
+    return (PREFIX if one and one["old"] else "kite-") + ident
+
+
+def in_profile(ident, apps=None):
+    return [a for a in (every_app() if apps is None else apps) if a["profile"] == ident]
+
+
+def migrate():
+    """What 2026.12.24 made: each app's folder becomes a profile with the app's name. Again and again does no harm. The
+    ids of those apps."""
+    moved = []
+    for ident in ids():
+        record = read_json(os.path.join(config_dir(), ident + ".json"))
+        if not record or "profile" in record:
+            continue
+        app = load(ident)
+        if app is None:
+            continue
+        one = profile(ident)
+        save_profile(dict(one, name=_free_name(app["name"], but=ident)))
+        save(app)
+        moved.append(ident)
+    return moved
+
+
 # ------------------------------------------------------------- launcher --
 def _value(text):
     """TEXT as a value in a .desktop file."""
     return text.replace("\\", "\\\\").replace("\n", " ").replace("\t", " ").replace("\r", " ")
 
 
-def window_class(app):
-    """The app id Chromium gives the first window (part of it depends on the address: of_window())."""
-    from urllib.parse import urlsplit
-    parts = urlsplit(app["url"])
-    name = re.sub(r'[\x00-\x1f"*/:<>?\\|]', "_", (parts.hostname or "") + "_" + (parts.path or "/"))
-    return "brave-%s-%s%s" % (name, PREFIX, app["id"])
+def _place(url):
+    """(host, path) as Chromium writes them into a window's app id. No port: two sites of one host look the same."""
+    from urllib.parse import quote, urlsplit
+    parts = urlsplit(url)
+    path = quote(parts.path or "/", safe="%/:@!$&'()*+,;=~-._\"<>?|\\")
+    return (parts.hostname or "").lower(), re.sub(r'[\x00-\x1f"*/:<>?\\|]', "_", path)
+
+
+def folder_of(app):
+    """The folder of APP's profile within its Brave."""
+    return app["brave"] if app["profile"] == DEFAULT else profile_folder(app["profile"])
+
+
+def window_class(app, url=None):
+    """The app id of a window that Brave opens for APP with --app=URL. It stays when the site leads on elsewhere."""
+    host, path = _place(url or app["url"])
+    return "brave-%s_%s-%s" % (host, path, folder_of(app).replace(" ", "_"))
+
+
+def index(apps):
+    """APPS as find() wants them: [(app, host, path, the end of the app id)]."""
+    return [(a,) + _place(a["url"]) + ("-" + folder_of(a).replace(" ", "_").lower(),) for a in apps]
+
+
+def find(app_id, known):
+    """The app a window with this app id belongs to, or None. KNOWN: index()'s. The same host and profile, and the longest
+    path that the window's begins with; else any of that host. Brave's ordinary windows and the apps it has installed
+    itself ("brave-<32 letters>-Default") belong to nobody."""
+    head = BROWSERS.match(app_id or "")
+    if head is None:
+        return None
+    rest, best, most = app_id[head.end():], None, -1
+    for app, host, path, tail in known:
+        if not rest.lower().endswith(tail) or not rest.lower().startswith(host + "__"):
+            continue
+        there = rest[len(host) + 1:len(rest) - len(tail)].casefold()
+        path = path.casefold()
+        within = there == path or there.startswith(path) and (path.endswith("_") or there[len(path)] == "_")
+        length = len(path) if within else 0
+        if length > most:
+            best, most = app, length
+    return best
+
+
+def same_place(url, profile_id, apps, but=""):
+    """The one of APPS that has the host and path of URL in that profile already (BUT: not that one): the windows of two
+    such could not be told apart, nor their sign-ins."""
+    return next((a for a in apps if a["profile"] == profile_id and a["id"] != but and _place(a["url"]) == _place(url)), None)
 
 
 def icon_of(app):
@@ -268,13 +418,14 @@ def write_launcher(app):
 
 
 # ------------------------------------------------------------- the state --
-STATE = {"when": 0, "took": 0, "bytes": 0, "result": "", "messages": 0, "failed": 0, "told": False,
-         "running": "", "started": 0, "tags": {}, "greeted": [], "inside": False,
-         "count": 0,            # how many unread the site showed last (its title, its badge); -1: nobody knows
-         "on_icon": False,      # by its badge: a closed window's title says nothing about that
+STATE = {"when": 0, "took": 0, "result": "", "messages": 0, "failed": 0, "told": False,
+         "running": "", "started": 0, "greeted": [],
+         "count": 0,            # how many unread its title showed last; -1: nobody knows
+         "tag": 0,              # the number of the notification "3 unread", which the next one takes the place of
          "usual": 0,            # s that a check of it takes, mostly
+         "opened": False,       # its window has been opened once: where to allow messages has been said
          "told_out": 0,         # when it was said last that it wants a sign-in
-         "home": "",            # the host its page ended at when a message or a count came last: there it knows one
+         "ended": 0,            # when a person ended it (Start, Task Manager)
          "proved": False}       # a message or a count has come from it before: it can tell when there is something
 
 
@@ -296,41 +447,55 @@ def note(ident, **what):
 
 
 # --------------------------------------------------------------- the end --
-def forget_data(ident):
-    """What the site has stored here goes: signed out, as on the first day. The app stays."""
-    if not is_id(ident):
-        return
-    for folder in (profile_dir(ident), cache_dir(ident)):
-        shutil.rmtree(folder, ignore_errors=True)
-    try:
-        os.unlink(os.path.join(state_dir(), ident + ".json"))
-    except OSError:
-        pass
-
-
-def remove(ident):
-    """All of it. The record goes first: from then on nothing starts it."""
-    if not is_id(ident):
-        return
-    for path in (os.path.join(config_dir(), ident + ".json"), launcher_path(ident),
-                 os.path.join(state_dir(), ident + ".json")):
+def _unlink(*paths):
+    for path in paths:
         try:
             os.unlink(path)
         except OSError:
             pass
-    for folder in (data_dir(ident), cache_dir(ident)):
+
+
+def remove(ident):
+    """The app. The record goes first: from then on nothing starts it. Its sign-in is its profile's and stays."""
+    if not is_id(ident):
+        return
+    one = profile(ident)
+    if one is not None and one["old"]:
+        save_profile(one)                       # (its folder is a profile, and stays one)
+    _unlink(os.path.join(config_dir(), ident + ".json"), launcher_path(ident), os.path.join(state_dir(), ident + ".json"))
+    folder = data_dir(ident)
+    try:
+        _unlink(*[os.path.join(folder, n) for n in os.listdir(folder) if n.startswith("icon-")])
+        os.rmdir(folder)                        # (with a profile in it, it stays)
+    except OSError:
+        pass
+    _unlink(*[os.path.join(run_dir(), "%s.%s" % (ident, part)) for part in ("window", "title", "lock", "heard")])
+
+
+def forget_profile(ident):
+    """What the sites have stored in it goes: signed out, as on the first day."""
+    if profile(ident) is None:
+        return
+    for folder in (profile_dir(ident), cache_dir(ident)):
         shutil.rmtree(folder, ignore_errors=True)
-    for part in ("window", "title", "lock"):
-        try:
-            os.unlink(os.path.join(run_dir(), "%s.%s" % (ident, part)))
-        except OSError:
-            pass
+
+
+def remove_profile(ident):
+    """A further profile, with all that is signed in there. Its apps have been moved or removed before."""
+    if profile(ident) is None or in_profile(ident):
+        return
+    forget_profile(ident)
+    _unlink(_profile_file(ident))
+    try:
+        os.rmdir(data_dir(ident))
+    except OSError:
+        pass
 
 
 def size_of(ident):
-    """Bytes the app's data takes (walks the folder: on a thread)."""
+    """Bytes a further profile takes (walks the folder: on a thread)."""
     total = 0
-    for top in (data_dir(ident), cache_dir(ident)):
+    for top in (profile_dir(ident), cache_dir(ident)):
         for folder, _dirs, files in os.walk(top):
             for name in files:
                 try:

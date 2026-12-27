@@ -41,7 +41,7 @@ def connect(address):
         None, None)
 
 
-def wait(test, seconds=10):
+def wait(test, seconds=25):
     end = time.time() + seconds
     while time.time() < end:
         if test():

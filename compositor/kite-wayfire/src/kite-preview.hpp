@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -420,6 +421,50 @@ inline std::string find_icon_file(const std::string& name, int size)
     return "";
 }
 
+// The launcher ("kite-webapp-chat3f2a") of a web app's window: they are few, and read once for each app id (app_icon()
+// keeps what comes of it).
+inline std::string web_launcher(const std::string& app_id)
+{
+    kite_web_icon::page_t page;
+    const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+    if (!kite_web_icon::read_page(app_id, page) || (!data && !home))
+    {
+        return "";
+    }
+
+    const std::string folder = (data && *data ? std::string(data) : std::string(home ? home : "") + "/.local/share") + "/applications";
+    std::vector<std::string> names, classes;
+    GDir *dir = g_dir_open(folder.c_str(), 0, nullptr);
+    while (const char *name = dir ? g_dir_read_name(dir) : nullptr)
+    {
+        if (!g_str_has_prefix(name, "kite-webapp-") || !g_str_has_suffix(name, ".desktop"))
+        {
+            continue;
+        }
+
+        GKeyFile *file = g_key_file_new();
+        if (g_key_file_load_from_file(file, (folder + "/" + name).c_str(), G_KEY_FILE_NONE, nullptr))
+        {
+            if (char *wm = g_key_file_get_string(file, "Desktop Entry", "StartupWMClass", nullptr))
+            {
+                names.push_back(std::string(name, strlen(name) - strlen(".desktop")));
+                classes.push_back(wm);
+                g_free(wm);
+            }
+        }
+
+        g_key_file_free(file);
+    }
+
+    if (dir)
+    {
+        g_dir_close(dir);
+    }
+
+    const int which = kite_web_icon::whose(app_id, classes);
+    return which < 0 ? "" : names[which];
+}
+
 inline GDesktopAppInfo *find_app_info(const std::string& app_id)
 {
     if (!is_icon_name(app_id))
@@ -428,7 +473,7 @@ inline GDesktopAppInfo *find_app_info(const std::string& app_id)
     }
 
     std::vector<std::string> tries = {app_id};
-    const std::string web = kite_web_icon::launcher(app_id);
+    const std::string web = web_launcher(app_id);
     if (!web.empty())
     {
         tries.push_back(web);

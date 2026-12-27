@@ -287,7 +287,7 @@ class Desktops:
             return []
         out = []
         for v in views:
-            if v.get("role") != "toplevel" or not v.get("mapped", True):
+            if v.get("role") != "toplevel" or not v.get("mapped", True) or v.get("away"):
                 continue
             o = outs.get(v.get("output-id")) or {}
             width = (o.get("geometry") or {}).get("width", 0)

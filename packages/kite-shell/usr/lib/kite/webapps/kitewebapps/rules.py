@@ -9,30 +9,25 @@ from . import store
 
 SLACK = 60                      # s: a check that began a little after the moment does not push the next one a whole step on
 SOON = 12                       # s after waking up or coming online: the network's names, the clock
-MINIMUM, QUIET = 20, 10         # s a check takes at least, and how long nothing may have happened
-WAITING = 10                    # s: a question that hangs so long waits for news (long polling)
-STALL = 30                      # s: the page itself, a script or a style that brings nothing for so long is given up
-OPEN, TALKS = 30, 60            # s that an open connection gets to bring what is new; and one that has said something
-REGULAR = 2                     # so many like it before, at the same pace: a sign of life of the connection, no news
-OFTEN, SMALL = 3, 2048          # the same address again and again with little in it: asking for news
 FAILS = 3                       # so many in a row are told, once
 REPEAT = 1                      # a check that was cut off is made again so often
 
 # why there is no check now
-WINDOW, OFFLINE, SIGN_IN, METERED, KEYRING, SAVER, NO_BROWSER = (
-    "window", "offline", "sign-in", "metered", "keyring", "saver", "no-browser")
+WINDOW, OFFLINE, SIGN_IN, METERED, KEYRING, SAVER, NO_BROWSER, NEW_SESSION = (
+    "window", "offline", "sign-in", "metered", "keyring", "saver", "no-browser", "new-session")
 # how one ended
 OK, LIMIT, UNREACHABLE, SIGNED_OUT, CUT, BROKEN, OPENED = (
-    "ok", "limit", "unreachable", "signed-out", "cut", "broken", "opened")          # (and OFFLINE, of a connection)
+    "ok", "limit", "unreachable", "signed-out", "cut", "broken", "opened")
 BAD = (UNREACHABLE, SIGNED_OUT)
 
 
 class Now:
     """What the desktop knows of the moment."""
 
-    __slots__ = ("window", "online", "portal", "metered", "locked", "saving", "browser")
+    __slots__ = ("window", "online", "portal", "metered", "locked", "saving", "browser", "able")
 
-    def __init__(self, window=False, online=True, portal=False, metered=False, locked=False, saving=False, browser=True):
+    def __init__(self, window=False, online=True, portal=False, metered=False, locked=False, saving=False, browser=True, able=True):
+        self.able = able                # the compositor can put windows away (after an update: from the next sign-in on)
         self.window, self.online, self.portal, self.metered = window, online, portal, metered
         self.locked, self.saving, self.browser = locked, saving, browser
 
@@ -41,6 +36,8 @@ def reason(app, now, asked=False):
     """Why APP cannot be looked at NOW, or None. ASKED: a person pressed the button: then only what makes it impossible."""
     if not now.browser:
         return NO_BROWSER
+    if not now.able:
+        return NEW_SESSION
     if now.window:
         return WINDOW
     if now.portal:
@@ -79,7 +76,7 @@ def is_due(app, age, saving=False):
     return app["background"] == store.TIMES and due(app, age, saving)[0] <= 1
 
 
-USUAL = 25                      # s a check is taken to last before one has been made
+USUAL = 45                      # s a check is taken to last before one has been made
 REST_MAINS, REST_BATTERY = 1, 3 # rounds rest at least so many times as long as the last one took
 
 
@@ -93,13 +90,19 @@ def usual(state, took):
     return round((state["usual"] * 2 + took) / 3 if state["usual"] else took, 1)
 
 
+def expected(app, used):
+    """What a check of APP will take, USED being what they took mostly (0: none was made): the whole of the person's time
+    when it is not to end sooner, never more than that."""
+    return app["close_after"] if not app["sooner"] else min(app["close_after"], used or USUAL)
+
+
 def pace(app, others, on_battery):
     """(how long a round takes, how long it really is between two looks at APP), in seconds. OTHERS: [(app, usual)] of
     all apps that are looked at now and then, APP among them."""
-    sizes = [(interval(a), u or USUAL) for a, u in others if a["background"] == store.TIMES]
+    sizes = [(interval(a), expected(a, u)) for a, u in others if a["background"] == store.TIMES]
     own = interval(app)
     if not sizes:
-        return USUAL, own
+        return expected(app, 0), own
     cycle = min(step for step, _u in sizes)
     for _again in range(50):                    # in each turn of the fastest, the others are there as often as they come due
         took = sum(u * min(1.0, cycle / step) for step, u in sizes)
@@ -114,7 +117,7 @@ def may_say_signed_out(state, app, when):
     """Is "wants you to sign in again" true, and news? Only of an app where somebody is known to have been signed in, not
     in its first minutes, and once a day at most."""
     today = state["told_out"] and 0 <= when - state["told_out"] < 86400
-    return bool((state["proved"] or state["inside"]) and when - app["created"] > 300 and not today)
+    return bool(state["proved"] and when - app["created"] > 300 and not today)
 
 
 def after(state, result, when):
@@ -127,121 +130,96 @@ def after(state, result, when):
 
 # --------------------------------------------------------- is it quiet? --
 class Quiet:
-    """Has the page nothing more to do? Fed with its requests, connections and messages; times in seconds, any clock.
+    """Is a check over? Nobody may look into a page of the person's own Brave (Chromium allows no debugging there), so it is
+    judged by what can be seen from outside: the processor time of the processes that came with the page's window, and its
+    messages. A guess. LEAST s in any case: so long a chat may take to connect and bring what is new. END is hard."""
 
-    A page is quiet when for QUIET s nothing began, arrived or ended that could be news. Never before MINIMUM s, nor
-    while the page, its scripts and styles still arrive, however slowly. An open connection (a chat's) gets OPEN s to say
-    something, and TALKS s when it does. What does not count is what only waits for news or keeps a connection alive: a
-    question that hangs for WAITING s, a small answer from an address asked OFTEN times already, and small pieces of the
-    same size at the same pace (pings)."""
+    LEAST, IDLE_FOR = 40, 10                    # s
+    EVERY, IDLE = 2.0, 0.02                     # s between two looks; the part of a processor below which it rests
 
-    LOADS = ("Document", "Script", "Stylesheet")
-    STREAMS = ("EventSource", "WebSocket")
-    ASKS = ("XHR", "Fetch")
+    def __init__(self, start, longest, sooner=True, slowness=1.0):
+        self.start, self.end, self.last, self.sooner = start, start + longest, start, sooner
+        self.used, self.seen, self.idle = None, start, self.IDLE * slowness
 
-    def __init__(self, start, longest):
-        self.start, self.last, self.end, self.least = start, start, start + longest, start + MINIMUM
-        self.open = {}                          # id -> [when it began, key, kind, when something last came, has it answered]
-        self.streams = {}                       # id -> when it was opened
-        self.seen = {}                          # key -> how often its answer was small
-        self.beats = {}                         # (id, about its size) -> [how often, when, the pause before]
-        self.bytes = 0
-
-    @staticmethod
-    def key(method, url):
-        return method + " " + url.split("#")[0].split("?")[0]
-
-    def begin(self, ident, method, url, when, kind="Fetch"):
-        if kind in self.STREAMS:
-            return self.connect(ident, when)
-        if kind in ("Ping", "CSPViolationReport", "Preflight") or url.startswith(("data:", "blob:")):
-            return None
-        key = self.key(method, url)
-        if len(self.open) < 5000:
-            self.open[ident] = [when, key, kind, when, False]
-        if self.seen.get(key, 0) < OFTEN:
+    def look(self, used, when):
+        """USED: seconds of processor its processes have used up to now; None when they cannot be told from others."""
+        if used is not None and self.used is not None and when > self.seen and (used - self.used) / (when - self.seen) > self.idle:
             self.last = when
-        return None
-
-    def connect(self, ident, when):
-        """A connection that stays open: a WebSocket, an event stream."""
-        if len(self.streams) < 500:
-            self.streams.setdefault(ident, when)
-        self.least = max(self.least, when + OPEN)
-        self.last = when
-
-    def part(self, ident, size, when):
-        """A piece of an answer, or a frame of a connection, has come."""
-        news = not self.is_regular(ident, size, when)
-        if ident in self.streams:
-            self.bytes += max(0, int(size))
-            if news:
-                self.last = when
-                self.least = max(self.least, self.streams[ident] + TALKS)
-            return
-        request = self.open.get(ident)
-        if request is not None:
-            request[4] = True
-            if size <= SMALL and request[2] in self.ASKS and self.seen.get(request[1], 0) >= OFTEN:
-                return                          # the same small question once more
-            if news or request[2] in self.LOADS:
-                request[3] = self.last = when
-
-    def is_regular(self, ident, size, when):
-        """The same as before, as long after it as the one before: a ping."""
-        if size > SMALL or len(self.beats) > 5000:
-            return False
-        beat = self.beats.setdefault((ident, size // 8), [0, when, 0.0])
-        times, before, pause = beat
-        now = when - before
-        even = times < 2 or abs(now - pause) <= max(1.0, pause / 2)
-        beat[:] = [times + 1 if even else 1, when, now]
-        return times >= REGULAR and even
-
-    def done(self, ident, when, size=0):
-        began = self.open.pop(ident, None)
-        if self.streams.pop(ident, None) is not None or began is None:
-            return
-        self.bytes += max(0, int(size))
-        key = began[1]
-        if size > SMALL:
-            self.seen.pop(key, None)
-        elif len(self.seen) < 5000:
-            self.seen[key] = self.seen.get(key, 0) + 1
-        if began[2] in self.LOADS or size > SMALL or self.seen.get(key, 0) <= OFTEN and when - began[0] < WAITING:
-            self.last = when
+        self.used, self.seen = used, when
 
     def message(self, when):
         self.last = when
 
-    def until(self, request):
-        """How long an open REQUEST is worth waiting for."""
-        began, key, kind, last, answered = request
-        if kind in self.LOADS:
-            return last + STALL
-        if kind in self.ASKS and not answered:
-            return began if self.seen.get(key, 0) >= OFTEN else began + WAITING
-        return last + WAITING
-
-    def left_at_all(self, when):
-        return self.end - when
+    def cut_short(self):
+        """Was it still at work when its time was over?"""
+        return self.sooner and self.last > max(self.start, self.end - self.IDLE_FOR)
 
     def left(self, when):
-        """Seconds until it is worth asking again; 0: it is over."""
-        if when >= self.end:
-            return 0
-        ready = max([self.least, self.last + QUIET] + [self.until(r) for r in self.open.values()])
-        return max(0, min(ready, self.end) - when)
+        """Seconds until it is over (0: now), as far as can be said."""
+        if not self.sooner:
+            return max(0, self.end - when)
+        return max(0, min(self.end, max(self.start + self.LEAST, self.last + self.IDLE_FOR)) - when)
+
+
+class Count:
+    """The number in the title of a window that is put away, over time: news when there are more than before; a title that
+    blinks ("(1) Chat", "Ann wrote") is one, fewer count after a minute."""
+
+    def __init__(self, known=0):
+        self.known, self.fewer, self.since = known, None, 0.0
+
+    def title(self, title, when):
+        """The number to tell of, or 0."""
+        now = count_of(title)
+        if self.fewer is not None and when - self.since > 60:
+            self.known, self.fewer = self.fewer, None
+        if self.known < 0:
+            self.known = now
+        elif now > self.known:
+            self.known, self.fewer = now, None
+            return now
+        elif now < self.known:
+            if self.fewer is None:
+                self.since = when
+            self.fewer = now
+        else:
+            self.fewer = None
+        return 0
+
+
+SIGN_IN_TITLE = ("sign in", "log in", "login", "sign-in", "log-in", "anmelden", "masuk")
+
+
+def title_says(title, url):
+    """What a window's title gives away of its page, when that is all there is: SIGNED_OUT ("Sign in to your account"),
+    UNREACHABLE (Brave's own page for a site it cannot reach is called by the host), or OK. A guess."""
+    from urllib.parse import urlsplit
+    title = (title or "").strip().lower()
+    if title.startswith(SIGN_IN_TITLE):
+        return SIGNED_OUT
+    if title and title == (urlsplit(url).hostname or "").lower():
+        return UNREACHABLE
+    return OK
+
+
+# ----------------------------------------------- the browser has gone --
+class Comebacks:
+    """How often a browser that crashed is started again by itself: at most MOST times in WITHIN s."""
+
+    MOST, WITHIN = 2, 600
+
+    def __init__(self):
+        self.times = []
+
+    def may(self, when):
+        self.times = [t for t in self.times if 0 <= when - t < self.WITHIN]
+        if len(self.times) >= self.MOST:
+            return False
+        self.times.append(when)
+        return True
 
 
 # --------------------------------------------------------- is it there? --
-def closed_with(state, title):
-    """The state of an app whose window was closed: TITLE, its last one, says what the person had left unread. Without
-    one (None), or when it counts on its icon only, nobody knows, and the next number is only taken down."""
-    count = count_of(title)
-    return dict(state, count=-1 if title is None or state["on_icon"] and not count else count)
-
-
 def count_of(title):
     """How many unread a title names at its beginning: "(3) Chat", "Inbox (12) - Mail"; 0 without one. A year is none."""
     import re
@@ -283,25 +261,3 @@ class Messages:
 def fingerprint(words):
     import hashlib
     return hashlib.sha256("\0".join(map(str, words)).encode("utf-8", "replace")).hexdigest()[:16]
-
-
-SIGN_IN_WORDS = ("login", "log-in", "log_in", "signin", "sign-in", "sign_in", "sso", "oauth", "oauth2", "auth",
-                 "authenticate", "authorize", "anmelden")
-
-
-def looks_signed_out(start, end):
-    """Does a page that began at START and came to END ask who one is? By its address only."""
-    from urllib.parse import urlsplit
-    try:
-        a, b = urlsplit(start), urlsplit(end)
-    except ValueError:
-        return False
-    if a.path.rstrip("/") == b.path.rstrip("/") and a.hostname == b.hostname:
-        return False
-    first = (b.hostname or "").split(".")[0].lower()
-    parts = [p.lower() for p in b.path.split("/") if p][:4]
-    if a.hostname == b.hostname:                # (an app whose own address is account.example.org)
-        first = ""
-        parts = [p for p in parts if p not in [q.lower() for q in a.path.split("/")]]
-    return first in ("login", "accounts", "account", "auth", "signin", "sso", "id") or any(
-        p.split(".")[0].split(";")[0] in SIGN_IN_WORDS for p in parts)

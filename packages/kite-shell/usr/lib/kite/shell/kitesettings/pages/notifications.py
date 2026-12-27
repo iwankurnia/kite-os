@@ -38,7 +38,7 @@ def icon_for(app):
     if (app.get("icon") or "").startswith("kite-webapp-"):
         try:
             from kiteshell import webapps
-            store = webapps.engine()[2]
+            store = webapps.engine()[1]
             web = store.load(app["icon"][len("kite-webapp-"):])
             if web:
                 return store.icon_of(web)

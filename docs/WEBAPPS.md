@@ -2,6 +2,8 @@
 
 Owner, 27 December 2026: "why dont we make an apps that utize brave browser engine that already there to create web apps, I can input the url, it fetch the icon/i can assign the icon, then I can configure background worker. If I enable background worker the engine will wake up the app in the background for 3 - 5 minute periodically to let apps fetch notification or etca (you can research what is better in the internet). ... please do research and complete my idea then implement".
 
+**Since the evening of 27 December** a web app is a window of the person's own Brave, or of a further profile that several apps share, and in the background that window is put away: [WEBAPPS-SHARED.md](WEBAPPS-SHARED.md) has how it is built. What follows is the first round (2026.12.24). Still so: adding and looking up (1), the common rules in 3, removing asks (5), the care with what a site names (6), without Brave (7). Not any more: a Brave for each app (2), a browser without a window with its pipe, `page.js`, `background.py` and `lock.py` (3, 4).
+
 ## What the research says
 - **A closed browser gets nothing.** Web push reaches Chromium and Brave on Linux only while their program runs (web.dev, "Why doesn't push work when the browser is closed?"; Brave's forum has the same for closed web apps, also with "Continue running background apps" ticked). So something has to run, now and then or always.
 - **The web's own way is no help:** Chrome's Periodic Background Sync runs at most about every 12 hours, only for installed apps with enough "engagement" (Chromium's Intent to Experiment; developer.chrome.com).
@@ -32,19 +34,19 @@ Owner, 27 December 2026: "why dont we make an apps that utize brave browser engi
 6. **Safety.** What a site names is a stranger's: names cut and escaped, icons decoded with limits (bytes, pixels, SVG without outside references), redirects not to file: or other schemes, launchers written without anything of the site in `Exec` but the ID. The pipe is only between KiteOS and its own Brave. The same browser with or without a window: user agent and client hints as Brave's own window gives them, nothing else about it is changed. Passwords store the same as the window's (gnome-libsecret).
 7. **Without Brave** (removed): says so, offers App Centre; Chromium is taken when it is there.
 
-## How it is built (27 December 2026)
+## How it is built
 
 | Where | What |
 | --- | --- |
-| `usr/lib/kite/webapps/kite-webapp` | the program behind it: `open ID [ADDRESS]`, `check ID [--now [--tell]]`, `stay ID`, `stop ID`, `closed ID` |
-| `usr/lib/kite/webapps/kitewebapps/` | `store` (records, launchers), `rules` (when, how long, what is told), `fetch`, `lookup`, `pictures`, `made`, `words`, `lock`: **no GTK and no browser in these**, KiteOS on the phone can take them as they are. `brave`, `pipe`, `page.js`, `background`, `moment`, `send`: Brave's and the desktop's |
+| `usr/lib/kite/webapps/kite-webapp` | the program behind it: `open ID [ADDRESS]`, `check ID [--now [--tell]]`, `stay ID`, `stop ID`, `brave PROFILE [ADDRESS]` |
+| `usr/lib/kite/webapps/kitewebapps/` | `store` (records, profiles, launchers), `rules` (when, how long, what is told), `fetch`, `lookup`, `pictures`, `made`, `words`: **no GTK and no browser in these**, KiteOS on the phone can take them as they are. `brave`, `pipe` (only to ask Brave once what it calls itself), `away`, `moment`, `send`: Brave's and the desktop's |
 | `usr/lib/kite/apps/kite-webapps` | the window (in kite-apphost) |
-| `kiteshell/webapps.py` | the one waker, and whose window or process something is |
-| `kiteshell/notify.py` | an open window's messages get the app's name (by the sender's process); the hint `x-kite-address`: a click hands the address to the app's launcher |
+| `kiteshell/webapps.py` | the one waker, the windows and browsers, whose window or message something is |
+| `kiteshell/notify.py` | Brave's messages get the app's name |
 
-An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kite/webapps/ID/` (profile, icon), `~/.cache/kite/webapps/ID`, `~/.local/state/kite/webapps/ID.json` (last check), its launcher; while something runs, `$XDG_RUNTIME_DIR/kite/webapps/ID.lock`. ID: letters and digits only ("whatsapp3f2a").
+An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kite/webapps/ID/` (icon), `~/.local/state/kite/webapps/ID.json` (last check), its launcher. A further profile's: `~/.config/kite/webapps/profiles/ID.json`, `~/.local/share/kite/webapps/profiles/ID/`, `~/.cache/kite/webapps/ID`. ID: letters and digits only ("whatsapp3f2a").
 
-## What was found out, with the installed Brave 159 (Chromium's numbers may move; tests/webapps/run asks again)
+## What was found out in the first round, with a Brave for each app (points 2 and 5 and the costs are history)
 
 1. **App ids.** `--class`, `--name` and CHROME_DESKTOP count for nothing on Wayland. The app id is `brave-HOST__PATH-PROFILEFOLDER`, so the *profile folder's* name is ours to choose: `--profile-directory=kite-webapp-ID`. Two apps of one address are told apart by the end of the app id, whatever page the window began with (`webapps.of_window`; the same in Task Manager and in the plug-ins' `kite-web-icon.hpp`).
 2. **Messages over the pipe.** Taken in the page, in frames and workers, from `push`, after a reload. Three things to know:
@@ -69,7 +71,7 @@ An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kit
 
    Real chats are heavier. **Freezing brings nothing:** `Page.setWebLifecycleState("frozen")` is not applied to such a page (no freeze event, the same figures), and Brave throttles a hidden page by itself: after a minute its timers run once a minute, while a server's message still arrives within 5 ms.
 
-## Decided on the way
+## Decided on the way, in the first round
 
 - **Hidden for real:** the empty page Brave starts with stays in front. With it closed, the app's page counts as visible and in focus, and sites do not notify.
 - **Quiet** (`rules.Quiet`) does not count what only waits for news or keeps a connection alive: a question that hangs for 10 s, a small answer from an address asked three times already, small frames of the same size at the same pace. Everything else that arrives counts, the page and its scripts as long as a piece comes every 30 s. An open connection gets 30 s to say something, 60 s when it does. Measured: a news page 21 to 32 s, a chat 70 to 100 s.
@@ -91,7 +93,7 @@ An app's files: `~/.config/kite/webapps/ID.json` (settings), `~/.local/share/kit
 
 ## Open
 
-- Web push from a server (Google's service) is off in Brave as KiteOS leaves it; sites that rely on it alone say nothing while hidden. The page itself mostly does. Not tried: no real account, no real push.
-- Real services were tried without signing in (docs/lessons/audit-24-webapps.md): the same pages as in a window. With somebody signed in nothing has been tried: the first thing to do on the owner's laptop.
-- Brave keeps lists of its own per profile (Shields): some ten MB each once a window has been open for a while. Not measured, no internet here.
+- With somebody signed in nothing has been tried: the first thing to do on the owner's laptop.
+- Web push from a server (Google's service) is off in Brave as KiteOS leaves it; sites that rely on it alone say nothing while hidden. The page itself mostly does.
 - An icon that is changed later shows in the window switcher only after the next sign-in (the plug-in keeps pictures by app id).
+- How long real chats need until they look quiet from outside, signed in: 40 s at least are given, the person can give more.

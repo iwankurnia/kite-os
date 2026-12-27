@@ -849,15 +849,40 @@ def desktop_entry(path):
     return dict(cp.items("Desktop Entry"))
 
 
-# A web app's window ends with its launcher's name, and its browser is told where its profile is (kitewebapps/store.py)
-WEB_APP_WINDOW = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$")
-WEB_APP_PROFILE = re.compile(r"--user-data-dir=.*?/kite/webapps/([a-z0-9]{4,24})/profile(?=\s|$)")
+# A further profile of the web apps is a Brave with a folder of its own (kitewebapps/store.py)
+WEB_PROFILE = re.compile(r"--user-data-dir=.*?/kite/webapps/(?:profiles/([a-z0-9]{4,24})|([a-z0-9]{4,24})/profile)(?=\s|$)")
 
 
-def web_app(p):
-    """The web app (its launcher's name) this process works for: Brave with the app's own profile, or None."""
-    m = WEB_APP_PROFILE.search(" ".join(p.argv[:40]))        # (Brave writes its command line as one word)
-    return "kite-webapp-" + m.group(1) if m else None
+def web_profile(p, index):
+    """{"id", "name", "icon"} of the web apps' profile this process works for: the app when there is one in it. None: it is
+    no such process."""
+    m = WEB_PROFILE.search(" ".join(p.argv[:40]))            # (Brave writes its command line as one word)
+    if not m:
+        return None
+    ident = m.group(1) or m.group(2)
+    lib = os.environ.get("KITE_WEBAPPS_LIB") or os.path.join(os.path.dirname(SHELL_LIB), "webapps")
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from kitewebapps import store
+        apps = store.in_profile(ident)
+        name = store.profile_name(ident)
+    except (ImportError, OSError):
+        return None
+    if len(apps) == 1:
+        return index.by_id.get("kite-webapp-" + apps[0]["id"])
+    return {"id": "kite-webapps", "name": "Web apps: %s" % name, "icon": "kite-webapps"}
+
+
+def ended_by_hand(p):
+    """A browser is ended here: written down for the shell, which else takes it for a crash and starts it again with the
+    web apps that were open (kiteshell/webapps.py)."""
+    folder = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "kite", "webapps")
+    if os.path.isdir(folder) and "brave" in program_name(p) and " --type=" not in " ".join(p.argv[:40]):
+        try:
+            open(os.path.join(folder, "%d.ended" % p.pid), "w").close()
+        except OSError:
+            pass
 
 
 class AppIndex:
@@ -910,9 +935,6 @@ class AppIndex:
         a = (app_id or "").lower()
         if not a:
             return None
-        web = WEB_APP_WINDOW.match(a)              # a web app's (kite-webapps), whatever page it began with
-        if web and web.group(1) in self.by_id:
-            return self.by_id[web.group(1)]
         if a in self.by_id:
             return self.by_id[a]
         if a in self.by_class:
@@ -1205,10 +1227,12 @@ def group_processes(procs, uid, index, window_pids=None, admin=False, window_app
             for pid in sorted(pids):
                 if window_apps and pid in window_apps:
                     app = index.find_id(window_apps[pid])
+                    if app and app["id"].startswith("kite-webapp-"):
+                        app = None              # the browser has other windows too, or may have in a moment
                     if app:
                         break
-            web = next(filter(None, (web_app(procs[pid]) for pid in sorted(pids))), None)
-            app = app or index.by_id.get(web) or index.find(prog, p.comm)
+            web = next(filter(None, (web_profile(procs[pid], index) for pid in sorted(pids))), None)
+            app = web or app or index.find(prog, p.comm)
         if window_pids is None:
             is_app = bool(app)
         else:
@@ -1245,7 +1269,7 @@ def app_windows(views):
     process."""
     out = {}
     for v in views or ():
-        if not isinstance(v, dict) or v.get("role") != "toplevel":
+        if not isinstance(v, dict) or v.get("role") != "toplevel" or v.get("away"):     # (away: on no screen, a web app's)
             continue
         try:
             pid = int(v.get("pid") or 0)
@@ -2353,6 +2377,7 @@ def main_ui(gtk_settings=None):
                 p = self.procs.get(pid)
                 if p:
                     starts[pid] = p.start
+                    ended_by_hand(p)
                     try:
                         os.kill(pid, signal.SIGTERM)
                     except OSError:

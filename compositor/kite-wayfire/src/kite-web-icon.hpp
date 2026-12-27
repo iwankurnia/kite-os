@@ -17,33 +17,72 @@
 
 namespace kite_web_icon
 {
-// The launcher ("kite-webapp-chat3f2a") of a web app's window (KiteOS's Web Apps), by the window's app id:
-// "brave-chat.example.org__room_7-kite-webapp-chat3f2a", where only the end is the same for every page it begins with.
-// Empty for any other window. As kiteshell/webapps.py's of_window().
-inline std::string launcher(const std::string& app_id)
+// The app id of a window of one page, "brave-chat.example.org__room_7-Default": browser and host up to the "__", the
+// path after its first "_", the profile. A profile of KiteOS's Web Apps is "kite-<id>" ("kite-webapp-<id>" from
+// 2026.12.24), Brave's own are "Default" and "Profile_1". False for any other window.
+struct page_t
 {
-    const std::string mark = "-kite-webapp-";
-    const size_t at = app_id.rfind(mark);
-    if (at == std::string::npos || at == 0)
+    std::string host, path, profile;
+};
+
+inline bool read_page(const std::string& app_id, page_t& page)
+{
+    const size_t gap = app_id.find("__");
+    if (gap == std::string::npos)
     {
-        return "";
+        return false;
     }
 
-    const std::string id = app_id.substr(at + mark.size());
-    if (id.size() < 4 || id.size() > 24)
+    size_t end = std::string::npos;
+    for (auto mark : {"-kite-webapp-", "-kite-", "-"})
     {
-        return "";
-    }
-
-    for (unsigned char c : id)
-    {
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+        end = app_id.rfind(mark);
+        if (end != std::string::npos && end > gap)
         {
-            return "";
+            break;
         }
     }
 
-    return app_id.substr(at + 1);
+    if (end == std::string::npos || end <= gap)
+    {
+        return false;
+    }
+
+    page = {app_id.substr(0, gap), app_id.substr(gap + 1, end - gap - 1), app_id.substr(end)};
+    return true;
+}
+
+// Which of CLASSES (the StartupWMClass of each web app's launcher) a window belongs to, by its app id: the same host and
+// profile, and the longest path that the window's begins with; else the first of that host. -1: none. As store.find() in
+// kitewebapps.
+inline int whose(const std::string& app_id, const std::vector<std::string>& classes)
+{
+    page_t window, app;
+    int best  = -1;
+    long most = -1;
+    if (!read_page(app_id, window))
+    {
+        return -1;
+    }
+
+    for (size_t i = 0; i < classes.size(); i++)
+    {
+        if (!read_page(classes[i], app) || app.host != window.host || app.profile != window.profile)
+        {
+            continue;
+        }
+
+        const bool within = window.path.compare(0, app.path.size(), app.path) == 0 &&
+            (window.path.size() == app.path.size() || app.path.back() == '_' || window.path[app.path.size()] == '_');
+        const long length = within ? (long)app.path.size() : 0;
+        if (length > most)
+        {
+            best = (int)i;
+            most = length;
+        }
+    }
+
+    return best;
 }
 
 // Whether a window is one page as an app of its own, begun with "--app=ADDRESS": "brave-chat.example.org__room_7-Default",
