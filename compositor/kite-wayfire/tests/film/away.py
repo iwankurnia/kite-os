@@ -1,5 +1,6 @@
 """Windows that are open and on no screen (kite-away), and windows nobody sees."""
 import json
+import os
 import socket
 import struct
 import time
@@ -343,7 +344,9 @@ def away_crowd(s):
     """Two hundred windows, some with questions and menus: opened, expected, put away, kept, brought, closed and ended in no order at all."""
     import random
     ask = s.ipc.ask
-    r = random.Random(int(time.time()) % 1000)
+    seed = int(os.environ.get("AWAY_SEED", int(time.time()) % 10000))
+    print(f"away_crowd: AWAY_SEED={seed}", flush=True)
+    r = random.Random(seed)
 
     def soft(method, **data):
         try:
