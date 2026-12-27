@@ -10,7 +10,14 @@ Filling in (all kinds of fields), words on a flat PDF, signing (drawn, typed, ph
 - A highlight or note on a page that is **turned in the file** (/Rotate) was saved a quarter of a turn away from its words.
 - Moving, turning or deleting pages **lost bookmarks, attachments, tags and the title**: the pages went into an empty file.
 - After Save a PDF was opened again: no Undo any more, and what was done meanwhile was refused. The window holds the file it opened (`Held`: /proc/PID/fd/N, which qpdf can open too); Save starts from it each time, so the file does not grow either.
-- Pages of an inserted PDF are held as well: it may be deleted after the first Save.
+- Pages of an inserted PDF are held as well: it may be deleted.
+
+## What the audit taught (audit-24-pdf.md)
+- **qpdf and Poppler end well with an empty file on a full disk.** Never rename what one of them wrote without looking at it. A shorter file shows in `startxref`: it points beside the table.
+- **qpdf that runs out of memory leaves objects out, calls it a warning and ends with 3**, "written". `bad_alloc` in what it says is a failure.
+- `qpdf @-` takes an argument a line: a file's name with a line break becomes two. `--password-file=-` takes the password alone; everything of the person's goes in as /proc/PID/fd/N.
+- What came after a digital signature may be anything, also when the next signature covers it.
+- A test on a full disk without root: Docker's /dev/shm (64 MB) filled up; by hand `unshare -rm` and a small tmpfs.
 
 ## What Poppler's GLib binding does
 - A field's place is that of the page **before** its own turn, less the crop box; everything else is of the turned page. A field's number: page (from 1) << 16 | its place among the page's widgets that hang in the form's tree; the same order gives the object in qpdf's JSON.

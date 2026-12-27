@@ -20,6 +20,9 @@ HANDLE = 5.0                        # pixels: a corner to pull a mark by
 REACH = 14                          # pixels around it that take a finger or the pointer
 NEAR = 6                            # pixels beside a small field that still mean it
 STEP, BIG = 2.0, 1.06               # an arrow key moves a mark by so many points, or makes it so much larger
+CONTROL_MOST = 60000                # letters a control is given (0.2 s; an entry takes 65,535 and cuts the rest off)
+BATCH = 1000                        # lines of a list that are made at a time
+PIECE = 20000                       # letters of a longer text that are shown at a time
 SIGN_WIDTH = 160.0                  # points: a signature that has no box to fit
 
 
@@ -34,6 +37,112 @@ class Live:
         self.mark = None                    # words on the page: their number among the annotations, None until there are any
         self.placed = 0                     # the handler that waits for the control to have its place
         self.rect = None                    # its place on the page, when asked
+
+
+class Choices(Gtk.TreeView):
+    """The options of a drop-down or a list. Drawn as they are scrolled: there may be 30,000. In one that takes SEVERAL a
+    click or Space adds and takes away, and the arrows only move. WRAP: the widest it should be; a longer option goes on in
+    the next line there, unless there are too many to measure."""
+
+    def __init__(self, options, chosen, several, wrap):
+        super().__init__(headers_visible=False, enable_search=False)
+        self.options, self.busy, store = options, False, Gtk.ListStore(str)
+        words = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
+        column = Gtk.TreeViewColumn("", words, text=0)
+        longest = max(options, key=len, default="")[:400]
+        self.wanted = min(wrap, self.create_pango_layout(longest).get_pixel_size()[0] + 36) if wrap else 0
+        if wrap and self.wanted == wrap and len(options) <= 300:
+            words.set_properties(ellipsize=Pango.EllipsizeMode.NONE, wrap_width=wrap - 30, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        else:
+            column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
+        self.append_column(column)
+        if column.get_sizing() == Gtk.TreeViewColumnSizing.FIXED:
+            self.set_fixed_height_mode(True)
+        self.set_model(store)
+        self._more(BATCH)
+        self.work = GLib.idle_add(self._rest, priority=GLib.PRIORITY_LOW) if len(options) > BATCH else 0
+        self.connect("destroy", self._gone)
+        self.several, self.changed = several, None
+        self.choice = self.get_selection()
+        self.choice.set_mode(Gtk.SelectionMode.MULTIPLE if several else Gtk.SelectionMode.SINGLE if not wrap else Gtk.SelectionMode.BROWSE)
+        self.show_chosen(chosen)
+        self.choice.connect("changed", self._changed)
+        self.connect("button-press-event", self._press)
+        self.connect("key-press-event", self._key)
+
+    def _more(self, upto):
+        """The lines up to number UPTO at least."""
+        store = self.get_model()
+        for option in self.options[len(store):upto]:
+            store.append((" ".join(option.split("\n"))[:400] or " ",))
+
+    def _rest(self):
+        """The other lines, a batch at a time while nothing else is to be done."""
+        self._more(len(self.get_model()) + BATCH)
+        self.work = self.work if len(self.get_model()) < len(self.options) else 0
+        return self.work != 0
+
+    def _gone(self, _view):
+        if self.work:
+            GLib.source_remove(self.work)
+            self.work = 0
+
+    def chosen(self):
+        return tuple(path.get_indices()[0] for path in self.choice.get_selected_rows()[1])
+
+    def show_chosen(self, chosen):
+        busy, self.busy = self.busy, True
+        self.choice.unselect_all()
+        self._more(max(chosen, default=-1) + 1)
+        for n in chosen:
+            self.choice.select_path(Gtk.TreePath(n))
+        self.busy = busy
+
+    def go(self, n, choose=True):
+        """The keyboard to line N; CHOOSE: that is a choice, too."""
+        if not 0 <= n < len(self.options):
+            return
+        self._more(n + 1)
+        kept, self.busy = self.chosen(), not choose or self.busy
+        self.set_cursor(Gtk.TreePath(n), None, False)
+        if not choose:
+            self.show_chosen(kept)
+        self.busy = False
+        self.scroll_to_cell(Gtk.TreePath(n), None, False, 0, 0)
+
+    def turn(self, n):
+        """Add line N to what is chosen, or take it away."""
+        self.go(n, False)
+        path = Gtk.TreePath(n)
+        (self.choice.unselect_path if self.choice.path_is_selected(path) else self.choice.select_path)(path)
+
+    def _changed(self, _selection):
+        if not self.busy and self.changed is not None:
+            self.changed(self.chosen())
+
+    def _press(self, _view, event):
+        at = self.get_path_at_pos(int(event.x), int(event.y)) if event.window == self.get_bin_window() else None
+        if not self.several or event.button != 1 or at is None:
+            return False
+        self.grab_focus()
+        if event.type == Gdk.EventType.BUTTON_PRESS:
+            self.turn(at[0].get_indices()[0])
+        return True
+
+    def _key(self, _view, event):
+        if not self.several or event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
+            return False
+        path = self.get_cursor()[0]
+        now, last = path.get_indices()[0] if path else 0, len(self.options) - 1
+        if event.keyval in (Gdk.KEY_space, Gdk.KEY_KP_Space, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self.turn(now)
+            return True
+        to = {Gdk.KEY_Up: now - 1, Gdk.KEY_KP_Up: now - 1, Gdk.KEY_Down: now + 1, Gdk.KEY_KP_Down: now + 1, Gdk.KEY_Home: 0,
+              Gdk.KEY_End: last, Gdk.KEY_Page_Up: now - 10, Gdk.KEY_Page_Down: now + 10}.get(event.keyval)
+        if to is None:
+            return False
+        self.go(max(0, min(last, to)), False)
+        return True
 
 
 class Layer:
@@ -126,7 +235,9 @@ class Layer:
         if f is None:
             return False
         words = f.words()
-        if f.readonly:
+        if f.worked_out:
+            words += "\nOther programs work this out. Type it in yourself."
+        elif f.readonly:
             words += "\nIt cannot be changed."
         elif f.required:
             words += "\nIt has to be filled in."
@@ -262,7 +373,7 @@ class Layer:
             return
         css, points, family, colour = look
         css.load_from_data(("* { font-family: %s; font-size: %dpx; color: rgb(%d,%d,%d); caret-color: black; transition: none; } "
-                            "row:selected label { color: white; }" % (
+                            "*:selected { color: white; }" % (
                                 family, max(9, round(points * self.view.page_scale(self.live.pos))),
                                 *(round(c * 255) for c in colour))).encode())
 
@@ -286,6 +397,8 @@ class Layer:
         self.choose(None)
         make = {"check": self._button, "radio": self._button, "sign": self._sign, "combo": self._combo,
                 "list": self._list}.get(field.kind, self._lines if field.multiline else self._line)
+        if field.kind == "text" and len(self.value(field)) > CONTROL_MOST:
+            make = self._long
         live = make(pos, field)
         self._show(live, lambda: field.area)
         self.view.area.queue_draw()
@@ -299,6 +412,8 @@ class Layer:
             self.win.sign(live.pos, live.field)
         elif live.field.kind == "combo" and not live.field.editable:
             live.open()
+        elif isinstance(live.entry, Gtk.Button) and live.field.kind == "text":
+            self._show_long(live.field)
 
     @staticmethod
     def _letters(field):
@@ -307,7 +422,7 @@ class Layer:
         return field.size or (12.0 if field.multiline else min(h * 0.7, 16.0))
 
     def _line(self, pos, field, value=None):
-        entry = Gtk.Entry(has_frame=False, visibility=not field.password, max_length=min(field.maxlen, 65535))
+        entry = Gtk.Entry(has_frame=False, visibility=not field.password, max_length=min(field.maxlen or 65535, 65535))
         kiteui.add_class(entry, "kite-form-live")
         entry.set_width_chars(1)
         entry.set_alignment(field.align / 2.0)
@@ -431,46 +546,39 @@ class Layer:
         """The list of a drop-down."""
         field, pop = live.field, Gtk.Popover(relative_to=live.widget, position=Gtk.PositionType.BOTTOM)
         kiteui.add_class(pop, "kite-menu")
-        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
-        kiteui.add_class(box, "kite-form-options")
-        for option in field.options:
-            words = kiteui.label(option or " ", wrap=True)
-            words.set_max_width_chars(48)
-            row = Gtk.ListBoxRow()
-            row.add(words)
-            box.add(row)
-        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_width=True, propagate_natural_height=True)
-        scroller.set_max_content_height(max(90, min(320, self.win.get_child().get_allocated_height() // 2 - 40)))
-        scroller.set_min_content_width(min(280, live.widget.get_allocated_width()))
-        scroller.add(box)
-        pop.add(scroller)
         now = self.value(field)
+        view = Choices(field.options, (now,) if isinstance(now, int) else (), False, 360)
+        kiteui.add_class(view, "kite-form-options")
+        view.get_accessible().set_name(field.words())
+        view.set_activate_on_single_click(True)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
+        scroller.set_max_content_height(max(90, min(320, self.win.get_child().get_allocated_height() // 2 - 40)))
+        view.set_size_request(max(min(280, live.widget.get_allocated_width()), view.wanted), -1)
+        scroller.add(view)
+        pop.add(scroller)
 
-        def activated(_box, row):
+        def activated(_view, path, _column):
             pop.popdown()
-            self.choose_option(live, row.get_index())
-        box.connect("row-activated", activated)
-        box.connect("key-press-event", lambda _b, e: self._jump(field, e, box))
+            self.choose_option(live, path.get_indices()[0])
+
+        def letter(_view, event):
+            at = view.get_cursor()[0]
+            n = self._begins(field, event, at.get_indices()[0] if at else -1)
+            if n is None:
+                return False
+            view.go(n)
+            return True
+        view.connect("row-activated", activated)
+        view.connect("key-press-event", letter)
         pop.connect("closed", lambda p: GLib.idle_add(lambda: (p.destroy(), False)[1]))
         scroller.show_all()
-        row = box.get_row_at_index(now if isinstance(now, int) else 0)
-        if isinstance(now, int):
-            box.select_row(row)
         pop.popup()
-        if row is not None:
-            row.grab_focus()
-
-    def _jump(self, field, event, box):
-        """A letter goes to the next option that begins with it."""
-        n = self._begins(field, event, box.get_selected_row().get_index() if box.get_selected_row() else -1)
-        if n is None:
-            return False
-        box.select_row(box.get_row_at_index(n))
-        box.get_row_at_index(n).grab_focus()
-        return True
+        view.grab_focus()
+        GLib.idle_add(lambda: (view.go(now if isinstance(now, int) else 0), False)[1], priority=GLib.PRIORITY_LOW)    # (once it has its size)
 
     @staticmethod
     def _begins(field, event, now):
+        """The next option that begins with the letter that was typed."""
         sign = chr(Gdk.keyval_to_unicode(event.keyval) or 0)
         if not sign.isalnum() or event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
             return None
@@ -484,54 +592,73 @@ class Layer:
             live.entry.grab_focus()
 
     def _list(self, pos, field):
-        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE if field.several else Gtk.SelectionMode.SINGLE,
-                          activate_on_single_click=False)
-        for option in field.options:
-            row = Gtk.ListBoxRow()
-            row.add(Gtk.Label(label=option or " ", xalign=0.0, ellipsize=Pango.EllipsizeMode.END))
-            box.add(row)
+        value = self.value(field)
+        view = Choices(field.options, value, field.several, 0)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=10)
         kiteui.add_class(scroller, "kite-form-live", "kite-form-list")
-        scroller.add(box)
+        scroller.add(view)
         scroller.show_all()
         self._look(scroller, self._letters(field), field.family, field.colour)
-        self._name(box, field)
-        value = self.value(field)
-
-        def show(chosen):
-            self.busy = True
-            box.unselect_all()
-            for n in chosen:
-                row = box.get_row_at_index(n)
-                if row is not None:
-                    box.select_row(row)
-            self.busy = False
-
-        def changed(_box):
-            if not self.busy:
-                self.fill(field, tuple(sorted(r.get_index() for r in box.get_selected_rows())))
-
-        def press(_box, event):
-            """In a list that takes several, a click adds or takes away: nobody at home knows of Ctrl."""
-            row = box.get_row_at_y(int(event.y))
-            if not field.several or event.button != 1 or row is None:
-                return False
-            (box.unselect_row if row.is_selected() else box.select_row)(row)
-            row.grab_focus()
-            return True
-        show(value)
-        box.connect("selected-rows-changed", changed)
-        box.connect("button-press-event", press)
-        first = box.get_row_at_index(value[0] if value else 0)
-        live = Live(pos, scroller, first or box, value, field)      # (a list without a row in focus takes no keys)
-        live.set = show
+        self._name(view, field)
+        view.changed = lambda chosen: self.fill(field, chosen)
+        live = Live(pos, scroller, view, value, field)
+        live.set = view.show_chosen
         return live
+
+    def _long(self, pos, field):
+        """A text no control can hold without stopping the window: a button that shows it a piece at a time."""
+        button = Gtk.Button()
+        kiteui.add_class(button, "kite-form-live", "kite-form-button")
+        value = self.value(field)
+        self._name(button, field)
+        button.get_accessible().set_description("A long text of {:,} letters. Enter shows it.".format(len(value)))
+        button.connect("clicked", lambda *_: self._show_long(field))
+        return Live(pos, button, button, value, field)
+
+    def _show_long(self, field):
+        value = self.value(field)
+        dialog = Gtk.Dialog(title=field.words(), transient_for=self.win, modal=True)
+        for words, answer in (("Empty the field", 1), ("Copy all of it", 2)):
+            dialog.add_button(words, answer)
+        kiteui.add_class(dialog.add_button("Close", Gtk.ResponseType.CLOSE), "suggested-action")
+        dialog.set_default_response(Gtk.ResponseType.CLOSE)
+        box, area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10), dialog.get_content_area()
+        box.pack_start(kiteui.label(field.words(), "kite-dialog-title", wrap=True), False, False, 0)
+        box.pack_start(kiteui.label("This text has {:,} letters. More of it comes as you scroll. It is too long to be changed here."
+                                    .format(len(value)), "kite-muted", wrap=True), False, False, 0)
+        view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, editable=False, left_margin=8, right_margin=8, top_margin=6, bottom_margin=6)
+        scroller = kiteui.lines_field(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER), view)
+        scroller.set_size_request(320, 240)
+        scroller.add(view)
+        box.pack_start(scroller, True, True, 0)
+        shown = [0]
+
+        def more(*_):
+            if shown[0] < len(value):
+                view.get_buffer().insert(view.get_buffer().get_end_iter(), value[shown[0]:shown[0] + PIECE])
+                shown[0] += PIECE
+        scroller.connect("edge-reached", lambda _s, edge: more() if edge == Gtk.PositionType.BOTTOM else None)
+        more()
+        area.set_border_width(20)
+        area.pack_start(box, True, True, 0)
+        area.show_all()
+        kiteui.dialog_look(dialog)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer == 1:
+            self.leave()
+            self.fill(field, "")
+        elif answer == 2:
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(value, -1)
+            self.win.say("Text copied")
 
     def leave(self, keep_focus=False):
         """The control goes; what is in it is kept already."""
         live, self.live = self.live, None
         if live is None:
             return
+        if live.field is not None and self.value(live.field) != live.start and not pdfform.fits(live.field, self.value(live.field)):
+            self.win.say("Not all of it fits into “%s”. Only what is seen on the page is printed" % live.field.words()[:60])
         if live.field is not None and live.field.kind in ("check", "radio", "sign"):
             self._drop(live.widget)
         else:
@@ -641,7 +768,7 @@ class Layer:
                 if n is not None:
                     self.choose_option(live, n)
                     return True
-            if kind in ("check", "radio", "sign") or kind == "combo" and not live.field.editable:
+            if isinstance(live.entry, Gtk.Button):
                 return False if k in (Gdk.KEY_space, Gdk.KEY_KP_Space, Gdk.KEY_Return, Gdk.KEY_KP_Enter) else True if arrow else None
             if k in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down) and isinstance(live.entry, Gtk.Entry):
                 return None
@@ -957,18 +1084,15 @@ class Layer:
         if spot is None:
             return False
         if live.field.kind == "list":
-            box = live.widget.get_child().get_child()
-            box = box if isinstance(box, Gtk.ListBox) else live.widget.get_child()
-            row = box.get_row_at_y(spot[1])
-            if row is not None:
-                (box.unselect_row if live.field.several and row.is_selected() else box.select_row)(row)
-                row.grab_focus()
+            at = live.entry.get_path_at_pos(*live.entry.convert_widget_to_bin_window_coords(*spot))
+            if at is not None:
+                (live.entry.turn if live.field.several else live.entry.go)(at[0].get_indices()[0])
         elif isinstance(live.entry, Gtk.TextView):
             x, y = live.entry.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, *spot)
             got = live.entry.get_iter_at_location(x, y)
             buf = live.entry.get_buffer()
             buf.place_cursor((got[1] if isinstance(got, tuple) else got) if not isinstance(got, tuple) or got[0] else buf.get_end_iter())
-        else:
+        elif isinstance(live.entry, Gtk.Entry):
             x, _y = live.entry.get_layout_offsets()
             _inside, index, trailing = live.entry.get_layout().xy_to_index((spot[0] - x) * Pango.SCALE, 0)
             text = live.entry.get_text()

@@ -76,6 +76,16 @@ def write_new(choose, write):
     return path
 
 
+def began(pid):
+    """The moment process PID began (in ticks since the computer's start, as words), None when there is none: with its
+    number a sure sign of it, as numbers are used again."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            return f.read().rsplit(b")", 1)[1].split()[19].decode()
+    except (OSError, IndexError):
+        return None
+
+
 def write_over(path, write):
     """WRITE(tmp) a file next to PATH, then rename it over PATH (keeping PATH's
     permissions), so a failed write never leaves half a file, nor a power cut
@@ -86,7 +96,7 @@ def write_over(path, write):
     if os.path.exists(path) and not os.access(path, os.W_OK):
         raise PermissionError(errno.EACCES, "The file is read-only. Save it as a copy, or change that in its "
                               "Properties in Files.", path)
-    fd, tmp = tempfile.mkstemp(prefix=".kite-save-", suffix=os.path.splitext(path)[1], dir=os.path.dirname(path) or ".")
+    fd, tmp = tempfile.mkstemp(prefix=".kite-save-%d-%s-" % (os.getpid(), began(os.getpid())), suffix=os.path.splitext(path)[1], dir=os.path.dirname(path) or ".")
     os.close(fd)
     try:
         write(tmp)
