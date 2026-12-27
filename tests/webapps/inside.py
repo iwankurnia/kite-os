@@ -289,6 +289,7 @@ try:
     say(store.state("alert1")["result"] == "asks" and window_of("alert1") is None and not is_away("alert1"), "an alert too, and nothing came up on the screen")
 
     print("== a site that takes liberties")
+    time.sleep(4)                               # (the app before it, of the same address, has gone for good)
     before = {d: sorted(os.listdir(os.path.expanduser("~/" + d))) for d in ("Desktop", "") if os.path.isdir(os.path.expanduser("~/" + d))}
     count, count_notes, front = len(windows()), len(notes()), [v["id"] for v in windows() if v.get("activated")]
     check = run("check", "bad01", "--now") if app("bad01", "/naughty", profile="default", close_after=30, sooner=False) else None

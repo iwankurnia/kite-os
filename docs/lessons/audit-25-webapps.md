@@ -86,4 +86,4 @@ Decisions on 1, 3, 4, 5, 6, 7, 8, 11, 12 and 14 are the coordinator's. Each mend
 
 **Found on the way:** a window that somebody had moved came back after a crash where it had first opened, when the browser's end was heard before its windows' (now and then on a busy computer): the shell waits a second for them now. A page's second question ("Save as") came up on the screen when its window had closed two tenths of a second earlier: a check waits two seconds after the first.
 
-**Runs:** tests/webapps/run with Brave 159.1.101.68 and the plug-ins 0.5.49: all of it. 36 mutations of the mends: 35 caught at once, the last after one more test.
+**Runs:** tests/webapps/run with Brave 159.1.101.68 and the plug-ins 0.5.49: all of it. After the new rule for messages: all but one line, which the test itself had got wrong; that part twice more, mended. 36 mutations of the mends: 35 caught at once, the last after one more test.
