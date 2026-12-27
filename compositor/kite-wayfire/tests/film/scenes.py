@@ -605,7 +605,10 @@ def hostile(s):
             what = r.randrange(28)
             if what < 4 and len(names) < 7:
                 n += 1
-                w = P.Window(s.c, f"h{seed}.{n}", (r.randrange(256), 90, 90), size=(r.randrange(60, 900), r.randrange(60, 600)))
+                if r.random() < 0.3:
+                    ask("kite-away/expect", app_id=f"h{seed}.{n}", seconds=5)
+                w = P.Window(s.c, f"h{seed}.{n}", (r.randrange(256), 90, 90), size=(r.randrange(60, 900), r.randrange(60, 600)),
+                             parent=w if r.random() < 0.2 else None, early=r.choice(["", "", "", "fullscreen", "maximized"]))
                 w.id = (s.view(w.name) or {}).get("id", 0)
                 s.windows[w.name] = w
             elif what < 6 and w:

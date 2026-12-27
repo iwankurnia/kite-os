@@ -7,7 +7,7 @@ on Debian 13, as build.sh's container does). The package Depends on
 Wayfire ABI it was built for, so a Wayfire update past 0.9 needs a rebuild
 (and a look at the API).
 
-## Windows that are away, and windows nobody sees (0.5.47, 2026-12-27)
+## Windows that are away, and windows nobody sees (0.5.48, 2026-12-27)
 
 `kite-away` (src/kite-away.cpp, kite-rest.hpp; the design is docs/WEBAPPS-SHARED.md) does two things.
 
@@ -16,13 +16,19 @@ is not minimised: it is taken off its output, out of the set of windows and out 
 Alt+Tab, the previews, the taskbar, the pointer and the keyboard have nothing to leave out, and screens can come, go,
 turn and lock without it. An expected window is taken off by its own listener for `view_mapped`, the first to run,
 so nobody places, animates, lists or focuses it. Whoever goes through all windows (`get_all_views()`) has to look at
-`get_output()`; of ours only kite-hang did not. Wayfire's part is patches/wayfire/39: its list for taskbars and its
+`get_output()`, and whoever waits for a window's end also at `view_set_output` without one (kite-hang, kite-peek,
+kite-switcher). A window is away or it is not: the full screen is only noted for one that is on no screen (patch 39), and
+one that anybody else puts on a screen is back. Wayfire's part is patches/wayfire/39: its list for taskbars and its
 idle inhibitors go by the output, `list-views` says `"away"`, and closing asks the plug-ins first
 (`kite::away::close_request_signal`). A window that is put away closes, as far as one can see (kite-animate's ghost: a
-picture of it, as the window has left the scene), and opens when it comes back.
+picture of it, as the window has left the scene), and opens when it comes back. Of the windows with a kept app id only
+the app's own is put away (`own_t`): a page's pop-outs have the same id, and close.
+
+**Back and Reload** on a web app's bar are keys for the page. A menu of the page is closed first; while a question is open
+over the page they are greyed.
 
 **Nobody sees it.** Windows that are minimised or away for a second are told that they are suspended (xdg-shell 6).
-One that is seen again is told at once, and is shown when it has drawn anew, 200 ms at the most (`fresh_t` in
+One that is seen again is told at once, and is shown when it has drawn anew, 100 ms at the most (`fresh_t` in
 kite-away-rules.hpp): kite-animate holds the first step of its movement. The first picture handed in is not the new
 one: Brave has up to three from before waiting, which one saw for 60 ms until now. It gets its turns at once instead
 of one a frame, so they are through in 5 ms.

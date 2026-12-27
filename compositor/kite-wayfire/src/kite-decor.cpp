@@ -53,6 +53,7 @@
 // window's own shadow does).
 #include "kite-phone-back.hpp"
 #include "kite-hang-mark.hpp"
+#include "kite-menus.hpp"
 #include "kite-pen.hpp"
 #include "kite-preview.hpp"
 #include "kite-touch-mark.hpp"
@@ -315,6 +316,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         with_web   = is_web_app(view);
         view->connect(&on_title);
         view->connect(&on_app_id);
+        wf::get_core().connect(&on_question);
+        wf::get_core().connect(&on_answer);
         view->connect(&on_activated);
         view->connect(&on_tiled);
         update_size_state();
@@ -689,6 +692,81 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         return !v->parent && kite_web_icon::page_window(v->get_app_id());
     }
 
+    // A question is open over the page ("Leave?", a file to choose): it has the
+    // keyboard, and the page waits for it. Back and Reload are greyed.
+    bool asks() const
+    {
+        auto v = view.lock();
+        return with_web && v && std::any_of(v->children.begin(), v->children.end(), [] (auto& c) { return c->is_mapped(); });
+    }
+
+    bool greyed(button_t b) const
+    {
+        return ((b == button_t::PAGE_BACK) || (b == button_t::RELOAD)) && asks();
+    }
+
+    wf::signal::connection_t<wf::view_mapped_signal> on_question = [this] (wf::view_mapped_signal *ev)
+    {
+        question_changed(ev->view);
+    };
+    wf::signal::connection_t<wf::view_unmapped_signal> on_answer = [this] (wf::view_unmapped_signal *ev)
+    {
+        question_changed(ev->view);
+    };
+
+    void question_changed(wayfire_view changed)
+    {
+        auto dialog = wf::toplevel_cast(changed);
+        if (with_web && dialog && dialog->parent && (dialog->parent.get() == view.lock().get()))
+        {
+            mark_dirty();
+            damage_bar();
+        }
+    }
+
+    // Back and Reload are keys for the page (kite-app-key.hpp). One of its menus
+    // that is open has the keyboard: it is closed first, and the key goes when
+    // the page has the keyboard back.
+    wf::wl_timer<true> key_later;
+    void page_key(wayfire_toplevel_view v, uint32_t key)
+    {
+        if (asks())
+        {
+            return;
+        }
+
+        // (the press on the bar has made it the window in front; asked for all the same, so that the key finds it)
+        const int menus = kite::close_menus(v);
+        wf::get_core().default_wm->focus_raise_view(v);
+        if (!menus)
+        {
+            kite::press_app_key(v, key, true);
+            return;
+        }
+
+        key_later.disconnect();
+        key_later.set_timeout(20, [this, key, tries = 0] () mutable
+        {
+            auto v = view.lock();
+            if (!v || !v->is_mapped() || asks() || (++tries > 25))
+            {
+                return false;
+            }
+
+            if (!kite::menus_of(v.get()).empty())
+            {
+                return true;
+            }
+
+            if (wf::get_core().seat->get_active_view().get() != v.get())
+            {
+                wf::get_core().seat->focus_view(v.get());
+            }
+
+            return !kite::press_app_key(v.get(), key, true);
+        });
+    }
+
     bool with_back = false;     // a KiteOS Phone window: Back at the bar's left, the fit switch
     bool phone_size = false;    // ... and the app kept at the phone's size (else it follows the window)
     bool with_fit = false;      // ... and the fit switch (not on the phone's own screen, mirrored)
@@ -998,9 +1076,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
           case button_t::PAGE_BACK:
           case button_t::RELOAD:
-            // The press on the bar has made it the window in front; asked for all the same, so that the key finds it.
-            wf::get_core().default_wm->focus_raise_view(v);
-            kite::press_app_key(v, (was == button_t::RELOAD) ? KEY_REFRESH : KEY_BACK);
+            page_key(v, (was == button_t::RELOAD) ? KEY_REFRESH : KEY_BACK);
             break;
 
           case button_t::FULLSCREEN:
@@ -1141,7 +1217,8 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
         {
             const button_t b = left_button(i);
             const auto box   = left_box(i);
-            if ((hovered == b) || (pressed == b))
+            const bool off   = greyed(b);
+            if (!off && ((hovered == b) || (pressed == b)))
             {
                 const double much = (pressed == b) ? 0.09 : 0.06;
                 kite::preview::set_ink(cr, bg, much, much);
@@ -1149,7 +1226,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
                 cairo_fill(cr);
             }
 
-            draw_glyph(cr, b, box, fg);
+            draw_glyph(cr, b, box, off ? wf::color_t{fg.r, fg.g, fg.b, fg.a * 0.36} : fg);
         }
 
         // Title, semi-bold in the middle of the bar as KiteOS's and GTK's own
@@ -1200,7 +1277,7 @@ class frame_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
 
         for (int i = 0; i < left_count(); i++)
         {
-            if ((left_button(i) == hovered) || (left_button(i) == pressed))
+            if (!greyed(left_button(i)) && ((left_button(i) == hovered) || (left_button(i) == pressed)))
             {
                 const auto box = left_box(i);
                 cairo_rectangle(cr, box.x, box.y, box.width, box.height);

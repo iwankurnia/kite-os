@@ -59,9 +59,10 @@ def test_the_two_sides_of_the_patch_know_each_other():
     patch = "".join(read(p) for p in glob.glob(os.path.join(ROOT, "patches", "wayfire", "39-*.patch")))
     added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
 
-    def struct(text):
-        return re.sub(r"\s+", " ", re.search(r"struct close_request_signal\s*\{.*?\};", text, re.S).group(0))
-    assert struct(mark) == struct(added)
+    def struct(name, text):
+        return re.sub(r"\s+", " ", re.search(r"struct %s\s*\{.*?\};" % name, text, re.S).group(0))
+    for name in ("close_request_signal", "attention_signal"):
+        assert struct(name, mark) == struct(name, added)
     assert re.search(r"namespace kite\s*\{\s*namespace away", added)
     knows = re.search(r'CORE_KNOWS = "([^"]+)"', mark).group(1)
     assert '"%s"' % knows in added
@@ -71,4 +72,4 @@ def test_the_two_sides_of_the_patch_know_each_other():
 def test_the_build_carries_both():
     assert re.search(r'"wayfire\|0\.9\.0-5\|(\d+)\|', read(ROOT, "scripts", "build-patched.sh")).group(1) >= "5"
     version = re.search(r"version: '([\d.]+)'", read(SRC, "meson.build")).group(1)
-    assert tuple(map(int, version.split("."))) >= (0, 5, 47)
+    assert tuple(map(int, version.split("."))) >= (0, 5, 48)

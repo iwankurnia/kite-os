@@ -231,7 +231,8 @@ class Part:
 
 
 class Window(Surface):
-    def __init__(self, client, name, rgb=(90, 90, 90), app_id=None, size=(480, 320), picture=None, parent=None):
+    def __init__(self, client, name, rgb=(90, 90, 90), app_id=None, size=(480, 320), picture=None, parent=None, early="", decorated=False):
+        """EARLY: "fullscreen" or "maximized", asked for before the first commit. DECORATED: KiteOS draws its title bar."""
         super().__init__(client, name)
         self.rgb, self.free, self.picture = rgb, size, picture or app
         self.xs = client.wm.get_xdg_surface(self.surface)
@@ -245,6 +246,13 @@ class Window(Surface):
         self.top.set_app_id(app_id or name)
         if parent:
             self.top.set_parent(parent.top)
+        if early == "fullscreen":
+            self.top.set_fullscreen(None)
+        elif early == "maximized":
+            self.top.set_maximized()
+        self.bar = client.decorations.get_toplevel_decoration(self.top) if decorated else None
+        if decorated:
+            self.bar.set_mode(2)
         self.serial = None
         self.surface.commit()
         client.sync()
@@ -274,6 +282,8 @@ class Window(Surface):
             self.draw(self.picture(w, h, self.rgb))
 
     def gone(self, sync=True):
+        if self.bar:
+            self.bar.destroy()
         self.top.destroy()
         self.xs.destroy()
         super().gone(sync)

@@ -50,6 +50,14 @@ struct close_request_signal
     bool carried_out = false;
 };
 
+/** Emitted on core when a program asks for its window to come to the front and
+ *  nobody has clicked for that (patch 39 again): it wants to be looked at.
+ *  Brave does so for a page's alert(), which stops the page. */
+struct attention_signal
+{
+    wayfire_view view;
+};
+
 /** Emitted on core right before a window is put away, while it is still on its
  *  screen, and right after it is back on one, before anything is drawn. */
 struct going_signal
