@@ -27,5 +27,5 @@ fi
 git ls-files -co --exclude-standard -z | (while IFS= read -r -d '' f; do [ -e "$f" ] || [ -L "$f" ] && printf '%s\0' "$f"; done) |
     tar --null -T - -cf - |
     nice "$engine" run --rm -i --network none --name "kite-tests-$$" "$tag" bash -c '
-        mkdir /work && cd /work && tar xf - && git init -q . && git config --global --add safe.directory /work &&
+        useradd -m -s /bin/bash kiteperson; mkdir /work && cd /work && tar xf - && git init -q . && git config --global --add safe.directory /work &&
         git -c user.name=t -c user.email=t@localhost add -A && exec "$@" </dev/null' _ "$@"
