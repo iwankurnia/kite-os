@@ -58,6 +58,7 @@
 
 #include "kite-away-mark.hpp"
 #include "kite-beat.hpp"
+#include "kite-menus.hpp"
 #include "kite-easing.hpp"
 
 // -DKITE_ANIMATE_VERBOSE logs every animation's start and end (for the rig).
@@ -247,6 +248,12 @@ class window_animation_t : public wf::custom_data_t
         return !finished && (kind == kind_t::MINIMIZE);
     }
 
+    // A pop-up that comes back with its WINDOW waits for that as well.
+    void wait_with(wayfire_view window)
+    {
+        with = window->weak_from_this();
+    }
+
     // The pose the animation is heading for.
     pose_t target() const
     {
@@ -260,6 +267,7 @@ class window_animation_t : public wf::custom_data_t
 
   private:
     std::shared_ptr<wf::view_interface_t> view;
+    std::weak_ptr<wf::view_interface_t> with;
     beats_t& beats;
     std::function<void(wayfire_view)> done;
     std::shared_ptr<wf::scene::view_2d_transformer_t> transformer;
@@ -321,7 +329,8 @@ class window_animation_t : public wf::custom_data_t
             return;
         }
 
-        if ((kind == kind_t::SHOW) && view->has_data(kite::away::WAKING))
+        auto window = with.lock();
+        if ((kind == kind_t::SHOW) && (window ? window : view)->has_data(kite::away::WAKING))
         {
             // Nobody saw it, so it did not draw: not before it has (nothing is
             // shown yet, a movement begins at no opacity).
@@ -826,6 +835,14 @@ class kite_animate_t : public wf::plugin_interface_t, private wf::per_output_tra
     wf::signal::connection_t<kite::away::back_signal> on_back = [this] (kite::away::back_signal *ev)
     {
         animate(ev->view, kind_t::SHOW, hidden_pose(clamped_start_scale()), pose_t{}, open_duration);
+        for (auto& popup : kite::popups_of(ev->view, false))
+        {
+            animate(popup.get(), kind_t::SHOW, hidden_pose(1.0), pose_t{}, open_duration);
+            if (auto anim = animation_of(popup.get()))
+            {
+                anim->wait_with(ev->view);
+            }
+        }
     };
 
     /** kite-away takes one off the screen. */

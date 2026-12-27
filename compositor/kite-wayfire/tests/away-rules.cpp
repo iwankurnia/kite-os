@@ -70,8 +70,6 @@ int main()
     own.is("a", 9);
     check("one that is expected, or named, takes its place", own.owns("a", 9) && !own.owns("a", 8));
 
-    check("its first request is its own", !focus_brings_back(0) && !focus_brings_back(2999));
-    check("a click on its notification", focus_brings_back(3000));
     // Seen again. Brave: three old pictures at once, then a new one
     fresh_t brave(1000);
     check("an old one", !brave.handed_in(1002, false, true));
@@ -94,5 +92,8 @@ int main()
     check("before it has heard nothing counts", !slow.handed_in(1010, false, true) && !slow.handed_in(1050, false, true));
     slow.handed_in(1090, true, false);
     check("never later than that", slow.deadline() == 1100);
+    check("put away a moment ago, it asks", asks_for_somebody(false, 0));
+    check("a new window that was expected does not mean it", !asks_for_somebody(true, 0) && !asks_for_somebody(true, 499));
+    check("and then it does", asks_for_somebody(true, 500));
     return failed ? 1 : 0;
 }

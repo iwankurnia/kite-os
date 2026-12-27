@@ -1,5 +1,5 @@
 project('kite-wayfire', 'c', 'cpp',
-    version: '0.5.48',
+    version: '0.5.49',
     license: 'MIT',
     meson_version: '>=0.60.0',
     default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=2', 'buildtype=release'])
@@ -49,7 +49,7 @@ shared_module('kite-place', 'src/kite-place.cpp', xdg_shell_header,
     install: true,
     install_dir: plugin_dir)
 
-shared_module('kite-animate', 'src/kite-animate.cpp',
+shared_module('kite-animate', 'src/kite-animate.cpp', xdg_shell_header,
     dependencies: place_deps,
     cpp_args: place_args,
     install: true,
