@@ -264,6 +264,7 @@ def test_moving_to_another_profile_says_what_happens(window):
     assert turn(15, lambda: store.load("mail1")["profile"] not in ("default", one["id"]))
     assert [p["name"] for p in store.profiles()] == ["Family", "Work"]
     page.profile.combo.set_active_id("default")
+    page.refresh()                                                      # a file has changed while its windows close
     assert turn(15, lambda: store.load("mail1")["profile"] == "default") and store.load("mail1")["brave"] == "Default"
 
 

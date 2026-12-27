@@ -750,7 +750,7 @@ def make_app():
     class AppPage(Gtk.Box):
         def __init__(self, window, app):
             super().__init__(orientation=Gtk.Orientation.VERTICAL)
-            self.window, self.app, self.checking, self.filling = window, app, False, False
+            self.window, self.app, self.checking, self.filling, self.moving = window, app, False, False, False
             self.folder = tempfile.mkdtemp(prefix="kite-webapps-")
             self.connect("destroy", lambda *_: shutil.rmtree(self.folder, ignore_errors=True))
             self.picture = picture_of(app, 64)
@@ -931,7 +931,15 @@ def make_app():
                 title, text, ok = words.move(app, to) if to != "new" else words.move(app, self.profile.name(), new=True)
                 if kiteui.confirm(self.window, title, text, ok=ok):
                     more = {"brave": brave.person_in_use()} if to == store.DEFAULT else {}
-                    self.window.start("stop", app["id"], done=lambda *_: self.set(profile=self.profile.get(), **more))
+                    self.moving = True          # (a file that changes meanwhile must not set the choice back)
+                    self.profile.set_sensitive(False)
+
+                    def stopped(*_):
+                        self.moving = False
+                        if self.get_parent() is not None:
+                            self.profile.set_sensitive(True)
+                            self.set(profile=self.profile.get(), **more)
+                    self.window.start("stop", app["id"], done=stopped)
                     return
             self.profile.new = None
             self.profile.set(app["profile"])
@@ -951,7 +959,7 @@ def make_app():
             self.app = app
             if self.lasts.get_active_id() != str(app["close_after"]):
                 self.fill_lasts()
-            if self.profile.active != "new" and self.profile.active != app["profile"]:
+            if not self.moving and self.profile.active != "new" and self.profile.active != app["profile"]:
                 self.profile.set(app["profile"])
             self.signed.set_subtitle(words.said_of(app["profile"]))
             self.cookies.set_visible(app["profile"] == store.DEFAULT)
