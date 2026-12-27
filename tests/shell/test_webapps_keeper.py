@@ -1371,6 +1371,15 @@ def test_a_message_of_one_of_two_apps_of_a_site(world, messages):
         assert messages("office.example.org", doubtful) == ("cal01", False, "office.example.org"), doubtful
 
 
+def test_one_that_has_just_closed_counts_only_when_there_is_no_other(world, messages):
+    mail, calendar = world.map("mail1"), world.map("cal01")
+    world.close(calendar)
+    assert messages("office.example.org", "Lunch?") == ("mail1", True, "Mail")
+    world.go(1)
+    world.close(mail)
+    assert messages("office.example.org", "Lunch?")[0] == "mail1"       # the last that went
+
+
 def test_a_profile_with_the_window_of_one_app_only(world, messages):
     world.map("gmail", pid=600)
     assert messages("mail.example", pid=600) == ("gmail", True, "Chat")                          # where its page was led on to

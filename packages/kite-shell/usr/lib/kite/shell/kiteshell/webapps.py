@@ -157,7 +157,13 @@ def of_message(pid, address, words=""):
     it may be from several), or None: it stays the browser's."""
     if not is_any() or _part is None or _part.keeper is None:
         return None
-    app, sure, same = senders(_part.keeper.windows_of(pid), address, words)
+    there = _part.keeper.world.windows_of(pid)
+    app, sure, same = senders(there, address, words)
+    for gone in _part.keeper.just_gone(pid) if not same else ():
+        found = senders([gone], address)
+        if found[2]:                            # its last ones are still on their way
+            app, sure, same = found[0], senders(there + [gone], address)[1], found[2]
+            break
     if not sure:
         for other in same:                      # (a check that is made just now hears that there was one)
             _part.keeper.count(other["id"])
@@ -818,11 +824,10 @@ class Keeper:
                 self.world.start([self.store.PROGRAM, "open", ident], lambda _code: None)
         self.after(CLICK / 1000, then)
 
-    def windows_of(self, pid):
-        """[(app id, title)] that a message of the browser PID may be from: those that are there, and those that went a
-        moment ago (a check closes its window while its last messages are on their way)."""
+    def just_gone(self, pid):
+        """[(app id, title)] of the apps' windows of the browser PID that closed a moment ago, the last one first."""
         now = self.world.steady()
-        return self.world.windows_of(pid) + [(v["app_id"], v["title"]) for t, v in self.recent if v["pid"] == pid and now - t < LOST + NEW]
+        return [(v["app_id"], v["title"]) for t, v in reversed(self.recent) if v["pid"] == pid and now - t < LOST + NEW]
 
     def is_alone(self, view):
         """Has its browser windows of this app only, or at least of no other that could show the same site?"""
