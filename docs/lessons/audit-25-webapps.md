@@ -163,3 +163,29 @@ Real accounts; a Brave that stands still by itself; what real sites ask, and whe
 
 **Runs (28 December, d64b2b42):** the whole of tests/webapps/run with Brave 159.1.101.68 and the plug-ins 0.5.49: 83 of 83, nothing changed after it but these lines. Notify, Web Apps, taskbar, checkin and quick settings' tests: 499. 23 mutations of the mends: 22 caught at once, the last after its test was made sharper. The whole suite was not run.
 Learnt for such runs: a desk that nobody touches locks its own screen after ten minutes and then takes no keys; one command inside a desk has ten minutes; Brave asks questions of its own after crashes, and with two tabs.
+
+# Last check (28 December 2026, by the auditor, at d64b2b42 with the plug-ins 0.5.49)
+
+Only what had changed, with the real Brave. **Nothing stands in the way of the release.**
+
+| # | Seen now |
+|---|---|
+| 7, 24 | hold: "Relaunch" eight times, away each time (on a busy laptop: the new windows came later than the half second in which it had failed). "Restore": the second windows are there for a moment, then closed |
+| 22 | holds: "forever", Allow; Brave ended and there again: no question, messages come. The sentences follow Brave's question word for word |
+| 23 | holds, both ways: a stopped Brave is not asked at all; and with that look taken out, our start is over after 10 s, nothing of it left, Brave there after 26 s and with its two tabs when it goes on |
+| 25 | holds: the first slow pop-out after a crash stays |
+| 26 | holds: the first click opens it |
+| 27 | holds. A message that is surely the app's noted "allowed" by itself |
+| 28 | the dead page is noticed; in the first seconds a heavier tab was still taken for the page (laptop at a load of 11), so the app was made anew once for nothing. Low, no harm |
+| 29, 30 | hold: only WhatsApp comes; a window with something typed in it stays away in Battery saver |
+| 31, 32, 33 | by reading |
+
+**Permissions in further profiles:** written for the app's own origin only (with its port), and not while that Brave runs: a second app added meanwhile asks as in Default. There again after Clear; what a person has blocked stays blocked; moved to Default, the app asks anew, and nothing is written there. Two starts at the same moment could still cross (by reading; the site would ask then).
+
+**The first ten minutes:** one app in Default and one in "Work", both "Stay connected", added in the window. Default asks for one step, "Work" for none; for the second account the free profile was chosen by itself; both told their messages under their own names, also after both Braves had ended. (The site of the test could not be looked up, so names and icons of the real WhatsApp were not seen again.)
+
+Small, for later:
+- 34: a new profile called as one that is there already is shown as "Work (new)" while adding, names the app "… (Work)", and is then "Work 2".
+- 35: the address of an app is changed to another site: it still counts as allowed (by reading; its first question tells).
+
+**Not proved:** as before, real accounts and sites, and a Brave that stands still by itself.
