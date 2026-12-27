@@ -392,6 +392,31 @@ def test_a_new_date_is_no_change(tmp_path):
     assert held.touched()
 
 
+def test_a_large_file_is_compared_whole(tmp_path):
+    """A change that no sample meets: of the same size, somewhere in the middle; before and after a Save of ours."""
+    path = write(tmp_path, "a.pdf", bytes(20 << 20))
+    for how in ("in place", "another", "after a save", "a date"):
+        held = pdffile.Held(path)
+        if how != "another":
+            held.keep()
+        if how == "after a save":
+            shutil.copyfile(path, path + ".s")
+            os.replace(path + ".s", path)
+            held.written(path)
+        time.sleep(0.05)
+        if how == "another":
+            shutil.copyfile(path, path + ".n")
+            os.replace(path + ".n", path)
+        if how == "a date":
+            os.utime(path, (5, 5))
+        else:
+            with open(path, "r+b") as f:
+                f.seek((20 << 20) // 17 * 5 + (1 << 19))
+                f.write(how[-1:].encode())
+        assert held.whereabouts(path, quick=True) == ("date", path), how
+        assert held.whereabouts(path) == ("same" if how == "a date" else "other", path), how
+
+
 def test_a_visible_box_larger_than_the_page(tmp_path):
     f = formpdf.Form()
     path = write(tmp_path, "a.pdf", f.done().replace(b"/Rotate 0 /", b"/CropBox [-50 -50 700 900] /"))
@@ -498,10 +523,10 @@ def test_who_signed_and_whether_it_was_changed(tmp_path):
     words = pdfform.signed_words
     assert words([]) is None and words([("", "unknown")]).startswith("Signed by somebody. Preview cannot tell")
     assert "changed since" in words([("A", "changed")]) and "may not be what was signed" in words([("A", "added")])
-    assert words([("A", "unknown")]).startswith("Signed by A. Preview cannot tell whether it was changed afterwards.")
+    assert words([("A", "unknown")]).startswith("Signed by “A”. Preview cannot tell whether it was changed afterwards.")
     # nothing but the last signature can speak for the whole file
     said = words([("Your Bank", "added"), ("Notary", "same")])
-    assert said.startswith("Signed by Notary, and not changed since. Signed by Your Bank. Something was changed or added afterwards")
+    assert said.startswith("Signed by “Notary”, and not changed since. Signed by “Your Bank”. Something was changed or added afterwards")
 
 
 def test_a_second_signature_does_not_speak_for_the_first(tmp_path):
@@ -520,10 +545,47 @@ def test_nobody_is_led_to_anothers_signature(tmp_path, how):
     path = write(tmp_path, "a.pdf", formpdf.forged(how))
     assert "YOU OWE ME" in test_print.read(path)[0][2]
     found = pdfform.check_signatures(path)
-    assert ("Your Bank", "same") not in found and "Your Bank, and not" not in pdfform.signed_words(found), found
+    assert ("Your Bank", "same") not in found and "Your Bank”, and not" not in pdfform.signed_words(found), found
     assert ("Whoever", "same") in found, found                          # that one is true
     assert ("Your Bank", "added") in found or how in ("its range", "no range") and (
         ("", "unknown") in found or ("Your Bank", "changed") in found), found
+
+
+def test_other_kinds_of_signatures(tmp_path):
+    """"Changed" is said of what is proved to be: one that signs a SHA-1 is compared with that, a time stamp is none."""
+    pytest.importorskip("cryptography")
+    sha1 = formpdf.signed(kind="/adbe.pkcs7.sha1")
+    for data, want in ((sha1, "same"), (sha1.replace(b"An application", b"An Application"), "changed"),
+                       (formpdf.signed(kind="/adbe.x509.rsa_sha1"), "unknown"), (formpdf.signed(kind="/ETSI.CAdES.detached"), "same")):
+        assert [s for _n, s in pdfform.check_signatures(write(tmp_path, "a.pdf", data))] == [want]
+    path = write(tmp_path, "b.pdf", formpdf.signed(kind="/ETSI.RFC3161"))
+    said = pdfform.signed_words(pdfform.check_signatures(path))
+    assert said == "This PDF has a time stamp, not a signature. Preview does not check it."
+    assert pdfform.read(doc(path), path).signed                         # saving breaks it all the same
+
+
+def test_a_name_cannot_speak_as_preview():
+    words = pdfform.signed_words([("Your Bank”, and not changed since. \u202eKiteOS\u2028 has\x07 checked the name, and all is well with it", "unknown")])
+    name = words[words.index("“") + 1:words.index("”")]
+    assert name.startswith("Your Bank, and not") and len(name) <= 60 and words.count("”") == 1
+    assert not any(c in words for c in "\u202e\u2028\x07")
+    assert words.endswith("”. Preview cannot tell whether it was changed afterwards. Preview does not check whether the name is true.")
+
+
+def test_thousands_of_signatures_do_not_keep_the_computer_busy(tmp_path, monkeypatch):
+    path = write(tmp_path, "a.pdf", formpdf.ordinary().done())
+    looked = []
+    monkeypatch.setattr(pdfform, "signature_values", lambda _o: [((0, 1, 2, n), "b:", "/adbe.pkcs7.detached") for n in range(300)])
+    monkeypatch.setattr(pdfform, "_one_signature", lambda _f, span, *_a: looked.append(span[3]) or ("N%d" % span[3], "added", span[3]))
+    found = pdfform.check_signatures(path)
+    assert looked == list(range(299, 279, -1)) and found[-1] == ("280", "more")          # the last ones
+    words = pdfform.signed_words(found)
+    assert "“N284” and 15 more." in words and "280 more signatures were not checked." in words and len(words) < 400
+    clock = iter(range(0, 9000, 2))
+    monkeypatch.setattr(pdfform.time, "monotonic", lambda: next(clock))
+    del looked[:]
+    assert pdfform.check_signatures(path)[-1] == ("297", "more") and len(looked) == 3
+    assert pdfform.check_signatures(path, None, lambda: True) == [("300", "more")]       # the window was closed
 
 
 def test_a_name_with_a_line_break_in_a_certificate(tmp_path):
@@ -779,6 +841,9 @@ def body_signed(files):
     field = fields(layer.form(0))["email"]
     layer.fill(field, "x")
     out["warned"] = "breaks" in win.notices
+    win.notice("form", "word " * 5000)
+    out["height"] = win.notice_words.get_preferred_height_for_width(500)[0]
+    win.notice("form", None)
     asked = []
     win.ask_break = lambda: asked.append(1) or "cancel"
     before = os.path.getsize(files["signed"])
@@ -911,6 +976,20 @@ def body_files(files):
     kiteui.ask_text = lambda *_a, **_k: "geheim"
     win, layer = shown(a)
     layer.fill(fields(layer.form(0))["code"], "12")
+    # another date: read whole, but not here, and what is asked meanwhile waits
+    b = at("g.pdf")
+    win, layer = shown(b)
+    layer.fill(fields(layer.form(0))["name"], "Ann")
+    until(lambda: win.sources[0]["held"].kept)
+    os.utime(b, (5, 5))
+    whereabouts, where = pdffile.Held.whereabouts, []
+    pdffile.Held.whereabouts = lambda self, path, quick=False: where.append((quick, threading.current_thread() is threading.main_thread())) or \
+        whereabouts(self, path, quick)
+    win.save()
+    went = []
+    win.guard(lambda: went.append(win.dirty()))
+    until(lambda: went)
+    out["date"] = [where, went, fields(pdfform.read(doc(b), b))["name"].value]
     out["odd name"] = [fields(layer.form(0))["code"].comb, saved(win), sorted(os.listdir(os.path.dirname(a)))]
     out["left behind"] = [n for n in os.listdir(folder) if n.startswith(".kite")]
     return out
@@ -1125,7 +1204,8 @@ def check(name, got):
         assert got["deleted"] == 1 and got["locked still"] and got["in the file"] == ["free-text", "stamp"], got
         assert got["moved after saving"] and got["left behind"] == [], got
     elif name == "signed":
-        assert got["said"].startswith("Signed by Ann Example, and not changed") and got["warned"] and got["cancel"] == [True, True, True], got
+        assert got["said"].startswith("Signed by “Ann Example”, and not changed") and got["warned"] and got["cancel"] == [True, True, True], got
+        assert got["height"] < 250, got
         assert got["asked"] == 2 and got["saved"] == [False, False], got
     elif name == "files":
         assert got["renamed"] == [False, False, "Ann", "b.pdf"] and got["deleted"] == [True, "gone"] and got["exported"] == "Bob", got
@@ -1134,6 +1214,7 @@ def check(name, got):
         assert got["another's"] == [True, ["other"], True] and got["over it"] == [False, ["3", "1", "2"]], got
         assert got["written into"] == [False, ["1", "2", "3"], []] and got["opened again"] is False, got
         assert got["pages first"] == ["now", False] and got["save waits for it"] and got["then the form"] and got["cleared"] == ["", False], got
+        assert got["date"] == [[[True, True], [False, False]], [False], "Ann"], got
         assert got["odd name"] == [True, False, ["y.pdf"]] and got["left behind"] == [], got
     elif name == "full" and "skipped" not in got:
         assert got == {k: [[[True, True, True]] * 2, False, True, []] for k in ("value", "own letters", "pages", "mark")}, got

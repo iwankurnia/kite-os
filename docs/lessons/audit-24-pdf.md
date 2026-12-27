@@ -258,3 +258,12 @@ through too. Mend: the name in quotation marks (“…”), without control and 
 **38. (very rare) A change by another program in the middle of a PDF above 8 MB, of the same size and outside the sixteen places, is overwritten without a question** (117 MB, in place and as a new file). A program that saves a PDF anew changes its size, or the table and /ID at its end, which are looked at: only a tool
 that patches bytes gets by. No reason to wait. It costs nothing to close, though: what was opened is held, so when size is the same and the date is not, compare the two files whole at Save (117 MB: 0.3 s from this disk, 295 MB: 0.8 s); nothing has to be read at opening. For a file changed in place whose copy was
 not made, the places stay.
+
+### What became of 35 to 38
+
+All four mended in the commit "Audit 24: 35 to 38"; each mend was taken out once and its test failed.
+
+- **35.** "Changed" only for the two detached kinds, and only when the signature names a digest that can be compared; `adbe.pkcs7.sha1` is compared with the SHA-1 inside it; all other kinds "cannot tell". A time stamp alone: "This PDF has a time stamp, not a signature. Preview does not check it."
+- **36.** Names in quotation marks, without control, direction and line signs and without quotation marks of their own, 60 letters at most; the line takes no markup.
+- **37.** The last 20 signatures, none begun after 5 seconds or once the window is closed; five names and "15 more"; "280 more signatures were not checked."; eight lines at most, the whole in its tooltip.
+- **38.** Another date and the same size at Save: compared whole, on a thread, also after a Save of ours. **Stays** for a file that was written into and of which no copy could be made (no room): there the sixteen places are what is known.

@@ -2562,6 +2562,9 @@ def make_app():
             self.notice_button = kiteui.pill_button("Save a copy…", compact=True)
             self.notice_button.connect("clicked", lambda *_: self.export_dialog())
             self.notice_button.set_no_show_all(True)
+            self.notice_words.set_lines(8)                      # whatever a file says of itself: never a window full of it
+            self.notice_words.set_ellipsize(Pango.EllipsizeMode.END)
+            kiteui.tooltip_when_cut(self.notice_words)
             self.notice_words.set_width_chars(20)               # (else it asks for the height of one word a line)
             bar.pack_start(kiteui.Reflow(self.notice_words, self.notice_button, lead_room=360), True, True, 0)
             close = kiteui.round_button("window-close-symbolic", "Close")
@@ -3625,7 +3628,8 @@ def make_app():
         def about_signatures(self):
             """Who signed the file, and whether it was changed since."""
             path, password, token = self.path, self.sources[0]["password"], self.token
-            kiteui.run_async(lambda: pdfform.signed_words(pdfform.check_signatures(path, password)),
+            kiteui.run_async(lambda: pdfform.signed_words(pdfform.check_signatures(
+                path, password, lambda: self.gone or token != self.token)),
                              lambda words: self.notice("signed", words) if token == self.token and not self.gone else None)
 
         def can_mark(self):
@@ -4219,9 +4223,9 @@ def make_app():
                     app.release()
             kiteui.run_async(work, lambda result: end(done, result), lambda e: end(failed, e))
 
-        def save(self, then=None, over=False):
+        def save(self, then=None, over=False, settled=None):
             """Save in place, then THEN() (at once when there is nothing to write). OVER: whatever is in its place now
-            may go, that was asked already."""
+            may go, that was asked already. SETTLED: what whereabouts() said, when it had to read the file."""
             if self.writing is not None:
                 if then is not None or self.hist().state != self.writing_state:       # (Ctrl+S twice: once is enough)
                     self.writing.append(lambda: self.save(then, over))
@@ -4246,7 +4250,19 @@ def make_app():
                     return
                 self.break_it = True
             if self.kind == "pdf" and not over:
-                what, where = self.sources[0]["held"].whereabouts(self.path)
+                held, path = self.sources[0]["held"], self.path
+                what, where = settled or held.whereabouts(path, quick=True)
+                if what == "date":                              # compared whole, aside; what is asked meanwhile waits for it
+                    self.writing, token = [], self.token
+
+                    def read(got):
+                        waiting, self.writing = self.writing, None
+                        if token == self.token and not self.gone:
+                            self.save(then, settled=got)
+                            for do in waiting:
+                                do()
+                    kiteui.run_async(lambda: held.whereabouts(path), read, lambda e: read(("other", path)))
+                    return
                 if what == "moved":                             # renamed, or put into another folder: it is saved there
                     self.path, self.files = where, [where]
                 elif what != "same":
