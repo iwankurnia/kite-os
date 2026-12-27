@@ -599,10 +599,11 @@ def _files_view(names, mode="icons"):
     view = FolderView(mode)
     view.load(folder)
     ctx = GLib.MainContext.default()
-    for _ in range(400):
+    import time
+    end = time.monotonic() + 15             # by the clock: the folder is read beside, however busy the computer is
+    while time.monotonic() < end and (view.loading or len(view.filter) != len(names)):
         ctx.iteration(False)
-        if not view.loading and len(view.filter) == len(names):
-            break
+        time.sleep(0.002)
     # shown once loaded: an off-screen window lays its view out when it is
     # shown (its frame clock does not tick later)
     win = Gtk.OffscreenWindow()
@@ -612,6 +613,9 @@ def _files_view(names, mode="icons"):
     view._show_page()            # its layout's page (a stack shows only a visible child)
     for _ in range(50):
         ctx.iteration(False)
+    while time.monotonic() < end and names and _centre(view, len(names) - 1)[2] <= _centre(view, 0)[2] and mode != "icons":
+        ctx.iteration(False)                # until its rows have their places
+        time.sleep(0.002)
     opened = []
     view.connect("activated", lambda _v, path: opened.append(os.path.basename(path)))
     return view, win, opened
