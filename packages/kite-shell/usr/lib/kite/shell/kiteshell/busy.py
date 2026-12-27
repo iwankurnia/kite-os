@@ -6,6 +6,7 @@ The compositor's plug-in kite-busy does it; here it is told what is opened:
     token = busy.begin(info, "kite-files")      a Gio.AppInfo, or its name, or both
     busy.process(token, pid)                    whose window it may be as well
     busy.end(token)                             it did not start
+    busy.tray(pid)                              it has an icon in the tray, which may be all there is of it
     busy.program("/usr/bin/kite-settings", pid) a program of our own: only when it is an app
 
 Nobody calls these but kiteshell.appscope, through which everything that is
@@ -21,7 +22,7 @@ asked once what it can do, and then left alone.
 import os
 
 SECONDS = 10                    # as long as the ring turns at the most; Windows' own is 5 to 10
-BEGIN, PROCESS, END = ("kite-busy/" + m for m in ("begin", "process", "end"))
+BEGIN, PROCESS, END, TRAY = ("kite-busy/" + m for m in ("begin", "process", "end", "tray"))
 
 _able = None                    # None: not asked yet
 _waiting = []                   # orders until that is known
@@ -92,6 +93,11 @@ def process(token, pid):
 def end(token):
     if token:
         _order(END, {"token": token})
+
+
+def tray(pid):
+    if pid:
+        _order(TRAY, {"pid": int(pid)})
 
 
 def app_of(command):

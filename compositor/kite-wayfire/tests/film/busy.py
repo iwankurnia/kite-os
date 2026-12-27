@@ -219,6 +219,20 @@ def busy_ends(s):
     s.wait(lambda: False, 0.5)
     s.ok("it has ended: a little longer", tokens() == ["dies"])
     s.ok("and no more", s.wait(lambda: not tokens(), 2.0))
+    p = subprocess.Popen(["sleep", "60"])
+    begin("again", "something.else")
+    ask("kite-busy/process", token="again", pid=p.pid)
+    s.wait(lambda: False, 0.3)
+    p.kill()
+    p.wait()
+    s.ok("it has ended, and a window of its app is in front: at once", s.wait(lambda: not tokens(), 0.5))
+    begin("icon", "wrapper")
+    ask("kite-busy/process", token="icon", pid=os.getpid())
+    ask("kite-busy/tray", pid=1)
+    s.wait(lambda: False, 1)
+    ask("kite-busy/tray", pid=os.getpid())
+    s.ok("an icon in the tray: it goes on", tokens() == ["icon"])
+    s.ok("for five seconds, not ten", s.wait(lambda: not tokens(), 5))
     begin("gone", "wrapper")
     ask("kite-busy/process", token="gone", pid=p.pid)
     s.ok("one that has ended already", s.wait(lambda: not tokens(), 2.5))
@@ -238,7 +252,7 @@ def busy_ends(s):
     s.settle()
 
     for method, data in (("begin", {}), ("begin", dict(app=3)), ("begin", dict(app="x", ids=[1])), ("begin", dict(app="x", ids=["y"] * 99)),
-                         ("process", dict(token="x")), ("process", dict(token="x", pid=-1)), ("end", {})):
+                         ("process", dict(token="x")), ("process", dict(token="x", pid=-1)), ("end", {}), ("tray", dict(pid="x"))):
         try:
             ask("kite-busy/" + method, **data)
             s.ok(f"{method} {data} is refused", False)

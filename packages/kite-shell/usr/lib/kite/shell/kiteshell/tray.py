@@ -295,12 +295,26 @@ class Tray:
             name, path = item_address(params.unpack()[0], sender)
             invocation.return_value(None)
             if name and self.add(name, path):
+                self.tell_busy(sender)
                 self.emit("StatusNotifierItemRegistered", GLib.Variant("(s)", (item_id(name, path),)))
         elif method == "RegisterStatusNotifierHost":
             invocation.return_value(None)
             self.emit("StatusNotifierHostRegistered", None)
         else:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+
+    def tell_busy(self, sender):
+        """Whoever has an icon here may have no window to wait for (the busy pointer)."""
+        from gi.repository import Gio, GLib
+        from . import busy
+
+        def known(bus, result):
+            try:
+                busy.tray(bus.call_finish(result).unpack()[0])
+            except GLib.Error:
+                pass                                # it has gone again
+        self.bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                      GLib.Variant("(s)", (sender,)), GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 2000, None, known)
 
     def on_get(self, _bus, _sender, _path, _iface, prop):
         from gi.repository import GLib

@@ -4,6 +4,7 @@ When it is shown and what ends it: compositor/kite-wayfire/tests/busy-rules.cpp 
 import os
 import re
 import sys
+import types
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -261,7 +262,7 @@ def test_the_plug_in_is_built_and_every_account_gets_it():
     assert plugin.get("name") == "kite-busy" and plugin.find("option") is None and "option_wrapper_t" not in code
     assert '("kite-busy", "ipc")' in read(ROOT, "packages", "kite-shell", "usr", "bin", "kite-shell-config")
     methods = set(re.findall(r'register_method\("(kite-busy/\w+)"', code))
-    assert {busy.BEGIN, busy.PROCESS, busy.END} < methods
+    assert {busy.BEGIN, busy.PROCESS, busy.END, busy.TRAY} < methods
 
 
 def test_wayfire_knows_the_same_signal():
@@ -274,3 +275,23 @@ def test_wayfire_knows_the_same_signal():
     assert struct(code) == struct(added)
     assert '"kite-busy/core"' in added and '"kite-busy/core"' in code
     assert re.search(r"namespace kite\s*\{\s*namespace busy", added)
+
+
+def test_who_registers_a_tray_icon_is_told_to_the_compositor(monkeypatch):
+    """2026.12.26: a program with an icon and no window turned the ring for ten seconds."""
+    from kiteshell import tray
+    told, bus = [], []
+    monkeypatch.setattr(busy, "_order", lambda *order: told.append(order))
+
+    class Bus:
+        def call(self, *args):
+            bus.append(args)
+
+        def call_finish(self, pid):
+            return GLib.Variant("(u)", (pid,))
+    host = types.SimpleNamespace(bus=Bus())
+    tray_class = next(c for c in vars(tray).values() if isinstance(c, type) and hasattr(c, "tell_busy"))
+    tray_class.tell_busy(host, ":1.7")
+    assert bus[0][3] == "GetConnectionUnixProcessID" and bus[0][4].unpack() == (":1.7",)
+    bus[0][-1](host.bus, 4711)
+    assert told == [(busy.TRAY, {"pid": 4711})]

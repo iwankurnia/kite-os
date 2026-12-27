@@ -27,6 +27,7 @@
 #include <wayfire/plugins/common/shared-core-data.hpp>
 #include <wayfire/plugins/ipc/ipc-helpers.hpp>
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
+#include <wayfire/seat.hpp>
 #include <wayfire/signal-definitions.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/util.hpp>
@@ -151,12 +152,11 @@ class kite_busy : public wf::plugin_interface_t
     /** The process of VIEW and its parents, itself first. */
     static std::vector<int> family_of(wayfire_view view)
     {
-        std::vector<int> family;
         pid_t pid = 0;
         auto surface = view->get_wlr_surface();
         if (!surface)
         {
-            return family;
+            return {};
         }
 
 #if WF_HAS_XWAYLAND
@@ -170,6 +170,12 @@ class kite_busy : public wf::plugin_interface_t
             wl_client_get_credentials(client, &pid, nullptr, nullptr);
         }
 
+        return family_of(pid);
+    }
+
+    static std::vector<int> family_of(pid_t pid)
+    {
+        std::vector<int> family;
         while ((pid > 1) && (family.size() < 32))
         {
             family.push_back(pid);
@@ -336,10 +342,25 @@ class kite_busy : public wf::plugin_interface_t
     {
         if (!left_others(pid))
         {
-            starts.ended(pid, wf::get_current_time());
+            auto front = starts.all.empty() ? nullptr : wf::get_core().seat->get_active_view();
+            starts.ended(pid, wf::get_current_time(), front ? front->get_app_id() : "",
+                front ? family_of(front) : std::vector<int>{});
             look();
         }
     }
+
+    wf::ipc::method_callback on_tray = [this] (nlohmann::json data)
+    {
+        WFJSON_EXPECT_FIELD(data, "pid", number_unsigned);
+        const auto number = data["pid"].get<uint64_t>();
+        if (!starts.all.empty() && (number > 1) && (number < INT32_MAX))
+        {
+            starts.tray(family_of((pid_t)number));
+            look();
+        }
+
+        return wf::ipc::json_ok();
+    };
 
     wf::ipc::method_callback on_end = [this] (nlohmann::json data)
     {
@@ -381,6 +402,7 @@ class kite_busy : public wf::plugin_interface_t
         ipc->register_method("kite-busy/begin", on_begin);
         ipc->register_method("kite-busy/process", on_process);
         ipc->register_method("kite-busy/end", on_end);
+        ipc->register_method("kite-busy/tray", on_tray);
         ipc->register_method("kite-busy/state", on_state);
     }
 
@@ -391,7 +413,7 @@ class kite_busy : public wf::plugin_interface_t
             return;
         }
 
-        for (auto m : {"begin", "process", "end", "state"})
+        for (auto m : {"begin", "process", "end", "tray", "state"})
         {
             ipc->unregister_method(std::string("kite-busy/") + m);
         }

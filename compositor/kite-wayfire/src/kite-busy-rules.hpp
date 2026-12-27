@@ -14,6 +14,7 @@ namespace busy
 {
 constexpr int64_t AFTER_MS = 150;  // a quick app shows none
 constexpr int64_t GRACE_MS = 1500; // its process has ended: it may have asked one that runs to open a window
+constexpr int64_t TRAY_MS  = 5000; // it has an icon in the tray: that may be all of it, or its window comes soon
 constexpr double MOST_SECONDS = 60;
 constexpr size_t MOST_STARTS  = 50;
 
@@ -118,14 +119,27 @@ class starts_t
         return all.size() != before;
     }
 
-    /** The process of a start has ended, and left none of its own behind. */
-    void ended(int pid, int64_t now)
+    /** The process of a start has ended, and left none of its own behind. The window in front is of the app
+     *  IN_FRONT and of FAMILY: of that app nothing more will come, and it need not have asked for the focus. */
+    void ended(int pid, int64_t now, const std::string& in_front = "", const std::vector<int>& family = {})
     {
         for (auto& one : all)
         {
             if (one.pid == pid)
             {
-                one.until = std::min(one.until, now + GRACE_MS);
+                one.until = std::min(one.until, is_of(one, in_front, family) ? now : now + GRACE_MS);
+            }
+        }
+    }
+
+    /** The process that is FAMILY[0] has put an icon in the tray. */
+    void tray(const std::vector<int>& family)
+    {
+        for (auto& one : all)
+        {
+            if (is_of(one, "", family))
+            {
+                one.until = std::min(one.until, one.begun + TRAY_MS);
             }
         }
     }
