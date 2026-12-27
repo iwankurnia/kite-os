@@ -215,8 +215,11 @@ def test_stopped_it_keeps_nothing():
     bus = Bus()
     held = farewell.Farewell(bus, Screen())
     held.stop()
-    time.sleep(0.2)
-    assert bus.fds[0].given_back() and sorted(bus.gone) == [7, 8]
+    assert bus.fds[0].given_back()
+    end = time.monotonic() + 5
+    while len(bus.gone) < 2 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert sorted(bus.gone) == [7, 8]                   # also when the thread had only just begun
 
 
 def test_the_console_is_kept_quiet_by_a_service_of_every_way_out():

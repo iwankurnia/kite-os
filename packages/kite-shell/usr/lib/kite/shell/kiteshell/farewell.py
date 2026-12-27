@@ -178,7 +178,10 @@ class Watch:
             self.late.attach(self.context)
 
     def stop(self):
-        self.loop.quit()
+        from gi.repository import GLib
+        last = GLib.idle_source_new()           # in its own thread: quit() is lost when its loop does not run yet
+        last.set_callback(lambda *_: self.loop.quit() and False)
+        last.attach(self.context)
 
 
 def start(_app):
