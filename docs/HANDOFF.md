@@ -5626,7 +5626,7 @@ The list with what was done: **docs/NEXT-2026-12-27.md**; how, per area: **docs/
 
 ## Web Apps, forms, picture subtitles, and the way out (2026-12-27, for KiteOS 2026.12.24)
 
-RELEASE_LINE
+**Released, Latest** (tag on 9397b034; run 52107188249; before it the whole build with an encrypted install, run 52097715015). kite-shell 2.1.93, kite-wayfire-plugins 0.5.45, kite-notes 1.1.9; the rest as in 2026.12.23. The phone project's session was told of Web Apps (docs/lessons/web-apps-phone.md).
 
 Owner: "filling in and signing PDF forms in Preview", "picture subtitles from DVDs and Blu-rays in Video", "check screen continuity from booting to login screen and from desktop to shutdown/restart", web apps on Brave's engine with a background worker; "Do until you confident then release them all". State while it was made: **docs/NEXT-2026-12-27b.md**. Each part was built by one helper and audited by another, two or three times: **docs/lessons/audit-24-{pdf,video,webapps}.md** say per finding what became of it.
 
