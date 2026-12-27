@@ -686,6 +686,8 @@ class Keeper:
         self.recent.append((now, was))
         if not was["away"]:
             self.left(was)
+        elif was["ident"] not in self.connections:
+            self.after(LOST, self.look_at_questions)        # (a check that somebody asked for, by hand)
         self.said_where(was["ident"])
         self.gone(was["ident"])
 

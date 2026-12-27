@@ -143,6 +143,7 @@ try:
     seen = pages()[0]
     say(seen["perm"] == "granted" and seen["vis"] == "visible", "the page is a page like any other")
     subprocess.run([PROGRAM, "stop", "chat2"])
+    subprocess.run([PROGRAM, "stop", "room1"])  # (two apps of one address in one Brave: nobody could tell whose it is)
     write("From a window")
     note = until(lambda: told("From a window"))
     say(note and note["app_name"] == "App chat1" and note["desktop_entry"] == "kite-webapp-chat1" and note["body"] == "through the worker",
@@ -152,8 +153,7 @@ try:
     app("lead1", path="/lead-on", profile="default")
     run("open", "lead1")
     say(until(lambda: (window_of("lead1") or {}).get("title") == "Sign in"), "a site that leads on to another host keeps its window")
-    for ident in ("lead1", "room1"):
-        subprocess.run([PROGRAM, "stop", ident])
+    subprocess.run([PROGRAM, "stop", "lead1"])
 
     # Back and Reload at the left of the title bar (the compositor's kite-decor)
     def click(x, y):
@@ -286,7 +286,9 @@ try:
     say(seen_any == [], "no window of it comes up: %s" % sorted(set(seen_any)))
     say(len(windows()) == count and [v["id"] for v in windows() if v.get("activated")] == front, "nor stays, and nothing took the focus")
     say(all(sorted(os.listdir(os.path.expanduser("~/" + d))) == was for d, was in before.items()), "it saved nothing on the desktop or in the home")
-    say(0 < len(notes()) - count_notes <= 21, "a hundred messages became %d" % (len(notes()) - count_notes))
+    say(len(notes()) - count_notes >= 100 and all(n["app_name"] == "Brave" for n in notes()[:100] if n["summary"].startswith("Spam")),
+        "its messages stay Brave's while a window of Brave's own is open: none is swallowed")
+    say(store.state("bad01")["result"] == "asks", "it asked something, and that ended it")
     close(next(v for v in windows() if v["app-id"] == "brave-browser"))
     say(until(lambda: main() is None, 10), "Brave ends with its last window")
 
@@ -310,7 +312,7 @@ try:
     page = max(pages_of, key=pages_of.get)
     os.kill(page, signal.SIGKILL)               # what goes first when memory runs short
     started = time.monotonic()
-    say(until(lambda: is_away("chat1") and is_away("chat1")["id"] != first, 30) and main(work) == before,
+    say(until(lambda: (is_away("chat1") or {"id": first})["id"] != first, 30) and main(work) == before,
         "the process of its page killed: the window is made anew (%.1f s)" % (time.monotonic() - started))
     write("After that")
     say(until(lambda: told("After that"), 15), "and messages come again")

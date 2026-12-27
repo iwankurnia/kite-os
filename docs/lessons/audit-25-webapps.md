@@ -52,3 +52,35 @@ Not looked at: whether `tests/webapps/run` (real Brave, by hand) catches some of
 
 ## Not proved
 Real sites and accounts; two real persons with Brave's sync; a policy file; "Continue running background apps"; "clear on exit" (the page's sentence is by the design); sleep, lock and a paid connection on real hardware; keyboard only and high contrast on the new pages; sound: a window that is away is no longer muted, as 2026.12.24's checks were, so a site that may play by itself would be heard and not found (by reading). Whether Brave's Memory Saver, which KiteOS sets to its strongest on 4 GB, lets a window that is away go once Chromium 160 hides it: look at it together with that version.
+
+# What was done (28 December 2026, by the one who had built it)
+
+Decisions on 1, 3, 4, 5, 6, 7, 8, 11, 12 and 14 are the coordinator's. Each mend has a test that fails without it (tests/shell/test_webapps_*.py); "real" says that tests/webapps/run or a scene on a desk showed it with Brave 159 too.
+
+| | Done |
+|---|---|
+| **1** | Nothing is opened unseen before a person has said "Yes, it does" on the app's page, after they have opened it once and chosen Allow (`allowed` in the record, for the profile and the person it was said in; moved elsewhere, it is asked anew). "Now and then" and "Stay connected" wait, and the page says for what. The preferences of the person's Brave are still not read. A question while the window is away (`asks` or `popup` of kite-away 0.5.49) ends a check at once; it is told once, the app gets a button on the taskbar that asks for attention, and nothing is opened unseen until somebody has opened the app. Real: geolocation and `alert()` |
+| **2** | The shell looks which process has the page: 8 s after the window came, of those that had none before the one that has worked most (Brave gives the page an empty process it keeps ready, and makes a new one: the newest is the wrong one). Right in five of five trials. Followed by a descriptor, no polling; when it goes, the window is made anew, twice in ten minutes at most, then after half an hour. "Not connected now: its page has stopped" meanwhile. In a check: "it did not work", made again once. Real. **Not known** after a page has led on to another site in somebody's hands (that has a process of its own): it is then made anew when they close the window. Two reads of /proc for each window of an app |
+| **3** | An app in Default belongs to the person it was added as. While another is in use no window of it is opened by KiteOS, not after a crash either; the page says so and offers a profile. Real. When a *person* opens it, Brave does what it does for its own web apps: that one is the last used. Names of persons are not read, so the page cannot say whose it is |
+| **4, 5** | A message is an app's only when nobody else can have sent it: it has a window in that browser, no other app of the same host has, and no ordinary window of that browser is open. Else it stays Brave's: always shown, the app's switch does not count. Only the same host, port and all. In a browser with one app's windows only, also what its page was led on to. **So while an ordinary Brave window is open, messages of the apps in Default say "Brave" and the site's address.** Clicked, the window of the app that asks for it is brought |
+| **6** | Three seconds after `kite-away/close` the shell looks: still there, it is brought, and it is the person's window from then on. The settings that were changed hold when it has been closed |
+| **7** | After "Relaunch" the windows of apps that were away are put away within a few ms of their coming (seen for a moment). After "Restore" the second windows are closed, 1.5 s after they came; the older ones stay. Known by: a crash before, an ordinary window since, and the windows of several apps at one moment, or of one that is called by its address. A single app whose page was there at once is not told from a page's pop-out, and stays twice. Real, both |
+| **8** | A window stays expected for ten minutes: one that comes late is away, and closed 6 s later. Does a person open the app meanwhile, it is theirs and no second one is started |
+| **9** | "Move" and "Clear" stop without the note that means quiet (`stop --again`, "again" in PID.ended). Moved: at once; cleared: 20 s |
+| **10** | The processor is looked at every 2 s at most, whatever woke the check, and it does not hear titles any more |
+| **11** | Nothing against it was found either. Said at "Now and then" for apps in Default, with the advice to stay connected |
+| 12 | (a) not moved when the window asks something, said, and the window is in front; (b) moved also when the page has been left; (c) "Its window closes." |
+| 13 | "Talk is removed too: Default has an app of the same address …" |
+| 14 | The start of the app ids goes by the browser. Unseen only with Brave; with another Chromium the page says why not. A Flatpak or Snap of Brave is named |
+| 15 | A lock and a note "is being opened" (20 s) |
+| 16 | A window that is away for no connection and no check is closed after 6 s; looked at when a shell starts, a window goes away or a check was cut off |
+| 17 | Forgotten after a minute |
+| 18 | "Default" is asked for as well |
+| 19 | A link goes, what it leads to stays; what is left is said, and the profile's record stays |
+| 20 | Noted as opened and allowed |
+| 21 | Minimised again. "Outlook (Calendar)" is proposed: a word of the address |
+
+**The six mutations** have tests now, `Real` its own file (test_webapps_real.py, against webapps_compositor.py).
+
+**Sound is not muted, not in checks either.** A page in a window that nobody has touched may not play: Brave 159 leaves an AudioContext "suspended" and refuses `play()` (`NotAllowedError`), tried in a window that was away. Only sites on which somebody plays much may. And muting cannot be kept to one page: Brave has one stream-maker for all its windows, and WirePlumber keeps volume and mute by the program's name, so the person's own Brave would be mute the next time (by its documentation, not tried).
+

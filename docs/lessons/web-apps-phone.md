@@ -13,6 +13,10 @@ The owner after one evening with it: "each app should sharing runtime and sessio
 - **When the browser goes**, all of it goes: bring back what was there by itself after a crash (at most twice in ten minutes, say it once), only the connected ones after it was ended on purpose, nothing while the phone shuts down. Decide by a mark that a proper end takes away (Chromium's lock link), not by the order in which windows and process vanish: that is a matter of milliseconds.
 - **Clearing the browser's cookies signs out every app in Default.** Say it where the profile is chosen.
 - Messages belong to an app by the session they come from and the site's address; two apps of one host by the longest path.
+- **Never let a site ask something where nobody sees it.** Browsers count an unanswered permission question as a no and stop asking. On the phone the browser is ours: show such a question as a notification of the app, or hold it until the app is opened. First permission, then background.
+- **The page's process can end alone** (the kernel takes it first when memory is short). WebKit says so (`web-process-terminated`): load the page again, twice in ten minutes at most, and say "connected" only while it lives.
+- **A message belongs to an app only when that is certain.** WebKit gives `show-notification` with the view it came from: there it always is. The desktop has only the site's address and leaves a message that may be a tab's to the browser.
+- A window that is asked to close may stay with "Leave this page?" on it: look after some seconds, and show it.
 - A window that is only being made is in the compositor's list already, not mapped and not yet marked as away. Taken for the person's own, it ended every check at once (found by the real Brave, not by the tests; they have it now).
 - A test that looks for "the browser that runs" can find the one of whoever sits at the computer, and end it. Tests use a folder of their own, and a process namespace.
 

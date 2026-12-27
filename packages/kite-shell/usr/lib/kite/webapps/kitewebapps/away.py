@@ -20,6 +20,7 @@ EXPECT, BRING, CLOSE, LIST, WATCH = ("kite-away/" + m for m in ("expect", "bring
 VIEWS, FOCUS, SHUT, EVENTS = "window-rules/list-views", "window-rules/focus-view", "window-rules/close-view", "window-rules/events/watch"
 COMES = 25                      # s until Brave must have shown the window
 EXPECTED = 600                  # s that it stays expected: one that comes late must not come up over somebody's work
+ALL_OF_IT = 2.0                 # s from a page's question to the closing of its window
 OPENING = 20                    # s in which a second start of the same app is the first one's impatience
 SHELL = os.environ.get("KITE_SHELL_DIR") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "shell")
@@ -428,6 +429,7 @@ def check(app, window=Window):
         result = rules.OPENED
     except Asks:
         result = rules.ASKS
+        time.sleep(ALL_OF_IT)                   # (a second one may be on its way, and would come up when its window has gone)
     except (Gone, OSError) as e:
         print("kite-webapp: %s: %s" % (ident, e), flush=True)
     finally:
