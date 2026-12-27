@@ -47,7 +47,7 @@ import json
 import os
 import time
 
-from . import appicon
+from . import appicon, webapps
 
 # First-run pins: each entry is a list of desktop ids, the first installed
 # one is taken (ours, or the XFCE app it replaces while ours is not there).
@@ -184,6 +184,10 @@ def build_index(entries):
 def match_app(app_ids, index):
     """The desktop id for a window with these app ids (Wayland gives one;
     an X11 window gives its instance and class names), or None."""
+    for name in app_ids:                # a web app's window (kite-webapps): its app id says whose, whatever page it began with
+        web = webapps.of_window(name)
+        if web:
+            return index["ids"].get(web)
     names = [stem(a) for a in app_ids if a]
     for table in ("ids", "classes"):
         for name in names:

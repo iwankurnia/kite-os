@@ -14,8 +14,9 @@ import sys
 import tempfile
 
 SIZE = 256
-BYTES = 5 << 20                 # a picture larger than this is not looked at
-PIXELS = 24_000_000             # nor one with more pixels (a phone's photo has 12 million)
+BYTES = 5 << 20                 # a site's picture larger than this is not looked at
+LARGE = 40 << 20                # a person's own may be a photo
+PIXELS = 50_000_000             # nor one with more pixels (a phone's photo has 12 to 50 million)
 SECONDS, MEMORY = 6, 1 << 30
 EDGE, ROUND = 2 / 48, 10 / 48   # the form: how far from the box's edge, how round its corners
 COLOURS = ("#3B7DD8", "#2E9E6B", "#C9632B", "#8A57C9", "#C2477F", "#2C8FA3", "#6C7A2E", "#B24848")
@@ -37,9 +38,9 @@ def kind_of(raw):
     return None
 
 
-def apart(raw, out, size=SIZE, form="icon", timeout=SECONDS + 4):
+def apart(raw, out, size=SIZE, form="icon", timeout=SECONDS + 4, most=BYTES):
     """Decode RAW in a process of its own and write OUT. What it found ({"width", "height", "kind", "full"}), or None."""
-    if not raw or len(raw) > BYTES or kind_of(raw) is None:
+    if not raw or len(raw) > most or kind_of(raw) is None:
         return None
     try:
         done = subprocess.run([sys.executable or "/usr/bin/python3", "-I", os.path.realpath(__file__), out, str(size), form],
@@ -164,7 +165,7 @@ def rgba(surface):
 
 def main(argv):
     out, size, form = argv[1], int(argv[2]), argv[3]
-    raw = sys.stdin.buffer.read(BYTES + 1)
+    raw = sys.stdin.buffer.read(LARGE + 1)
     limits()
     try:
         px, (width, height), kind = decode(raw, max(size, 512))

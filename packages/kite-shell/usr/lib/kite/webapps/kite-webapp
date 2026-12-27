@@ -84,6 +84,14 @@ def closed(ident):
         os.unlink(window_file(ident))           # the shell sees this, and connects again when it should
     except OSError:
         pass
+    if app is not None and not app["looked_up"]:        # added while its site could not be read: once more
+        from kitewebapps import made
+        sys.path.append(os.path.join(os.path.dirname(HERE), "ui"))
+        try:
+            import kiteproxy
+            made.look_again(ident, kiteproxy.env())
+        except (ImportError, OSError) as e:
+            print("kite-webapp: %s" % e, file=sys.stderr)
     return 0
 
 

@@ -123,7 +123,7 @@ from collections import deque
 from html import escape
 from html.parser import HTMLParser
 
-from . import appscope, notifyprefs
+from . import appscope, notifyprefs, webapps
 from . import appicon
 from . import feedback
 
@@ -158,8 +158,11 @@ FILE_HINT = "x-kite-file"
 # happened (Unix seconds; the sender's own time, so the list says "2 h ago")
 REPLY = "inline-reply"    # the action of a message that takes an answer
 QUIET_HINT = "x-kite-quiet"
+# The address a web app's message leads to (kite-webapp): a click hands it to the launcher in desktop-entry
+ADDRESS_HINT = "x-kite-address"
 TIME_HINT = "x-kite-time"
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
+WEB_ADDRESS = re.compile(r"https?://[^\s\x00-\x20\x7f]{1,2000}")
 LINK_TAG = re.compile(r"</?a(\s[^>]*)?>")
 SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 STATE_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
@@ -169,7 +172,7 @@ LIST_FILE = os.path.join(_STATE_HOME, "notification-list.json")
 PICTURE_DIR = os.path.join(_STATE_HOME, "notification-pictures")
 SAVE_MS = 1000           # the list is written this long after it last changed
 SAVED = ("id", "app_name", "app_icon", "summary", "body", "markup", "time", "actions", "image",
-         "desktop_entry", "urgency", "file", "picture", "read", "opened", "resident")
+         "desktop_entry", "urgency", "file", "address", "picture", "read", "opened", "resident")
 
 
 # ------------------------------------------------------------ pure logic --
@@ -386,6 +389,20 @@ def app_gicon(app_name="", desktop_entry="", app_icon=""):
     return found
 
 
+# How the browsers behind web apps call themselves (webapps.py)
+BROWSER = re.compile(r"\b(brave|chromium|chrome|microsoft-edge|vivaldi)\b", re.I)
+
+
+def as_web_app(note, app):
+    """NOTE as the message of the web app APP ({"id", "name", "url"}): its browser sent it, calls itself Brave, and
+    begins the text with the site's address."""
+    note.app, note.desktop_entry, note.icon = app["name"], "kite-webapp-" + app["id"], ""
+    first, _, rest = note.body.partition("\n")
+    if plain_text(first).strip() == app["url"].split("/")[2]:
+        note.body = rest.strip()
+    note.actions = [word for pair in zip(note.actions[::2], note.actions[1::2]) if pair[0] != "settings" for word in pair]
+
+
 ANSWER = "x-kite.answer"
 
 
@@ -395,7 +412,7 @@ class Note:
     def __init__(self, app="", summary="", body="", icon="", actions=(), urgency=NORMAL,
                  expire=-1, image=None, image_path="", desktop_entry="", resident=False,
                  transient=False, tag="", value=None, when=None, file="", quiet=False, category="",
-                 sender="", reply_hint="", reply_send=""):
+                 sender="", reply_hint="", reply_send="", address=""):
         self.id = 0
         self.app = app
         self.summary = summary
@@ -412,6 +429,7 @@ class Note:
         self.tag = tag                        # senders' "same subject" hint: the newer replaces the older
         self.value = value                    # 0-100: a bar under the text
         self.file = file                      # x-kite-file: the shell opens it itself
+        self.address = address if WEB_ADDRESS.fullmatch(address) else ""    # x-kite-address
         self.quiet = quiet                    # x-kite-quiet: the list only, no card
         self.sender = sender                  # its name on the bus
         # {"hint", "send"}: it takes an answer (the empty field's words, the button's); else None
@@ -436,7 +454,7 @@ class Note:
                 "actions": ([("default", "")] if has_default else []) + others,
                 "image": self.image_path or None, "pixbuf": None,
                 "desktop_entry": self.desktop_entry, "urgency": self.urgency,
-                "file": self.file, "resident": self.resident, "read": False, "opened": False,
+                "file": self.file, "address": self.address, "resident": self.resident, "read": False, "opened": False,
                 "reply": self.reply, "sender": self.sender,
                 # the names of the first version, kept for whoever reads them
                 "app": self.app, "icon": self.image_path or self.icon}
@@ -728,6 +746,7 @@ def from_saved(item):
            "desktop_entry": text("desktop_entry"),
            "urgency": urgency if urgency in (LOW, NORMAL, CRITICAL) else NORMAL,
            "file": text("file"), "picture": text("picture"),
+           "address": text("address") if WEB_ADDRESS.fullmatch(text("address")) else "",
            "read": item.get("read") is True, "opened": item.get("opened") is True,
            "resident": item.get("resident") is True}
     rec["app"], rec["icon"] = rec["app_name"], rec["image"] or rec["app_icon"]
@@ -1381,6 +1400,7 @@ def _make_server(app):
             self.alive = {}                   # id -> its sender: the card has gone, an answer still arrives
             self.senders = {}                 # sender -> the watch that says when it leaves the bus
             self.drafts = {}                  # id -> an answer begun on a card that went
+            self.browsers = {}                # sender -> the web app its browser runs for, or ""
             self.connect("history-changed", lambda *_a: self.sweep())
             action = Gio.SimpleAction.new_stateful("do-not-disturb", None,
                                                    GLib.Variant.new_boolean(self.store.dnd))
@@ -1629,10 +1649,13 @@ def _make_server(app):
                         category=hint_text(hints, "category"), sender=sender or "",
                         reply_hint=hint_text(hints, "x-kde-reply-placeholder-text"),
                         reply_send=hint_text(hints, "x-kde-reply-submit-button-text"))
+            web = self.web_app(note, sender)
+            if web:
+                as_web_app(note, web)
             key = notifyprefs.app_key(note.app, note.desktop_entry)
             if key:
                 self.remember_app(key, note.icon or note.desktop_entry)
-            if key in self.off:
+            if key in self.off or web and not web["notifications"]:
                 # Switched off in Settings: not shown, not kept; over for the sender.
                 note_id = replaces_id.get_uint32() or self.store.new_id()
                 GLib.idle_add(self.emit_closed, note_id, EXPIRED)
@@ -1676,6 +1699,23 @@ def _make_server(app):
             if not note.transient:
                 self.emit("history-changed")
             return note.id
+
+        def web_app(self, note, sender):
+            """The web app whose window this browser's message comes from (its record), or None. Asked once for each
+            browser that comes on the bus, and only when there are web apps."""
+            if not sender or not BROWSER.search(note.app + " " + note.desktop_entry) or not webapps.is_any():
+                return None
+            if sender not in self.browsers:
+                try:
+                    pid = self.connection.call_sync(
+                        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                        GLib.Variant("(s)", (sender,)), GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 1000, None).unpack()[0]
+                except (GLib.Error, AttributeError):
+                    return None
+                if len(self.browsers) > 50:
+                    self.browsers.clear()
+                self.browsers[sender] = webapps.of_pid(pid) or ""
+            return webapps.engine()[2].load(self.browsers[sender][len("kite-webapp-"):])
 
         def emit_closed(self, note_id, reason):
             self.emit_dbus("NotificationClosed", GLib.Variant("(uu)", (note_id, reason)))
@@ -2048,7 +2088,10 @@ def _make_server(app):
             except TypeError:
                 return False
             try:
-                info.launch([], appscope.launch_context(info))
+                if rec.get("address"):
+                    info.launch_uris([rec["address"]], appscope.launch_context(info))
+                else:
+                    info.launch([], appscope.launch_context(info))
             except GLib.Error as e:
                 print("kiteshell.notify: %s" % e.message, file=sys.stderr)
                 return False

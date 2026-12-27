@@ -3,6 +3,14 @@ from . import fetch, rules, store
 
 BACKGROUND = ((store.OFF, "Off"), (store.TIMES, "Now and then"), (store.ALWAYS, "Stay connected"))
 
+EXPLAINED = {
+    store.OFF: "Closed is closed: messages come only while its window is open.",
+    store.TIMES: "KiteOS opens the site for a moment without a window, so that it can tell you what is new. That takes little "
+                 "power, and messages come a little later.",
+    store.ALWAYS: "Messages come at once. The site stays open without a window while you are signed in, which takes about "
+                  "300 MB of memory and a little power all the time.",
+}
+
 LOOK_UP = {
     fetch.ADDRESS: "This is not a web address. One looks like this: chat.example.org",
     fetch.UNREACHABLE: "This site cannot be reached. Look at the address and your connection.",
@@ -28,12 +36,21 @@ def failing(app, result):
     return "%s cannot be reached" % app["name"], "Its last three checks did not get through. KiteOS keeps trying."
 
 
+def minutes(n):
+    return "%d minute%s" % (n, "" if n == 1 else "s")
+
+
+def every(n):
+    """In "every ...": 15 -> "15 minutes", 60 -> "hour"."""
+    return "hour" if n == 60 else minutes(n)
+
+
 def seconds(took):
     took = max(1, int(round(took)))
     if took < 60:
         return "%d second%s" % (took, "" if took == 1 else "s")
-    minutes, rest = divmod(took, 60)
-    return "%d minute%s" % (minutes, "" if minutes == 1 else "s") + (" %d seconds" % rest if rest else "")
+    whole, rest = divmod(took, 60)
+    return minutes(whole) + (" %d seconds" % rest if rest else "")
 
 
 def size(n):

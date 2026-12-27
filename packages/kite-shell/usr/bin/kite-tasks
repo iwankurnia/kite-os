@@ -849,6 +849,16 @@ def desktop_entry(path):
     return dict(cp.items("Desktop Entry"))
 
 
+# A web app's window ends with its launcher's name, and its browser is told where its profile is (kitewebapps/store.py)
+WEB_APP_WINDOW = re.compile(r"^[a-z]+-.*-(kite-webapp-[a-z0-9]{4,24})$")
+WEB_APP_PROFILE = re.compile(r"^--user-data-dir=.*/kite/webapps/([a-z0-9]{4,24})/profile$")
+
+
+def web_app(p):
+    """The web app (its launcher's name) this process works for: Brave with the app's own profile, or None."""
+    return next(("kite-webapp-" + m.group(1) for m in map(WEB_APP_PROFILE.match, p.argv[:40]) if m), None)
+
+
 class AppIndex:
     """Matches a program to its .desktop file (name and icon)."""
 
@@ -899,6 +909,9 @@ class AppIndex:
         a = (app_id or "").lower()
         if not a:
             return None
+        web = WEB_APP_WINDOW.match(a)              # a web app's (kite-webapps), whatever page it began with
+        if web and web.group(1) in self.by_id:
+            return self.by_id[web.group(1)]
         if a in self.by_id:
             return self.by_id[a]
         if a in self.by_class:
@@ -1193,7 +1206,8 @@ def group_processes(procs, uid, index, window_pids=None, admin=False, window_app
                     app = index.find_id(window_apps[pid])
                     if app:
                         break
-            app = app or index.find(prog, p.comm)
+            web = next(filter(None, (web_app(procs[pid]) for pid in sorted(pids))), None)
+            app = app or index.by_id.get(web) or index.find(prog, p.comm)
         if window_pids is None:
             is_app = bool(app)
         else:
