@@ -27,6 +27,9 @@ class Ear:
     def seen(self, views, away, keep):
         self.heard.append(("seen", [v["app_id"] for v in views], [v["app_id"] for v in away], keep))
 
+    def is_being_made(self, view):
+        self.heard.append(("made", view["app_id"]))
+
     def mapped(self, view):
         self.heard.append(("mapped", view["app_id"], view["pid"], view["asks"]))
 
@@ -80,6 +83,8 @@ def test_windows_come_to_the_keepers_ears(world):
         turn(lambda: ear.heard[-1] == ("away", [(number, True)]))
         world.sign(number)
         turn(lambda: ear.heard[-1] == ("away", [(number, False)]))
+    world.tell("window-rules/events/watch", {"event": "view-app-id-changed", "view": dict(world.views[number], mapped=False)})
+    turn(lambda: ("made", "brave-a.example__-Default") in ear.heard)
     world.tell("window-rules/events/watch", {"event": "view-title-changed", "view": dict(world.views[number], title="B")})
     turn(lambda: ("titled", "B") in ear.heard)
     assert sorted(real.windows_of(1)) == [("brave-a.example__-Default", "A"), ("x", "A")] and real.windows_of(2) == []

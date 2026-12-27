@@ -225,6 +225,9 @@ def test_in_a_further_profile_nobody_is_asked(monkeypatch):
     assert rules_of(one["id"])["https://mail.example.org:443,*"] == {"setting": 2} and store.may_send(store.load(mail["id"]))
     with open(path) as f:
         assert json.load(f)["zoom"] == 5
+    store.forget_profile(one["id"])                                         # cleared: the permissions went too
+    brave.prepare(one["id"])
+    assert rules_of(one["id"]) == {"https://chat.example.org:443,*": {"setting": 1}, "https://mail.example.org:443,*": {"setting": 1}}
     default = made.add("https://chat.example.org/", name="Chat")
     assert not store.may_send(default)                                      # in the person's own Brave they are asked
 
@@ -331,7 +334,7 @@ def test_a_further_profile_is_a_brave_of_its_own_and_only_the_owner_can_look():
     store.write(path, json.dumps({"browser": {"zoom": 2}}))
     brave.prepare(one["id"])
     with open(path) as f:
-        assert json.load(f) == {"browser": {"zoom": 2}}         # set once, when it was new: then it is the person's
+        assert json.load(f)["browser"] == {"zoom": 2}           # set once, when it was new: then it is the person's
 
 
 def test_a_lock_of_a_computer_with_another_name_does_not_stop_it():

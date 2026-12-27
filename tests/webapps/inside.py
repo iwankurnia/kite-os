@@ -130,7 +130,7 @@ def typing(text):
         time.sleep(0.02)
 
 
-def front(view):
+def to_front(view):
     subprocess.run(["kite-wf", "call", "window-rules/focus-view", json.dumps({"id": view["id"]})], stdout=subprocess.DEVNULL)
     time.sleep(0.5)
 
@@ -306,7 +306,7 @@ try:
     subprocess.run([PROGRAM, "check", "asks1", "--now"], timeout=90, stdout=subprocess.DEVNULL)
     say(store.state("asks1")["result"] == "asks" and time.monotonic() - started < 25, "a check ends when its page asks for a permission (%.0f s)" % (
         time.monotonic() - started))
-    say(until(lambda: told("App asks1 has a question for you"), 5), "it is told")
+    say(until(lambda: told("App asks1 asks for a permission"), 5), "it is told")
     said = subprocess.run([PROGRAM, "check", "asks1", "--now"], stderr=subprocess.PIPE, text=True, timeout=30)
     say(said.returncode == 3 and "question" in said.stderr, "and not looked at again before somebody has opened it")
     run("open", "asks1")
@@ -456,7 +456,7 @@ try:
     seen_any = []
     for turn in range(2):
         before = main()
-        front(ordinary())
+        to_front(ordinary())
         keys("KEY_LEFTCTRL", "KEY_L")
         time.sleep(0.4)
         typing("brave://restart\n")
@@ -488,7 +488,7 @@ try:
     stay = []
     for turn in range(2):
         own = min((v for v in windows() if "__pop-" in v["app-id"]), key=lambda v: v["id"])
-        front(own)
+        to_front(own)
         had = {v["id"] for v in windows()}
         press(own, 200, 300)
         new = until(lambda: next((v for v in windows() if v["id"] not in had), None), 8)

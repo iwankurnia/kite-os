@@ -228,18 +228,21 @@ def prepare(profile):
 def permit(profile):
     """The sites of the apps in a further profile may send messages: its folder is KiteOS's own, so nobody need be asked
     there, as in 2026.12.24. Written while its Brave does not run (it would write over it), and only for a site that has no
-    entry yet: what a person has chosen in Brave stays. The app's record says that it is so (store.may_send())."""
-    apps = [a for a in store.in_profile(profile) if not store.may_send(a)] if profile != store.DEFAULT else []
+    entry yet: what a person has chosen in Brave stays. The app's record says that it is so (store.may_send()); one that
+    said so before may have lost it since (the profile was cleared, a permission had an end)."""
+    apps = store.in_profile(profile) if profile != store.DEFAULT else []
     if not apps or main_of(store.profile_dir(profile)):
         return
     path = os.path.join(store.profile_dir(profile), store.profile_folder(profile), "Preferences")
     have = store.read_json(path)
     for key in ("profile", "content_settings", "exceptions", "notifications"):
         have = have.get(key) if isinstance(have.get(key), dict) else {}
-    _set(path, {"profile": {"content_settings": {"exceptions": {"notifications": {
-        origin(a["url"]): {"setting": 1} for a in apps if origin(a["url"]) not in have}}}}})
+    new = {origin(a["url"]): {"setting": 1} for a in apps if origin(a["url"]) not in have}
+    if new:
+        _set(path, {"profile": {"content_settings": {"exceptions": {"notifications": new}}}})
     for app in apps:
-        store.change(app["id"], allowed=store.where(app))
+        if not store.may_send(app):
+            store.change(app["id"], allowed=store.where(app))
 
 
 def _set(path, wanted):

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Web Apps with the Brave that is installed here, on a desk of its own (tests/desk): no
 # network but this computer's, nothing of the desktop in use. The tests in tests/shell
-# have a pretended Brave; what only the real one can show is here. Ten minutes. The compositor
+# have a pretended Brave; what only the real one can show is here. A quarter of an hour. The compositor
 # has to know kite-away: --over is a folder with one that was just built (tests/desk/desk).
 #   KITE_DESK_TOOLS=... tests/webapps/run [NAME OF THE DESK [--over DIR]]
 set -euo pipefail
@@ -11,4 +11,15 @@ desk=$here/../desk/desk name=${1:-webapps}
 command -v brave-browser-stable >/dev/null || { echo "no Brave here: passed over"; exit 0; }
 trap '"$desk" down "$name"' EXIT
 "$desk" up "$name" --no-sound "$@"
-"$desk" sh "$name" 'python3 -B /tests/webapps/inside.py 2>&1'
+# (in the background, as one command inside a desk has ten minutes; asking for its words keeps the desk in use)
+"$desk" run "$name" bash -c 'python3 -B /tests/webapps/inside.py > /tmp/webapps.log 2>&1; echo "status $?" >> /tmp/webapps.log' > /dev/null
+shown=0
+while :; do
+    sleep 5
+    said=$("$desk" sh "$name" "tail -n +$((shown + 1)) /tmp/webapps.log")
+    [ -n "$said" ] || continue
+    shown=$((shown + $(printf '%s\n' "$said" | wc -l)))
+    printf '%s\n' "$said" | grep -v '^status ' || true
+    status=$(printf '%s\n' "$said" | sed -n 's/^status //p')
+    [ -z "$status" ] || exit "$status"
+done

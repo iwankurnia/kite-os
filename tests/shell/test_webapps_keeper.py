@@ -944,6 +944,19 @@ def test_a_page_whose_process_has_gone_is_opened_anew(world):
     assert world.names() == [("stay", "chat1")]
 
 
+def test_what_a_page_does_before_its_first_picture_counts(world):
+    """At that moment it has done most of its work; the empty process beside it is still being made."""
+    k = keeper(world, {"id": "chat1", "background": "always"})
+    world.go(webapps.BETWEEN)
+    world.pages = {8: 0.01, 9: 0.01}
+    k.is_being_made({"id": world.number + 1, "app_id": "brave-chat.example.org__-Default"})
+    world.pages = {8: 0.09, 9: 0.02}
+    world.end("chat1", took=0)
+    world.pages = {8: 0.1, 9: 0.05}
+    world.go(webapps.PAGE[1])
+    assert 8 in world.followed and 9 not in world.followed
+
+
 def test_a_page_that_dies_at_once_and_a_tab_that_comes_at_once(world):
     keeper(world, {"id": "chat1", "background": "always"})
     world.go(webapps.BETWEEN)

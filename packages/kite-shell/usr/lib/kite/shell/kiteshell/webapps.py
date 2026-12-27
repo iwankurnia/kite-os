@@ -272,7 +272,7 @@ class Real:
         from . import wf
         self.keeper = keeper
         able = wf.methods() >= {"kite-away/list", "kite-away/watch"}
-        self.watches = [wf.Watch(self.event, ["view-mapped", "view-unmapped"], again=self.look)]
+        self.watches = [wf.Watch(self.event, ["view-app-id-changed", "view-mapped", "view-unmapped"], again=self.look)]
         if able:
             self.watches.append(wf.Watch(self.event, method="kite-away/watch", again=self.look))
         self.able = able
@@ -306,7 +306,7 @@ class Real:
         if kind == "kite-away/changed":
             self.keeper.changed_away([self.view(a) for a in event.get("away") or []])
         elif v.get("role") == "toplevel" or kind != "view-mapped":
-            {"view-mapped": self.keeper.mapped, "view-unmapped": self.keeper.unmapped,
+            {"view-app-id-changed": self.keeper.is_being_made, "view-mapped": self.keeper.mapped, "view-unmapped": self.keeper.unmapped,
              "view-title-changed": self.keeper.titled}.get(kind, lambda _v: None)(self.view(v))
 
     def hear_titles(self, on):
@@ -508,6 +508,7 @@ class Keeper:
         self.ended = False
         self.views = {}                 # id -> a window of an app: Real.view()'s, with "ident", "away", "profile"
         self.recent = []                # [(when, view)]: that have just gone
+        self.coming = {}                # id of a window that is being made -> the processes at that moment
         self.gone_ids = set()           # numbers of windows that have closed: what is away is told on a line of its own, and
         #                                 may come later than that. No number comes twice
         self.away_now = set()           # the ids of all windows that are away
@@ -607,6 +608,13 @@ class Keeper:
         if any(v["away"] and v["ident"] not in self.connections for v in self.views.values()):
             self.after(STRAY, self.strays)
 
+    def is_being_made(self, view):
+        """A window has said whose it is; its first picture takes a while. Its page has done nothing yet, so this is the time
+        to see which processes there are, to know its own later."""
+        app = self.store.find(view["app_id"], known())
+        if app is not None and view["id"] not in self.views and not self.ended:
+            self.coming = {view["id"]: self.world.renderers(app["profile"])}
+
     def mapped(self, view, news=True):
         """A window has come. (Not NEWS: it was there before this shell.)"""
         app = self.store.find(view["app_id"], known())
@@ -635,7 +643,7 @@ class Keeper:
             if self.crashed.get(app["profile"]):
                 view["behind"] = self.world.in_front_before(view["id"])
                 self.after(1, lambda: self.double(view["id"]))
-            view["before"] = self.world.renderers(app["profile"])
+            view["before"] = self.coming.pop(view["id"], None) or self.world.renderers(app["profile"])
             self.after(PAGE[0], lambda: self.look_at_pages(view["id"]))
         place = self.places.pop(ident, None)
         if place and not view["away"]:
