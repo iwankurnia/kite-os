@@ -67,10 +67,72 @@ class expected_t
     }
 };
 
-// A window nobody sees is told so after REST_MS; seen again it gets WAKE_MS to
-// draw anew before it is shown with what it has.
+// A window nobody sees is told so after REST_MS.
 constexpr int REST_MS = 1000;
-constexpr int WAKE_MS = 200;
+
+/** Seen again: which of the pictures it hands in is the first new one? (ms)
+ *
+ *  Not simply the first. Brave has up to three finished ones waiting from the
+ *  moment it was minimised, and hands them in one by one, each as soon as it is
+ *  given a turn: within two or three milliseconds then, while a new one takes
+ *  it ten at least (measured, 27 December 2026). A page or an app where
+ *  nothing moves hands in none at all. */
+class fresh_t
+{
+    double until; // shown then, whatever it has done
+    double last = 0;
+    bool heard  = false; // it knows that it is seen
+    int pictures = 0;
+
+  public:
+    static constexpr double AT_MOST = 200; // it does not answer, or slowly
+    static constexpr double NOTHING = 60;  // it has answered, and draws nothing: what it had is right
+    static constexpr double QUIET   = 40;  // no more pictures: the last one was the new one
+    static constexpr double GAP     = 8;   // a picture that was not ready and waiting
+    static constexpr int WAITING    = 3;   // so many may have been
+
+    explicit fresh_t(double now) : until(now + AT_MOST), end(until)
+    {}
+
+    /** Something has been handed in, a new PICTURE or only the news that it
+     *  HAS HEARD. True: this is it. */
+    bool handed_in(double now, bool has_heard, bool picture)
+    {
+        if (has_heard && !heard)
+        {
+            heard = true;
+            until = std::min(end, now + NOTHING);
+        }
+
+        if (!picture)
+        {
+            return false;
+        }
+
+        pictures++;
+        if (heard && ((pictures > WAITING) || ((pictures > 1) && (now - last >= GAP))))
+        {
+            return true;
+        }
+
+        last = now;
+        if (heard)
+        {
+            until = std::min(end, now + QUIET);
+        }
+
+        return false;
+    }
+
+    /** When it is shown at the latest. */
+    double deadline() const
+    {
+        return until;
+    }
+
+  private:
+    const double end;
+};
 
 /** What a request to close a window comes to. */
 enum class close_t

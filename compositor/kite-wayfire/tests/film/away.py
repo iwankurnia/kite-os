@@ -285,4 +285,75 @@ def away_screens(s):
     s.ok("and back", s.view("chat")["geometry"] == before)
 
 
-SCENES = [away, away_screens]
+def seen_again(s):
+    """Nobody sees it: it is told. Seen again it is shown when it has drawn anew, and not what it had before."""
+    ask = s.ipc.ask
+
+    def hide(w, on):
+        ask("wm-actions/set-minimized", view_id=w.id, state=on)
+
+    def told(w, yes, seconds=2.0):
+        return s.wait(lambda: w.suspended == yes, seconds)
+
+    def comes_back(what, back, answer, old, new, most=None):
+        """Frames in real time after BACK, ANSWER after the second."""
+        f = s.film("again")
+        back()
+        for i in range(40):
+            f.step()
+            time.sleep(0.016)
+            s.c.sync()
+            if i == 1 and answer:
+                answer()
+        saw = [i for i, p in enumerate(f.frames) if share(p, old) > 0.0005]
+        now = [i for i, p in enumerate(f.frames) if share(p, new) > 0.0005]
+        if old != new:
+            s.ok(f"{what}: what it had is never seen", not saw, str(saw))
+        s.ok(f"{what}: it is there", now and now[0] > (1 if answer else 0) and share(f.frames[-1], new) > 0.1, str(now[:3]))
+        if most:
+            s.ok(f"{what}: soon enough", now and now[0] <= most, str(now[:3]))
+
+    red = s.window("red", RED, (100, 80, 480, 320))
+    sure = s.window("sure?", (90, 90, 30), parent=red, size=(200, 120))
+    s.ok("one that is seen is told nothing", not red.suspended and not sure.suspended)
+    hide(red, True)
+    s.ok("minimised, not at once", not told(red, True, 0.5))
+    s.ok("but then, and its question", told(red, True) and told(sure, True, 0.1))
+    s.windows.pop("sure?").gone()
+
+    def draw(rgb):
+        red.answer()
+        red.draw(P.app(480, 320, rgb))
+        red.draw(P.app(480, 320, rgb))
+        time.sleep(0.012)
+        red.draw(P.app(480, 320, rgb))
+    comes_back("minimised", lambda: hide(red, False), lambda: draw(GREEN), RED, GREEN)
+    s.ok("and it has been told", not red.suspended)
+    hide(red, True)
+    s.wait(lambda: False, 0.3)
+    hide(red, False)
+    s.ok("back at once it never hears of it", not told(red, True, 1.5))
+    hide(red, True)
+    told(red, True)
+    comes_back("one that does not answer", lambda: hide(red, False), None, GREEN, GREEN, 30)
+    red.answer()
+
+    ask("kite-away/put", view_id=red.id)
+    s.ok("away: it is told", told(red, True))
+    comes_back("away", lambda: ask("kite-away/bring", view_id=red.id), lambda: draw(BLUE), GREEN, BLUE)
+    ask("wayfire/set-config-options", **{"kite-animate/enabled": False})
+    try:
+        hide(red, True)
+        told(red, True)
+        comes_back("without movements", lambda: hide(red, False), lambda: draw(RED), BLUE, RED)
+    finally:
+        ask("wayfire/set-config-options", **{"kite-animate/enabled": True})
+    hide(red, True)
+    told(red, True)
+    hide(red, False)
+    s.windows.pop("red").gone()
+    s.settle()
+    s.ok("one that ends as it comes back", not ask("kite-away/list")["away"])
+
+
+SCENES = [away, away_screens, seen_again]

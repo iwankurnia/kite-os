@@ -53,7 +53,7 @@ class Client:
         self.shm = self.bind(self.wl.WlShm, 1)
         self.seat = self.bind(self.wl.WlSeat, 5)
         self.viewports = self.bind(self.vp.WpViewporter, 1)
-        self.wm = self.bind(self.xdg.XdgWmBase, 3)
+        self.wm = self.bind(self.xdg.XdgWmBase, 6)
         self.wm.dispatcher["ping"] = lambda wm, serial: wm.pong(serial)
         # (what a program in a sandbox is not shown is None)
         self.shell = self.bind(self.layer.ZwlrLayerShellV1, 3)
@@ -230,7 +230,8 @@ class Window(Surface):
         self.top = self.xs.get_toplevel()
         self.asked, self.closed = [], False
         self.xs.dispatcher["configure"] = self._configure
-        self.top.dispatcher["configure"] = lambda top, w, h, states: self.asked.append((w, h))
+        self.suspended = False
+        self.top.dispatcher["configure"] = self._asked
         self.top.dispatcher["close"] = lambda top: setattr(self, "closed", True)
         self.top.set_title(name)
         self.top.set_app_id(app_id or name)
@@ -241,6 +242,10 @@ class Window(Surface):
         client.sync()
         client.sync()
         self.answer()
+
+    def _asked(self, _top, w, h, states):
+        self.asked.append((w, h))
+        self.suspended = 9 in np.frombuffer(bytes(states), np.uint32)
 
     def _configure(self, xs, serial):
         self.serial = serial
