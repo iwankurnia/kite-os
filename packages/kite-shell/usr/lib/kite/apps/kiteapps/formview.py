@@ -8,6 +8,7 @@ import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Atk", "1.0")
 from gi.repository import Atk, Gdk, GLib, Gtk, Pango  # noqa: E402
 
@@ -884,7 +885,7 @@ class Layer:
             return True
         self.leave()
         if tool == "text":
-            if event.type == Gdk.EventType.BUTTON_PRESS :
+            if event.type == Gdk.EventType.BUTTON_PRESS:
                 self.down = ("words", pos, point, event.x, event.y, None)
             return True
         return False
