@@ -392,8 +392,20 @@ def make_app():
         held = pdffile.Held(path)
         pdffile.sweep(os.path.dirname(os.path.realpath(path)))
         doc = Poppler.Document.new_from_file(file_uri(held.path), password)
-        count = doc.get_n_pages()
-        return {"path": held.path, "held": held, "password": password, "doc": doc, "count": count,
+        count = promised = doc.get_n_pages()
+        if any(doc.get_page(i) is None for i in range(count)):
+            words = "This PDF is damaged: some of its pages are missing, and it could not be put right."
+            if password:
+                raise RuntimeError(words)
+            try:
+                held.mend()
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+                raise RuntimeError(words) from e
+            doc = Poppler.Document.new_from_file(file_uri(held.path), None)
+            count = doc.get_n_pages()
+            if not count or any(doc.get_page(i) is None for i in range(count)):
+                raise RuntimeError(words)
+        return {"path": held.path, "missing": promised - count, "held": held, "password": password, "doc": doc, "count": count,
                 "sizes": [tuple(doc.get_page(i).get_size()) for i in range(count)],
                 "form": None, "reading": pdfform.has_form(doc), "may": pdfform.permissions(doc)}
 
@@ -459,7 +471,8 @@ def make_app():
         """Writes a PDF as it is arranged in the window, on a thread of its own: it has its own list of pages and
         annotations, the values of its forms, and opens the files itself (Poppler is not to be used by two at a time)."""
 
-        def __init__(self, sources, pages, annots, values):
+        def __init__(self, sources, pages, annots, values, said=lambda words: None):
+            self.said = said                # words for the person, from the writer's thread
             self.sources = [{k: v for k, v in s.items() if k != "doc"} for s in sources]
             self.pages, self.annots, self.values = pages, annots, values
             self.unlocked = {}              # source number -> its unlocked copy, while a protected PDF is written
@@ -540,7 +553,7 @@ def make_app():
             sizes = {idx: self.pdf_size(n, idx) for idx, _a in marks}
             form, values = self.sources[n]["form"], self.values_of(n)
             values = values if pdfform.needs_changes(form, values) else {}
-            info = pdffile.objects(path, seconds=600) if values else pdffile.page_objects(path, sizes)
+            info = pdffile.part(path, None, sizes, form=bool(values))
             pdffile.update(path, pdfform.changes(info, marks, sizes, pv.pdf_date(time.time()), form, values), out)
 
         def _more_than_poppler(self, n):
@@ -595,6 +608,17 @@ def make_app():
             through Poppler when the pages are unchanged; otherwise the pages
             are drawn again into a new PDF (cairo), markup drawn in."""
             pdffile.sweep(os.path.dirname(os.path.realpath(target)))
+            if any(s["form"] or s["reading"] for s in self.sources):
+                try:
+                    with pdffile.room(pdffile.plenty()):
+                        self._write_now(target)
+                    return
+                except pdffile.TooMuch:
+                    self.said("This is a very large PDF. It takes longer to save…")
+            with pdffile.room(None):                    # (without a form there was never a limit, and there is none now)
+                self._write_now(target)
+
+        def _write_now(self, target):
             for s in self.sources:
                 s["held"].keep()
                 if s["held"].touched():
@@ -3577,8 +3601,14 @@ def make_app():
             """What somebody who opens a PDF has to know of its form and its signatures, said once."""
             source = self.sources[0]
             form = source["form"]
+            if source["missing"]:
+                self.notice("damaged", "This PDF is damaged: %d of its pages %s missing. You see the others." % (
+                    source["missing"], "is" if source["missing"] == 1 else "are"))
             if form is None:
                 return
+            if form.partly and form.groups and source["may"]["fill"]:
+                self.notice("partly", "Preview knows only part of this form. Fields that it is not sure of cannot be filled in, "
+                            "and what has to be filled in may not be marked. Check it in another program before you send it.")
             if form.xfa == "only":
                 self.notice("form", "This form is of a kind that only Adobe’s own programs can show (XFA). Ask whoever sent it "
                             "for an ordinary PDF.")
@@ -4301,7 +4331,9 @@ def make_app():
             return {Gtk.ResponseType.OK: "copy", 1: "break"}.get(answer, "cancel")
 
         def pdf_writer(self):
-            return PdfWriter(self.sources, self.pdf_pages(), self.pdf_annots(), self.pdf_values())
+            def said(words):
+                GLib.idle_add(lambda: (self.gone or self.writing is None or self.say(words, stay=True), False)[1])
+            return PdfWriter(self.sources, self.pdf_pages(), self.pdf_annots(), self.pdf_values(), said)
 
         def saved_pdf(self, state):
             """The file has STATE now (what was changed since is still to be saved); the window goes on with the one it
@@ -4421,13 +4453,12 @@ def make_app():
             pages, annots = self.pdf_pages(), self.pdf_annots()
             writer = self.pdf_writer()
             sizes = [pv.rotated_size(*self.pdf_size(src, idx), rot) for src, idx, rot in pages]
-            for s in self.sources:
-                s["held"].keep()
             docs = {}                   # the drawing thread's own: Poppler is not to be used by two at a time
 
             def draw(cr, n, _chosen):
                 src, idx, rot = pages[n]
                 if src not in docs:
+                    writer.sources[src]["held"].keep()
                     docs[src] = writer._fresh_doc(src)
                 rotate_ctx(cr, rot, *writer.pdf_size(src, idx))
                 draw_page(cr, writer.sources[src], docs[src], idx, writer.values_of(src), printing=True)
@@ -5045,6 +5076,15 @@ def make_app():
 
         def _closed(self):
             self.gone = True
+            self.token += 1                         # (what is still being opened for it comes too late)
+            # what it held is let go now, not with the last window: a stick can be taken out, and the copies go
+            self.sources, self.thumb_cache = [], collections.OrderedDict()
+            self.kind = None
+            self.pdf_hist.reset(((), (), {}))
+            self.pdf_view.layer.clear()
+            self.pdf_view.drop_cache()
+            self.sidebar.keys = []
+            self.when_read = []
             self.renderer.stop()
             if self.slideshow_source:
                 GLib.source_remove(self.slideshow_source)

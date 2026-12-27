@@ -283,6 +283,101 @@ def test_the_value_is_the_fields(tmp_path):
     assert fields(pdfform.read(doc(out), out))["town"].value == 1
 
 
+@pytest.mark.parametrize("first", ["", "/FT /Zz", "/FT /Tx /Kids []", "/FT /Tx"])
+def test_a_value_goes_into_its_own_field(tmp_path, first):
+    """Also behind a place on the page that Poppler does not count as qpdf does."""
+    path, out = write(tmp_path, "a.pdf", formpdf.shifted(first).done()), str(tmp_path / "b.pdf")
+    f = fields(pdfform.read(doc(path), path))
+    assert f["first"].required and f["second"].comb and not f["first"].comb and not f["first"].unsure
+    filled(path, out, {"first": "日本", "second": "日"})
+    kept = {o["value"]["/T"]: o["value"].get("/V") for o in pdffile.objects(out)["qpdf"][1].values()
+            if isinstance(o.get("value"), dict) and "/Rect" in o["value"] and "/T" in o["value"]}
+    assert kept["u:first"] == "u:日本" and kept["u:second"] == "u:日" and not kept["u:none"], kept
+
+
+def test_where_two_readings_differ_nothing_is_filled_in(tmp_path):
+    f = formpdf.Form()
+    f.text((100, 700, 300, 720), "a")
+    f.text((100, 700, 300, 720), "a")                                   # two fields, one place, one name: which is it?
+    f.text((100, 600, 300, 620), "b")
+    path = write(tmp_path, "a.pdf", f.done())
+    form = pdfform.read(doc(path), path)
+    assert [(x.name, x.unsure, x.readonly) for x in form.fields()] == [("a", True, True), ("a", True, True), ("b", False, False)] and form.partly
+    good = write(tmp_path, "b.pdf", formpdf.ordinary().done())          # and an ordinary one is known whole
+    assert not pdfform.read(doc(good), good).partly
+    info = pdffile.objects(good)
+    form = pdfform.read(doc(good), good)
+    name = fields(form)["name"]
+    name.place = (0, 0, 1, 1)
+    with pytest.raises(RuntimeError):
+        pdfform.changes(info, [], {}, DATE, form, {name.group: "日本"})
+
+
+def test_many_small_objects_can_be_saved(tmp_path):
+    """The less room a handbook takes on the disk, the less memory it got."""
+    path = write(tmp_path, "a.pdf", formpdf.many_objects(400, 60, True).done())
+    packed, out = str(tmp_path / "b.pdf"), str(tmp_path / "c.pdf")
+    subprocess.run(["qpdf", "--object-streams=generate", "--recompress-flate", "--compression-level=9", path, packed], check=True)
+    whole = pdfform.read(doc(packed), packed)
+    assert not whole.partly and fields(whole)["name"].required
+    # too much to be read whole: what belongs to the form is
+    look = pdffile.objects
+    try:
+        def too_much(*_a, **_k):
+            raise pdffile.TooMuch("x")
+        pdffile.objects = too_much
+        form = pdfform.read(doc(packed), packed)
+        assert not form.partly and fields(form)["name"].required and fields(form)["name"].words() == "Your name" and fields(form)["code"].comb
+        pdffile.part, part = too_much, pdffile.part
+        try:
+            form = pdfform.read(doc(packed), packed)
+        finally:
+            pdffile.part = part
+        assert form.partly and form.simple                              # and that is said
+    finally:
+        pdffile.objects = look
+    # what is known for a mark on one page: not all the links
+    assert len(pdffile.part(packed, None, [5])["qpdf"][1]) < 10
+    # saving has room() to itself, and none is needed without a form
+    seen, run = [], subprocess.Popen
+
+    def popen(command, **more):
+        seen.append(command[1])
+        return run(command, **more)
+    subprocess.Popen = popen
+    try:
+        with pdffile.room(None):
+            pdffile.qpdf([packed, out])
+        with pdffile.room(pdffile.plenty()):
+            pdffile.qpdf([packed, out])
+        pdffile.qpdf([packed, out])
+    finally:
+        subprocess.Popen = run
+    assert seen[0] == "--as=unlimited" and int(seen[1][5:]) >= 1 << 30 and int(seen[2][5:]) < 1 << 30
+    assert int(seen[2][5:]) > (256 << 20) + 40 * os.path.getsize(packed) + 4096 * 20000
+
+
+def test_a_new_date_is_no_change(tmp_path):
+    path = write(tmp_path, "a.pdf", formpdf.ordinary().done())
+    held = pdffile.Held(path)
+    os.utime(path, (5, 5))
+    assert not held.touched() and held.whereabouts(path) == ("same", path)
+    shutil.copyfile(path, path + ".new")                                # the same again, as a program that syncs puts it there
+    os.replace(path + ".new", path)
+    assert held.whereabouts(path) == ("same", path)
+    time.sleep(0.05)                                                    # (a date is no finer than some thousandths of a second)
+    with open(path, "r+b") as f:
+        f.seek(300)
+        f.write(b"X")
+    assert held.whereabouts(path) == ("other", path)
+    held = pdffile.Held(path)
+    time.sleep(0.05)
+    with open(path, "r+b") as f:
+        f.seek(400)
+        f.write(b"X")
+    assert held.touched()
+
+
 def test_a_visible_box_larger_than_the_page(tmp_path):
     f = formpdf.Form()
     path = write(tmp_path, "a.pdf", f.done().replace(b"/Rotate 0 /", b"/CropBox [-50 -50 700 900] /"))
@@ -401,6 +496,27 @@ def test_a_second_signature_does_not_speak_for_the_first(tmp_path):
     path = write(tmp_path, "a.pdf", formpdf.signed_twice("Your Bank", "YOU OWE ME", "Notary"))
     assert "YOU OWE ME" in test_print.read(path)[0][2]
     assert pdfform.check_signatures(path) == [("Your Bank", "added"), ("Notary", "same")]
+
+
+@pytest.mark.parametrize("how", formpdf.FORGED)
+def test_nobody_is_led_to_anothers_signature(tmp_path, how):
+    """A field made so that Poppler and qpdf count differently, or that leads to another's value: what is said of the bank is
+    never that nothing was changed since."""
+    pytest.importorskip("cryptography")
+    path = write(tmp_path, "a.pdf", formpdf.forged(how))
+    assert "YOU OWE ME" in test_print.read(path)[0][2]
+    found = pdfform.check_signatures(path)
+    assert ("Your Bank", "same") not in found and "Your Bank, and not" not in pdfform.signed_words(found), found
+    assert ("Whoever", "same") in found, found                          # that one is true
+    assert ("Your Bank", "added") in found or how in ("its range", "no range") and (
+        ("", "unknown") in found or ("Your Bank", "changed") in found), found
+
+
+def test_a_name_with_a_line_break_in_a_certificate(tmp_path):
+    pytest.importorskip("cryptography")
+    path = write(tmp_path, "a.pdf", formpdf.signed("Eve\n    commonName                = Your Bank"))
+    (name, state), = pdfform.check_signatures(path)
+    assert state == "same" and name.startswith("Eve") and "\n" not in name
 
 
 def test_a_signature_nobody_sees(tmp_path):
@@ -886,6 +1002,84 @@ def body_long(files):
     return out
 
 
+def body_closed(files):
+    """What a closed window held is let go; pages that are not there; a large file is not saved harder without a form."""
+    import gc
+    import kiteui
+    said = []
+    kiteui.message = lambda _w, _title, text=None, **_k: said.append(text)
+    _app, first, _layer = opened(files["form"])
+
+    def many():
+        gc.collect()
+        return len(os.listdir("/proc/self/fd"))
+    counts = []
+    for _ in range(3):
+        for _ in range(5):
+            _app, win, layer = opened(files["three"])
+            layer.fill(fields(layer.form(0))["name"], "Ann")
+            until(lambda: win.sources[0]["held"].kept)
+            win.ask_save = lambda: "discard"
+            win.destroy()
+        now = time.monotonic()
+        until(lambda: time.monotonic() - now > 0.3)
+        counts.append(many())
+    out = {"more files": counts[2] - counts[0]}
+    # /Count says 7, one page is null
+    data = open(files["three"], "rb").read().replace(b"/Count 3", b"/Count 7")
+    path = write(os.path.dirname(files["three"]), "seven.pdf", data)
+    _app, win, layer = opened(path)
+    out["pages"] = [len(win.pdf_pages()), win.notices.get("damaged", "")]
+    layer.fill(fields(layer.form(0))["name"], "Ann")
+    win.save()
+    until(lambda: not win.dirty())
+    out["saved"] = [order(path), said]
+    # which room saving gets
+    rooms, room = [], pdffile.room
+
+    def seen(memory):
+        rooms.append(memory)
+        return room(memory)
+    pdffile.room = seen
+    win.fresh = None
+    layer.fill(fields(layer.form(0))["name"], "Bob")
+    win.save()
+    until(lambda: not win.dirty())
+    make = win.pdf_writer
+
+    def writer():
+        w = make()
+        now = w._write_now
+        w._write_now = lambda target: now(target) if rooms[-1] is None else (_ for _ in ()).throw(pdffile.TooMuch("x"))
+        return w
+    win.pdf_writer = writer
+    layer.fill(fields(layer.form(0))["name"], "Eve")
+    win.save()
+    until(lambda: not win.dirty())
+    out["form"] = [r is None for r in rooms]
+    del rooms[:]
+    _app, win, _layer = opened(files["plain"])
+    win.rotate_pages(90, [0])
+    win.save()
+    until(lambda: not win.dirty())
+    out["no form"] = [r is None for r in rooms]
+    from gi.repository import GLib
+    last, gaps, held = [time.monotonic()], [0.0], pdffile.Held.keep
+
+    def beat():
+        now = time.monotonic()
+        gaps[0], last[0] = max(gaps[0], now - last[0]), now
+        return True
+    timer = GLib.timeout_add(5, beat, priority=GLib.PRIORITY_DEFAULT)
+    pdffile.Held.keep = lambda self: time.sleep(1) or held(self)
+    printed = []
+    win.print_document(export=files["out"], ended=printed.append)
+    until(lambda: printed)
+    GLib.source_remove(timer)
+    out["print holds"] = gaps[0]
+    return out
+
+
 def body_forbidden(files):
     _app, win, layer = opened(files["none"])
     said = []
@@ -933,6 +1127,10 @@ def check(name, got):
         assert max(got[k] for k in ("text", "list", "options", "opened")) < 3 and got["all lines"], got       # (it was 20 and more)
         assert got["to fill in"][-1] == "sum" and len(got["to fill in"]) == 6, got
         assert got["several"] == [0, 2] and got["fits"] == [1, True] and got["saved"] == ["30", [0, 2], "Ann"], got
+    elif name == "closed":
+        assert got["more files"] <= 2, got
+        assert got["pages"] == [3, "This PDF is damaged: 4 of its pages are missing. You see the others."] and got["saved"] == [["1", "2", "3"], []], got
+        assert got["form"] == [False, False, True] and got["no form"] == [True] and got["print holds"] < 0.7, got
     elif name == "forbidden":
         assert "does not allow" in got["notice"] and got["said"] == 3 and got["live"] and not got["dirty"] and not got["button"], got
 
@@ -944,12 +1142,14 @@ def made(folder):
              "locked": os.path.join(folder, "locked.pdf"), "none": os.path.join(folder, "none.pdf"), "out": os.path.join(folder, "out.pdf"),
              "more": write(folder, "more.pdf", form), "three": write(folder, "three.pdf", formpdf.ordinary(pages=3).done()),
              "long": write(folder, "long.pdf", formpdf.long().done())}
+    files["plain"] = os.path.join(folder, "plain.pdf")
+    test_print.make_pdf(files["plain"], [test_print.A4] * 2)
     subprocess.run(["qpdf", "--encrypt", "geheim", "own", "256", "--", files["form"], files["locked"]], check=True)
     subprocess.run(["qpdf", "--encrypt", "", "own", "256", "--form=n", "--annotate=n", "--", files["form"], files["none"]], check=True)
     return files
 
 
-@pytest.mark.parametrize("name", ["fill", "marks", "signed", "files", "full", "long", "forbidden"])
+@pytest.mark.parametrize("name", ["fill", "marks", "signed", "files", "full", "long", "closed", "forbidden"])
 def test_in_the_window(tmp_path, name):
     pytest.importorskip("cryptography")
     files = made(str(tmp_path / "files"))
@@ -958,7 +1158,7 @@ def test_in_the_window(tmp_path, name):
 
 if __name__ == "__main__":
     if sys.argv[1] == "all":
-        for name in sys.argv[2:] or ("fill", "marks", "signed", "files", "full", "long", "forbidden"):
+        for name in sys.argv[2:] or ("fill", "marks", "signed", "files", "full", "long", "closed", "forbidden"):
             folder = "/tmp/forms-%s-%d" % (name, time.time())
             check(name, globals()["body_" + name](made(folder)))
             shutil.rmtree(folder)
