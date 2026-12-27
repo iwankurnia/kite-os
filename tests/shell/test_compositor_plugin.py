@@ -160,7 +160,7 @@ def test_build_script_is_shellcheck_clean():
 def test_build_script_depends_on_the_exact_wayfire_abi():
     text = read(BUILD)
     assert text.startswith("#!/bin/bash\n")
-    assert "wayfire (>= 0.9.0), wayfire (<< 0.10~)" in text
+    assert "kite-wayfire (>= 0.9.0-5+kite5), kite-wayfire (<< 0.10~)" in text
 
 
 def test_easing_table(tmp_path):

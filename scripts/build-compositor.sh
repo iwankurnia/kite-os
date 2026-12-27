@@ -5,7 +5,9 @@
 #   scripts/build-compositor.sh [OUT_DIR]
 # Beside it: OUT_DIR/symbols/kite-wayfire-plugins-symbols_<version>.tar.xz (scripts/explain-crash.sh).
 # The plug-ins are built against Debian's Wayfire 0.9 and only load into a
-# Wayfire of the same ABI, hence the exact Depends below.
+# Wayfire of the same ABI, hence the exact Depends below. KiteOS's own Wayfire, from patch 39 on:
+# kite-away puts windows on no screen, which ended the session before it. (A Depends, not a Breaks: kite-update installs
+# with "dpkg -i", which refuses a Breaks when this package comes first.)
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$REPO/out/debs}
@@ -59,7 +61,7 @@ Section: x11
 Priority: optional
 Architecture: $arch
 Installed-Size: $size
-Depends: wayfire (>= 0.9.0), wayfire (<< 0.10~), libc6, libstdc++6, libgcc-s1, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libglib2.0-0t64, libgdk-pixbuf-2.0-0
+Depends: kite-wayfire (>= 0.9.0-5+kite5), kite-wayfire (<< 0.10~), libc6, libstdc++6, libgcc-s1, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libglib2.0-0t64, libgdk-pixbuf-2.0-0
 Maintainer: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Description: KiteOS's own Wayfire plug-ins
  kite-animate gives app windows Windows 11's motion: they grow in and fade
