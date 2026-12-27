@@ -233,3 +233,28 @@ F = 8f48f483. Every mend was taken out once and its test failed.
 - **31.** Mended in F: beyond the limit only the form's objects are read (required, comb, scripts are known again), and a form of which only part is known says so.
 - **32.** Mended in F. **33.** Printing: mended in F (on its thread). Saving a large file **stays** slower than before: it is looked at before it replaces the old one, and written once more when a value was filled in.
 - **34.** Mended in F: opened with the pages that are there, and said; with a password it says in words why not.
+
+## Third look (27 December 2026, 7f75c9b7)
+
+Only what changed since the second. No product code was changed.
+
+- **27 holds.** All seven of my forgeries, a range from 1, a wider gap, one past the end, a negative one, junk instead of a signature: never "Your Bank, and not changed since". Two honest signatures, one with a password, CAdES, PSS, without a certificate inside, two people in one: right or
+  "cannot tell". A value added later: "changed or added afterwards" for each. Invisible signatures are named now. No name reaches a command line, no temporary file has a name. A revoked or expired certificate is not noticed; "does not check whether the name is true" is said each time. See 35 to 37.
+- **28 holds, and ordinary forms are not refused.** No field unsure in: all PDFs of formpdf, cropped, turned, UserUnit, flipped or missing boxes, one place on two pages or twice on one, odd names (empty, UTF-16LE, UTF-8, tab), parents without a name, half off the page, two groups of one name, fourteen damaged
+  files, and the two real forms on this laptop (cups), filled in and read back. Refused now though they could be filled in before: two objects of the same name at the same place, and a /Rect with one number that is an object;
+  both are rare, and it is said. Two of one name are one field for Preview anyway: they could be taken in their order.
+- **29 holds.** 2,100 pages, 2.1 MB: without a form saved in 7 to 9 s, with one too, value and own letters in the field itself. 295 MB, 2,000 pages: seen after 0.8 s, saved in 28 s, the window held 0.05 s.
+- **30 holds.** A new date alone, before and after the first change, 117 MB: saved, not asked. See 38.
+- **31, 32, 33, 34 hold.** 51 windows opened and closed: 17 files open, as after the first; 25 changed ones closed: 16. Printing 92 MB untouched holds the window for 0.01 s. Wrong page counts open, are said, and save.
+
+**35. (says what is not true) An honest signature of two older kinds is called "changed since: it is no longer what was signed".** `/adbe.pkcs7.sha1` (what is signed is the SHA-1 of the range, inside the signature) and a file with only an office's time stamp (`/ETSI.RFC3161`). Seen with files made for it, unchanged.
+Cause: `_one_signature` compares the range with a signature that holds something else, and the second try with `-no_content_verify` makes that "changed". Mend: "changed" only for the detached kinds; for sha1 compare what is inside with the range's SHA-1, for a time stamp its own digest; else "unknown".
+
+**36. (security, small) A name can speak as Preview.** A self-made certificate for "Your Bank, and not changed since. KiteOS has checked the name" gives: "Signed by Your Bank, and not changed since. KiteOS has checked the name, and not changed since. ..." A sign that turns the direction of writing (U+202E) comes
+through too. Mend: the name in quotation marks (“…”), without control and direction signs, 60 letters at most.
+
+**37. (hostile files, small)** Each signature starts openssl two or three times, without an end to their number: 300 in a file of 21 MB took more than a minute on the desk, went on by itself, and then the notice made the window 1,813 px high. Mend: the last ten at most, five names and "and 295 more", and stop when the window is closed.
+
+**38. (very rare) A change by another program in the middle of a PDF above 8 MB, of the same size and outside the sixteen places, is overwritten without a question** (117 MB, in place and as a new file). A program that saves a PDF anew changes its size, or the table and /ID at its end, which are looked at: only a tool
+that patches bytes gets by. No reason to wait. It costs nothing to close, though: what was opened is held, so when size is the same and the date is not, compare the two files whole at Save (117 MB: 0.3 s from this disk, 295 MB: 0.8 s); nothing has to be read at opening. For a file changed in place whose copy was
+not made, the places stay.
