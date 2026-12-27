@@ -962,6 +962,24 @@ def test_a_window_that_asks_before_it_goes_comes_to_the_person(world):
     assert world.names() == [("stay", "chat1")]
 
 
+def test_cancelled_it_is_an_ordinary_connection_again(world):
+    """"Leave app?", Cancel, and closed later: the next reason to end it counts as the first did."""
+    k, number = two(world)
+    world.asks_first.add(number)
+    world.net = (True, False, True)                                     # a paid connection
+    k.changed()
+    world.go(webapps.ANSWER)
+    assert world.shown(False) == ["chat.example.org"]
+    world.asks_first.clear()
+    world.net = (True, False, False)
+    k.changed()
+    world.by_person(number)
+    assert world.shown(True) == ["chat.example.org"]
+    world.net = (True, False, True)
+    k.changed()
+    assert world.views == {}
+
+
 def test_a_window_that_is_away_for_nobody_is_closed(world):
     k = keeper(world, {"id": "chat1"}, {"id": "chat2", "background": "times", "url": "https://two.example.org/"})
     late = world.map("chat1", away=True)                                # Brave stood still, and shows it now
