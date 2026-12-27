@@ -61,6 +61,43 @@ def closed_menu(s):
     stands(s, "its surface asks for the keyboard and to keep the screen on")
 
 
+def menu_in_a_menu(s):
+    """Menus of menus, opened while Alt+Tab's card, or Task view, has the keyboard: when it is given back they are closed, each once."""
+    other = program(s)
+    s.window("one", BLUE)
+    s.window("two", GREY)
+    for how, begin, end in (("Alt+Tab", "kite-switcher/next", "kite-switcher/cancel"), ("Task view", "kite-overview/open", "kite-overview/close"),
+                            ("a program closes them", None, None)):
+        w = P.Window(other, "with menus", GREY)
+        s.wait(lambda: other.sync() or s.view("with menus") is not None)
+        s.ipc.ask("window-rules/focus-view", id=s.view("one")["id"])
+        if begin:
+            s.ipc.ask(begin)
+            s.settle()
+        menus = [P.Popup(w, (20, 20, 200, 150), grab=True)]
+        for _ in range(3):
+            menus.append(P.Popup(menus[-1], (100, 40, 180, 150), BLUE, grab=True))
+        s.settle()
+        other.sync()
+        if end:
+            s.ipc.ask(end)
+        else:
+            for m in reversed(menus):
+                m.gone()
+        s.settle()
+        for _ in range(3):
+            other.sync()
+        s.ok(f"{how}: the window's program goes on", s.view("with menus") is not None)
+        if how == "Alt+Tab":                    # (after Task view the keyboard may be this program's again, and they stay)
+            s.ok(f"{how}: its menus are closed", all(m.closed for m in menus), str([m.closed for m in menus]))
+        if end:
+            for m in reversed(menus):
+                m.gone()
+        w.gone()
+    s.reset()
+    stands(s, "windows open as ever")
+
+
 def half_a_window(s):
     """A window that closes while it has been asked for another size, and whose program takes its time between the two halves of the end."""
     for wait in (0.05, 0.7):
@@ -228,6 +265,43 @@ def fill_the_other_screen(s):
     s.settle()
     s.reset()
     stands(s, "the other screen has gone again")
+
+
+def opening_as_the_screen_goes(s):
+    """Windows that are just opening (maximised, and slow with that size), with questions older than they are, on a screen that is unplugged."""
+    there = s.ipc.ask("wayfire/create-headless-output", width=W, height=H)["output"]
+    c = program(s)
+    try:
+        s.ipc.ask("stipc/move_cursor", x=there["geometry"]["x"] + W // 2, y=there["geometry"]["y"] + H // 2)
+        s.ipc.ask("stipc/feed_button", combo="BTN_LEFT", mode="full")
+        s.settle()
+        for _ in range(3):
+            older = [P.Window(c, "question", BLUE, size=(200, 100)) for _ in range(2)]
+            main = P.Window.__new__(P.Window)
+            P.Surface.__init__(main, c, "opening")
+            main.xs = c.wm.get_xdg_surface(main.surface)
+            main.top = main.xs.get_toplevel()
+            asked = []
+            main.xs.dispatcher["configure"] = lambda _xs, serial, asked=asked: asked.append(serial)
+            main.top.set_maximized()
+            main.surface.commit()
+            c.sync()
+            c.sync()
+            main.xs.ack_configure(asked[-1])
+            main.draw(P.plain(300, 200, GREY))  # not the size it was asked for: Wayfire waits for that, half a second
+            for q in older:
+                q.top.set_parent(main.top)
+            c.sync()
+    finally:
+        s.ipc.ask("wayfire/destroy-headless-output", output=there["name"])
+    s.wait(lambda: c.sync(), 1.2)
+    left = [v for v in s.ipc.ask("window-rules/list-views") if v["title"] == "question"]
+    s.ok("the questions are on the other one", len(left) == 6 and all(v["output-id"] not in (-1, there["id"]) for v in left), str([v["output-id"] for v in left]))
+    c.display.disconnect()
+    s.wait(lambda: not any(v["title"] == "question" for v in s.ipc.ask("window-rules/list-views")))
+    s.park()
+    s.reset()
+    stands(s, "windows open as ever")
 
 
 def the_other_screen_instead(s):
@@ -407,6 +481,50 @@ sys.stdin.readline()
 """
 
 
+X_BLINKS = """
+import sys
+from Xlib import X, display
+d = display.Display()
+w = d.screen().root.create_window(0, 0, 300, 200, 0, X.CopyFromParent, background_pixel=0x3250c8)
+w.set_wm_name("once")
+w.map()
+d.sync()
+print("there", flush=True)
+for line in sys.stdin:
+    w.unmap()
+    d.sync()
+    w.map()
+    d.sync()
+    print("back", flush=True)
+"""
+
+
+def x_hides_and_is_back(s):
+    """An X11 window hides and is shown again while it is being resized: nothing is written to the surface it had
+    (the sanitiser sees that, lists.c; otherwise the session ends later, or not)."""
+    display = s.ipc.ask("stipc/get_xwayland_display")["display"]
+    x = subprocess.Popen([sys.executable, "-c", X_BLINKS], env=dict(os.environ, DISPLAY=display), text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    x.stdout.readline()
+    s.wait(lambda: s.view("once") is not None and s.view("once")["mapped"])
+    server = int(subprocess.run(["pgrep", "-n", "Xwayland"], capture_output=True, text=True).stdout)
+    for n in range(8):
+        os.kill(server, signal.SIGSTOP)         # it hears of the new size and of the rest at once
+        threading.Timer(0.15, os.kill, (server, signal.SIGCONT)).start()
+        x.stdin.write("\n")
+        x.stdin.flush()
+        s.ipc.ask("window-rules/configure-view", id=s.view("once")["id"], geometry=dict(x=40, y=40, width=500 + 10 * n, height=400))
+        x.stdout.readline()
+        s.wait(lambda: False, 0.3 + 0.1 * (n % 4))      # (before, and after, the half second that Wayfire waits)
+    s.wait(lambda: False, 0.6)
+    v = s.view("once")
+    s.ok("the window is there", v is not None and v["mapped"], str(v))
+    x.kill()
+    x.wait()
+    s.wait(lambda: s.view("once") is None)
+    stands(s, "windows open as ever")
+
+
 def types_at_once(s):
     """An X11 window hides while it is being resized; just then a program with a text field starts."""
     display = s.ipc.ask("stipc/get_xwayland_display")["display"]
@@ -439,4 +557,4 @@ def types_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once]
+ENDS = [closed_menu, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back]

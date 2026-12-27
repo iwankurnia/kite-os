@@ -9,6 +9,7 @@ windows, the on-screen keyboard's news).
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -867,14 +868,24 @@ def crowd(s):
     s.ipc.ask("film/end")                       # in real time
     env = dict(os.environ, DISPLAY=s.ipc.ask("stipc/get_xwayland_display")["display"])
     try:
-        for seed in range(1, int(os.environ.get("SEEDS", "3")) + 1):
+        for seed in range(1, int(os.environ.get("CROWD_SEEDS", "3")) + 1):      # (half a minute each)
             many = [subprocess.Popen(argv + [str(seed), seconds] + more, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     for argv, more in (([os.environ["CROWD_BIN"]], ["5"]), ([sys.executable, "-B", here + "/xcrowd.py"], []))]
-            asked = subprocess.run([sys.executable, "-B", here + "/drive.py", str(seed), seconds], env=env, text=True, capture_output=True)
+            with tempfile.TemporaryFile("w+") as said:
+                asked = subprocess.Popen([sys.executable, "-B", here + "/drive.py", str(seed), seconds], env=env, stdout=said, stderr=said)
+                while asked.poll() is None:     # (who reads nothing for minutes is cut off, and so would this program be)
+                    try:
+                        s.c.sync()
+                    except EOFError:
+                        break
+                    time.sleep(0.2)
+                asked.wait()
+                said.seek(0)
+                words = said.read()[-1800:]
             for p in many:
                 p.kill()
                 p.wait()
-            s.ok(f"seed {seed}: it stands", asked.returncode == 0, asked.stdout[-1500:] + asked.stderr[-300:])
+            s.ok(f"seed {seed}: it stands", asked.returncode == 0, words)
             if asked.returncode:
                 raise EOFError("the compositor has gone")
     finally:
