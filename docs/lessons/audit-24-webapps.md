@@ -51,3 +51,44 @@ Files: `K` = packages/kite-shell/usr/lib/kite, `W` = K/webapps/kitewebapps.
 - Memory limit, real sleep, real metered connection, Battery saver by the real switch. No heavy page was run, as without the scope nothing would have held it on this laptop.
 - High contrast, a finger, and keyboard only beyond opening, looking up and Enter. Task Manager, Start and the window switcher: only the builder's tests.
 - Brave updated or removed while it runs.
+
+## Mended (27 December 2026, by the builder)
+
+Tests that fail without the mend: tests/shell/test_webapps_{rules,background,keeper,lookup,store,window}.py, test_checkin.py; with the real Brave: tests/webapps/run.
+
+| # | | How |
+| --- | --- | --- |
+| 1 | mended in ed929a51 | `store.whole()` makes every text from a page whole (pairs joined, halves replaced, control and turning signs gone) before the bus, a file or a comparison; `toWellFormed` in page.js; `store.write` cannot fail on half a character; an error in one message is noted and the next is taken. Looked through: message, tag, address, title, manifest (names, start, icons, data: addresses), state and launcher |
+| 2 | mended in ed929a51, 70fad8ed | frames and pieces of answers are life unless they are small and come again at the same pace; an open connection gets 30 s, one that says something 60 s; also in dedicated and shared workers. The auditor's page: 60.5 s, its message comes |
+| 3 | mended in ed929a51 | page, scripts and styles are waited for while something arrives in 30 s; only questions (fetch, XHR) without an answer count as waiting after 10 s; the navigation itself may take the person's whole time. The script of 24 s: 34 s, its message comes. A page that is quiet: 20 to 21 s as before |
+| 4 | mended in ed929a51 | an error page is noticed at each navigation, a 4xx/5xx by asking the page (`Page.look`); tried again after 10 s, 1, 5, 15 minutes, at once when the network is back (SIGUSR1), not while there is none (SIGUSR2: "Waiting for your connection to come back") |
+| 5 | mended in ed929a51 | headers, language and user agent of the installed Brave (`brave.learn`); names in `lookup.CALLED` |
+| 6 | mended in ed929a51, 70fad8ed | `setAppBadge` and "(3)" at the title's start: more than before and no message of the site: one message "3 unread". "Nothing new" only from a site that has told something before; else "It showed no message ... If you are not signed in there, open it". A field for a password or name, or another site than when it last told something (Outlook), is a sign-in |
+| 7 | mended in ed929a51 | ages instead of times of day, by CLOCK_BOOTTIME; `checkin.after()` and `every()` go with a clock that is set (that helps the backup too) |
+| 8 | mended in ed929a51 | `Connection.ours`; what was put off for a reason is looked at 12 s after the reason is over |
+| 9 | mended in ed929a51 | what was typed stays when it names a page; both starts are offered; "#..." is kept |
+| 10 | mended in ed929a51 | `OOMPolicy=continue`. The limit itself still has not been in effect in a test (no systemd in desk and container) |
+| 11, 12 | mended in ed929a51 | a round counts from its first check; who waited longest is first (96 wakings a day for three apps, twenty apps take even turns) |
+| 13 | mended in ed929a51 | the keyring's CollectionChanged/PropertiesChanged. Seen from the real gnome-keyring when it is locked; the opening by PAM was not tried |
+| 14, 15, 16, 17, 18, 19 | mended in ed929a51 | as proposed. 19: "Disconnect" in Battery saver unless the person chooses otherwise |
+
+**The number as a badge of its own: left out.** Badges show unread notifications, and "3 unread" is one of them. A second number would be wrong as soon as the messages are read on the phone, until the next check, and nothing in KiteOS could clear it.
+
+### Real sites, without signing in (Brave 159, a container of its own with network, fresh profiles, nothing pressed or typed)
+
+Each compared with an ordinary window (picture under Xvfb): **the same page every time, never "browser not supported"**.
+
+| | What it shows | Loaded after | The check | Received | Processor | Memory at most | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| web.whatsapp.com | "Scan to log in" | 1.6 s | 69 to 71 s | 7.9 MB | 2.2 to 3.0 s | 575 MB | no message |
+| web.telegram.org/a | "Log in to Telegram by QR Code" | 2.5 s | 98 to 101 s | 0.9 to 1.8 MB | 1.3 to 1.7 s | 340 to 430 MB | no message |
+| web.telegram.org/k | nothing at first, see below; then "Log in by QR Code" | 2.4 s | 86 s | 1.6 MB | 1.7 s | 430 MB | no message |
+| teams.microsoft.com | Microsoft's sign-in | 3.8 s | 44 s | 13.5 MB | 3.5 s | 600 MB | asks for the sign-in |
+| outlook.office.com | Microsoft's sign-in | 1.8 s | 40 s | 2.5 MB | 1.6 s | 340 MB | asks for the sign-in |
+| outlook.live.com | Microsoft's page about Outlook | 0.6 s | 41 s | 12.9 MB | 3.1 s | 400 MB | no message |
+| bbc.co.uk/news | the news | 2.3 s | 21 s | 3.5 MB | 2.6 s | 260 MB | no message |
+
+- **Found: Telegram's second client (/k) stood still** without a window: no connection, an empty page. It waits for two animation frames, and a hidden page gets none. page.js gives the first 200 (70fad8ed). Which of the two clients one gets is Telegram's choice.
+- **Found: the first check right after the network came up said "unreachable" after 0.6 s.** It tries once more after 8 s now.
+- `navigator.webdriver` is true and there is no WebGL; none of these sites minded before the sign-in.
+- **Still unproved:** all of this with somebody signed in: whether they tell their messages, and how long a check with real chats lasts.

@@ -197,6 +197,29 @@ def test_a_clock_that_is_set_stops_nothing(world, by):
     assert len(world.started) > before
 
 
+def test_a_state_from_the_future(world):
+    """The clock was wrong when it was written down, and a new session finds it."""
+    record(store, "chat1", background="times", created=NOON)
+    store.note("chat1", when=NOON + 30 * 86400, result="ok")
+    k = webapps.Keeper(world)
+    k.changed()
+    k.read()
+    world.go(1300)
+    assert world.names() == [("check", "chat1")]
+
+
+def test_who_has_waited_longest_is_first(world):
+    for n, ago in enumerate((1000, 5000, 3000)):
+        record(store, "chat%d" % n, background="times", created=NOON - ago)
+    k = webapps.Keeper(world)
+    k.changed()
+    k.read()
+    world.go(1300)
+    for _ in range(3):
+        world.end(next(iter(world.running.values()))[1])
+    assert [s[2] for s in world.started] == ["chat1", "chat2", "chat0"]
+
+
 def test_after_battery_saver_or_a_paid_connection_it_goes_on_soon(world):
     k = keeper(world, {"id": "chat1", "background": "times", "every": 60}, {"id": "chat2", "background": "times", "saver": "off"})
     world.net = (True, False, True)
