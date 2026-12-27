@@ -533,9 +533,25 @@ def test_the_console_may_be_kept_from_drawing_by_the_group_video_only():
     assert int(re.search(r"#define QUIET (\d+)u", splash).group(1)) <= 10000
     keeper = splash[splash.index("This one only waits"):splash.index("note = to_journal;")]
     assert "waitpid(child" in keeper and "console_quiet(state_open(device), 0)" in keeper
-    assert "alarm(KEEPER);" in keeper and "kill(child, SIGKILL);" in keeper         # one that stands still, too
+    assert "alarm(until_off ? (unsigned)limit + KEEPER : KEEPER);" in keeper and "kill(child, SIGKILL);" in keeper  # one that stands still, too
     assert int(re.search(r"#define KEEPER (\d+)u", splash).group(1)) * 1000 > \
         int(re.search(r"#define QUIET (\d+)u", splash).group(1))
+
+
+def test_the_console_is_not_given_back_while_the_computer_goes_off():
+    """--until-off: neither at the limit nor when the program is ended with all others may the text come up."""
+    splash = read(SRC, "src", "kite-splash.c")
+    assert "if (taken && *quiet && !until_off)" in splash and "if (hush && !until_off && (now - begun >= QUIET))" in splash
+    assert "if (*quiet && !until_off)" in splash[splash.index("This one only waits"):]
+    end = splash[splash.index("if (until_off)\n"):]
+    assert end.index("*quiet = 0;") < end.index("console_quiet(state_fd, 1);")
+
+
+def test_the_picture_is_drawn_again_when_the_console_gets_the_screen():
+    """What was written while a compositor had it is in memory only (stripes, then a ring without its kite)."""
+    splash = read(SRC, "src", "kite-splash.c")
+    got = splash[splash.index("the console has the screen, %s"):]
+    assert got.index("whole = 1;") < got.index("settle = now + SETTLE;") < got.index("taken = 0;")
 
 
 def test_a_newer_splash_answers_for_the_quiet_console_before_it_gets_it():

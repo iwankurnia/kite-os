@@ -62,6 +62,7 @@
 #include <time.h>
 
 #define TICK 5u              /* ms between two looks at the screen while the console may clear it */
+#define SETTLE 60u           /* ms after the console got the screen until the picture is drawn once more */
 #define SLOWEST 100u         /* ms: the longest it sleeps */
 #ifndef AFTER
 #define AFTER 3000u          /* ms it goes on once a compositor has the screen */
@@ -543,6 +544,10 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 	const uint64_t begun = now, end = now + (uint64_t)limit * 1000;
 	uint64_t taken     = 0;            /* when a compositor took the screen from the console */
 	uint64_t since     = 0;            /* when the console got it */
+	/* What was drawn while a compositor had the screen is in the framebuffer's memory, as the probes see, but the
+	 * kernel never carried it to the screen: stripes, then the spinner alone (filmed, 2026-12-27). So everything is
+	 * drawn again when the console gets it, and once more when that is over. */
+	uint64_t settle    = 0;
 	int whole          = 1;            /* everything is to be drawn */
 	int hush           = screen.map && (state_fd >= 0);       /* keep the console from drawing */
 	uint32_t shown = 0, again = 0;
@@ -603,9 +608,16 @@ static void show(struct screen screen, const struct kite_cover *cover, int activ
 				note("splash %d: the console has the screen, %s", (int)getpid(), *quiet ? "quiet" : "drawing");
 				since = now;
 				again = 0;
+				whole = 1;
+				settle = now + SETTLE;
 			}
 
 			taken = 0;
+			if (settle && (now >= settle))
+			{
+				whole  = 1;
+				settle = 0;
+			}
 		}
 
 		if (hush && !until_off && (now - begun >= QUIET))
@@ -898,7 +910,7 @@ int main(int argc, char **argv)
 			}
 		}
 
-		if (*quiet)
+		if (*quiet && !until_off)              /* (ended with everything else while the computer goes off: no text) */
 		{
 			console_quiet(state_open(device), 0);
 			if (WIFSIGNALED(status))
