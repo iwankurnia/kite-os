@@ -19,7 +19,7 @@ k wait v "Password" 120 >/dev/null 2>&1 && mark "login page read"; sleep 3
 if [ "$WAY" = greeter-poweroff ]; then
     { timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; sleep 2; ./kitevm.py sh v "true" 5 >/dev/null 2>&1; }; sleep 1; mark "poweroff asked at the login page"; k sh v "sudo systemctl poweroff" 4 >/dev/null 2>&1
 else
-    k type v kitepass1; mark "Enter"; k keys v ret; sleep 14; mark "desktop"
+    k type v kitepass1; mark "Enter"; k keys v ret; k wait v "Trash" 60 >/dev/null 2>&1; sleep 5; mark "desktop"
     case $WAY in
         poweroff|reboot|signout) WORD="Shut down"; [ "$WAY" = reboot ] && WORD=Restart; [ "$WAY" = signout ] && WORD="Sign out"
             k click v ${START:-540 748} >/dev/null 2>&1; sleep 2; k shot v "$O/x-start.png" >/dev/null; k clicktext v "$WORD" 3 >/dev/null 2>&1 || { k click v ${POWER:-942 692} >/dev/null; sleep 1.5; k shot v "$O/x-power.png" >/dev/null; mark "$WAY pressed"; k clicktext v "$WORD" 8 --last >/dev/null; } ;;
