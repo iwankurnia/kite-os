@@ -39,7 +39,7 @@ Files: `K` = packages/kite-shell/usr/lib/kite, `W` = K/webapps/kitewebapps.
 - **Site against KiteOS:** the way out is not visible in the page, a frame, srcdoc or a sandboxed frame. A page that replaces JSON.stringify can only send what it may send anyway; javascript:, file: and another origin's address are dropped, markup is shown as text.
 - **Sandbox:** no --no-sandbox; seccomp 2 and no_new_privs in every renderer, with and without a window. The pipe is in kite-webapp, Brave's start script and Brave's main process, in no zygote, renderer or helper process. No network port.
 - **Files:** all folders 0700, launcher 0644 without anything of the site in Exec. Removing during a check left only `checks.lock`, which all apps share.
-- **Turns:** window opened 0 to 8 s after a check began, eleven times: always one browser, the window after 0.1 to 1.4 s. Spoiled Local State, Preferences and Cookies: it opens. Home full to the last byte: the check ran, the window came.
+- **Turns:** window opened 0 to 8 s after a check began, nine times (three more do not count: the test page was an error and the check had ended): always one browser, the window within 1.4 s. Spoiled Local State, Preferences and Cookies: it opens. Home full to the last byte: the check ran, the window came.
 - **Nothing set up:** no job, no timer, one folder watched.
 - **notify.py:** a new sender called Brave costs 5.7 ms with a web app there, 2.2 without; other apps 2 to 4 ms. A Brave without a web app's profile keeps its name.
 - **Window:** light, dark at 125 % with large text, 400 px; Arabic, Chinese, long names: nothing cut, no fault found by `desk check`. Wording plain.
