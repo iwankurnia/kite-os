@@ -22,7 +22,7 @@ else
     k type v kitepass1; mark "Enter"; k keys v ret; k wait v "Trash" 60 >/dev/null 2>&1; sleep 5; mark "desktop"
     case $WAY in
         poweroff|reboot|signout) WORD="Shut down"; [ "$WAY" = reboot ] && WORD=Restart; [ "$WAY" = signout ] && WORD="Sign out"
-            k click v ${START:-540 748} >/dev/null 2>&1; sleep 2; k shot v "$O/x-start.png" >/dev/null; k clicktext v "$WORD" 3 >/dev/null 2>&1 || { k click v ${POWER:-942 692} >/dev/null; sleep 1.5; k shot v "$O/x-power.png" >/dev/null; mark "$WAY pressed"; k clicktext v "$WORD" 8 --last >/dev/null; } ;;
+            k click v "${START_X:-540}" "${START_Y:-748}" >/dev/null 2>&1; sleep 2; k shot v "$O/x-start.png" >/dev/null; k clicktext v "$WORD" 3 >/dev/null 2>&1 || { k click v "${POWER_X:-942}" "${POWER_Y:-692}" >/dev/null; sleep 1.5; k shot v "$O/x-power.png" >/dev/null; mark "$WAY pressed"; k clicktext v "$WORD" 8 --last >/dev/null; } ;;
     esac
     if [ "$WAY" = delay-poweroff ] || [ "$WAY" = frozen-poweroff ]; then
         # somebody else holds the shutdown up for as long as logind allows; the shell stands still
@@ -35,7 +35,8 @@ else
         { timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; sleep 2; ./kitevm.py sh v "true" 5 >/dev/null 2>&1; }; mark "poweroff asked, locked"; k sh v "sudo systemctl poweroff" 4 >/dev/null 2>&1
     else mark "$WAY asked"; fi
 fi
-if [ "$WAY" = reboot ] || [ "$WAY" = signout ]; then k wait v "Password" 120 >/dev/null 2>&1; mark "login page again"; sleep 2; touch "$O/stop"; { timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; sleep 2; ./kitevm.py sh v "true" 5 >/dev/null 2>&1; }; ./kitevm.py sh v "sudo journalctl -b $([ $WAY = reboot ] && echo -1 || echo 0) --no-pager -o short-precise | grep -iE 'kite-login|cover|farewell|plymouth-reboot|Reached target .*(Shutdown|Reboot)' | tail -40 | cut -c1-200" 60 > "$O/journal.txt"; else
+BOOT=0; [ "$WAY" = reboot ] && BOOT=-1
+if [ "$WAY" = reboot ] || [ "$WAY" = signout ]; then k wait v "Password" 120 >/dev/null 2>&1; mark "login page again"; sleep 2; touch "$O/stop"; { timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; sleep 2; ./kitevm.py sh v "true" 5 >/dev/null 2>&1; }; ./kitevm.py sh v "sudo journalctl -b $BOOT --no-pager -o short-precise | grep -iE 'kite-login|cover|farewell|plymouth-reboot|Reached target .*(Shutdown|Reboot)' | tail -40 | cut -c1-200" 60 > "$O/journal.txt"; else
     for _ in $(seq 60); do sleep 1; kill -0 "$CAM" 2>/dev/null || break; done; touch "$O/stop"; fi
 wait $CAM; k stop v >/dev/null 2>&1; cat "$O/marks"; tail -1 "$O/film.tsv"
 case $WAY in *poweroff) # what the computer itself wrote down: started once more, and read
