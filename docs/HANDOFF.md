@@ -5611,7 +5611,7 @@ Owner: "Do still open one, audit and fix ALL the finding.... the release them. I
 The list with what was done: **docs/NEXT-2026-12-27.md**; how, per area: **docs/lessons/all-{compositor,language,storage,apps}.md**; the auditors' reports with their second looks: **docs/lessons/audit-22-{safety,use}.md**. Only what the next session needs is here.
 
 - **Recent in Start** is the four apps opened last, pinned or not, wherever they were opened: `taskbar.count_use` (each new window), `appscope.note_use` (each launch by the shell, also of an app that runs already), `start.note_use`. Windows of the first 20 s are the sign-in's.
-- **What is a person's is done as that person** (kite-storage, `as_owner`): root touches nothing by name in a home or on what a home's folder leads to. A folder moved once was a way to root (S1). tests/test-storage-owner.sh.
+- **What is a person's is done as that person** (kite-storage, `own`): root touches nothing by name in a home or on what a home's folder leads to. A folder moved once was a way to root (S1). tests/test-storage-owner.sh.
 - **The compositor's crashes:** patches 25 to 38. The best explanation of 26 December's: an X11 window that closed while it had been asked for another size left two pointers that were written later into somebody else's memory (28). A crash leaves `~/.local/state/kite/wayfire-crash-*.log`;
   `scripts/explain-crash.sh RECORD SYMBOLS` names the lines, the symbols are on the release (`kite-*-symbols_*.tar.xz`). `tests/film/ends.py` ends the released Wayfire in each way on purpose; `tests/film/crowd` finds new ones.
 - **A question that closes** gives the keyboard to its own window (patch 25).
