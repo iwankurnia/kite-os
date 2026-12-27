@@ -76,7 +76,7 @@ limit (preview.py:1094), the whole answer in memory. Mend: `RLIMIT_AS` of about 
 all annotations for each). 100 KB of text: 0.3 s; 3,000 lines: 0.9 s. Mend: a limit for what is shown in the control; the page's stamps gathered once.
 
 **12. After a crash or power cut in the middle of a save** the PDF is as it was (killed three times: whole each time), but `.kite-preview-*.pdf` and `.kite-save-*.pdf`, copies of the filled-in form, stay hidden in the person's folder for good, and
-once `kite-preview-*.json` with the values in /tmp. For a PDF with a password that JSON is written to /tmp readable (0600), not in the runtime folder as the rest (`update_pdf`, preview.py:1113). Mend: `dir=` the runtime folder; clear old ones of ours in a folder at the next save there.
+once `kite-preview-*.json` with the values in /tmp. For a PDF with a password that JSON is written to /tmp without the password (0600), not in the runtime folder as the rest (`update_pdf`, preview.py:1113). Mend: `dir=` the runtime folder; clear old ones of ours in a folder at the next save there.
 
 ## Wrong result
 
@@ -121,11 +121,11 @@ Cause: `page_box_origin` (preview.py:1186) takes the CropBox's corner. Mend: the
 - Export values, lists with several chosen, a drop-down with words of one's own, a value that is no option, radio buttons with states 0, 1, Off2 over two pages, check boxes on two pages, the same name twice.
 - A deleted page's field, value and text are not in the file any more; an inserted PDF with the same names keeps its values (`f0+1`), also when all pages of the first go.
 - A PDF with a password saved four times (value, Japanese, page turned, value): password and values right. A maker's restrictions are the same after filling in and moving pages, and are kept to.
-- Read-only file: said, still "Edited". Full disk where Python writes: said, the original whole. Killed in the middle of a save: the original whole. Closing during a save that fails asks again.
+- Read-only file: said, still "Edited". Full disk where Python writes: said, the original whole. Killed in the middle of a save: the original whole. Closing during a save that fails asks again (read in the code, not tried).
 - Signed and changed inside: "changed". A hole in what is signed: "unknown". A line break in a signer's name does not come through.
 - Letters of 100,000 points, a field of 10,000 km, damaged forms: no hang, no crash.
-- Signatures: folder 0700, file 0600. No names or values of the person in the log.
-- By keyboard alone through every field, signing, saving; a finger in fields; 300 fields; a long description, a long option and a long signer's name wrap; dark, 125 %. `desk check` finds no nameless control and no cut words in Preview.
+- Signatures: folder 0700, file 0600.
+- By keyboard alone through every field, signing, saving; a finger in a field; a long option and a long signer's name wrap; dark, 125 %. `desk check` finds no nameless control and no cut words in Preview.
 
 ## Not looked at
-Real hardware, a pen, Orca's voice, Acrobat, the Chromebook's speed, Camera.
+What the log keeps, a long description's tooltip, real hardware, a pen, Orca's voice, Acrobat, the Chromebook's speed, Camera.
