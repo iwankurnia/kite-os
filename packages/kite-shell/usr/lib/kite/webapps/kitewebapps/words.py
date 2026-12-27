@@ -163,10 +163,10 @@ def taken(other, profile_id):
         other["name"], store.profile_name(profile_id))
 
 
-CHOOSE = "At “Remember my decision” choose forever, then Allow."      # (in the order one meets it in Brave's question)
+CHOOSE = "At “Remember my decision” choose “forever”, then “Allow”."      # (in the order one meets it in Brave's question)
 FIRST_OPEN = ("KiteOS looks into %s unseen only when it may send messages. Open it. When Brave asks whether it may show notifications: at "
-              "“Remember my decision” choose forever, then Allow. (Some sites ask after the sign-in only, or in their settings.)")
-THEN_SAY = "Did you choose forever, and Allow?"
+              "“Remember my decision” choose “forever”, then “Allow”. (Some sites ask after the sign-in only, or in their settings.)")
+THEN_SAY = "Did you choose “forever” and “Allow”?"
 WAITS = "Waits for you: open it once"
 STAYED = "Its window asks something. Answer it there, close the window, then try again."
 SILENT = "Off: none are shown. While a window of Brave's own is open, they may still come in Brave's name."

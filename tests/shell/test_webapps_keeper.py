@@ -891,7 +891,7 @@ def test_a_permission_that_is_asked_for_again_is_explained(world):
     _k, number = two(world)
     world.asks(number, permission=True)
     (_ident, title, text, _), = world.told
-    assert title == "Chat asks for a permission" and "ended with its window" in text and "Remember my decision” choose forever, then Allow" in text
+    assert title == "Chat asks for a permission" and "ended with its window" in text and "Remember my decision” choose “forever”, then “Allow”" in text
 
 
 def test_a_message_that_is_surely_its_own_says_that_it_may_send(world):
@@ -1255,17 +1255,19 @@ def test_a_browser_that_starts_itself_again_shows_nobody_the_connected_ones(worl
 
 def test_a_put_away_window_is_put_away_once(world):
     """After a crash the connected app came back expected, unseen: what comes next is not the browser's doing."""
-    three(world)
+    k = three(world)
     world.crash()
     world.go(webapps.CRASH + webapps.BETWEEN)
-    for ident in ("mail1", "work1", "chat1"):
+    for ident in ("mail1", "work1"):
         world.end(ident, took=0)
+    k.away_now = {world.number + 1}                                     # (which of the two lines is first, nobody knows)
+    world.end("chat1", took=0)
     pop_out = world.map("chat1")
     assert not world.views[pop_out]["away"]
 
 
 def after_a_crash(world):
-    three(world)
+    k = three(world)
     world.crash()
     world.go(webapps.CRASH)
     for ident in ("mail1", "work1"):
