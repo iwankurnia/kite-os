@@ -126,6 +126,12 @@ def test_a_question_of_the_page_goes_with_its_window(world):
     assert [d["view_id"] for m, d in world.log if m == "kite-away/close"] == [900, 1] and world.views == {}
 
 
+def test_a_compositor_that_missed_the_end_is_asked_again(world, monkeypatch):
+    missed, real = [], world.close
+    monkeypatch.setattr(world, "close", lambda number: real(number) if missed else missed.append(number))
+    assert away.check(app_in()) == rules.OK and missed and world.views == {}
+
+
 def test_unread_in_the_title_is_told_once_unless_a_message_said_it(world, monkeypatch):
     app = app_in(background="times")
     monkeypatch.setenv("TITLE", "(2) Chat")

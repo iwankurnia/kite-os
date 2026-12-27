@@ -246,7 +246,16 @@ class Window:
         return processor(new) if new else None
 
     def close(self):
-        close(self.app, only_away=True)
+        """It is away no more: a compositor that was busy may have missed the first time."""
+        for _again in range(3):
+            close(self.app, only_away=True)
+            for _look in range(20):
+                try:
+                    if not any(v["away"] for v in windows(self.app, self.known)):
+                        return
+                except Gone:
+                    return
+                time.sleep(0.1)
 
     def end(self):
         self.events.close()

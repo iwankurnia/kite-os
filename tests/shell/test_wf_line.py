@@ -125,7 +125,7 @@ def test_what_changes_something_goes_as_an_order():
     """call() is for questions: what it asks for is lost when the compositor is busy."""
     import glob
     import re
-    asks = r"list-|get-|/state$|kite-hang/|kite-rotate/prepare|desktop-picture"
+    asks = r"list-|get-|/state$|kite-hang/|kite-away/list$|kite-rotate/prepare|desktop-picture"
     for path in glob.glob(os.path.join(SHELL, "kiteshell", "*.py")):
         with open(path) as f:
             for method in re.findall(r'wf\.call\("([^"]+)"', f.read()):

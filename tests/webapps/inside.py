@@ -1,6 +1,5 @@
 """What tests/webapps/run does inside the desk: each line one thing that was
 seen to be so with the real Brave. Exit status 1 when one was not."""
-import glob
 import json
 import os
 import signal
