@@ -171,7 +171,9 @@ def page_of(before, after):
 def page_after(before, first, second):
     """page_of() with two looks, FIRST some 3 s after the window came and SECOND some 8 s: (pid, has it ended). What had
     worked at the first is the page, whatever a tab does that somebody opens in between; the second is for a slow start."""
-    page = page_of(before, first)
+    # (a tab opened in the first seconds may work more: it has a process made since, the page mostly the one kept ready)
+    kept = {p: used for p, used in first.items() if before.get(p, YOUNG) < YOUNG and used - before[p] >= WORKED}
+    page = page_of(before, kept or first)
     if page and first[page] - before.get(page, 0) >= WORKED:
         return (page, False) if page in second else (0, True)
     return page_of(before, {p: used for p, used in second.items() if p in first} or second), False
