@@ -750,6 +750,30 @@ def body_files(files):
     layer.fill(fields(layer.form(0))["name"], "Ann")
     until(lambda: win.sources[0]["count"] == 1)
     out["opened again"] = win.dirty()
+    # what was cleared from a field is not in the file any more; the pages do not wait for the form
+    import threading
+    a, wait, read = at("f.pdf"), threading.Event(), pdfform.read
+    pdfform.read = lambda *args: wait.wait(20) and read(*args)
+    win = APP[0].new_window([a])
+    until(lambda: win.kind == "pdf" and win.pdf_view.layout and win.pdf_view.cache)
+    out["pages first"] = [win.sources[0]["reading"], win.pdf_view.layer.any()]
+    win.rotate_pages(90, [0])
+    win.save()
+    out["save waits for it"] = win.writing is None
+    wait.set()
+    until(lambda: not win.dirty())
+    layer = win.pdf_view.layer
+    out["then the form"] = layer.any()
+    for value in ("NL91ABNA0417164300", ""):
+        layer.fill(fields(layer.form(0))["email"], value)
+        saved(win)
+        again, layer = shown(a)
+        win.destroy()
+        win = again
+    whole = subprocess.run(["qpdf", "--qdf", "--object-streams=disable", a, "-"], capture_output=True).stdout
+    with open(a, "rb") as f:
+        whole += f.read()
+    out["cleared"] = [fields(layer.form(0))["email"].value, any(w in whole for w in (b"NL91", "NL91".encode("utf-16-be"), b"004e004c", b"a@example"))]
     # a name with a line break in it is no argument for qpdf
     os.makedirs(os.path.join(folder, "x\n--json-key=encrypt"))
     a = os.path.join(folder, "x\n--json-key=encrypt", "y.pdf")
@@ -896,6 +920,7 @@ def check(name, got):
         assert got["onto itself"] == [["3", "1", "2"], ["3", "1", "2"], False], got
         assert got["another's"] == [True, ["other"], True] and got["over it"] == [False, ["3", "1", "2"]], got
         assert got["written into"] == [False, ["1", "2", "3"], []] and got["opened again"] is False, got
+        assert got["pages first"] == ["now", False] and got["save waits for it"] and got["then the form"] and got["cleared"] == ["", False], got
         assert got["odd name"] == [True, False, ["y.pdf"]] and got["left behind"] == [], got
     elif name == "full" and "skipped" not in got:
         assert got == {k: [[[True, True, True]] * 2, False, True, []] for k in ("value", "own letters", "pages", "mark")}, got

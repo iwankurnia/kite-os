@@ -532,7 +532,7 @@ class Layer:
         view.set_activate_on_single_click(True)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
         scroller.set_max_content_height(max(90, min(320, self.win.get_child().get_allocated_height() // 2 - 40)))
-        scroller.set_min_content_width(max(min(280, live.widget.get_allocated_width()), view.wanted))
+        view.set_size_request(max(min(280, live.widget.get_allocated_width()), view.wanted), -1)
         scroller.add(view)
         pop.add(scroller)
 
@@ -553,7 +553,7 @@ class Layer:
         scroller.show_all()
         pop.popup()
         view.grab_focus()
-        view.go(now if isinstance(now, int) else 0)
+        GLib.idle_add(lambda: (view.go(now if isinstance(now, int) else 0), False)[1], priority=GLib.PRIORITY_LOW)    # (once it has its size)
 
     @staticmethod
     def _begins(field, event, now):

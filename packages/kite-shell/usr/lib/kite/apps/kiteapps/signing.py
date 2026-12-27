@@ -14,7 +14,7 @@ from . import cameradata, common, signatures  # noqa: E402
 
 WHERE = "Your signatures stay on this computer, in your account only."
 WHAT = "This is a picture of your signature, not a digital signature with a certificate."
-PAD_H = 150
+PAD_H = 128
 MOUSE, THIN, THICK = 3.4, 1.4, 6.0          # the line's width in pixels: without a pen's pressure, and from least to most of it
 
 
@@ -220,7 +220,7 @@ class Maker(Gtk.Dialog):
         self.stack.add_named(typed, "type")
 
         picture = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.picture_view = preview(None, self.colour, 280, PAD_H - 66)
+        self.picture_view = preview(None, self.colour, 280, PAD_H - 56)
         self.said = kiteui.label("Sign on white paper with a dark pen, and take a picture of it in good light. The paper is "
                                  "taken away, only the ink stays.", "kite-muted", wrap=True)
         self.said.set_max_width_chars(50)
@@ -249,7 +249,7 @@ class Maker(Gtk.Dialog):
         area.set_border_width(20)
         # in a small window it scrolls rather than run past the screen's edge
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_width=True, propagate_natural_height=True)
-        scroller.set_max_content_height(max(260, (win.get_screen().get_height() if win.get_screen() else 768) - 150))
+        scroller.set_max_content_height(max(260, (win.get_screen().get_height() if win.get_screen() else 768) - 140))
         scroller.add(box)
         area.pack_start(scroller, True, True, 0)
         kiteui.dialog_look(self)
