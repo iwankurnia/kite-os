@@ -143,12 +143,21 @@ the option that begins with it. Undo goes back a word at a time, also after savi
 - **Reading** (`kiteapps/pdfform.py`): Poppler knows the fields. What it does not tell (comb, required, alignment, scripts, tab
   order, hidden ones, a page turned in the file) comes from qpdf's JSON, once, and only when there is a form. A PDF without
   one costs 2 ms for 1,000 pages.
-- **Saving:** Poppler adds the values at the end of the file and leaves the rest as it is. Marks go in through qpdf as before.
+- **Saving:** Poppler puts the values in, then qpdf writes the file anew: Poppler only adds at the end, so that a value that
+  was cleared would still be in the file for whoever looks for it. Not so in a PDF that bears a digital signature: there
+  what was in it stays as it is, and with it a value that was cleared. Marks go in through qpdf as before.
+- **A field's value is written into the field** also where it is shown at several places (Poppler writes it into the places
+  only, and a program that reads the form from the top gets the old one).
+- **What does not fit** is said when the field is left: it scrolls while it is typed, and is cut off on paper.
+- **Large files:** qpdf gets memory in proportion to the file (256 MB and 40 times its size, 2 GB at most) and a minute to
+  read a form; beyond that the form is read by what Poppler knows of it, and Save says so rather than leave something
+  out. The pages are shown before the form is read. A text of more than 60,000 letters is shown in a window of its own.
 - **Letters outside the usual Latin ones** Preview draws itself, on the screen, on paper and in the file (the field's
   appearance): Poppler writes Arabic letter by letter from the left, leaves out an emoji and embeds a whole font of 3 MB for
   one Japanese word. cairo makes a page of each with the letters it needs, and its objects are put into the PDF. The value
   itself is always the text. A program that draws the fields anew itself uses its own fonts.
-- **Not done, and said:** scripts are never run: a form that works out a sum gets a line about it. A form of Adobe's own kind
+- **Not done, and said:** scripts are never run: a form that works out a sum gets a line about it, and the sum can be typed in
+  although the file says that it is read-only (as only a script was meant to write there). A form of Adobe's own kind
   only (XFA, "Please wait...") cannot be shown; beside an ordinary form, that second copy is taken out when values are saved,
   as it would show the old ones. Buttons such as Send do nothing.
 - Whoever made the PDF may forbid filling in or adding: a line says so. Encryption and passwords stay as they were.
@@ -165,9 +174,12 @@ typed ones stay lines in the PDF. Arrows move the chosen one, Shift and arrows c
 - Kept in `~/.local/share/kite/signatures`, a file each, 0600 in a folder of 0700. Nothing is sent anywhere.
 - It is a **picture** of a signature, a stamp in the PDF, and the window says so. Preview does not make digital signatures.
 
-**A PDF that bears a digital signature:** a line says who signed it and whether it was changed since. Checked on this
-computer only, without the internet; whether the certificate is to be believed is not checked, and that is said. The first
-change warns, and Save asks: a copy, here anyway, or not.
+**A PDF that bears a digital signature,** also one that nobody sees: a line says who signed it and what is proved, nothing
+else. "Not changed since" is said only of a signature that fits and covers the file to its end. Of one that something came after:
+"Something was changed or added afterwards: what you see may not be what was signed", also when a second signature covers
+that. When in doubt: "Preview cannot tell whether it was changed afterwards." Checked on this computer only, without the internet;
+whether the certificate is to be believed is not checked, and that is said. The first change warns, and Save asks: a copy, here
+anyway, or not.
 
 ### Saving: nothing is overwritten silently
 
@@ -185,8 +197,17 @@ change warns, and Save asks: a copy, here anyway, or not.
   (`kiteapps/keepinfo.py`); the small picture inside goes, and the camera maker's own block when something was cut off
   or painted over. Other kinds keep profile and resolution only.
 - Saving, exporting and copying run on a thread (`write_file`, `common.copy_picture`): work goes on, a second save is
-  not doubled, closing waits for the file. The window goes on with the PDF it opened (it keeps it open once another file has
-  its place), so that changes can be undone and signatures moved after saving, and each Save starts from the original.
+  not doubled, closing waits for the file.
+- **A PDF is held from the moment it is opened** (`kiteapps/pdffile.py`, `Held`): Save, Export and Print start from what was
+  opened, whatever happens to its name, so that changes can be undone and signatures moved after saving. A copy of it without
+  a name is made at the first change (up to 100 MB), for a program that writes into the very file.
+  Renamed or moved: it is saved there. Deleted, or changed by another program: Save asks (a copy, over it, or not).
+- **What was written is looked at before it takes the old file's place:** neither qpdf nor Poppler says that a disk was full. It
+  has to have an end, a table where the end says, and the right number of pages. Else the old file stays and the reason is
+  said. (Pictures, Paint and Notes were tried on a full disk too: they get the error from what writes them.)
+- Working files have no name, or are in memory for a PDF with a password. What a crash leaves of the last step
+  (`.kite-save-NUMBER-MOMENT-*`, the program's number and the moment it began) is removed when a PDF in that folder is
+  opened or saved.
 - Moving a picture to the Trash (Delete) can be undone from the Trash.
 
 ### How PDFs are written
@@ -294,7 +315,7 @@ already on the ISO for cups-filters).
     pixelate.
   - PDF page lists, the qpdf commands and annotation objects, coordinates, search order, and
     a small EXIF reader.
-- `.../kiteapps/pdfform.py` (a form's fields, values, drawing and saving; no GTK), `formview.py` (the fields and marks on the
+- `.../kiteapps/pdffile.py` (a PDF on the disk: held, qpdf within limits, whether it is whole; no GTK), `pdfform.py` (a form's fields, values, drawing and saving; no GTK), `formview.py` (the fields and marks on the
   page), `signatures.py` (what a signature is, and where it is kept), `signing.py` (its windows).
 - `packages/kite-shell/usr/share/kite/apps/preview.css`: its styling. All colours are
   theme names, so dark mode needs nothing extra.

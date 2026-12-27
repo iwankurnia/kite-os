@@ -2553,7 +2553,8 @@ def make_app():
                 self.notices[key] = words
             else:
                 self.notices.pop(key, None)
-            self.notice_words.set_text("\n".join(self.notices.values()))
+            # (who signed it was there to read until the first change: a small window has no room for both)
+            self.notice_words.set_text("\n".join(w for k, w in self.notices.items() if k != "signed" or "breaks" not in self.notices))
             self.notice_button.set_visible("breaks" in self.notices)
             self.notice_rev.set_reveal_child(bool(self.notices))
 
