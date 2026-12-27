@@ -129,3 +129,26 @@ Cause: `page_box_origin` (preview.py:1186) takes the CropBox's corner. Mend: the
 
 ## Not looked at
 What the log keeps, a long description's tooltip, real hardware, a pen, Orca's voice, Acrobat, the Chromebook's speed, Camera.
+
+## What became of it (27 December 2026)
+
+A = 4a8af7dd, B = 23bd60e3, C = 77675c65, D = 931e4db6, E = e3f41bf4. Tests: tests/shell/test_preview_forms.py; "shown" = seen to fail without the mend.
+
+- **1.** Mended in A: what was written is looked at before the rename (`pdffile.whole`: an end, the table where the end says, the number of pages), also each step in between; "There is no room left on this disk." Test on a full /dev/shm, for a value,
+  letters of our own, pages and a signature (shown). **Pictures, Paint and Notes do not have the hole:** PNG, JPEG, TIFF, BMP, WebP and cairo's PDF and PNG all report the error on a full tmpfs. Notes' export did not wait for the disk before its rename: mended too.
+- **2, 3.** Mended in A: held in `read_pdf`; renamed or moved: saved there; an export onto itself is a Save (shown).
+- **4.** Mended in A: asked (a copy, over it, or not), after each Save too. A program that writes into the very file: a copy without a name is made at the first change (shown); above 100 MB there is none, and Save then refuses and says why.
+- **5, 6, 7.** Mended in A: only a signature that covers the file to its end is "not changed since"; "Something was changed or added afterwards: what you see may not be what was signed"; signatures without a size or a page are found (5 and 7 shown).
+  Showing the signed state (the first bytes): not built, it is a feature of its own.
+- **8.** Mended in A: a password goes in by `--password-file=-`, paths as /proc/PID/fd/N or on the command line, line breaks in a password are refused (shown). No temporary names are left but the file beside the target.
+- **9.** Mended in A for PDFs without a digital signature (written anew by qpdf, test). **Stays** for signed ones: writing them anew would break the signature altogether. Said in PREVIEW.md.
+- **10.** Mended in A and B: 256 MB and 40 times the file's size, 2 GB at most, 48 MB of answer, a minute (shown). Found on the way: qpdf without memory leaves objects out and ends with "written"; that is a failure now. Reached by `prlimit` for qpdf;
+  what is read here runs on a thread and is bounded by the answer's size, not by a scope of its own.
+- **11.** Mended in A, C and E: a text above 60,000 letters is shown in a window, a piece at a time; lists are made as they are scrolled; stamps are gathered once a page (shown). **Stays:** Poppler itself needs more than 20 s to draw a page with
+  a field of 2 MB of text without a look of its own; it does so on its thread, the window goes on, the page stays empty.
+- **12.** Mended in A: working files have no name; the last one's name says whose it is, and it is removed when a PDF of that folder is opened or saved after a crash (shown).
+- **13, 18.** Mended in A: /V and /I in the field, not in its places (13 shown).
+- **14, 15, 16, 17.** Mended in A (shown).
+- **19, 20.** Mended in A: pages first, then the form; inserting runs aside (test).
+- **21.** Mended in A: an exported state counts as kept. **22.** Mended in A: "Nothing can be written to its folder. Save a copy in another one?" (seen).
+- **23.** Mended in A and D (seen at 400 px). **24.** Mended in A and C (seen at 125 %). **25, 26.** Mended in A.
