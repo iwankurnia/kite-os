@@ -163,3 +163,29 @@ server.invoke(note.id, "default"); out["card"] = shown[1:]
 """ % (CHAT,), tmp_path)
     assert out["list"][0] == ["chat1"] and out["card"] == ["chat2"]
     assert [t for t in out["list"][1] if t[0] == "ActionInvoked"] == [["ActionInvoked", 1, "mute"], ["ActionInvoked", 1, "default"]]
+
+
+def test_an_app_without_notifications_shows_none_and_a_browser_keeps_its_own(tmp_path):
+    if not shutil.which("dbus-run-session"):
+        pytest.skip("no private bus")
+    from test_notify_reply import run
+    out = run("""
+from kiteshell import webapps
+webapps.is_any = lambda: True
+webapps.heard = lambda app, words: {"loud": "drop"}.get(words[1], "show")
+clicked = []; webapps.clicked = clicked.append; webapps.browser_clicked = lambda: clicked.append("the browser's")
+silent = {"id": "chat1", "name": "Chat", "url": "https://chat.example.org/", "notifications": False}
+webapps.of_message = lambda pid, address: {"chat.example.org": silent, "mail.example.org": dict(silent, id="mail1", name="Mail", url="https://mail.example.org/", notifications=True)}.get(address)
+def brave(title, address):
+    def sent(b, r): ids[title] = b.call_finish(r).unpack()[0]
+    other.call(*ask, "Notify", GLib.Variant("(susssasa{sv}i)", ("Brave", 0, "", title, address + "\\n\\nHi", ["default", "Activate"],
+               {"desktop-entry": GLib.Variant("s", "brave-browser")}, -1)), None, 0, 2000, None, sent)
+    spin()
+for title, address in (("silent", "chat.example.org"), ("mail", "mail.example.org"), ("loud", "mail.example.org"), ("tab", "news.example.org")):
+    brave(title, address)
+out["list"] = [(r["app"], r["summary"], r["body"]) for r in server.history()]
+notify.finished = lambda rec: False
+server.invoke_past(ids["tab"], "default"); server.invoke_past(ids["mail"], "default"); out["clicked"] = clicked
+""", tmp_path)
+    assert out["list"] == [["Brave", "tab", "news.example.org\n\nHi"], ["Mail", "mail", "Hi"]]
+    assert out["clicked"] == ["the browser's", "mail1"]

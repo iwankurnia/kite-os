@@ -155,6 +155,7 @@ def test_what_2026_12_24_made_stays_signed_in():
     app = store.load("chat1")
     assert (app["profile"], app["close_after"], app["background"]) == ("chat1", 300, "times")
     assert [p["name"] for p in store.profiles()] == ["Chat", "Chat 2"]
+    assert store.may_send(app) and store.state("chat1")["opened"]       # it had been allowed: nobody need be asked
     command = brave.window_command("b", app)
     assert "--user-data-dir=" + os.path.dirname(folder) in command and "--profile-directory=" + os.path.basename(folder) in command
     assert whose("brave-chat.example.org__-kite-webapp-chat1") == "chat1" and whose("brave-chat.example.org__-kite-webapp-chat2") == "chat2"
@@ -200,6 +201,22 @@ def test_removing_leaves_nothing_but_the_sign_in(tmp_path):
     assert not any(one["id"] in p for p in [os.path.join(d, n) for d, _s, f in os.walk(tmp_path) for n in f])
 
 
+def test_what_cannot_be_deleted_is_said(tmp_path, monkeypatch):
+    one = store.new_profile("Work")
+    theirs = tmp_path / "theirs"
+    (theirs / "deep").mkdir(parents=True)
+    os.makedirs(os.path.dirname(store.profile_dir(one["id"])))
+    os.symlink(theirs, store.profile_dir(one["id"]))
+    store.remove_profile(one["id"])                     # a link goes, what it leads to is somebody's
+    assert not os.path.lexists(store.profile_dir(one["id"])) and (theirs / "deep").exists() and store.profiles() == []
+    two = store.new_profile("Family")
+    brave.prepare(two["id"])
+    monkeypatch.setattr(store.shutil, "rmtree", lambda *_a, **_k: None)
+    with pytest.raises(OSError, match="could not be deleted"):
+        store.remove_profile(two["id"])
+    assert store.profile(two["id"])
+
+
 def test_clearing_a_profile_keeps_it_and_its_apps():
     one = store.new_profile("Work")
     app = made.add("https://chat.example.org/", name="Chat", profile=one["id"])
@@ -243,6 +260,30 @@ def test_the_persons_own_brave_is_started_as_they_would_and_never_written_to(tmp
         assert brave.person_in_use() == "Default"
     (folder / "Local State").write_text("{")
     assert brave.person_in_use() == "Default"
+
+
+def test_another_chromium_names_its_windows_otherwise(monkeypatch):
+    app = record(store)
+    for command, prefix in (("brave-browser-stable", "brave"), ("chromium", "chromium"), ("google-chrome-stable", "chrome"),
+                            ("microsoft-edge-stable", "msedge"), ("vivaldi-stable", "vivaldi")):
+        monkeypatch.setattr(brave, "find", lambda command=command: "/usr/bin/" + command)
+        assert store.window_class(app) == prefix + "-chat.example.org__-Default" and whose(store.window_class(app)) == "chat1"
+
+
+def test_a_person_who_was_deleted_in_brave(tmp_path, monkeypatch):
+    from kitewebapps import away
+    folder = their_brave(tmp_path, profile={"last_used": "Profile 2"})
+    app = record(store)
+    assert away.with_person(app)["brave"] == "Profile 2" and brave.is_in_use(store.load("chat1"))
+    (folder / "Default").mkdir()
+    assert away.with_person(record(store))["brave"] == "Default" and not brave.is_in_use(store.load("chat1"))
+
+
+def test_which_process_has_the_page():
+    before = {1: 40.0, 2: 0.05, 3: 2.0}                                 # tabs, and the empty one that is kept ready (2)
+    assert brave.page_of(before, {1: 44.0, 2: 0.3, 3: 2.0, 4: 0.03}) == 2
+    assert brave.page_of({}, {5: 0.04, 6: 0.9}) == 6 and brave.page_of({}, {}) == 0
+    assert brave.page_of({1: 40.0}, {1: 41.0}) == 1                     # it shares the one of its site
 
 
 def test_a_further_profile_is_a_brave_of_its_own_and_only_the_owner_can_look():

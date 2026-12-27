@@ -806,6 +806,194 @@ def test_titles_are_listened_to_only_while_one_is_connected(world):
     assert not world.titles
 
 
+# ---- nothing unseen before a person has said so, and questions
+def test_nothing_is_opened_unseen_before_the_site_may_send(world):
+    """Brave takes a question that nobody answers for a no, and after the fourth it asks no more for a week."""
+    k = keeper(world, {"id": "chat1", "background": "times", "allowed": ""}, {"id": "chat2", "background": "always", "allowed": "", "url": "https://two.example.org/"})
+    world.go(9999)
+    assert world.started == [] and world.keep == set()
+    number = world.map("chat2")                                         # opened to say yes: closed, it closes
+    world.go(100)
+    assert world.keep == set()
+    world.by_person(number)
+    assert world.views == {}
+    for ident in ("chat1", "chat2"):
+        store.change(ident, allowed="default/Default")
+    k.read()
+    world.go(1000)
+    assert sorted(s[1:] for s in world.started) == [("check", "chat1"), ("stay", "chat2")]
+    store.change("chat2", profile=store.new_profile("Work")["id"])      # another profile: another permission
+    k.read()
+    world.end("chat2", code=4)
+    before = len(world.started)
+    world.go(3000)
+    assert ("stay", "chat2") not in [s[1:] for s in world.started[before:]]
+
+
+def test_a_question_that_nobody_sees_is_told_once_and_ends_it(world):
+    k, number = two(world)
+    told = []
+    webapps.on_asking.append(lambda: told.append(set(k.asking)))
+    try:
+        world.asks(number)
+        world.aways()
+        assert [t[1] for t in world.told] == ["Chat has a question for you"] and k.asking == {"chat1"} == told[-1]
+        world.close(number)                                             # it goes, question and all: not again unseen
+        world.go(9999)
+        assert world.names() == [] and len(world.told) == 1
+        world.opened.add("chat1")
+        number = world.map("chat1")
+        world.go(webapps.NEW)
+        assert k.asking == set() == told[-1] and store.state("chat1")["asks"] == 0
+        world.by_person(number)
+        assert world.shown(True) == ["chat.example.org"]
+    finally:
+        webapps.on_asking.clear()
+
+
+def test_a_question_during_a_check(world):
+    """The check has told it, and ended."""
+    k = keeper(world, {"id": "chat1", "background": "times"})
+    world.go(900)
+    store.note("chat1", asks=world.now())
+    world.end("chat1", result="asks")
+    assert k.asking == {"chat1"} and world.told == []
+    world.go(9999)
+    assert len(world.started) == 1
+    number = world.map("chat1")
+    world.go(webapps.NEW)
+    world.by_person(number)
+    world.go(2000)
+    assert k.asking == set() and len(world.started) == 2
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_a_browsers_message_that_was_clicked_brings_the_window_that_asks(world, monkeypatch, before):
+    k, number = two(world)
+    monkeypatch.setattr(webapps, "_part", type("Part", (), {"keeper": k}))
+    if before:                                                          # (it does not say so twice)
+        world.asks(number)
+    webapps.browser_clicked()
+    world.go(1)
+    if not before:
+        world.asks(number)
+    assert world.shown(False) == ["chat.example.org"] and len(world.told) == before
+    world.go(webapps.NEW)
+    assert k.asking == set()
+
+
+# ---- the process of its page
+def test_a_page_whose_process_has_gone_is_opened_anew(world):
+    """The window stays and looks as before: no messages come any more."""
+    world.pages = {7: 3.0, 8: 0.03}                                     # a tab at work, and the empty one Brave keeps ready
+    keeper(world, {"id": "chat1", "background": "always"})
+    world.go(webapps.BETWEEN)
+    world.end("chat1", took=0)
+    world.pages = {7: 3.9, 8: 0.2, 9: 0.03}
+    world.go(webapps.PAGE)
+    assert 8 in world.followed and 7 not in world.followed and 9 not in world.followed
+    for turn, pid in enumerate((8, 9, 10)):
+        assert store.state("chat1")["running"] == "stay"
+        world.followed.pop(pid)()
+        world.go(webapps.NEW)
+        assert world.views == {} and store.state("chat1")["running"] == "" and store.state("chat1")["result"] == rules.BROKEN
+        world.go(webapps.BETWEEN)
+        if turn == 2:
+            break                                                       # the third time in ten minutes: not at once
+        world.pages = {7: 3.9, pid + 1: 0.03}
+        world.end("chat1", took=0)
+        world.pages = {7: 3.9, pid + 1: 0.2}
+        world.go(webapps.PAGE)
+    assert world.names() == []
+    world.go(webapps.ENDED + webapps.BETWEEN)
+    assert world.names() == [("stay", "chat1")]
+
+
+def test_a_page_that_goes_while_somebody_has_it_is_seen_to_when_they_close_it(world):
+    """It may have led on to another site, which has a process of its own: nothing is taken from anybody's hands."""
+    k, number = two(world)
+    world.order("kite-away/bring", view_id=number)
+    k.views[number]["page"] = 8
+    k.page_gone(number, 8)
+    world.go(60)
+    assert number in world.views
+    world.by_person(number)
+    world.go(webapps.NEW + webapps.BETWEEN)
+    assert number not in world.views and world.names() == [("stay", "chat1")]
+
+
+# ---- closing
+def test_a_window_that_asks_before_it_goes_comes_to_the_person(world):
+    k, number = two(world)
+    world.asks_first.add(number)
+    store.change("chat1", background="off")
+    k.read()
+    assert world.shown(True) == ["chat.example.org"]
+    world.go(webapps.ANSWER)
+    assert world.shown(False) == ["chat.example.org"]
+    world.by_person(number)
+    assert world.views == {}
+    # and one that is to begin again with other settings does so when it has been closed
+    store.change("chat1", background="always")
+    k.read()
+    world.go(webapps.BETWEEN)
+    world.end("chat1", took=0)
+    number = next(iter(world.views))
+    world.asks_first.add(number)
+    store.change("chat1", url="https://chat.example.org/other")
+    k.read()
+    world.go(webapps.ANSWER + 60)
+    assert world.shown(False) == ["chat.example.org"] and world.names() == []
+    world.close(number)
+    world.go(webapps.LOST + webapps.BACK_OFF[0] + webapps.BETWEEN)
+    assert world.names() == [("stay", "chat1")]
+
+
+def test_a_window_that_is_away_for_nobody_is_closed(world):
+    k = keeper(world, {"id": "chat1"}, {"id": "chat2", "background": "times", "url": "https://two.example.org/"})
+    late = world.map("chat1", away=True)                                # Brave stood still, and shows it now
+    world.go(webapps.STRAY + 1)
+    assert late not in world.views
+    world.go(900)
+    of_check = world.map("chat2", away=True)
+    world.go(30)
+    assert of_check in world.views                                      # a check has its window
+    world.end("chat2", code=-9, result="killed")
+    world.end("chat2", code=-9, result="killed")
+    world.go(webapps.AGAIN + webapps.STRAY)
+    assert world.views == {}
+    k.stop()
+    world.a_check = True                                                # and one that an earlier shell left behind
+    left = world.map("chat1", away=True)
+    again = webapps.Keeper(world)
+    again.changed()
+    again.read()
+    world.go(webapps.STRAY)
+    assert left in world.views                                          # (somebody has pressed Check now)
+    world.a_check = False
+    world.go(webapps.AGAIN)
+    assert left not in world.views
+
+
+# ---- persons
+def test_an_app_of_another_person_is_left_alone(world):
+    """Its window would make them the one that links open with."""
+    keeper(world, {"id": "chat1", "background": "times", "brave": "Profile 1", "allowed": "default/Profile 1"},
+           {"id": "chat2", "background": "always", "brave": "Profile 1", "allowed": "default/Profile 1", "url": "https://two.example.org/"},
+           {"id": "chat3", "background": "times", "url": "https://three.example.org/"})
+    world.others = {"Profile 1"}
+    world.go(2000)
+    assert {s[2] for s in world.started} == {"chat3"}
+    world.end("chat3")
+    number = world.map("chat2")                                         # a person opens it: theirs to decide
+    world.crash()
+    world.go(60)
+    assert number not in world.views and {s[2] for s in world.started} == {"chat3"}
+    world.others = set()
+    world.go(3000)
+    assert ("check", "chat1") in [s[1:] for s in world.started]
+
+
 # ---- its browser goes
 def three(world, **more):
     k = keeper(world, {"id": "chat1", "background": "always"}, {"id": "mail1", "url": "https://mail.example.org/", "name": "Mail"},
@@ -910,6 +1098,83 @@ def test_while_the_browser_is_being_updated_it_waits(world):
     assert len(world.started) >= 2
 
 
+def test_a_browser_that_starts_itself_again_shows_nobody_the_connected_ones(world):
+    """"Relaunch" after an update opens the windows it had, the apps' among them."""
+    three(world)
+    world.crash(orderly=True)
+    chat, mail = world.map("chat1", pid=600), world.map("mail1", pid=600)
+    assert world.shown(True) == ["chat.example.org"] and world.shown(False) == ["mail.example.org"]
+    world.go(webapps.EXIT + webapps.BETWEEN)
+    assert {chat, mail} <= set(world.views)
+    # but one that a person has asked for is theirs
+    world.crash(600, orderly=True)
+    world.opened.add("chat1")
+    world.map("chat1", pid=601)
+    assert world.shown(False) == ["chat.example.org"]
+
+
+def test_restore_after_a_crash_opens_nothing_twice(world):
+    three(world)
+    world.crash()
+    world.go(webapps.CRASH)
+    for ident in ("mail1", "work1"):
+        world.end(ident, took=0)
+    world.go(webapps.BETWEEN)
+    world.end("chat1", took=0)
+    world.go(30)
+    first = set(world.views)
+    world.map("mail1", app_id="brave-browser")                          # "Restore": Brave's windows, and the apps' once more
+    for ident in ("chat1", "mail1", "work1"):
+        world.map(ident)
+    world.go(5)
+    assert {n for n, v in world.views.items() if v["app_id"] != "brave-browser"} == first
+    world.go(60)
+    pop_out = world.map("mail1")                                        # (what a page opens by itself has the same app id)
+    world.go(60)
+    assert pop_out in world.views
+
+
+def test_minimised_it_comes_back_minimised(world):
+    k = keeper(world, {"id": "mail1"})
+    number = world.map("mail1")
+    k.views[number]["minimized"] = world.views[number]["minimized"] = True
+    world.crash()
+    world.go(webapps.CRASH)
+    world.end("mail1", took=0)
+    assert ("set-minimized", {"view_id": next(iter(world.views)), "state": True}) in world.orders
+
+
+def test_windows_that_come_hours_later_are_no_news_of_the_crash(world):
+    keeper(world, {"id": "mail1"})
+    world.map("mail1")
+    world.crash()
+    world.go(webapps.CRASH + webapps.AGAIN + 1)
+    world.end("mail1", code=1)
+    world.go(7200)
+    world.map("mail1")
+    assert world.told == []
+
+
+def test_a_profile_that_was_cleared_is_connected_again_soon(world):
+    keeper(world, {"id": "chat1", "background": "always"})
+    world.map("chat1", away=True)
+    world.hand = "again"
+    world.crash()
+    world.go(webapps.EXIT + webapps.BETWEEN)
+    assert world.names() == [("stay", "chat1")]
+
+
+def test_moved_it_is_connected_again_at_once(world):
+    """Its window was closed for that a moment before the record says so."""
+    k, number = two(world)
+    world.close(number)
+    store.change("chat1", profile=store.new_profile("Work")["id"])
+    store.change("chat1", allowed=store.where(store.load("chat1")))
+    k.read()
+    world.go(webapps.BETWEEN)
+    assert world.names() == [("stay", "chat1")]
+
+
 def test_the_browsers_own_window_is_nobodys_business(world):
     """Closing it closes no app: only when the browser itself has gone does something happen."""
     k = three(world)
@@ -987,35 +1252,51 @@ def test_whose_window(tmp_path, monkeypatch):
     assert webapps.of_window("brave-chat.example.org__-Default") is None
 
 
-def test_whose_message(tmp_path, monkeypatch):
-    from kitewebapps import brave
-    home(tmp_path, monkeypatch)
-    monkeypatch.setattr(brave, "PROC", str(tmp_path / "proc"))
-    one, old = store.new_profile("Work"), {"id": "solo1", "name": "Solo", "old": True, "created": 1}
-    store.save_profile(old)
-    for pid, words in ((1, "/opt/brave.com/brave/brave --enable-features=X"),
-                       (2, "/opt/brave.com/brave/brave --user-data-dir=%s --app=x" % store.profile_dir(one["id"])),
-                       (3, "/opt/brave.com/brave/brave --user-data-dir=/tmp/other --app=x"),
-                       (4, "/opt/brave.com/brave/brave --user-data-dir=%s --app=x" % store.profile_dir("solo1"))):
-        (tmp_path / "proc" / str(pid)).mkdir(parents=True)
-        (tmp_path / "proc" / str(pid) / "cmdline").write_text(words)
-    record(store, "chat1")
-    record(store, "chat2", profile=one["id"])
-    record(store, "local", url="http://localhost:8000/", name="Local")
-    record(store, "other", url="http://localhost:9000/", name="Other")
-    record(store, "umlaut", url="https://xn--mller-kva.example/", name="M")
-    record(store, "solo1", url="https://gmail.example/", profile="solo1")
+def test_whose_message(world, monkeypatch):
+    """An app's only when nobody else can have sent it."""
+    one = store.new_profile("Work")
+    k = keeper(world, {"id": "chat1"}, {"id": "mail1", "url": "https://office.example.org/mail/"}, {"id": "cal01", "url": "https://office.example.org/calendar/"},
+               {"id": "umlaut", "url": "https://xn--mller-kva.example/"}, {"id": "local", "url": "http://localhost:8000/"},
+               {"id": "chat2", "profile": one["id"]}, {"id": "gmail", "url": "https://gmail.example/", "profile": one["id"]})
+    monkeypatch.setattr(webapps, "_part", type("Part", (), {"keeper": k}))
 
-    def whose(pid, address):
+    def whose(address, pid=500):
         return (webapps.of_message(pid, address) or {"id": None})["id"]
-    assert whose(1, "chat.example.org") == "chat1" and whose(2, "chat.example.org") == "chat2"
-    assert whose(1, "localhost:9000") == "other" and whose(1, "http://localhost:8000") == "local"
-    assert whose(1, "müller.example") == "umlaut"
-    assert whose(1, "eu.chat.example.org") == "chat1" and whose(1, "example.org") == "chat1"      # one is the other's part
-    for address in ("evil-chat.example.org", "chat.example.org.evil.net", "other.net", "", "org"):
-        assert whose(1, address) is None, address
-    assert whose(3, "chat.example.org") is None and whose(99, "chat.example.org") is None
-    assert whose(4, "mail.other.example") == "solo1" and whose(2, "other.net") == "chat2"         # alone in its profile
+    assert whose("chat.example.org") is None                            # a tab of Brave's: the app has no window
+    chat = world.map("chat1", away=True)
+    assert whose("chat.example.org") == "chat1" and whose("chat.example.org", pid=77) is None
+    assert whose("") is None                                            # Brave's own: "Download complete"
+    world.map("umlaut")
+    world.map("local")
+    assert whose("chat.example.org") == "chat1" and whose("müller.example") == "umlaut" and whose("http://localhost:8000/") == "local"
+    for other in ("eu.chat.example.org", "example.org", "evil-chat.example.org", "localhost:9000", "localhost"):
+        assert whose(other) is None, other                              # only the same host
+    world.map("mail1")
+    assert whose("office.example.org") == "mail1"
+    world.map("cal01", away=True)
+    assert whose("office.example.org") is None                          # one of two, nobody knows which
+    number = world.map("chat1", app_id="brave-browser")                 # a tab may have the same page open
+    assert whose("chat.example.org") is None
+    world.close(number)
+    assert whose("chat.example.org") == "chat1"
+    world.close(chat)
+    assert whose("chat.example.org") is None
+    # a profile with the window of one app only: whatever address its page is led on to
+    world.map("gmail", pid=600)
+    assert whose("mail.example", pid=600) == "gmail"
+    world.map("chat2", pid=600)
+    assert whose("mail.example", pid=600) is None and whose("chat.example.org", pid=600) == "chat2"
+
+
+def test_a_message_in_doubt_is_counted_by_a_check_all_the_same(world, monkeypatch):
+    """Nobody is told "3 unread" beside the message that said so."""
+    from kitewebapps import away
+    k = keeper(world, {"id": "chat1"})
+    monkeypatch.setattr(webapps, "_part", type("Part", (), {"keeper": k}))
+    world.map("chat1", away=True)
+    world.map("chat1", app_id="brave-browser")
+    away._listen("chat1", True)
+    assert webapps.of_message(500, "chat.example.org") is None and away.heard("chat1") == 1
 
 
 def test_the_part_loads_nothing_without_an_app(tmp_path, monkeypatch):

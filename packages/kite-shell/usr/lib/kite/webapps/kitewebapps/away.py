@@ -158,7 +158,16 @@ def forget_opening(ident):
 
 
 def open_seen(app, url=None):
-    """What a person's click does: the window that is there, or that is just coming, else a new one."""
+    """What a person's click does: the window that is there, or that is just coming, else a new one. (One after the other:
+    clicked twice, both would find none.)"""
+    import fcntl
+    os.makedirs(store.run_dir(), mode=0o700, exist_ok=True)
+    with open(os.path.join(store.run_dir(), "opening.lock"), "w") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        _open_seen(app, url)
+
+
+def _open_seen(app, url):
     ident = app["id"]
     if url is None:
         if bring(app):
@@ -199,7 +208,7 @@ def run(argv, profile):
     if os.path.exists(scope):
         argv = [scope, "--id", "brave-browser" if profile == store.DEFAULT else "kite-webapps-" + profile, "--"] + argv
     quiet = subprocess.DEVNULL
-    return subprocess.Popen(argv, stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)
+    return subprocess.Popen(argv, stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True, close_fds=True)
 
 
 # ------------------------------------------------------ one that is away --

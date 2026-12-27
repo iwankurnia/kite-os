@@ -37,6 +37,8 @@ class Compositor:
         self.views, self.away, self.expected, self.watchers, self.log = {}, set(), {}, {}, []
         self.stubborn = False           # windows ask whether to leave the page
         self.question = False
+        self.able = True
+        self.signs = {}                 # view id -> {"asks": True} or {"popup": True}
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.bind(path)
         self.sock.listen(20)
@@ -77,10 +79,15 @@ class Compositor:
             return [dict(v, away=n in self.away) for n, v in self.views.items()]
         if name == "kite-away/list":
             return self.state()
+        if name == "list-methods":
+            return {"methods": ["window-rules/list-views"] + ["kite-away/" + m for m in ("list", "watch", "expect", "put", "bring", "keep", "close") if self.able]}
         if name in ("window-rules/events/watch", "kite-away/watch"):
             self.watchers[s] = name
         elif name == "kite-away/expect":
             self.expected[data["app_id"]] = time.monotonic() + data["seconds"]
+        elif name == "kite-away/put":
+            self.away.add(data["view_id"])
+            self.changed()
         elif name == "kite-away/bring":
             self.away.discard(data["view_id"])
             self.changed()
@@ -92,7 +99,7 @@ class Compositor:
         return ok
 
     def state(self):
-        return {"away": [{"id": n, "app_id": v["app-id"], "title": v["title"], "pid": v["pid"]} for n, v in self.views.items() if n in self.away], "keep": []}
+        return {"away": [dict({"id": n, "app_id": v["app-id"], "title": v["title"], "pid": v["pid"]}, **self.signs.get(n, {})) for n, v in self.views.items() if n in self.away], "keep": []}
 
     def tell(self, kind, event):
         for s, method in list(self.watchers.items()):
@@ -125,6 +132,11 @@ class Compositor:
             self.tell("window-rules/events/watch", {"event": "view-mapped", "view": self.views[number]})
             self.changed()
             return number
+
+    def sign(self, number, **what):
+        with self.lock:
+            self.signs[number] = what
+            self.changed()
 
     def mapped(self):
         return [n for n, v in self.views.items() if v["mapped"]]

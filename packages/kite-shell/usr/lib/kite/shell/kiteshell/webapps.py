@@ -158,7 +158,7 @@ on_asking = []                  # called when that has changed
 def browser_clicked():
     """A message of a browser that is no app's was clicked: its page may ask for its window now."""
     if _part is not None and _part.keeper is not None:
-        _part.keeper.clicked_at = _part.keeper.world.steady()
+        _part.keeper.browser_clicked()
 
 
 def heard(app, words):
@@ -712,6 +712,12 @@ class Keeper:
             self.said_where(view["ident"])
             self.connect()
             self.settle(view["ident"])
+
+    def browser_clicked(self):
+        self.clicked_at = self.world.steady()
+        waiting = [n for n, v in self.views.items() if v["away"] and v["asks"]]
+        if len(waiting) == 1:                   # it had asked before, and does not say so twice
+            self.world.order("kite-away/bring", view_id=waiting[0])
 
     def questions(self, asking):
         """ASKING: the windows that are away and wait for an answer. Of a connected app it is told, once; a check sees it
