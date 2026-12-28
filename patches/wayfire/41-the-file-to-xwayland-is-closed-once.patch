@@ -6,18 +6,23 @@ Description: The file to Xwayland is closed once
  ended over an event for something that had been freed. Mended in wlroots as
  879243e3 "xwm: Fix double-close", which is in no 0.18; here the number is
  forgotten once the window manager has the file, so that wlroots stays Debian's.
+ .
+ And an Xwayland that ends within five seconds of its start is not the last one of
+ the session: wlroots gives it up then. With nobody listening any more it is made
+ anew after six seconds, and after longer times when it goes on dying.
 Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Forwarded: not-needed
 Last-Update: 2026-12-28
 
 --- a/src/view/xwayland.cpp
 +++ b/src/view/xwayland.cpp
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++#include <algorithm>
 +#include <fcntl.h>
  #include <wayfire/util/log.hpp>
  #include <wayfire/nonstd/wlroots-full.hpp>
  #include "wayfire/core.hpp"
-@@ -223,6 +224,23 @@ class xwayland_view_controller_t
+@@ -223,6 +225,104 @@ class xwayland_view_controller_t
  static wlr_xwayland *xwayland_handle = nullptr;
  static wf::wl_listener_wrapper on_xwayland_surface_created;
  static wf::wl_listener_wrapper on_xwayland_ready;
@@ -38,29 +43,118 @@ Last-Update: 2026-12-28
 +        server->wm_fd[0] = -1;
 +    }
 +}
++
++/**
++ * wlroots gives Xwayland up for the rest of the session when it ends within five seconds of its start, so that one that
++ * cannot live is not started for ever. Here that is looked at a moment later: with nobody listening for the next X11
++ * program any more all of it is made anew, after longer and longer times when it goes on dying.
++ */
++static wf::wl_listener_wrapper on_xserver_start;
++static wf::wl_timer<false> xwayland_given_up;
++static constexpr uint32_t LOOK_AFTER_MS = 6000, LOOK_AFTER_MOST_MS = 300000;
++static uint32_t look_after = LOOK_AFTER_MS;
++static bool start_lazily   = true;
++
++static void connect_xwayland();
++static void disconnect_xwayland();
++
++static void look_whether_xwayland_is_there()
++{
++    auto server = xwayland_handle ? xwayland_handle->server : nullptr;
++    if (server && (server->client || server->pipe_source))
++    {
++        look_after = LOOK_AFTER_MS;
++        return;
++    }
++
++    if (server && (server->display != -1) && server->x_fd_read_event[0])
++    {
++        return; // it has ended, and the next program will start it
++    }
++
++    LOGW("Xwayland has ended right after its start: it can be started again");
++    look_after = std::min(look_after * 2, LOOK_AFTER_MOST_MS);
++    disconnect_xwayland();
++    xwayland_handle = wlr_xwayland_create(wf::get_core().display, wf::get_core_impl().compositor, start_lazily);
++    connect_xwayland();
++    if (!xwayland_handle)
++    {
++        xwayland_given_up.set_timeout(look_after, look_whether_xwayland_is_there);
++    }
++}
++
++static void connect_xwayland()
++{
++    if (!xwayland_handle)
++    {
++        return;
++    }
++
++    on_xwayland_surface_created.connect(&xwayland_handle->events.new_surface);
++    on_xwayland_ready.connect(&xwayland_handle->events.ready);
++    // After wlroots' own, which was there first: that one makes the window manager.
++    on_xserver_ready.set_callback([] (void*) { xserver_let_go_of_wm_fd(xwayland_handle); });
++    on_xserver_ready.connect(&xwayland_handle->server->events.ready);
++    on_xserver_start.set_callback([] (void*)
++    {
++        xwayland_given_up.set_timeout(look_after, look_whether_xwayland_is_there);
++    });
++    on_xserver_start.connect(&xwayland_handle->server->events.start);
++    if (xwayland_handle->server->ready)
++    {
++        xserver_let_go_of_wm_fd(xwayland_handle);
++    }
++
++    wf::xw::init_x11_plane(xwayland_handle);
++}
++
++static void disconnect_xwayland()
++{
++    xwayland_given_up.disconnect();
++    if (!xwayland_handle)
++    {
++        return;
++    }
++
++    on_xwayland_surface_created.disconnect();
++    on_xwayland_ready.disconnect();
++    on_xserver_ready.disconnect();
++    on_xserver_start.disconnect();
++    wf::xw::fini_x11_plane();
++    wlr_xwayland_destroy(xwayland_handle);
++    xwayland_handle = nullptr;
++}
  #endif
  
  void wf::init_xwayland(bool lazy)
-@@ -265,6 +283,14 @@ void wf::init_xwayland(bool lazy)
-     {
-         on_xwayland_surface_created.connect(&xwayland_handle->events.new_surface);
-         on_xwayland_ready.connect(&xwayland_handle->events.ready);
-+        // After wlroots' own, which was there first: that one makes the window manager.
-+        on_xserver_ready.set_callback([] (void*) { xserver_let_go_of_wm_fd(xwayland_handle); });
-+        on_xserver_ready.connect(&xwayland_handle->server->events.ready);
-+        if (xwayland_handle->server->ready)
-+        {
-+            xserver_let_go_of_wm_fd(xwayland_handle);
-+        }
-+
-         wf::xw::init_x11_plane(xwayland_handle);
-     }
+@@ -261,12 +361,8 @@ void wf::init_xwayland(bool lazy)
+     xwayland_handle = wlr_xwayland_create(wf::get_core().display,
+         wf::get_core_impl().compositor, lazy);
  
-@@ -278,6 +304,7 @@ void wf::fini_xwayland()
-     {
-         on_xwayland_surface_created.disconnect();
-         on_xwayland_ready.disconnect();
-+        on_xserver_ready.disconnect();
-         wf::xw::fini_x11_plane();
-         wlr_xwayland_destroy(xwayland_handle);
-     }
+-    if (xwayland_handle)
+-    {
+-        on_xwayland_surface_created.connect(&xwayland_handle->events.new_surface);
+-        on_xwayland_ready.connect(&xwayland_handle->events.ready);
+-        wf::xw::init_x11_plane(xwayland_handle);
+-    }
++    start_lazily = lazy;
++    connect_xwayland();
+ 
+ #endif
+ }
+@@ -274,14 +370,7 @@ void wf::init_xwayland(bool lazy)
+ void wf::fini_xwayland()
+ {
+ #if WF_HAS_XWAYLAND
+-    if (xwayland_handle)
+-    {
+-        on_xwayland_surface_created.disconnect();
+-        on_xwayland_ready.disconnect();
+-        wf::xw::fini_x11_plane();
+-        wlr_xwayland_destroy(xwayland_handle);
+-    }
+-
++    disconnect_xwayland();
+ #endif
+ }
+ 

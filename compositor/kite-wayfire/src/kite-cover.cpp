@@ -615,6 +615,9 @@ class kite_cover_t : public wf::plugin_interface_t, private wf::per_output_track
         answer["active"]  = any();
         answer["covered"] = !output_instance.empty() && std::all_of(output_instance.begin(), output_instance.end(),
             [] (auto& entry) { return entry.second->covered(); });
+        // Whether the screen is locked, with or without a page to see (kite-lock's watcher asks when a page has died)
+        auto outputs = wf::get_core().output_layout->get_outputs();
+        answer["locked"] = std::any_of(outputs.begin(), outputs.end(), [] (auto *wo) { return wo->is_inhibited(); });
         return answer;
     };
 

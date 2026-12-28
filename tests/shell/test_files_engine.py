@@ -428,6 +428,45 @@ def test_an_end_in_the_middle_is_no_copy(tree, monkeypatch, plain_copy):
     assert big.read_bytes() == whole and not leftovers(str(tree)) and not (tree / "dst" / "c.bin").exists()
 
 
+def test_a_file_that_somebody_cuts_meanwhile_is_no_fault(tree, monkeypatch, plain_copy):
+    big, read_, rests = tree / "src" / "folder" / "deep" / "c.bin", os.read, []
+
+    def cut(fd, n):
+        if os.fstat(fd).st_ino != big.stat().st_ino:
+            return read_(fd, n)
+        got = read_(fd, n)
+        if not rests:
+            os.truncate(big, len(got))
+        rests.append(1)
+        return got
+    monkeypatch.setattr(os, "read", cut)
+    res = job("copy", [big], tree / "dst").run()
+    monkeypatch.undo()
+    assert res.ok and (tree / "dst" / "c.bin").stat().st_size == big.stat().st_size
+
+
+def test_what_the_kernel_leaves_out_is_copied_by_hand(tree, monkeypatch):
+    if not hasattr(os, "copy_file_range"):
+        pytest.skip("no copy_file_range")
+    big, real, times = tree / "src" / "folder" / "deep" / "c.bin", os.copy_file_range, []
+
+    def early(src, dst, _n):
+        times.append(1)
+        return real(src, dst, 1000) if len(times) == 1 else 0
+    monkeypatch.setattr(os, "copy_file_range", early)
+    monkeypatch.setattr(engine, "KERNEL_COPY", True)
+    res = job("copy", [big], tree / "dst").run()
+    assert res.ok and (tree / "dst" / "c.bin").read_bytes() == big.read_bytes()
+
+
+def test_files_of_the_kernel_say_more_than_they_hold(tree):
+    source = "/sys/kernel/mm/transparent_hugepage/enabled"
+    if not os.path.isfile(source) or os.stat(source).st_size <= len(read(source)):
+        pytest.skip("no such file here")
+    res = job("copy", [source], tree / "dst").run()
+    assert res.ok and read(str(tree / "dst" / "enabled")) == read(source)
+
+
 def test_move_across_drives_failure_keeps_source(tree, monkeypatch, plain_copy):
     monkeypatch.setattr(engine, "_same_device", lambda a, b: False)
     real_write = os.write

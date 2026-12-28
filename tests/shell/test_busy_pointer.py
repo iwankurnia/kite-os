@@ -236,7 +236,7 @@ def test_a_fault_here_is_never_in_the_way(compositor, monkeypatch, apps):
 
 def test_every_place_goes_through_here():
     """What opens an app and does not use a hooked context, or says so itself, would show no busy pointer."""
-    free = {"kiteshell/power.py", "kiteshell/powerd.py", "kiteshell/stickykeys.py", "kiteshell/startresults.py",
+    free = {"kiteshell/locking.py", "kiteshell/power.py", "kiteshell/powerd.py", "kiteshell/stickykeys.py", "kiteshell/startresults.py",
             "kiteshell/webapps.py", "kiteshell/start.py"}         # no apps: the lock screen, checks, sign out
     told = re.compile(r"(spawned\(|opened\(|started = )\s*(argv, |\[\w+\], |\[EDITOR\], )?GLib\.spawn_async")
     for folder in ("shell/kiteshell", "shell/kitesettings", "shell/kitesettings/pages", "apps"):
@@ -295,3 +295,21 @@ def test_who_registers_a_tray_icon_is_told_to_the_compositor(monkeypatch):
     assert bus[0][3] == "GetConnectionUnixProcessID" and bus[0][4].unpack() == (":1.7",)
     bus[0][-1](host.bus, 4711)
     assert told == [(busy.TRAY, {"pid": 4711})]
+
+
+def test_the_tray_tells_of_who_registers():
+    from kiteshell import tray
+    told = []
+    watcher = next(c for c in vars(tray).values() if isinstance(c, type) and hasattr(c, "tell_busy"))
+    host = types.SimpleNamespace(add=lambda _n, _p: True, emit=lambda *_a: None, tell_busy=told.append)
+    call = types.SimpleNamespace(return_value=lambda _v: None)
+    watcher.on_call(host, None, ":1.9", None, None, "RegisterStatusNotifierItem", GLib.Variant("(s)", ("/Item",)), call)
+    assert told == [":1.9"]
+
+
+def test_a_tray_icon_of_nobody(monkeypatch):
+    told = []
+    monkeypatch.setattr(busy, "_order", lambda *order: told.append(order))
+    busy.tray(None)
+    busy.tray(0)
+    assert not told

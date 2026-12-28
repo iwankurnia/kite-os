@@ -5,10 +5,40 @@ Description: The pointer says that an app is being opened
  and shown afterwards. A pointer that is hidden stays hidden: by a program that
  gives it no picture or one that nobody can see, by a finger, by a plug-in. A
  theme without such a picture changes nothing.
+ .
+ A pointer that turns goes on turning on a screen that is switched off, with
+ pictures of a theme that is freed when the settings are read again (wlroots 0.18
+ does nothing about the pointer of a dark screen). So it is taken away before the
+ screen goes dark, and the theme is read again only when another one is wished
+ for.
 Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
 Forwarded: not-needed
 Last-Update: 2026-12-28
 
+--- a/src/core/output-layout.cpp
++++ b/src/core/output-layout.cpp
+@@ -9,6 +9,8 @@
+ #include "wayfire/util.hpp"
+ 
+ #include "../output/output-impl.hpp"
++#include "seat/seat-impl.hpp"
++#include "seat/cursor.hpp"
+ #include <xf86drmMode.h>
+ #include <cstring>
+ #include <climits>
+@@ -804,6 +806,12 @@ struct output_layout_output_t
+         wlr_output_state_set_enabled(&pending_state.pending, enabled);
+         if (!enabled)
+         {
++            auto& seat = wf::get_core_impl().seat;
++            if (handle->enabled && seat && seat->priv && seat->priv->cursor)
++            {
++                seat->priv->cursor->screen_goes_dark();
++            }
++
+             pending_state.commit(handle);
+         }
+     }
 --- a/src/core/seat/cursor.cpp
 +++ b/src/core/seat/cursor.cpp
 @@ -7,6 +7,14 @@
@@ -212,7 +242,21 @@ Last-Update: 2026-12-28
  }
  
  void wf::cursor_t::add_new_device(wlr_input_device *dev)
-@@ -123,6 +310,7 @@ void wf::cursor_t::init_xcursor()
+@@ -108,6 +295,13 @@ void wf::cursor_t::init_xcursor()
+ {
+     std::string theme = wf::option_wrapper_t<std::string>("input/cursor_theme");
+     int size = wf::option_wrapper_t<int>("input/cursor_size");
++    if (xcursor && (theme == loaded_theme) && (size == loaded_size))
++    {
++        return; // some other setting was changed
++    }
++
++    loaded_theme = theme;
++    loaded_size  = size;
+     auto theme_ptr = (theme == "default") ? NULL : theme.c_str();
+ 
+     // Set environment variables needed for Xwayland and maybe other apps
+@@ -123,6 +317,7 @@ void wf::cursor_t::init_xcursor()
          /* The cursor still has it, and gets the new one only on the next idle: a screen that comes before that would
           * load its cursor from the freed one. */
          wlr_cursor_unset_image(cursor);
@@ -220,7 +264,25 @@ Last-Update: 2026-12-28
          wlr_xcursor_manager_destroy(xcursor);
      }
  
-@@ -147,10 +335,8 @@ void wf::cursor_t::set_cursor(std::string name)
+@@ -130,6 +325,17 @@ void wf::cursor_t::init_xcursor()
+     set_cursor("default");
+ }
+ 
++/** wlroots 0.18 does nothing about the pointer of a screen that is off, also not when its picture is taken away: a
++ *  turning one goes on for as long as the screen is dark, with pictures of a theme that may be freed meanwhile. So it is
++ *  taken away while the screen is still on, and what is to be seen is there again for the others, and for this one
++ *  when it is lit. */
++void wf::cursor_t::screen_goes_dark()
++{
++    wlr_cursor_unset_image(cursor);
++    ring_shown = false;
++    show(true);
++}
++
+ void wf::cursor_t::set_cursor(std::string name)
+ {
+     if (this->hide_ref_counter)
+@@ -147,10 +353,8 @@ void wf::cursor_t::set_cursor(std::string name)
          name = "left_ptr";
      }
  
@@ -233,7 +295,7 @@ Last-Update: 2026-12-28
  }
  
  void wf::cursor_t::unhide_cursor()
-@@ -166,6 +352,8 @@ void wf::cursor_t::unhide_cursor()
+@@ -166,6 +370,8 @@ void wf::cursor_t::unhide_cursor()
  void wf::cursor_t::hide_cursor()
  {
      idle_set_cursor.disconnect();
@@ -242,7 +304,7 @@ Last-Update: 2026-12-28
      wlr_cursor_set_surface(cursor, NULL, 0, 0);
      this->hide_ref_counter++;
  }
-@@ -202,7 +390,15 @@ void wf::cursor_t::set_cursor(
+@@ -202,7 +408,15 @@ void wf::cursor_t::set_cursor(
          }
      }
  
@@ -313,3 +375,14 @@ Last-Update: 2026-12-28
      /**
       * Register a new input device.
       */
+@@ -48,6 +86,10 @@ struct cursor_t
+     wf::pointf_t get_cursor_position();
+ 
+     void init_xcursor();
++    std::string loaded_theme;
++    int loaded_size = 0;
++    /** Before an output is switched off. */
++    void screen_goes_dark();
+     void setup_listeners();
+ 
+     // Device event listeners

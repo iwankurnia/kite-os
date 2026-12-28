@@ -1,4 +1,5 @@
 """The pointer while an app is being opened (kite-busy, patches/wayfire/40)."""
+import re
 import subprocess
 import time
 
@@ -160,6 +161,56 @@ def busy_pointer(s):
     s.park()
 
 
+def busy_in_the_dark(s):
+    """The screen goes dark while the ring turns: the ring goes, too, and its pictures can be thrown away (the theme is read again)."""
+    ask = s.ipc.ask
+    wayfire = int(subprocess.run(["pgrep", "-x", "wayfire"], capture_output=True, text=True).stdout.split()[0])
+
+    def woken(seconds=2.0):
+        def times():
+            with open(f"/proc/{wayfire}/status", encoding="ascii") as f:
+                return int(re.search(r"^voluntary_ctxt_switches:\s*(\d+)", f.read(), re.M).group(1))
+        before = times()
+        time.sleep(seconds)
+        return (times() - before) / seconds
+
+    def turns(seconds=0.6):
+        """Whether the pointer that is seen turns; None: there is none."""
+        seen, end = set(), time.monotonic() + seconds
+        while time.monotonic() < end:
+            p = ask("film/pointer")
+            if not p["seen"]:
+                return None
+            seen.add(tuple(p["pixels"]))
+            time.sleep(0.05)
+        return len(seen) > 2
+    ask("film/end")                             # in real time
+    ask("wayfire/set-config-options", **{"input/cursor_theme": "Adwaita"})
+    ask("stipc/move_cursor", x=W // 2, y=H // 2)
+    try:
+        for n in range(3):
+            ask("kite-busy/begin", token=f"dark{n}", app="slow", seconds=60)
+            time.sleep(0.5)
+            s.ok("(it turns)", ask("kite-busy/state")["busy"] and turns() is True)
+            ask("kite-power-key/screen-off")
+            time.sleep(0.3)
+            per = woken()
+            s.ok("in the dark nothing turns", per < 8, f"{per:.0f} wake-ups a second")
+            if n == 1:                          # what is opened ends in the dark
+                ask("kite-busy/end", token=f"dark{n}")
+            ask("wayfire/set-config-options", **{"input/cursor_size": 32 if n % 2 == 0 else 24})
+            time.sleep(0.4)
+            ask("wayfire/set-config-options", **{"idle/dpms_timeout": 500 + n})      # (some other setting)
+            ask("kite-power-key/screen-on")
+            time.sleep(0.4)
+            s.ok("lit again: what is to be seen", turns() is (n != 1), str(n))
+            ask("kite-busy/end", token=f"dark{n}")
+    finally:
+        ask("kite-power-key/screen-on")
+        ask("wayfire/set-config-options", **{"input/cursor_theme": "none", "input/cursor_size": 24, "idle/dpms_timeout": -1})
+        ask("film/start", dir="")
+
+
 def busy_ends(s):
     """What ends it, and what does not."""
     ask = s.ipc.ask
@@ -286,4 +337,4 @@ def anything(s, r, w):
         faces.pop(r.randrange(len(faces))).gone()
 
 
-SCENES = [busy_pointer, busy_ends]
+SCENES = [busy_pointer, busy_in_the_dark, busy_ends]

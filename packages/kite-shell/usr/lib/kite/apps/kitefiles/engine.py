@@ -40,6 +40,7 @@ KERNEL_COPY = True          # tests switch it off to reach the read/write path
 ITEM_WEIGHT = 64 * 1024
 SETTLE_FILES, SETTLE_BYTES = 64, 64 * 1024 * 1024     # a move: so much at most waits to be written out
 PART = ".kite-part-"
+KERNEL_TYPES = ("sysfs", "configfs", "debugfs", "tracefs", "securityfs", "efivarfs", "cgroup2", "pstore", "bpf")      # they say more than they hold
 FAT_TYPES = ("vfat", "msdos")
 FAT_LIMIT = 4 * 1024 ** 3 - 1                         # the largest file FAT32 holds
 SHARING_TYPES = ("btrfs", "xfs", "bcachefs", "zfs")   # a copy on the same drive shares its blocks: takes no room
@@ -753,8 +754,8 @@ class Job:
                                 continue
                             raise
                         if n == 0:
-                            if by_kernel == 0 and st.st_size > 0:
-                                kernel = False      # some file systems answer 0: copy by hand
+                            if by_kernel < st.st_size:
+                                kernel = False      # some file systems answer 0: the rest by hand
                                 continue
                             break
                         by_kernel += n
@@ -770,7 +771,8 @@ class Job:
                     self.progress.done_bytes += len(data)
                 # A drive that goes, or a network folder that is cut off, may give an end where there is none, and a move
                 # would delete the source for it. (Shorter than when we began: somebody cut it.)
-                if os.fstat(fd_out).st_size < min(st.st_size, os.fstat(fd_in).st_size):
+                if os.fstat(fd_out).st_size < min(st.st_size, os.fstat(fd_in).st_size) and \
+                        places.mount_of(os.path.dirname(src))[1] not in KERNEL_TYPES:
                     raise OSError(errno.EIO, os.strerror(errno.EIO), src)
                 if self.op == "move" and os.major(os.fstat(fd_out).st_dev) == 0:
                     os.fsync(fd_out)        # no drive of this computer (a network folder): syncfs stops short of it

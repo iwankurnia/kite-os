@@ -1239,6 +1239,9 @@ def run(argv):
     from . import sessionend
     if sessionend.takes(argv):
         return sessionend.start(argv[1])
+    if argv == ["kite-lock"]:
+        from . import locking
+        return locking.start() is not None
     try:
         started = GLib.spawn_async(argv, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL |
                                    GLib.SpawnFlags.STDERR_TO_DEV_NULL)

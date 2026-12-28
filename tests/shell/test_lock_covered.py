@@ -253,3 +253,93 @@ def test_only_no_answer_counts_as_no_time(monkeypatch):
         return covered.compositor_busy()
     assert answers(wf.Busy("no time")) is True
     assert answers(wf.Error("no such method")) is False and answers(None) is False
+
+
+# ------------------------------- from "locked" to the word that it can be seen --
+class Screen:
+    """covered.Seen with a clock of its own, a compositor that is busy until BUSY and a desktop's picture over it until OVER."""
+
+    def __init__(self, monkeypatch, busy=0.0, over=None):
+        self.now, self.calls, self.said, self.released = 100.0, [], [], []
+        self.busy, self.gone_at, self.notes = busy, over, []
+        monkeypatch.setattr(covered, "note_locked", self.notes.append)
+        self.seen = covered.Seen(lambda word: self.said.append(word), self.later, self,
+                                 lambda how: self.said.append((how, round(self.now - 100, 2))), 200,
+                                 lambda: self.now - 100 < self.busy, lambda: self.now)
+        self.seen.over = over is not None
+        self.seen.covered.add("screen")
+
+    def later(self, ms, call):
+        self.calls.append((self.now + ms / 1000.0, call))
+
+    def release(self, delay, fade):
+        self.released.append(fade)
+
+    def gone(self):
+        return self.now - 100 >= self.gone_at
+
+    def run(self, until=60):
+        while self.calls and self.calls[0][0] <= 100 + until:
+            self.calls.sort(key=lambda c: c[0])
+            self.now, call = self.calls.pop(0)
+            call()
+        return self.said
+
+
+def test_the_watcher_hears_at_once_that_the_screen_is_held(monkeypatch):
+    s = Screen(monkeypatch)
+    s.seen.locked()
+    assert s.said == [b"held"] and s.notes == [True]
+
+
+def test_a_dark_screen_counts_after_the_limit(monkeypatch):
+    s = Screen(monkeypatch)
+    s.seen.locked()
+    assert s.run() == [b"held", ("limit", covered.LIMIT)]
+
+
+def test_a_busy_compositor_is_waited_for(monkeypatch):
+    s = Screen(monkeypatch, busy=8)
+    s.seen.locked()
+    said = s.run()
+    assert said[0] == b"held" and said[1][0] == "limit" and 8 + covered.Patience.AFTER <= said[1][1] < 11 and len(said) == 2
+
+
+def test_the_desktops_picture_must_have_gone(monkeypatch):
+    s = Screen(monkeypatch, over=5)
+    s.seen.locked()
+    s.seen.covered.presented("screen")
+    assert s.said == [b"held"] and s.released == [200]          # it fades; nothing is said yet
+    said = s.run()
+    assert said[1][0] == "drawn" and 5 <= said[1][1] < 5.1 and set(s.released[1:]) == {0}
+
+
+def test_but_that_is_not_waited_for_for_ever(monkeypatch):
+    s = Screen(monkeypatch, over=1000)
+    s.seen.locked()
+    s.seen.covered.presented("screen")
+    assert covered.Patience.MOST <= s.run()[1][1] < covered.Patience.MOST + 0.1
+
+
+def test_the_compositor_says_whether_it_is_locked(monkeypatch):
+    from kiteshell import wf
+
+    def says(answer):
+        def call(*_a, **_k):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(wf, "call", call)
+        return covered.screen_locked()
+    assert says({"locked": True}) is True and says({"locked": False}) is False
+    assert says({"active": False}) is None and says(wf.Busy("no time")) is None
+
+
+def test_the_note_is_what_the_compositor_said(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_SESSION_ID", "7")
+    covered.note_locked(True)
+    assert covered.noted()
+    monkeypatch.setenv("XDG_SESSION_ID", "8")
+    assert not covered.noted()
+    covered.note_locked(False)

@@ -1325,6 +1325,9 @@ def _make_start(app):
             from . import sessionend
             if cmd and sessionend.takes(cmd):
                 sessionend.start(cmd[1])
+            elif cmd == ["kite-lock"]:
+                from . import locking
+                locking.start()
             elif cmd:
                 try:
                     GLib.spawn_async(cmd, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL)

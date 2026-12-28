@@ -700,4 +700,40 @@ def xwayland_goes_while_busy(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, menus_never_shown, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back, xwayland_goes_while_busy]
+def xwayland_dies_at_once(s):
+    """Xwayland is killed right after its start, before and after it is ready: the next X11 program has its window all the same,
+    a few seconds later, on the same display."""
+    display = s.ipc.ask("stipc/get_xwayland_display")["display"]
+    for after in (0.03, 1.0, 0.0):
+        try:
+            c = socket.socket(socket.AF_UNIX)
+            c.settimeout(30)
+            c.connect("/tmp/.X11-unix/X" + display.split(":")[1].split(".")[0])
+            c.sendall(b"l")                 # (somebody is there)
+        except OSError:
+            c = None
+        s.ok(f"{after}: it starts", s.wait(xwaylands, 5))
+        s.wait(lambda: False, after)
+        for pid in xwaylands():
+            os.kill(pid, signal.SIGKILL)
+        s.wait(lambda: False, 1)
+        if c:
+            c.close()
+
+        def greeted():
+            try:
+                greeted.program = x_program(display)
+            except OSError:
+                time.sleep(0.5)
+                return False
+            return True
+        s.ok(f"{after}: the next one has its window", s.wait(greeted, 32) and bool(xwaylands()))
+        s.ok(f"{after}: on the same display", s.ipc.ask("stipc/get_xwayland_display")["display"] == display)
+        for _ in range(3):
+            s.ipc.ask("window-rules/list-views")
+        greeted.program[0].close()
+        s.wait(lambda: not xwaylands(), 14)         # (it ends by itself, and is wanted again)
+    stands(s, "windows open as ever")
+
+
+ENDS = [closed_menu, menus_never_shown, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back, xwayland_goes_while_busy, xwayland_dies_at_once]
