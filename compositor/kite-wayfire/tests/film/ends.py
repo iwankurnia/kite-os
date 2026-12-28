@@ -552,6 +552,90 @@ def x_hides_and_is_back(s):
     stands(s, "windows open as ever")
 
 
+X_DIALOG = """
+import sys
+from Xlib import X, Xatom, Xutil, display
+d = display.Display()
+root = d.screen().root
+
+
+def window(name, colour, w, h, over=None):
+    v = root.create_window(0, 0, w, h, 0, X.CopyFromParent, background_pixel=colour, event_mask=X.ButtonPressMask | X.FocusChangeMask)
+    v.set_wm_name(name)
+    v.set_wm_class(name, name)
+    v.change_property(d.intern_atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM, 32,
+                      [d.intern_atom("_NET_WM_WINDOW_TYPE_DIALOG" if over else "_NET_WM_WINDOW_TYPE_NORMAL")])
+    if over:
+        v.set_wm_transient_for(over)
+        v.change_property(d.intern_atom("_NET_WM_STATE"), Xatom.ATOM, 32, [d.intern_atom("_NET_WM_STATE_MODAL")])
+    v.set_wm_protocols([d.intern_atom("WM_DELETE_WINDOW"), d.intern_atom("WM_TAKE_FOCUS")])
+    v.set_wm_hints(flags=Xutil.InputHint, input=1)
+    v.map()
+    d.sync()
+    return v
+
+
+main = window("main", 0x3250c8, 800, 600)
+print("main", flush=True)
+sys.stdin.readline()
+dialog = window("ask", 0x28a03c, 300, 200, main)
+print("ask", flush=True)
+while True:
+    e = d.next_event()
+    if e.type == X.ButtonPress:
+        print("pressed", "ask" if e.window.id == dialog.id else "main", flush=True)
+"""
+
+
+def x_dialog_stays_over(s):
+    """A window of another program comes and goes: an X11 program's own dialog is over its window as before, and hears clicks."""
+    display = s.ipc.ask("stipc/get_xwayland_display")["display"]
+    x = subprocess.Popen([sys.executable, "-c", X_DIALOG], env=dict(os.environ, DISPLAY=display), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    x.stdout.readline()
+    s.wait(lambda: s.view("main") is not None and s.view("main")["mapped"])
+    s.settle()
+    x.stdin.write("\n")
+    x.stdin.flush()
+    x.stdout.readline()
+    s.wait(lambda: s.view("ask") is not None and s.view("ask")["mapped"])
+    s.settle()
+
+    def look(when):
+        box = s.view("ask")["geometry"]
+        at = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+        p = s.picture()
+        got = p[round(at[1] * p.shape[0] / H), round(at[0] * p.shape[1] / W)]
+        s.ok(f"{when}: the dialog is seen", abs(int(got[1]) - 0xa0) < 24 and int(got[2]) < 100, str(got))
+        s.ok(f"{when}: it has the keyboard", s.view("ask")["activated"], str([(v["title"], v["activated"]) for v in s.ipc.ask("window-rules/list-views")]))
+        s.ipc.ask("stipc/move_cursor", x=at[0], y=at[1])
+        s.ipc.ask("stipc/feed_button", combo="BTN_LEFT", mode="full")
+        s.settle()
+        import select
+        said = x.stdout.readline().strip() if select.select([x.stdout], [], [], 1)[0] else "nothing"
+        s.ok(f"{when}: and hears clicks", said == "pressed ask", said)
+    look("at first")
+    for n in range(3):
+        s.window(f"passing{n}", RED, (60 + 40 * n, 60, 500, 400))
+        s.settle()
+        s.windows.pop(f"passing{n}").gone()
+        s.settle()
+        look(f"after another program's window {n}")
+        passing = subprocess.Popen([sys.executable, "-c", X_HIDES], env=dict(os.environ, DISPLAY=display), text=True,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        passing.stdout.readline()
+        s.wait(lambda: s.view("once") is not None and s.view("once")["mapped"])
+        s.settle()
+        passing.kill()
+        passing.wait()
+        s.wait(lambda: s.view("once") is None)
+        s.settle()
+        look(f"after another X11 program's window {n}")
+    x.kill()
+    x.wait()
+    s.wait(lambda: s.view("main") is None)
+    stands(s, "windows open as ever")
+
+
 def types_at_once(s):
     """An X11 window hides while it is being resized; just then a program with a text field starts."""
     display = s.ipc.ask("stipc/get_xwayland_display")["display"]
@@ -736,4 +820,4 @@ def xwayland_dies_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, menus_never_shown, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back, xwayland_goes_while_busy, xwayland_dies_at_once]
+ENDS = [closed_menu, menus_never_shown, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back, xwayland_goes_while_busy, xwayland_dies_at_once, x_dialog_stays_over]

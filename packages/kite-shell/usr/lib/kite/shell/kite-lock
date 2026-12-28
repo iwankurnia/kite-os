@@ -83,6 +83,7 @@ BACKOFF = (0.5, 1.0, 1.5, 3.0, 5.0, 10.0)   # waits before the 1st, 2nd ... rest
 FIRST = (0.1, 0.5, 2.0, 5.0)            # ... of one that ended before it had locked: the screen is open meanwhile
 FIRST_WAIT = (15.0, 30.0)               # seconds the first, and each after it, may take to lock (no memory, a compositor that stands still)
 SEEN_WAIT = 25.0                        # ... and from there until it can be seen (longer than covered.Patience waits); the later ones have more
+LOOK_WAIT = 6.0                         # ... and after this it is asked whether it still answers: one that hangs is ended then
 PLAIN_AFTER = 2                         # faults in a row (or one that hung): the next one comes without the pictures, which may be what is wrong
 WATCHERS = 3                            # watchers in a row, when somebody kills them
 KEY_AGAIN = (2.0, 60.0)                 # s until the hang check asks a compositor again that had no time for it, and at the most
@@ -162,7 +163,8 @@ def join(until):
             return True
         if not watched():
             return False
-        if state is None and covered.noted():       # between two lock screens (or no session bus): the compositor has locked
+        # between two lock screens (or no session bus): the compositor has locked
+        if state is None and covered.noted() and covered.uncover():
             return True
         time.sleep(0.1)
     return False
@@ -337,11 +339,11 @@ class HangCheck:
             self.sock = None
 
 
-def ping(ping_fd, read_end, said, timeout=None):
-    """Ask the lock screen to answer; "ok", "hung" or "gone" (it died: its
+def ping(ping_fd, read_end, said, timeout=None, ask=b"?"):
+    """Ask the lock screen to answer (b"?": and to show the password box, somebody is there; b".": only that); "ok", "hung" or "gone" (it died: its
     end of the pipe closed), and what it wrote meanwhile."""
     try:
-        os.write(ping_fd, b"?")
+        os.write(ping_fd, ask)
     except OSError:
         return "gone", said
     end = time.monotonic() + (PONG_WAIT if timeout is None else timeout)
@@ -479,14 +481,15 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
         os.close(write_end)
         os.close(ping_read)
         said = b""
-        hung = False
+        hung = looked = False
         while child is not None:    # until the lock screen closes its end
             keys.listen()
             got = words(said)
             if b"locked" in got:
                 limit = None
             else:                   # the longer it goes on, the more time each has
-                limit = (SEEN_WAIT if has(said) else FIRST_WAIT[min(restarts, 1)]) * (min(restarts + 1, 4) if ever_locked else 1)
+                limit = (SEEN_WAIT if looked else LOOK_WAIT) if has(said) else FIRST_WAIT[min(restarts, 1)]
+                limit *= min(restarts + 1, 4) if ever_locked else 1
                 limit = max(0.0, since + limit - time.monotonic())
             try:
                 ready, _w, _x = select.select([read_end] + keys.fds(), [], [], shorter(limit, keys.left()))
@@ -494,6 +497,13 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
                 continue
             if not ready:
                 if limit is not None and shorter(limit, keys.left()) == limit:
+                    if has(said) and not looked:
+                        looked = True           # it may be the compositor that has no time (covered.Patience)
+                        state, said = ping(ping_write, read_end, said, ask=b".")
+                        if state == "ok":
+                            if b"locked" in words(said):
+                                tell(b"locked")
+                            continue
                     print("kite-lock: the lock screen %s; ending it" % (
                         "has locked and cannot be seen" if has(said) else "does not lock"), file=sys.stderr, flush=True)
                     hung = True
@@ -541,6 +551,8 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
                 tell(b"refused" if code == REFUSED else b"failed")
             return step[1]
         _, wait, restarts = step
+        if ever_locked:
+            covered.uncover()
         plain = hung or restarts >= PLAIN_AFTER
         if hung:
             why = "it hung"
@@ -755,7 +767,7 @@ def screen(notify_fd, ping_fd=None):
             if b"x" in asked:
                 self.leave(TERMINATED)
                 return False
-            if not self.unlocked:
+            if not self.unlocked and b"?" in asked:
                 self.last_input = time.monotonic()
                 for view in self.each():
                     if view.stage == "clock":

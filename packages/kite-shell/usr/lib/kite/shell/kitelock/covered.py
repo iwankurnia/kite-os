@@ -121,6 +121,19 @@ def screen_locked():
     return state.get("locked") if isinstance(state, dict) else None
 
 
+def uncover():
+    """A lock screen that died left the desktop's picture over it, as if the screen were open: away with it. True once
+    nothing is there any more."""
+    from kiteshell import cover, wf
+    if cover.gone():
+        return True
+    try:
+        wf.call("kite-cover/release", {"delay": 0, "fade": 0}, timeout=0.5)
+    except wf.Error:
+        pass
+    return False
+
+
 class Seen:
     """From the compositor's "locked" to the word that the lock screen can be seen: ANNOUNCE(how), once.
 

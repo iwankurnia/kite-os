@@ -898,6 +898,8 @@ def test_lock_watcher_before_the_screen_is_locked(lock, tmp_path, monkeypatch, h
     monkeypatch.setattr(lock, "FIRST", (0.01, 0.01, 0.01, 0.01))
     monkeypatch.setattr(lock, "FIRST_WAIT", (1.0, 1.0))
     monkeypatch.setattr(lock, "SEEN_WAIT", 1.0)
+    monkeypatch.setattr(lock, "LOOK_WAIT", 0.2)
+    monkeypatch.setattr(lock, "PONG_WAIT", 0.3)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     caller_read, caller_write = os.pipe()
     saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
@@ -936,7 +938,7 @@ def watch_with(lock, tmp_path, monkeypatch, how, keys=None, is_locked=lambda: No
     monkeypatch.setenv("FAKE_DIR", str(tmp_path))
     monkeypatch.setenv("HOW", how)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    for name, value in dict(dict(BACKOFF=(0.05, 0.05), FIRST=(0.01,) * 4, FIRST_WAIT=(1.0, 1.0), SEEN_WAIT=1.0), **times).items():
+    for name, value in dict(dict(BACKOFF=(0.05, 0.05), FIRST=(0.01,) * 4, FIRST_WAIT=(1.0, 1.0), SEEN_WAIT=1.0, LOOK_WAIT=0.2), **times).items():
         monkeypatch.setattr(lock, name, value)
     caller_read, caller_write = os.pipe()
     saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
@@ -954,8 +956,48 @@ def watch_with(lock, tmp_path, monkeypatch, how, keys=None, is_locked=lambda: No
 def test_the_compositor_knows_what_a_dead_lock_screen_could_not_hear(lock, tmp_path, monkeypatch):
     """2026.12.26: five that died between the compositor's lock and their hearing of it left a covered screen without a page."""
     from kitelock import covered
+    away = []
+    monkeypatch.setattr(covered, "uncover", lambda: away.append(1))
     runs, told = watch_with(lock, tmp_path, monkeypatch, "asked " * 7 + "locks", is_locked=lambda: True)
+    assert len(away) == 7                       # the desktop's picture that each may have left over the screen
     assert len(runs) == 8 and told == b"locked" and covered.noted()     # (kite-powerd looks after it from the first on)
+
+
+SLOW_SCREEN = r'''
+import os, sys, time
+notify, ping = int(sys.argv[1]), int(sys.argv[2])
+os.write(notify, b"asked\nheld\n")
+said = b""
+while time.monotonic() < float(os.environ["UNTIL"]):
+    os.set_blocking(ping, False)
+    try:
+        said += os.read(ping, 9)
+    except BlockingIOError:
+        time.sleep(0.02)
+        continue
+    os.write(notify, b"pong\n")
+open(os.path.join(os.environ["FAKE_DIR"], "asked"), "ab").write(said)
+os.write(notify, b"locked\n")
+'''
+
+
+def test_a_lock_screen_that_waits_for_the_compositor_is_not_ended(lock, tmp_path, monkeypatch):
+    fake = tmp_path / "slow.py"
+    fake.write_text(SLOW_SCREEN)
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("UNTIL", str(time.monotonic() + 1.5))
+    for name, value in dict(LOOK_WAIT=0.3, PONG_WAIT=0.5, SEEN_WAIT=20.0).items():
+        monkeypatch.setattr(lock, name, value)
+    r, w = os.pipe()
+    saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        lock.watch(w, screen_cmd=[sys.executable, str(fake)], hang_check=FakeKeys(), is_locked=lambda: None)
+    finally:
+        for s, handler in saved.items():
+            signal.signal(s, handler)
+    assert os.read(r, 64) == b"locked\n" and (tmp_path / "asked").read_bytes() == b"."      # asked once, by nobody at the keyboard
+    os.close(r)
 
 
 def test_and_when_it_is_open_it_is_said(lock, tmp_path, monkeypatch):
@@ -964,7 +1006,7 @@ def test_and_when_it_is_open_it_is_said(lock, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("how, limits", [
-    ("unseen locks", dict(SEEN_WAIT=60.0)),             # held, nothing to see
+    ("unseen locks", dict(LOOK_WAIT=60.0)),             # held, nothing to see
     ("held locks", dict(BACKOFF=(60.0, 60.0))),         # between two lock screens
     ("hangs locks", dict(FIRST_WAIT=(60.0, 60.0))),     # not even locked
 ])
@@ -1107,6 +1149,9 @@ def test_between_two_lock_screens_the_note_says_that_it_is_locked(lock, tmp_path
     try:
         assert lock.join(time.monotonic() + 0.3) is False       # it is being locked: waited for
         covered.note_locked(True)
+        monkeypatch.setattr(covered, "uncover", lambda: False)      # the desktop's picture is still over it
+        assert lock.join(time.monotonic() + 0.3) is False
+        monkeypatch.setattr(covered, "uncover", lambda: True)
         began = time.monotonic()
         assert lock.join(began + 5) is True and time.monotonic() - began < 1
     finally:

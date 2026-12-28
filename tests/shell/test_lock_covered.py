@@ -343,3 +343,12 @@ def test_the_note_is_what_the_compositor_said(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_SESSION_ID", "8")
     assert not covered.noted()
     covered.note_locked(False)
+
+
+def test_the_picture_a_dead_lock_screen_left_is_taken_away(monkeypatch):
+    from kiteshell import cover, wf
+    asked, there = [], [True, True, False]
+    monkeypatch.setattr(cover, "gone", lambda: not there.pop(0))
+    monkeypatch.setattr(wf, "call", lambda method, data=None, **_k: asked.append((method, data)))
+    assert not covered.uncover() and not covered.uncover() and covered.uncover()
+    assert asked == [("kite-cover/release", {"delay": 0, "fade": 0})] * 2
