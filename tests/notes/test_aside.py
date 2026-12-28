@@ -613,6 +613,34 @@ def test_the_repositorys_attributes_do_not_touch_pages(tmp):
         assert a.words() == b.words() == ["by a", "by b"], line
 
 
+def test_folders_that_the_person_has_not_checked_out(tmp):
+    a, b = pair(tmp)
+    for name in ("big/one.txt", "near/two.txt"):
+        write(a.folder, name, "first\n")
+    git(a.folder, "add", ".")
+    git(a.folder, "commit", "-qm", "own")
+    git(a.folder, "push", "-q", "origin", "main")
+    sync_all(a, b)
+    git(a.folder, "sparse-checkout", "set", "near", os.path.basename(a.path))
+    assert not os.path.exists(os.path.join(a.folder, "big"))
+    for name in ("big/one.txt", "big/new.txt", "near/two.txt"):
+        write(b.folder, name, "second\n")
+    git(b.folder, "add", ".")
+    git(b.folder, "commit", "-qm", "own")
+    git(b.folder, "push", "-q", "origin", "main")
+    for own in (False, True):                           # (only taken over, and merged)
+        nb = b.nb()
+        b.add(nb, nb.page_ids[0], stroke("theirs%s" % own))
+        write(b.folder, "big/one.txt", "third %s\n" % own)
+        git(b.folder, "commit", "-qam", "own")
+        git(b.folder, "push", "-q", "origin", "main")
+        nb = a.nb()
+        a.add(nb, nb.page_ids[0], stroke("mine")) if own else None
+        assert a.go() == [] and read(a.folder, "near/two.txt") == "second\n" and not os.path.exists(os.path.join(a.folder, "big"))
+        assert git(a.folder, "show", "HEAD:big/one.txt") == "third %s\n" % own and git(a.folder, "status", "--porcelain") == ""
+        assert b.go() == []
+
+
 def test_the_persons_files_are_merged_by_git(tmp):
     """Renamed there and changed here, links, a program, a folder in place of a file, a file with odd names: as `git merge` would."""
     a, b = pair(tmp)

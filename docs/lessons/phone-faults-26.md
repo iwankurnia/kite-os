@@ -34,6 +34,8 @@ All in kite-notes and kite-shell (`kitefiles/trash.py`); no new dependency, no n
 | Never syncs again after Notes was ended while git worked | `sync.Cut` and the file `kite-notes-work`: only what Notes had begun is brought to its end | `test_cuts.py` |
 | Restore from the Trash to another drive | copied beside its place in a folder that says "not finished", then named; the original goes last | `test_put_back_to_another_drive`, `test_what_cannot_go_back_...` |
 
+**After the audit most of this was done anew** (docs/lessons/audit-26-notes.md): Notes makes its merges beside the work tree and never runs `git merge`. What stands below about half merges is how it was before; the faults are the phone's still.
+
 ### What the phone's solution did not cover (worth taking back there)
 - **Two new passwords** (one on each computer, before they sync): the merge took one computer's settings and the other's pages. Nobody could ever open those again. Now it is no merge: both go on, and the sync line says that the password has to be removed on one of them.
 - **A password taken off here while the other computer writes:** what that one had sealed was left without its password. It stays on now, until it is taken off once more.

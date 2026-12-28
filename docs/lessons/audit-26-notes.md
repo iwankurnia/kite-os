@@ -4,6 +4,42 @@ Fresh eyes on `264325b4..d1ee2f6d` (kite-notes 1.1.10, `kitefiles/trash.py`). No
 
 **Verdict: not yet.** The builder's own faults are mended and their tests hold; without passwords and page deletions no storm lost anything. A to F below lose what was written, or stop the sync for good; each has a small mend, and C and E were tried with it.
 
+## What was done about it (28 December, for a release of its own)
+**Notes does not run `git merge` any more.** `kitenotes/aside.py` makes the merge beside the work tree: from git's three trees, file by file by its name, its own pages with `model.py`, the person's files among themselves with `git merge-tree`. The commit is whole in git before a file changes; the files are written in `.git/kite-notes-new`,
+wait for the disk and get their names under git's own lock. Commits are made the same way (`Aside.commit`), from one look at the files. A, C, E, F and 8 had their causes in `git merge` and `git commit -- FILES`; the mends of `MERGE_HEAD`, half files and deletions (`end_merge`, `mend_files`, `_settle_deletions`) are gone with them.
+
+| | What was done | Test (`tests/notes/`, fails without it) |
+|---|---|---|
+| A | Two passwords are seen before anything is written. The window asks once for the other computer's password and joins the two (`Notebook.join`): one password then, which knows the key of the other. Nothing is ever committed readable on the way | `test_aside.py`: `test_a_*` (three), one of them ended at each step |
+| B | The settings say of which passwords they hold the key (their salts, `"salts"`). When neither computer's do, it asks for the former password as above, on whichever computer notices it; also when only a page was written | `test_b_*`, both ways round |
+| C | Pages go by their names; there are no renames among notes. The person's own files are still followed when renamed | `test_c_*` |
+| D | A sealed picture that one computer took away stays while the other one has written meanwhile. One that is added in the moment the password goes is opened in time (`open_rest`) | `test_d_*` |
+| E | What is not committed is never touched. If the other computer changed the same file, it says which, and waits | `test_e_*`: ended at each step, and with the person at work |
+| F | Notes never makes a MERGE_HEAD, so one is always the person's: it waits | `test_f_*` |
+| 5, 6 | On opening, and after each pull, everything readable is sealed: items, pictures, PDFs, pages in no list, damaged ones kept aside. The old notebooks, too | `test_nothing_stays_readable_...` |
+| 7 | The line wraps, a click shows it whole, the question has the notebook's name as the library shows it; the column keeps its 232 pixels | `notes-ui/drive_sync.py`, with pictures |
+| 8 | The window waits only while files get their names: 0.1 s with 40 pages changed on both of 1,500, 0.35 s with all 1,500 changed there | `test_the_window_waits_for_moments_only` |
+| 9 | "3 pictures or PDFs are not synced", and why | `test_pictures_that_the_repository_leaves_out_are_told` |
+| 10 | The same item sealed by both is one; the copy of a text that lost has the same name on both computers | `test_a_text_sealed_anew_...`, `test_two_computers_that_merge_the_same_...` |
+| 12, 13, 15 | The marks of the files decide, not their paths; the repository's attributes do not touch pages; the sentence is gone | `test_the_repositorys_attributes_...` |
+| 14 | The next Restore of the same thing clears what a cut left there an hour ago; 61 emojis fit (kite-shell) | `test_put_back_after_a_cut_...` |
+| 11 | Not done: that the branch has another name on the server cannot be told from a branch that nobody has sent yet | |
+
+### What the auditor's storm found on the way
+It is `tests/notes/crowd.py` now (three processes, killed with and without git, the way out of two passwords gone as a person would). Every loss was traced to its commit; each has its own test.
+- The settings that win knew the middle password and not the first one, which the losing ones did: what each side knew is kept beside ("chains") until somebody with the key writes them anew.
+- A page read before the new password was known was shown empty, and a copy of it could never be opened: the time of an item is part of what is sealed.
+- A notebook deleted elsewhere and gone on with here came back without its pictures, or with one page: now whole, or not at all (`_whole_again`).
+- A deletion, or a new notebook, that only git's index knew when Notes was ended: no later commit thought of it, and no merge began.
+- A page was in the list and not in the commit, or deleted in the list and still a file: `git commit -- FILES` reads the files a second time. What the other computer had written on such a page was in no list any more.
+- Pages without a list, left by a cut, were in the way of the same notebook from the server for ever.
+- `git add` of version 2.47 leaves out a file in a folder it does not know, without a word, when it stands beside two things to be excluded.
+
+@@RUNS@@
+
+### Not covered
+A real power cut, a stick (FAT, NTFS); a computer whose Notes is older than 1.1.10 makes its merges in the old way, so all of them should get it. Git's history keeps what was once readable. A server that is only a folder and is cut off itself keeps git's lock there.
+
 ## Findings
 | | Severity | What a person sees | Before |
 |---|---|---|---|

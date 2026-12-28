@@ -80,6 +80,7 @@ class Plan:
         self.commit, self.onto, self.files = commit, onto, files
         self.clean = {}                 # path -> mark() of the file when it was seen to be as ONTO has it
         self.notes = set()              # the paths that are files of notebooks
+        self.absent = set()             # the person's, in no folder that he has checked out ("sparse checkout"): only in the index
 
 
 class Aside:
@@ -447,7 +448,7 @@ class Aside:
                     return saved
                 git.cut.note("put %s %s" % (plan.commit, plan.onto or "none"))
                 try:
-                    self._put(plan.files, plan.clean)
+                    self._put({p: e for p, e in plan.files.items() if p not in plan.absent}, plan.clean)
                     model.on_the_disk(*sorted({d for p in plan.files for d in [os.path.dirname(self._path(p))] if os.path.isdir(d)}))
                     self._do(["update-ref", "-m", "notes: from the server", "HEAD", plan.commit, plan.onto or NOTHING])
                 except (OSError, CannotMerge) as e:
@@ -482,8 +483,14 @@ class Aside:
         self._copy_index()
         staged = set(self._staged(plan.onto))
         self._reset(plan.onto, [n for n in staged if n in plan.notes])      # (of Notes' own files only what is on the disk counts)
+        if self.git._out(["config", "--type=bool", "core.sparseCheckout"]) == "true":
+            away = [p for p in plan.files if p not in plan.notes and not os.path.lexists(self._path(p))]
+            wanted = self._do(["sparse-checkout", "check-rules", "-z"], data=os.fsencode("".join(p + "\0" for p in away))).split("\0")
+            plan.absent = set(away) - set(wanted)
         for path, (was, new) in plan.files.items():
             now, mark = there.get(path, (was, plan.clean.get(path)))
+            if path in plan.absent:
+                continue
             if path in staged and path not in plan.notes and now != new or now not in (was, new) and self._changed(path):
                 (saved if path in plan.notes else mine).append(path)
             elif new and not was and self._in_the_way(path, plan.files):
@@ -495,6 +502,9 @@ class Aside:
             return saved
         if self._git_index(plan)[0] != 0:           # (staged as the merge has it, too: git's own words)
             self._do(["read-tree", "-i", "-m", plan.onto or self._empty(), plan.commit], index=self.index)
+        only = [p for p in plan.absent if plan.files[p][1]]
+        if only:
+            self._do(["update-index", "--skip-worktree", "-z", "--stdin"], index=self.index, data=os.fsencode("\0".join(only) + "\0"))
         return []
 
     def _git_index(self, plan):
