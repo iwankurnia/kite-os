@@ -700,30 +700,24 @@ class PowerButton:
     def lock_then_screen_off(self):
         """kite-lock returns once the lock screen covers everything (0), or
         1 when it could not lock: the screen goes off only after a 0."""
-        try:
-            pid, *_ = GLib.spawn_async(["kite-lock"], flags=GLib.SpawnFlags.SEARCH_PATH
-                                       | GLib.SpawnFlags.DO_NOT_REAP_CHILD
-                                       | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
-                                       | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
-        except GLib.Error as e:
-            log("kite-lock: %s" % e.message)
-            return
+        def done(ok):
+            if not ok:
+                log("kite-lock did not lock")
+            elif self.can_screen_off():
+                self.screen_off_now()
 
-        def done(child, status):
-            GLib.spawn_close_pid(child)
-            if os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0:
-                if self.can_screen_off():
-                    self.screen_off_now()
-            else:
-                log("kite-lock did not lock (%s)" % status)
-
-        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, done)
+        from . import locking
+        locking.start(done, log=log)
 
     @staticmethod
     def run(cmd):
         from . import sessionend
         if sessionend.takes(cmd):
             sessionend.start(cmd[1])
+            return
+        if cmd == ["kite-lock"]:
+            from . import locking
+            locking.start(log=log)
             return
         try:
             GLib.spawn_async(cmd, flags=GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL

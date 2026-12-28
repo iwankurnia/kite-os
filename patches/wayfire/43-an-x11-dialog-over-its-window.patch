@@ -1,0 +1,63 @@
+Description: An X11 program's dialog lies over its window
+ DBeaver's dialogs lay under DBeaver's window, which waits for them and answers
+ nothing. GTK 3 and SWT call a dialog a normal window, and Wayfire gives no
+ normal window a parent; one that is modal has it now. And a window whose parent
+ was not mapped yet had none, also not when that one came: both look for each
+ other when they are mapped, and the dialog has the keyboard.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2026-12-28
+
+--- a/src/view/xwayland/xwayland-toplevel-view.hpp
++++ b/src/view/xwayland/xwayland-toplevel-view.hpp
+@@ -221,7 +221,8 @@ class wayfire_xwayland_view : public wf::toplevel_view_interface_t, public wayfi
+                 parent = nullptr;
+             }
+ 
+-            if (wf::xw::has_type(xw, wf::xw::_NET_WM_WINDOW_TYPE_NORMAL))
++            // GTK 3 and SWT call their dialogs normal windows, too, unless the program says otherwise.
++            if (wf::xw::has_type(xw, wf::xw::_NET_WM_WINDOW_TYPE_NORMAL) && !xw->modal)
+             {
+                 parent = nullptr;
+             }
+@@ -392,8 +393,38 @@ class wayfire_xwayland_view : public wf::toplevel_view_interface_t, public wayfi
+             wf::get_core().default_wm->focus_request(self());
+         }
+ 
+-        /* Might trigger repositioning */
+-        set_toplevel_parent(this->parent);
++        /* Might trigger repositioning. (The parent may have been mapped since this window named it.) */
++        on_set_parent.emit(nullptr);
++        adopt_children();
++    }
++
++    /** A program may show its dialog before the window that it belongs to (DBeaver's first start does): it had no parent
++     *  to be found then, and lay under that window from now on, which waits for it and answers nothing. */
++    void adopt_children()
++    {
++        std::vector<wlr_xwayland_surface*> children;
++        wlr_xwayland_surface *child;
++        wl_list_for_each(child, &xw->children, parent_link)
++        {
++            children.push_back(child);
++        }
++
++        wayfire_toplevel_view last = nullptr;
++        for (auto one : children)
++        {
++            wl_signal_emit_mutable(&one->events.set_parent, nullptr);
++            auto view = wf::toplevel_cast(static_cast<wf::view_interface_t*>(one->data));
++            if (view && view->is_mapped() && (view->parent.get() == this) &&
++                (wlr_xwayland_icccm_input_model(one) != WLR_ICCCM_INPUT_MODEL_NONE))
++            {
++                last = view;
++            }
++        }
++
++        if (last)
++        {
++            wf::get_core().default_wm->focus_request(last); // it is what the program waits for
++        }
+     }
+ 
+     void unmap()

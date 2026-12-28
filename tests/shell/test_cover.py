@@ -733,14 +733,13 @@ def test_the_arithmetic():
 
 def test_the_lock_screen_holds_fades_and_only_then_says_it_covers():
     text = read(SHELL, "kite-lock")
-    assert text.index("self.held = not os.environ.get(") < text.index("self.lock.lock_lock()")
-    said = text[text.index("def on_covered("):text.index("def announce(")]
-    assert "GLib.timeout_add(fade + 30, self.when_seen," in said and "tell(" not in said
-    assert "if not cover.gone() and time.monotonic() < end:" in said
+    assert text.index("self.seen.over = not os.environ.get(") < text.index("self.lock.lock_lock()")
+    assert "covered.Seen(tell, self.later, cover, self.announce, FADE_IN)" in text      # (what it does: test_lock_covered.py)
+    assert "self.seen.locked()" in text[text.index("def on_locked("):text.index("def announce(")]
     # before sleep nothing is held: the lock screen is what the computer sleeps and wakes with
     assert "not os.environ.get(\"KITE_LOCK_AT_ONCE\") and" in text[:text.index("self.lock.lock_lock()")]
     powerd = read(SHELL, "kiteshell", "powerd.py")
-    assert "KITE_LOCK_AT_ONCE=1" in powerd
+    assert "KITE_LOCK_AT_ONCE=1" in read(SHELL, "kiteshell", "locking.py")
     before = powerd[powerd.index("def lock_before_sleep("):powerd.index("def watch_upower(")]
     assert "self.spawn_lock(finished, at_once=True)" in before
     leaving = text[text.index("held = cover.hold(limit=1500)"):]

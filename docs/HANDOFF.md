@@ -5638,7 +5638,7 @@ Owner: "filling in and signing PDF forms in Preview", "picture subtitles from DV
 
 ## Web apps share Brave, profiles, windows that are away (2026-12-27 to 28, for KiteOS 2026.12.25)
 
-RELEASE_LINE
+**Released, Latest** (tag on b45eb771, 28 December, 06:49; run 52190497847; before it the whole build with an encrypted install, run 52179336640, 134 checks). kite-shell 2.1.94, kite-storage 1.3.23, kite-machines 1.1.4, plug-ins 0.5.50, kite-wayfire 0.9.0-5+kite5. The phone project's session was told of the change (docs/lessons/web-apps-phone.md).
 
 Owner, the evening after 2026.12.24: "give back and reload button on the title bar" (then: "should be on the left ya"); "each app should sharing runtime and session with brave, like brave web apps"; "I can choose the runtime env/profile, Default one is same as brave, but I can add more env"; "can we fix that, since brave web app dont close when I close brave app"; "give timeout time that i can configure"; "do until release". State while it was made: **docs/NEXT-2026-12-27c.md**.
 

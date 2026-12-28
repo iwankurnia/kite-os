@@ -400,6 +400,7 @@ class Daemon:
             self.pressure = memorder.Pressure(self.short_of_memory)
         log("running: %s%s" % (self.describe(plan), ", live session" if self.live else ""))
         self.feed(self.machine.start(self.clock()))
+        self.look_after_lock()                  # (all of it was ended at once, this one too)
         return None
 
     def on_name_lost(self, *_args):
@@ -720,8 +721,13 @@ class Daemon:
 
     def lock_gone(self, *_args):
         self.feed(self.machine.set_locked(False, self.clock()), lock_changed=True)
+        self.look_after_lock()
+
+    def look_after_lock(self):
+        """The compositor holds the screen locked and nobody looks after a page for the password any more."""
         if covered.left_locked():
-            self.lock("the lock screen is gone, and the screen is still locked")
+            log("lock (the lock screen is gone, and the screen is still locked)")
+            self.spawn_lock()               # (in a live session, too)
 
     def lock(self, why):
         if self.live:
@@ -737,28 +743,18 @@ class Daemon:
             self.lock_waiters.append(done)
         if self.lock_pid is not None:
             return self.lock_pid
-        try:
-            env = ["%s=%s" % pair for pair in os.environ.items()] + (["KITE_LOCK_AT_ONCE=1"] if at_once else [])
-            pid, *_ = GLib.spawn_async([LOCK], envp=env, flags=GLib.SpawnFlags.DO_NOT_REAP_CHILD
-                                       | GLib.SpawnFlags.STDOUT_TO_DEV_NULL | GLib.SpawnFlags.STDERR_TO_DEV_NULL)
-        except GLib.Error as e:
-            log("kite-lock: %s" % e.message)
-            if done is not None:
-                self.lock_waiters.remove(done)
-            return None
-        self.lock_pid = pid
 
-        def reap(child, status):
-            GLib.spawn_close_pid(child)
-            if self.lock_pid == child:
-                self.lock_pid = None
+        def finished(ok):
+            self.lock_pid = None
             waiters, self.lock_waiters = self.lock_waiters, []
-            ok = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
             for waiter in waiters:
                 waiter(ok)
 
-        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, reap)
-        return pid
+        from . import locking
+        self.lock_pid = locking.start(finished, at_once, LOCK, log)
+        if self.lock_pid is None and done is not None:
+            self.lock_waiters.remove(done)
+        return self.lock_pid
 
     @staticmethod
     def spawn(argv, done=None):

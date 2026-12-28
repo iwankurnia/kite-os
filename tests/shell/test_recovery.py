@@ -863,6 +863,15 @@ if how == "hangs":
     time.sleep(60)
 if how == "refused":
     sys.exit(4)
+if how == "asked":
+    os.write(notify, b"asked\n")
+    os.kill(os.getpid(), 9)
+if how == "deaf":
+    os.write(notify, b"asked\n")
+    time.sleep(60)
+if how == "unseen":
+    os.write(notify, b"asked\nheld\n")
+    time.sleep(60)
 if how == "held":                   # the compositor has locked; it ends before it is drawn
     os.write(notify, b"held\n")
     sys.exit(1)
@@ -874,8 +883,13 @@ sys.exit(0)
 
 @pytest.mark.parametrize("how, runs, told", [
     ("dies locks", "full full", b"locked"),
-    ("hangs dies locks", "full full plain", b"locked"),                     # (the third without pictures)
+    ("dies dies locks", "full full plain", b"locked"),                      # (the third without pictures)
+    ("hangs locks", "full plain", b"locked"),                               # (after a hang the next one)
+    ("deaf locks", "full plain", b"locked"),                                # asked for the lock, and hangs
+    ("unseen locks", "full plain", b"locked"),                              # held, and nothing to see: ended
+    ("unseen " * 6 + "locks", "full" + " plain" * 6, b"locked"),            # ... for ever
     ("dies dies dies dies dies", "full full plain plain plain", b"failed"),
+    ("asked dies dies dies dies dies dies locks", "full full plain plain plain plain plain plain", b"locked"),  # nobody can know
     ("held dies dies dies dies dies dies locks", "full full plain plain plain plain plain plain", b"locked"),   # locked: for ever
     ("refused", "full", b"refused"),
 ])
@@ -886,11 +900,15 @@ def test_lock_watcher_before_the_screen_is_locked(lock, tmp_path, monkeypatch, h
     monkeypatch.setenv("HOW", how)
     monkeypatch.setattr(lock, "BACKOFF", (0.05, 0.05))
     monkeypatch.setattr(lock, "FIRST", (0.01, 0.01, 0.01, 0.01))
-    monkeypatch.setattr(lock, "FIRST_WAIT", 1.0)
+    monkeypatch.setattr(lock, "FIRST_WAIT", (1.0, 1.0))
+    monkeypatch.setattr(lock, "SEEN_WAIT", 1.0)
+    monkeypatch.setattr(lock, "LOOK_WAIT", 0.2)
+    monkeypatch.setattr(lock, "PONG_WAIT", 0.3)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     caller_read, caller_write = os.pipe()
     saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
     try:
-        lock.watch(caller_write, screen_cmd=[sys.executable, str(fake)], hang_check=FakeKeys())
+        lock.watch(caller_write, screen_cmd=[sys.executable, str(fake)], hang_check=FakeKeys(), is_locked=lambda: None)
     finally:
         for s, handler in saved.items():
             signal.signal(s, handler)
@@ -900,7 +918,7 @@ def test_lock_watcher_before_the_screen_is_locked(lock, tmp_path, monkeypatch, h
 
 
 @pytest.mark.parametrize("word, noted, said", [(b"failed", False, True), (b"failed", True, False), (b"refused", False, False),
-                                               (b"", False, False), (b"locked", True, False)])
+                                               (b"stopped", False, False), (b"", False, True), (b"locked", True, False)])
 def test_whoever_asked_hears_that_the_screen_is_open(lock, tmp_path, monkeypatch, word, noted, said):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -908,10 +926,253 @@ def test_whoever_asked_hears_that_the_screen_is_open(lock, tmp_path, monkeypatch
     monkeypatch.setattr(covered, "noted", lambda: noted)
     monkeypatch.setattr(lock, "lock_state", lambda: None)
     heard = []
-    monkeypatch.setattr(lock, "say_open", lambda: heard.append(1))
+    from kiteshell import locking
+    monkeypatch.setattr(covered, "screen_locked", lambda: None)
+    monkeypatch.setattr(locking, "say_open", lambda: heard.append(1))
+    monkeypatch.setattr(lock.time, "sleep", lambda _s: None)
     monkeypatch.setattr(lock.subprocess, "Popen", lambda argv, **_k: os.write(int(argv[-1]), word))
     assert lock.call() == (0 if word == b"locked" else 1)
     assert bool(heard) == said
+
+
+def watch_with(lock, tmp_path, monkeypatch, how, keys=None, is_locked=lambda: None, **times):
+    """The watcher over lock screens that do HOW, one after another -> (how each was started, what the caller hears)."""
+    fake = tmp_path / "screen.py"
+    fake.write_text(EARLY_SCREEN)
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path))
+    monkeypatch.setenv("HOW", how)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    for name, value in dict(dict(BACKOFF=(0.05, 0.05), FIRST=(0.01,) * 4, FIRST_WAIT=(1.0, 1.0), SEEN_WAIT=1.0, LOOK_WAIT=0.2), **times).items():
+        monkeypatch.setattr(lock, name, value)
+    caller_read, caller_write = os.pipe()
+    saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        lock.watch(caller_write, screen_cmd=[sys.executable, str(fake)], hang_check=keys or FakeKeys(), is_locked=is_locked)
+    finally:
+        for s, handler in saved.items():
+            signal.signal(s, handler)
+    try:
+        return (tmp_path / "runs").read_text().split(), os.read(caller_read, 64).strip()
+    finally:
+        os.close(caller_read)
+
+
+def test_the_compositor_knows_what_a_dead_lock_screen_could_not_hear(lock, tmp_path, monkeypatch):
+    """2026.12.26: five that died between the compositor's lock and their hearing of it left a covered screen without a page."""
+    from kitelock import covered
+    away = []
+    monkeypatch.setattr(covered, "uncover", lambda: away.append(1))
+    runs, told = watch_with(lock, tmp_path, monkeypatch, "asked " * 7 + "locks", is_locked=lambda: True)
+    assert len(away) == 7                       # the desktop's picture that each may have left over the screen
+    assert len(runs) == 8 and told == b"locked" and covered.noted()     # (kite-powerd looks after it from the first on)
+
+
+SLOW_SCREEN = r'''
+import os, sys, time
+notify, ping = int(sys.argv[1]), int(sys.argv[2])
+os.write(notify, b"asked\nheld\n")
+said = b""
+while time.monotonic() < float(os.environ["UNTIL"]):
+    os.set_blocking(ping, False)
+    try:
+        said += os.read(ping, 9)
+    except BlockingIOError:
+        time.sleep(0.02)
+        continue
+    os.write(notify, b"pong\n")
+open(os.path.join(os.environ["FAKE_DIR"], "asked"), "ab").write(said)
+os.write(notify, b"locked\n")
+'''
+
+
+def test_a_lock_screen_that_waits_for_the_compositor_is_not_ended(lock, tmp_path, monkeypatch):
+    fake = tmp_path / "slow.py"
+    fake.write_text(SLOW_SCREEN)
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("UNTIL", str(time.monotonic() + 1.5))
+    for name, value in dict(LOOK_WAIT=0.3, PONG_WAIT=0.5, SEEN_WAIT=20.0).items():
+        monkeypatch.setattr(lock, name, value)
+    r, w = os.pipe()
+    saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        lock.watch(w, screen_cmd=[sys.executable, str(fake)], hang_check=FakeKeys(), is_locked=lambda: None)
+    finally:
+        for s, handler in saved.items():
+            signal.signal(s, handler)
+    assert os.read(r, 64) == b"locked\n" and (tmp_path / "asked").read_bytes() == b"."      # asked once, by nobody at the keyboard
+    os.close(r)
+
+
+def test_and_when_it_is_open_it_is_said(lock, tmp_path, monkeypatch):
+    runs, told = watch_with(lock, tmp_path, monkeypatch, "asked " * 9, is_locked=lambda: False)
+    assert len(runs) == 1 + len(lock.FIRST) and told == b"failed"
+
+
+@pytest.mark.parametrize("how, limits", [
+    ("unseen locks", dict(LOOK_WAIT=60.0)),             # held, nothing to see
+    ("held locks", dict(BACKOFF=(60.0, 60.0))),         # between two lock screens
+    ("hangs locks", dict(FIRST_WAIT=(60.0, 60.0))),     # not even locked
+])
+def test_ctrl_alt_delete_brings_the_next_one_in_every_state(lock, tmp_path, monkeypatch, how, limits):
+    keys, done = FakeKeys(), threading.Event()
+    monkeypatch.setattr(lock, "PONG_WAIT", 0.3)
+
+    def presser():
+        while not done.wait(0.4):
+            keys.press()
+    threading.Thread(target=presser, daemon=True).start()
+    began = time.monotonic()
+    try:
+        runs, told = watch_with(lock, tmp_path, monkeypatch, how, keys, **limits)
+    finally:
+        done.set()
+    assert len(runs) == 2 and told == b"locked" and time.monotonic() - began < 15
+
+
+def test_the_hang_check_is_asked_for_again_while_the_compositor_has_no_time(lock, monkeypatch):
+    now, answers = [100.0], ["busy", "busy", "there"]
+    monkeypatch.setattr(lock.time, "monotonic", lambda: now[0])
+
+    class Check:
+        def __init__(self):
+            self.how = answers.pop(0)
+            self.busy = self.how == "busy"
+
+        def start(self):
+            return self if self.how == "there" else None
+    monkeypatch.setattr(lock, "HangCheck", Check)
+    keys = lock.Keys()
+    waits = []
+    while not keys.fds():
+        keys.listen()
+        if keys.left() is not None:
+            waits.append(keys.left())
+            now[0] += keys.left()
+    assert waits == [2.0, 4.0]
+    answers[:] = ["never"]
+    keys = lock.Keys()
+    keys.listen()
+    assert keys.left() is None and not keys.fds()           # not this compositor: never again
+
+
+def test_a_killed_watcher_is_followed_by_another(lock, tmp_path, monkeypatch):
+    """2026.12.26: the screen stayed open without a word."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(lock, "lock_state", lambda: None)
+    words, started = [b"", b"", b"locked"], []
+
+    def popen(argv, **_k):
+        started.append(argv)
+        os.write(int(argv[-1]), words.pop(0))
+    monkeypatch.setattr(lock.subprocess, "Popen", popen)
+    assert lock.call() == 0 and len(started) == 3
+
+
+def test_refused_because_another_one_was_quicker(lock, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    there = []
+    monkeypatch.setattr(lock, "lock_state", lambda: bool(there) or None)
+
+    def popen(argv, **_k):
+        there.append(1)
+        os.write(int(argv[-1]), b"refused")
+    monkeypatch.setattr(lock.subprocess, "Popen", popen)
+    assert lock.call() == 0
+
+
+def test_a_lock_screen_ends_with_its_watcher(tmp_path):
+    """Else it could hang for ever with nobody to notice, and hold the place of the next one."""
+    program = """
+import importlib.machinery, importlib.util, os, subprocess, sys, time
+if sys.argv[1] == "page":
+    loader = importlib.machinery.SourceFileLoader("kl", sys.argv[2])
+    lock = importlib.util.module_from_spec(importlib.util.spec_from_loader("kl", loader)); loader.exec_module(lock)
+    print(os.getpid(), lock.die_with_the_watcher(int(sys.argv[3])), flush=True)
+    time.sleep(60)
+r, w = os.pipe()
+subprocess.Popen([sys.executable, "-c", os.environ["PROGRAM"], "page", sys.argv[2], str(r)], pass_fds=[r])
+time.sleep(60)
+"""
+    watcher = subprocess.Popen([sys.executable, "-c", program, "watcher", os.path.join(SHELL, "kite-lock")],
+                               env=dict(os.environ, PROGRAM=program), stdout=subprocess.PIPE, text=True)
+    pid, there = watcher.stdout.readline().split()
+    assert there == "True"
+    watcher.kill()
+    watcher.wait()
+
+    def gone():
+        try:
+            with open("/proc/%s/stat" % pid, encoding="ascii") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+        except OSError:
+            return True
+    end = time.monotonic() + 5
+    while not gone() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert gone()
+
+
+def test_a_lock_screen_after_faults_comes_without_the_pictures(lock, monkeypatch):
+    asked = []
+    face, wallpaper = (lambda me: asked.append(me) or "face"), (lambda: asked.append("w") or "wallpaper")
+    monkeypatch.delenv("KITE_LOCK_PLAIN", raising=False)
+    assert lock.pictures("me", face, wallpaper) == (False, "face", "wallpaper")
+    del asked[:]
+    monkeypatch.setenv("KITE_LOCK_PLAIN", "1")
+    assert lock.pictures("me", face, wallpaper) == (True, None, None) and not asked     # not even read
+    with open(os.path.join(SHELL, "kite-lock"), encoding="utf-8") as f:
+        text = f.read()
+    assert "self.plain, self.face, self.picture = pictures(" in text
+    assert text.index('tell(b"asked")') < text.index("self.lock.lock_lock()")
+
+
+def test_lock_log_keeps_what_the_last_one_said(lock, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    path = tmp_path / "kite" / "lock.log"
+    for word in ("one\n", "two\n"):
+        with lock.log_file() as f:
+            f.write(word)
+    assert path.read_text() == "one\ntwo\n"
+    path.write_text("x" * lock.LOG_MOST)
+    with lock.log_file() as f:
+        f.write("three\n")
+    assert path.read_text() == "three\n"                     # not for ever
+
+
+def test_two_watchers_at_the_same_moment(lock, tmp_path):
+    """The one that stays has the lock that says so in the end, also when the other one was first."""
+    path = str(tmp_path / "lock-watch.lock")
+    first = lock.hold_watch_lock(path)
+    assert first is not None and lock.hold_watch_lock(path) is None
+    got = []
+    t = threading.Thread(target=lambda: got.append(lock.hold_watch_lock(path, wait=True)), daemon=True)
+    t.start()
+    time.sleep(0.1)
+    assert not got
+    os.close(first)
+    t.join(5)
+    assert got and got[0] is not None and lock.watched(path)
+    os.close(got[0])
+
+
+def test_between_two_lock_screens_the_note_says_that_it_is_locked(lock, tmp_path, monkeypatch):
+    from kitelock import covered
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(lock, "lock_state", lambda: None)
+    fd = lock.hold_watch_lock()
+    try:
+        assert lock.join(time.monotonic() + 0.3) is False       # it is being locked: waited for
+        covered.note_locked(True)
+        monkeypatch.setattr(covered, "uncover", lambda: False)      # the desktop's picture is still over it
+        assert lock.join(time.monotonic() + 0.3) is False
+        monkeypatch.setattr(covered, "uncover", lambda: True)
+        began = time.monotonic()
+        assert lock.join(began + 5) is True and time.monotonic() - began < 1
+    finally:
+        os.close(fd)
 
 
 def test_a_second_kite_lock_waits_for_the_first(lock, tmp_path, monkeypatch):

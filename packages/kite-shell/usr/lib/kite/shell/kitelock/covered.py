@@ -27,6 +27,7 @@ session, so one left by another session means nothing.
 """
 import fcntl
 import os
+import time
 
 LIMIT = 2.0     # seconds after "locked" that the lock screen waits, at most, for a drawn frame (482 ms on the Fujitsu)
 
@@ -107,6 +108,82 @@ def compositor_busy():
     except wf.Error:
         pass
     return False
+
+
+def screen_locked():
+    """Whether the compositor holds the screen locked, with or without a page to see; None when it does not say (no time,
+    not Wayfire, a plug-in from before 2026.12.26)."""
+    from kiteshell import wf
+    try:
+        state = wf.call("kite-cover/state", timeout=0.5)
+    except wf.Error:
+        return None
+    return state.get("locked") if isinstance(state, dict) else None
+
+
+def uncover():
+    """A lock screen that died left the desktop's picture over it, as if the screen were open: away with it. True once
+    nothing is there any more."""
+    from kiteshell import cover, wf
+    if cover.gone():
+        return True
+    try:
+        wf.call("kite-cover/release", {"delay": 0, "fade": 0}, timeout=0.5)
+    except wf.Error:
+        pass
+    return False
+
+
+class Seen:
+    """From the compositor's "locked" to the word that the lock screen can be seen: ANNOUNCE(how), once.
+
+    TELL(word) goes to the watcher, LATER(ms, call) calls once after a while, COVER is kiteshell.cover. OVER: the
+    desktop's own picture lies over the lock screen and is to be taken away (faded, in FADE ms) when that has drawn."""
+
+    def __init__(self, tell, later, cover, announce, fade=200, busy=None, now=time.monotonic):
+        self.tell, self.later, self.cover, self.announce = tell, later, cover, announce
+        self.fade, self.busy, self.now = fade, busy or compositor_busy, now
+        self.over = False
+        self.at = None
+        self.patience = None
+        self.covered = Covered(self.on_covered)
+
+    def locked(self):
+        self.at = self.now()
+        note_locked(True)
+        self.tell(b"held")
+        self.patience = Patience(self.at)
+        self.later(int(LIMIT * 1000), self.on_limit)
+        self.covered.locked()
+
+    def on_limit(self):
+        """No frame within the limit. A screen that is off draws none; a compositor that has no time draws none
+        either, and then the desktop is still what can be seen."""
+        if self.covered.done:
+            return
+        again = self.patience.wait(self.now(), self.busy)
+        if again:
+            self.later(int(again * 1000), self.on_limit)
+        else:
+            self.covered.expire()
+
+    def on_covered(self, how):
+        """The lock screen is drawn, or did not draw in time."""
+        if self.over:
+            self.over = False
+            fade = self.fade if how == "drawn" else 0
+            self.cover.release(0, fade)
+            self.later(fade + 30, lambda: self.when_seen(how, self.at + Patience.MOST))
+            return
+        self.announce(how)
+
+    def when_seen(self, how, end):
+        """Only the lock screen itself counts, not the desktop's picture over it."""
+        if not self.cover.gone() and self.now() < end:
+            self.cover.release(0, 0)
+            self.later(30, lambda: self.when_seen(how, end))
+        else:
+            self.announce(how)
 
 
 def presented_since(timings_of, start, end):
