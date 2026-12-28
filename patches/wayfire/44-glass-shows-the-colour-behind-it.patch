@@ -1,0 +1,130 @@
+Description: Glass that keeps its lightness and shows the colour behind it
+ The blur's plain tint lets as much of the lightness behind it through as of the
+ colour: solid enough to read on, it is grey; colourful, it turns dark over a dark
+ picture. Windows' acrylic takes the two apart. With blur/glass_colour above 0 the
+ colour behind the glass is added at the glass's own lightness
+ (blur/glass_lightness), bounded by black and white, by as much as the surface lets
+ through: less under a tile that lies on the glass, none under what is solid.
+ .
+ The values KiteOS sets (kiteshell/thememode.py) were measured on Windows 11 26H2,
+ light and dark. 0, as here, is Wayfire's own blend.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2026-12-28
+
+--- a/metadata/blur.xml
++++ b/metadata/blur.xml
+@@ -44,6 +44,27 @@
+ 			<default>1.0</default>
+ 			<min>0.0</min>
+ 			<max>3.0</max>
++		</option>
++		<option name="glass_lightness" type="double">
++			<_short>Glass: lightness</_short>
++			<_long>The lightness of the glass, at which the colour behind it is shown.</_long>
++			<default>0.94</default>
++			<min>0.01</min>
++			<max>0.99</max>
++		</option>
++		<option name="glass_colour" type="double">
++			<_short>Glass: colour</_short>
++			<_long>How much more of the colour behind the glass comes through than of its lightness. 0: a plain tint, with the saturation above.</_long>
++			<default>0.0</default>
++			<min>0.0</min>
++			<max>30.0</max>
++		</option>
++		<option name="glass_opacity" type="double">
++			<_short>Glass: opacity</_short>
++			<_long>How opaque the barest glass is painted; it says how much colour comes through at an edge.</_long>
++			<default>0.90</default>
++			<min>0.5</min>
++			<max>0.99</max>
+ 		</option>
+ 		<!-- Box -->
+ 		<option name="box_offset" type="double">
+--- a/plugins/blur/blur-base.cpp
++++ b/plugins/blur/blur-base.cpp
+@@ -35,6 +35,7 @@
+ 
+ @builtin@
+ uniform float sat;
++uniform vec3 glass;     // lightness, colour, opacity
+ uniform sampler2D bg_texture;
+ 
+ varying mediump vec2 uvpos[2];
+@@ -47,13 +48,34 @@
+     return mix(intensity, rgb, adjustment);
+ }
+ 
++// The colour of RGB alone, at the lightness LEVEL: how far each channel lies
++// from it, no further than black and white allow.
++vec3 colour_at(vec3 rgb, float level)
++{
++    vec3 d     = rgb - dot(rgb, vec3(0.30, 0.59, 0.11));
++    float high = max(max(d.r, d.g), d.b);
++    float low  = -min(min(d.r, d.g), d.b);
++    return d * min(1.0, min((1.0 - level) / max(high, 0.001), level / max(low, 0.001)));
++}
++
+ void main()
+ {
+     vec4 bp = texture2D(bg_texture, uvpos[1]);
+-    bp = vec4(saturation(bp.rgb, sat), bp.a);
++    vec3 tint = vec3(0.0);
+     vec4 wp = get_pixel(uvpos[0]);
++    if (glass.y > 0.0)
++    {
++        // As much as the glass lets through: less where something lies on it,
++        // none under what is solid or in the soft shadow round a card.
++        float through = min(1.0 - wp.a, wp.a * (1.0 - glass.z) / glass.z);
++        through *= clamp((wp.a - 0.5) * 4.0, 0.0, 1.0);
++        tint = through * glass.y * colour_at(bp.rgb, glass.x);
++    } else
++    {
++        bp = vec4(saturation(bp.rgb, sat), bp.a);
++    }
+     vec4 c = clamp(4.0 * wp.a, 0.0, 1.0) * bp;
+-    gl_FragColor = wp + (1.0 - wp.a) * c;
++    gl_FragColor = wp + (1.0 - wp.a) * c + vec4(tint, 0.0);
+ })";
+ 
+ wf_blur_base::wf_blur_base(std::string name)
+@@ -61,6 +83,9 @@
+     this->algorithm_name = name;
+ 
+     this->saturation_opt.load_option("blur/saturation");
++    this->glass_lightness_opt.load_option("blur/glass_lightness");
++    this->glass_colour_opt.load_option("blur/glass_colour");
++    this->glass_opacity_opt.load_option("blur/glass_opacity");
+     this->offset_opt.load_option("blur/" + algorithm_name + "_offset");
+     this->degrade_opt.load_option("blur/" + algorithm_name + "_degrade");
+     this->iterations_opt.load_option("blur/" + algorithm_name + "_iterations");
+@@ -70,6 +95,9 @@
+         wf::scene::damage_node(wf::get_core().scene(), wf::get_core().scene()->get_bounding_box());
+     };
+     this->saturation_opt.set_callback(options_changed);
++    this->glass_lightness_opt.set_callback(options_changed);
++    this->glass_colour_opt.set_callback(options_changed);
++    this->glass_opacity_opt.set_callback(options_changed);
+     this->offset_opt.set_callback(options_changed);
+     this->degrade_opt.set_callback(options_changed);
+     this->iterations_opt.set_callback(options_changed);
+@@ -274,6 +302,8 @@
+     /* XXX: core should give us the number of texture units used */
+     blend_program.uniform1i("bg_texture", 1);
+     blend_program.uniform1f("sat", saturation_opt);
++    GL_CALL(glUniform3f(glGetUniformLocation(blend_program.get_program_id(src_tex.type), "glass"),
++        (double)glass_lightness_opt, (double)glass_colour_opt, (double)glass_opacity_opt));
+ 
+     blend_program.set_active_texture(src_tex);
+     GL_CALL(glActiveTexture(GL_TEXTURE0 + 1));
+--- a/plugins/blur/blur.hpp
++++ b/plugins/blur/blur.hpp
+@@ -107,6 +107,7 @@
+     std::string algorithm_name;
+ 
+     wf::option_wrapper_t<double> saturation_opt;
++    wf::option_wrapper_t<double> glass_lightness_opt, glass_colour_opt, glass_opacity_opt;
+     wf::option_wrapper_t<double> offset_opt;
+     wf::option_wrapper_t<int> degrade_opt, iterations_opt;
+     wf::config::option_base_t::updated_callback_t options_changed;

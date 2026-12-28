@@ -51,11 +51,10 @@ def test_plain_controls_have_the_kite_measures():
 
 
 def test_plain_css_by_mode(accent):                          # noqa: F811
-    light, dark, mixed = (accent.plain_css("gtk-3.0", *a) for a in ((False, False), (True, False), (False, True)))
+    light, dark = (accent.plain_css("gtk-3.0", a) for a in (False, True))
     assert "kite_plain_page #202020" in dark and "kite_plain_page mix(" in light
-    # mixed mode: the title bar keeps the dark sheet's colour
-    assert "> .titlebar" in light.split("toolbar")[0] and "> .titlebar" not in mixed.split("toolbar")[0]
-    for text in (light, dark, mixed, accent.plain_css("gtk-4.0")):
+    assert "> .titlebar" in light.split("toolbar")[0]
+    for text in (light, dark, accent.plain_css("gtk-4.0")):
         assert "@KITE_SOFT@" not in text and "/*TITLEBAR*/" not in text
         assert text.count("{") == text.count("}")
 
@@ -194,7 +193,10 @@ def test_title_bar_is_the_window_colour(accent):             # noqa: F811
     page = re.search(r"(?m)^page = #(\w+)$", accent.qt_colours(rgb)).group(1).upper()
     layer = config.look_layer("#186e81", "1", "light")["kite-decor"]
     assert layer["active_color"] == layer["inactive_color"] == "\\#%sFF" % page
-    # dark and mixed: the dark page's, from the mode, and never the accent's
+    # mixed: the shell dark, the title bars the light windows' own
+    mixed = config.look_layer("#186e81", "1", "dark", "light")
+    assert mixed["kite-decor"]["active_color"] == "\\#%sFF" % page and "backdrop_color" not in mixed.get("kite-overview", {})
+    # dark: the dark page's, from the mode, and never the accent's
     assert "active_color" not in config.look_layer("#186e81", "1", "dark").get("kite-decor", {})
     dark = config.thememode().COMPOSITOR["dark"]["kite-decor"]
     assert dark["active_color"] == dark["inactive_color"] == "#202020FF"

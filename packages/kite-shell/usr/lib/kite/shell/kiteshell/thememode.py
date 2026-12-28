@@ -12,10 +12,11 @@ The modes (owner, 2026-12-02):
           follows the desktop (GTK 3 and 4, libadwaita, Qt through the GTK
           platform theme, Chromium/Brave and Electron through the GTK theme
           or the settings portal)
-  mixed   the shell (taskbar, Start, quick settings, notifications), the
-          title bars and the compositor's cards dark; the apps' own windows
-          light, as Windows' "Choose your default Windows mode: dark, app
-          mode: light"
+  mixed   the shell (taskbar, Start, quick settings, notifications) and the
+          compositor's cards dark; the apps' windows light, their title bars
+          too, as Windows' "Choose your default Windows mode: dark, app
+          mode: light" (dark title bars until 2026-12-28; owner: "dont windows
+          use light in mix mode?")
 
 What is kept in ~/.config/kite/shell.ini, section [kite-shell]:
   theme_mode       light | dark | mixed (none: light)
@@ -48,7 +49,7 @@ EXPLAIN = {"light": "Light windows, taskbar and menus",          # quick setting
            "mixed": "Dark taskbar, light apps"}
 DESCRIBE = {"light": "Windows, apps, the taskbar and menus are light",     # Settings > Appearance
             "dark": "Windows, apps, the taskbar and menus are dark; the accent colour is lighter to suit",
-            "mixed": "The taskbar, Start, quick settings and title bars are dark; the apps stay light"}
+            "mixed": "The taskbar, Start and quick settings are dark; windows and apps stay light"}
 ICONS = {"light": "kite-theme-light-symbolic", "dark": "kite-theme-dark-symbolic",
          "mixed": "kite-theme-mixed-symbolic"}
 SHELL_CONFIG = os.environ.get("KITE_SHELL_CONFIG_BIN", "kite-shell-config")
@@ -63,12 +64,13 @@ def normalise(mode):
 
 
 def shell_scheme(mode):
-    """How the shell, the title bars and the compositor's cards are drawn."""
+    """How the shell and the compositor's cards are drawn."""
     return "dark" if normalise(mode) in ("dark", "mixed") else "light"
 
 
 def apps_scheme(mode):
-    """How the apps' windows are drawn (the GTK theme, colour-scheme)."""
+    """How the apps' windows are drawn, title bars too (the GTK theme,
+    colour-scheme, the compositor's title bars)."""
     return "dark" if normalise(mode) == "dark" else "light"
 
 
@@ -281,10 +283,21 @@ COMPOSITOR = {
 }
 
 
+# How the taskbar, Start, the pop-ups and notifications show what is behind them
+# (kite-wayfire's blur, patches/wayfire/44): its colour at the glass's own lightness,
+# as Windows' acrylic. Measured on Windows 11 26H2 (owner, 2026-12-28: "I want kite os
+# match it"); their greys and opacities are in shell.css, shell-dark.css, start.css and notify.css.
+GLASS = {"light": {"glass_lightness": "0.94", "glass_colour": "7.0", "glass_opacity": "0.904"},
+         "dark": {"glass_lightness": "0.115", "glass_colour": "10.5", "glass_opacity": "0.96"}}
+
+
 def compositor_layer(mode):
     """{section: {key: value}} for wayfire.ini ("#" written "\\#")."""
-    colours = COMPOSITOR[shell_scheme(mode)]
-    return {section: {k: "\\" + v for k, v in keys.items()} for section, keys in colours.items()}
+    scheme = shell_scheme(mode)
+    colours = dict(COMPOSITOR[scheme], **{"kite-decor": COMPOSITOR[apps_scheme(mode)]["kite-decor"]})
+    layer = {section: {k: "\\" + v for k, v in keys.items()} for section, keys in colours.items()}
+    layer["blur"] = dict(GLASS[scheme])
+    return layer
 
 
 # ----------------------------------------------------------- switching --

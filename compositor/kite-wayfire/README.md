@@ -524,8 +524,8 @@ below never come up. The timing rule lives in `src/kite-drag-hover.hpp`
 The plug-ins have no dark switch of their own. The shell's theme engine
 (`kite-shell theme_mode` light|dark|mixed, `theme_shell` light|dark;
 kiteshell/thememode.py) writes the colours through kite-shell-config, and
-mixed mode is the dark set for these surfaces (title bars and overlays dark,
-app content light):
+mixed mode is the dark set for the overlays and the light one for the title
+bars (`kite-decor`), as the apps' windows are light:
 
 | Option | Light (default) | Dark |
 |---|---|---|

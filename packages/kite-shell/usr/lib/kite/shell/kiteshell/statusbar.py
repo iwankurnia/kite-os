@@ -244,7 +244,6 @@ class StatusBar:
         self.bar.get_style_context().add_class("status-bar")
         self.bar.set_size_request(-1, HEIGHT)
         self.bar.connect("draw", self.on_draw)          # Mica first, the tint (CSS) over it
-        self.wallpaper_hooks = []
         self.follow_wallpaper()
 
         # Three groups with the taskbar's hover pill (buttons for the look
@@ -392,20 +391,16 @@ class StatusBar:
         return False
 
     def follow_wallpaper(self):
-        """A new wallpaper (desktop.json or a screen's own in shell.ini):
-        the bar's Mica is drawn again."""
-        redraw = lambda *_a: self.bar.queue_draw()      # noqa: E731
-        parts = getattr(self.app, "parts", {})
-        listeners = getattr(parts.get("wallpaper"), "listeners", None)
-        if isinstance(listeners, list):
-            listeners.append(redraw)
-            self.wallpaper_hooks.append((listeners, redraw))
+        """A new wallpaper (desktop.json, a screen's own in shell.ini, the next
+        slide): the bar's Mica is drawn again."""
         try:
-            from . import shellconf
-            shellconf.watch(redraw)
-            self.wallpaper_hooks.append((None, redraw))
-        except Exception:
-            pass
+            from . import mica
+            mica.watch(self.new_picture)
+        except Exception as e:
+            print("kiteshell.statusbar: Mica: %s" % e, flush=True)
+
+    def new_picture(self):
+        self.bar.queue_draw()
 
     # ---- what it shows ----
     def show(self):
@@ -652,16 +647,8 @@ class StatusBar:
         if self.fill_watch is not None:
             self.fill_watch.close()
             self.fill_watch = None
-        for listeners, fn in self.wallpaper_hooks:
-            try:
-                if listeners is None:
-                    from . import shellconf
-                    shellconf.unwatch(fn)
-                elif fn in listeners:
-                    listeners.remove(fn)
-            except Exception:
-                pass
-        self.wallpaper_hooks = []
+        from . import mica
+        mica.unwatch(self.new_picture)
         from . import popup
         for hooks, fn in ((popup.opened_hooks, self.popup_hooks[0]), (popup.closed_hooks, self.popup_hooks[1])):
             if fn in hooks:

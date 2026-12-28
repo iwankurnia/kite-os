@@ -15,10 +15,10 @@
 @define-color shell_shadow_near alpha(black, 0.08);
 @define-color shell_sheen_top alpha(white, 0.40);
 @define-color shell_sheen_bottom alpha(white, 0.05);
-/* Frosted, as the shell's pop-ups (shell.css): the card's colour as an 85 %
- * tint over the compositor's blur, the glass edge all round (dark mode:
+/* Frosted, as the shell's pop-ups (shell.css): their grey as a 93 % tint
+ * over the compositor's blur, the glass edge all round (dark mode:
  * shell-dark.css). */
-@define-color notify_glass alpha(mix(@theme_bg_color, @theme_base_color, 0.5), 0.85);
+@define-color notify_glass alpha(#f4f4f4, 0.93);
 @define-color shell_glass_edge alpha(black, 0.08);
 @define-color shell_glass_shine alpha(white, 0.70);
 

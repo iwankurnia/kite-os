@@ -2,7 +2,7 @@
 stock title bar): gtk4-apps.css (title bars, 46 px caption buttons edge to
 edge, corners, tabs, check boxes), the imports kite-shell-init puts in the
 account's gtk-4.0/gtk.css, and kite-colours.css, which kite-accent writes for
-libadwaita (accent in light and dark, mixed mode's dark title bars)."""
+libadwaita (accent in light and dark; mixed mode's apps are light)."""
 import importlib.machinery
 import importlib.util
 import os
@@ -175,7 +175,7 @@ def test_libadwaita_accent_light_dark_mixed(accent):          # noqa: F811
     dark = accent.hexc(accent.thememode.dark_accent(blue))
     set_mode(accent, "light")
     accent.apply(blue, "/pic.jpg")
-    text = colours(accent)
+    light = text = colours(accent)
     assert "@define-color accent_bg_color #0078d4;" in text
     assert "@define-color accent_fg_color #ffffff;" in text
     assert "headerbar_bg_color" not in text
@@ -187,11 +187,7 @@ def test_libadwaita_accent_light_dark_mixed(accent):          # noqa: F811
     set_mode(accent, "mixed")
     accent.apply(blue, "/pic.jpg")
     text = colours(accent)
-    assert "@define-color accent_bg_color #0078d4;" in text        # light contents
-    assert "@define-color headerbar_bg_color #202020;" in text     # the compositor's dark bar
-    assert "@define-color headerbar_fg_color #ffffff;" in text
-    assert "toolbarview > .top-bar" in text
-    assert "--accent-bg-color: %s;" % dark in text                 # dark-base accent in the bars
+    assert text == light                                           # light apps, title bars too
     assert "@media" not in text and text.count("{") == text.count("}")
 
 

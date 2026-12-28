@@ -26,10 +26,8 @@ Light, dark and mixed mode (kite-shell theme_mode, kiteshell/thememode.py):
 in dark mode the copy is made from Fluent's dark style sheet instead
 (KiteOS-Accent-Dark-A or -B), with the accent made lighter for the dark base
 (thememode.dark_accent: Windows' dark-mode accent; text on it is black).
-Light and mixed mode use the light copy; in mixed mode the dark sheet's
-title-bar and header-bar rules are added to it (titlebar_rules), so the
-title bars GTK apps draw themselves are dark like the compositor's while
-their contents stay light (the shell is the shell's business). Every copy
+Light and mixed mode use the light copy (the shell, dark in mixed mode, is
+the shell's business). Every copy
 defines @kite_accent_light, @kite_accent_dark and
 @kite_on_accent_dark, so a light-themed shell in mixed mode has the
 dark-base accent too, and its gtk-dark.css (apps that ask GTK for dark) is
@@ -41,7 +39,7 @@ colour), gtk-application-prefer-dark-theme in ~/.config/gtk-3.0/settings.ini
 and the theme name there and in gtk-4.0's (GTK apps started before the session's settings are
 up). libadwaita apps read no GTK theme: ~/.config/gtk-4.0/kite-colours.css
 (imported by the account's gtk-4.0/gtk.css, kite-shell-init) gives them the
-exact accent for the mode and, in mixed mode, dark title bars (gtk4_colours).
+exact accent for the mode (gtk4_colours).
 The copy is only written again when the colour or the mode changed.
 
 Flathub's apps (owner, 2026-12-21) live in a sandbox that sees neither
@@ -438,51 +436,22 @@ def recolour_xfwm4(src, dst, accent):
         out.savev(os.path.join(dst, name), "png", [], [])
 
 
-TITLEBAR = re.compile(r"(?<![\w-])(?:headerbar|\.titlebar)(?![\w-])")
-NOT = re.compile(r":not\((?:[^()]|\([^()]*\))*\)")
-
-
-def titlebar_rules(dark_css):
-    """The rules of a (recoloured) dark sheet that draw title bars and
-    header bars, each selector list cut down to the selectors that sit in
-    one: appended to the light sheet in mixed mode, they make the title
-    bars GTK apps draw themselves dark (as the compositor's are) and leave
-    everything under them light. Keyframes and comments are left out."""
-    text = re.sub(r"/\*.*?\*/", "", dark_css, flags=re.S)
-    text = re.sub(r"@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", text)
-    out = []
-    for m in BLOCK.finditer(text):
-        head = m.group(1).strip()
-        if head.startswith("@") or ";" in head:
-            continue
-        keep = [s.strip() for s in head.split(",") if TITLEBAR.search(NOT.sub("", s))]
-        if keep:
-            out.append("%s {%s}" % (",\n".join(keep), m.group(2)))
-    return ("\n/* KiteOS (kite-accent), mixed mode: the dark sheet's title bars and header bars */\n"
-            + "\n".join(out) + "\n")
-
-
-def css_for(src, name, accent, dark, mixed=False):
+def css_for(src, name, accent, dark):
     """The text of style sheet NAME of the copy: gtk.css is the light or
     (DARK) the dark sheet, gtk-dark.css (what an app asking GTK for dark
-    gets) always the dark one with the dark-base accent. MIXED: the light
-    gtk.css with the dark sheet's title bars (titlebar_rules)."""
+    gets) always the dark one with the dark-base accent."""
     dark_source = os.path.join(src, "gtk-dark.css")
     have_dark = os.path.isfile(dark_source)
     if name in ("gtk.css", "gtk-dark.css") and (dark or name == "gtk-dark.css") and have_dark:
         with open(dark_source) as f:
             return recolour_dark_css(f.read(), accent)
     with open(os.path.join(src, name)) as f:
-        text = recolour_css(f.read(), accent)
-    if mixed and name == "gtk.css" and have_dark:
-        with open(dark_source) as f:
-            text += titlebar_rules(recolour_dark_css(f.read(), accent))
-    return text
+        return recolour_css(f.read(), accent)
 
 
 PLAIN = os.environ.get("KITE_ACCENT_PLAIN") or os.path.join(       # gtk-plain.css, gtk4-plain.css
     os.path.dirname(SHELL_LIB), "..", "..", "share", "kite", "shell")
-LOOK = "look3"          # what the copies are made of: a new name has every account's made again at its next login
+LOOK = "look4"          # what the copies are made of: a new name has every account's made again at its next login
 
 
 def with_dialogs(css):
@@ -499,18 +468,16 @@ def with_dialogs(css):
     return BLOCK.sub(more, re.sub(r"/\*.*?\*/", "", css, flags=re.S))
 
 
-def plain_css(gtk="gtk-3.0", dark=False, mixed=False):
+def plain_css(gtk="gtk-3.0", dark=False):
     """KiteOS's controls for the apps that are not its own (gtk-plain.css;
-    for GTK 4 gtk4-plain.css), with the colours they take from the mode. In
-    MIXED mode the title bars keep the dark sheet's colour."""
+    for GTK 4 gtk4-plain.css), with the colours they take from the mode."""
     four = gtk == "gtk-4.0"
     try:
         with open(os.path.join(PLAIN, "gtk4-plain.css" if four else "gtk-plain.css"), encoding="utf-8") as f:
             text = f.read()
     except OSError:
         return ""
-    bar = "" if mixed else ("headerbar, .titlebar," if four else
-                            "window.background:not(.kite-own):not(.popup) > .titlebar,")
+    bar = "headerbar, .titlebar," if four else "window.background:not(.kite-own):not(.popup) > .titlebar,"
     names = {"page": "#202020" if dark else "mix(@theme_bg_color, @theme_base_color, 0.35)",
              "raised": "#2c2c2c" if dark else "#ffffff",
              "edge": "#494949" if dark else "#dfdfdf",
@@ -523,7 +490,7 @@ def plain_css(gtk="gtk-3.0", dark=False, mixed=False):
             + (text if four else with_dialogs(text)).strip() + "\n")
 
 
-def write_theme(slot, accent, dark=False, mixed=False):
+def write_theme(slot, accent, dark=False):
     import shutil
     path = os.path.join(THEMES, slot)
     tmp = path + ".new"
@@ -540,9 +507,9 @@ def write_theme(slot, accent, dark=False, mixed=False):
         os.makedirs(os.path.join(tmp, gtk))
         for name in os.listdir(src):
             if name.endswith(".css"):
-                text = css_for(src, name, accent, dark, mixed)
+                text = css_for(src, name, accent, dark)
                 if name in ("gtk.css", "gtk-dark.css"):
-                    text += plain_css(gtk, dark or name == "gtk-dark.css", mixed and name == "gtk.css")
+                    text += plain_css(gtk, dark or name == "gtk-dark.css")
                 with open(os.path.join(tmp, gtk, name), "w") as f:
                     f.write(text)
             else:
@@ -620,12 +587,7 @@ def vlc_dark(dark, path=None):
 
 
 GTK4_COLOURS = os.path.join(CONFIG, "gtk-4.0", "kite-colours.css")
-# Mixed mode's title bars for libadwaita: the compositor's dark title bar
-# (thememode.COMPOSITOR "dark" kite-decor), active and in the background.
-MIXED_BAR = {"bg": "#202020", "backdrop": "#2c2c2c", "fg": "#ffffff"}
-
-
-def gtk4_colours(accent, dark=False, mixed=False):
+def gtk4_colours(accent, dark=False):
     """The text of kite-colours.css, which the account's gtk-4.0/gtk.css
     imports (kite-shell-init). Only libadwaita apps read it: it sets
     libadwaita's own variables, which the GTK themes (and so plain GTK 4
@@ -634,14 +596,12 @@ def gtk4_colours(accent, dark=False, mixed=False):
     accent (GSettings accent-color only knows nine names): the light-base
     accent with white text on it, or in DARK mode the dark-base one with
     black text, as in the theme's dark copy; libadwaita derives the accent
-    for text (--accent-color) from it for whichever scheme it is in. MIXED:
-    libadwaita's header bars (title bars and the bars under them, tab bars
-    included) dark like the compositor's, the window's contents light.
+    for text (--accent-color) from it for whichever scheme it is in.
 
     GTK 4.18 (Debian 13) reads its user style sheet once, when an app
     starts, and has no @media (prefers-color-scheme) in it ("Unknown @
     rule"), so the file says what the mode is now: a libadwaita app that is
-    running keeps its accent and title bars until it is started again (its
+    running keeps its accent until it is started again (its
     light or dark switches live through the settings portal; either accent
     reads on either scheme: white text on the light-base one, black on the
     dark-base one)."""
@@ -649,34 +609,17 @@ def gtk4_colours(accent, dark=False, mixed=False):
         bg, on = thememode.dark_accent(accent), thememode.ON_DARK_ACCENT
     else:
         bg, on = accent, WHITE
-    text = ("/* Written by kite-accent: KiteOS's accent (and mixed mode's dark title bars)\n"
+    text = ("/* Written by kite-accent: KiteOS's accent\n"
             " * for libadwaita apps, as libadwaita's own named colours (its variables and\n"
             " * --accent-color follow them). Plain GTK 4 apps never use these names. */\n"
             "@define-color accent_bg_color %s;\n"
             "@define-color accent_fg_color %s;\n") % (hexc(bg), hexc(on))
-    if mixed:
-        text += ("/* mixed mode: dark title bars, light contents */\n"
-                 "@define-color headerbar_bg_color %(bg)s;\n"
-                 "@define-color headerbar_fg_color %(fg)s;\n"
-                 "@define-color headerbar_backdrop_color %(backdrop)s;\n"
-                 "@define-color headerbar_border_color %(fg)s;\n"
-                 "@define-color headerbar_shade_color rgba(0, 0, 0, 0.36);\n"
-                 "@define-color headerbar_darker_shade_color rgba(0, 0, 0, 0.9);\n"
-                 "/* AdwToolbarView's bars are flat (the window's colour) unless raised */\n"
-                 "toolbarview > .top-bar { background-color: @headerbar_bg_color; color: @headerbar_fg_color; }\n"
-                 "toolbarview > .top-bar:backdrop { background-color: @headerbar_backdrop_color; }\n"
-                 "headerbar, tabbar > revealer > box {\n"
-                 "    --accent-bg-color: %(accent)s;\n"
-                 "    --accent-fg-color: %(on)s;\n"
-                 "    --accent-color: %(accent)s;\n"
-                 "}\n") % dict(MIXED_BAR, accent=hexc(thememode.dark_accent(accent)),
-                               on=hexc(thememode.ON_DARK_ACCENT))
     return text
 
 
-def write_gtk4_colours(accent, dark=False, mixed=False):
+def write_gtk4_colours(accent, dark=False):
     """kite-colours.css, written only when it changes."""
-    text = gtk4_colours(accent, dark, mixed)
+    text = gtk4_colours(accent, dark)
     try:
         with open(GTK4_COLOURS) as f:
             if f.read() == text:
@@ -893,16 +836,16 @@ def mirror(slot, root=None):
     return changed
 
 
-def colour_scheme(dark, accent, slot=None, mixed=False):
+def colour_scheme(dark, accent, slot=None):
     """What apps that do not read the GTK theme follow: GSettings
     color-scheme (libadwaita, the settings portal, Chromium and Electron),
-    accent-color (libadwaita's nine names), libadwaita's exact accent and
-    mixed mode's title bars (kite-colours.css), and settings.ini's
+    accent-color (libadwaita's nine names), libadwaita's exact accent
+    (kite-colours.css), and settings.ini's
     prefer-dark for GTK 3 (and the theme name, when it is one of ours)."""
     if not WAYLAND:
         return
     write_portal_accent(accent)
-    write_gtk4_colours(accent, dark, mixed)
+    write_gtk4_colours(accent, dark)
     write_qt_colours(accent, dark)
     want = "prefer-dark" if dark else "default"
     if gsettings("color-scheme") != want:
@@ -940,11 +883,10 @@ def unlock(lock):
 def apply(accent, picture, lock=None):
     now = mode()
     dark = thememode.apps_scheme(now) == "dark"
-    mixed = now == "mixed"
     slots = DARK_SLOTS if dark else LIGHT_SLOTS
     current = theme_name()
     if current not in (BASE_NAME,) + SLOTS:
-        colour_scheme(dark, accent, mixed=mixed)
+        colour_scheme(dark, accent)
         return "theme %s chosen in Settings: left alone (colour scheme %s)" % (
             current, "dark" if dark else "light")
     state = "%s %s %s %s" % (hexc(accent), now, LOOK, picture or "-")
@@ -952,17 +894,17 @@ def apply(accent, picture, lock=None):
         with open(STATE) as f:
             if f.read().strip() == state and current in slots \
                     and os.path.isdir(os.path.join(THEMES, current)):
-                colour_scheme(dark, accent, current, mixed)
+                colour_scheme(dark, accent, current)
                 mirror(current)
                 return "unchanged: %s" % hexc(accent)
     except OSError:
         pass
     slot = slots[1] if current == slots[0] else slots[0]
-    write_theme(slot, accent, dark, mixed)
+    write_theme(slot, accent, dark)
     mirror(slot)            # before the switch: a Flatpak app finds it at once
     # the theme and the colour scheme together, so every kind of app turns at once
     theme_name(slot)
-    colour_scheme(dark, accent, slot, mixed)
+    colour_scheme(dark, accent, slot)
     if not WAYLAND and xfconf("xfwm4", "/general/theme") in (BASE_NAME,) + SLOTS:
         xfconf("xfwm4", "/general/theme", slot)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)

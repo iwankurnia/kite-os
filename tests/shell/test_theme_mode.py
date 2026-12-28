@@ -87,8 +87,10 @@ def test_adwaita_accent_names():
 
 
 def test_compositor_layer_light_and_dark():
-    dark = tm.compositor_layer("mixed")
-    assert dark == tm.compositor_layer("dark")
+    dark, mixed = tm.compositor_layer("dark"), tm.compositor_layer("mixed")
+    # mixed: the shell's cards dark, the windows' title bars light, as Windows
+    assert mixed.pop("kite-decor") == tm.compositor_layer("light")["kite-decor"]
+    assert mixed == {k: v for k, v in dark.items() if k != "kite-decor"}
     assert dark["kite-decor"]["active_color"] == "\\#202020FF"
     assert dark["kite-decor"]["border_color"] == "\\#FFFFFF14"
     assert dark["kite-overview"] == {"backdrop_color": "\\#181818FF", "pill_color": "\\#2C2C2CFF",
@@ -99,6 +101,8 @@ def test_compositor_layer_light_and_dark():
     assert light["kite-decor"]["active_color"] == "\\#F3F3F3FF"
     assert light["kite-overview"]["pill_color"] == "\\#FFFFFFFF"
     for layer in (dark, light):
+        glass = layer.pop("blur")
+        assert set(glass) == {"glass_lightness", "glass_colour", "glass_opacity"} and all(float(v) > 0 for v in glass.values())
         for keys in layer.values():
             assert all(v.startswith("\\#") and len(v) == 10 for v in keys.values())
 
@@ -150,7 +154,9 @@ def test_mode_command_writes_keys_and_compositor_colours(ksc, tmp_path):
     assert shell == {"theme_mode": "mixed", "theme_shell": "dark", "theme_last_dark": "mixed"}
     built = ksc.read(ksc.OUTPUT)
     assert built["kite-overview"]["pill_color"] == "\\#2C2C2CFF"
-    assert built["kite-decor"]["text_color"] == "\\#FFFFFFFF"
+    assert built["kite-decor"]["text_color"] == "\\#1B1B1BFF"      # light windows, title bars too
+    ksc.main(["look", "#0078d4", "1"])
+    assert ksc.build()["kite-decor"]["active_color"] == ksc.look_layer("#0078d4")["kite-decor"]["active_color"]
     assert "kite-shell" not in built                            # the shell's keys stay out of wayfire.ini
     assert ksc.main(["set", "kite-shell", "theme_mode", "light"]) == 0       # the same way in
     assert ksc.read(ksc.CHOICES)["kite-shell"]["theme_last_dark"] == "mixed"
@@ -295,14 +301,6 @@ def test_light_sheet_names_both_accents_and_draws_the_slider(accent):
     assert "@define-color kite_accent_light #ca5010;" in text and "@define-color kite_accent_dark" in text
 
 
-def test_titlebar_rules_take_only_title_bars(accent):
-    rules = accent.titlebar_rules(FAKE_DARK)
-    assert "headerbar {" in rules and "button.flat:checked" not in rules
-    assert "headerbar button:not(.suggested-action)" in rules
-    assert "button:not(headerbar)" not in rules                       # only inside :not(): not a title bar
-    assert "ripple" not in rules and "comma" not in rules
-
-
 def test_apply_dark_mixed_light(accent, tmp_path):
     set_mode(accent, "dark")
     accent.apply((0x00, 0x78, 0xD4), "/pic.jpg")
@@ -325,14 +323,13 @@ def test_apply_dark_mixed_light(accent, tmp_path):
     assert accent.settings["gtk-theme"] in accent.LIGHT_SLOTS
     assert accent.settings["color-scheme"] == "default"
     css = theme_css(accent)
-    assert "mixed mode: the dark sheet's title bars" in css and "background-color: #0078d4" in css
-    assert "dark sheet's title bars" not in theme_css(accent, sheet="gtk-dark.css")
+    assert "background-color: #0078d4" in css
     assert "qt-dark-palette=0" in (accent.config / "vlc" / "vlcrc").read_text()
 
     set_mode(accent, "light")
     accent.apply((0x00, 0x78, 0xD4), "/pic.jpg")
     assert accent.settings["gtk-theme"] in accent.LIGHT_SLOTS
-    assert "dark sheet's title bars" not in theme_css(accent)
+    assert theme_css(accent) == css                                # mixed mode's apps are light mode's
     # only the copy in use is kept whole
     whole = [s for s in accent.SLOTS
              if os.path.isfile(os.path.join(accent.THEMES, s, "gtk-3.0", "gtk.css"))]

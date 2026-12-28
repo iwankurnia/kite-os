@@ -13,10 +13,11 @@
 
 /* Start is frosted like the taskbar (shell.css): the compositor blurs what is
  * behind it ([blur] in wayfire.ini) and the drawer is this see-through tint of
- * the mode's own colour, with the same glass edge (dark mode: shell-dark.css).
+ * the mode's own grey, the pop-ups' (Windows 11's, measured 2026-12-28; 78 %
+ * before), with a glass edge (dark mode: shell-dark.css).
  * The compositor blurs only where the surface shows, so the clear surface
  * round the drawer stays sharp. */
-@define-color start_glass alpha(@theme_bg_color, 0.78);
+@define-color start_glass alpha(#f4f4f4, 0.93);
 /* the pinned section title's frosted pill (below): its tint over the blur */
 @define-color start_pill_glass alpha(@theme_base_color, 0.55);
 /* what lies on the drawer: the cards, the open folder and
@@ -26,8 +27,9 @@
 @define-color start_tile alpha(@theme_base_color, 0.42);
 @define-color start_tile_hover alpha(@theme_base_color, 0.66);
 @define-color start_tile_strong alpha(@theme_base_color, 0.48);
-/* an open folder lies over the lists: they must not be read through it */
-@define-color start_folder alpha(@theme_base_color, 0.72);
+/* an open folder: glass a step lighter than the drawer's, over the compositor's
+ * blur itself; the lists under it are taken away (startapps.Pane.on_draw) */
+@define-color start_folder alpha(#fcfcfc, 0.93);
 @define-color start_field alpha(@theme_base_color, 0.82);
 @define-color start_tile_shine alpha(white, 0.55);
 @define-color start_line alpha(@theme_fg_color, 0.11);

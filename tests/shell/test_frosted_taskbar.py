@@ -2,8 +2,10 @@
 "the tint should be light or dark (depend on the light mode)"). Wayfire's
 stock blur plug-in blurs what is behind the taskbar and nothing else; the
 shell paints the bar in a see-through tint of the mode's own colour, light
-in shell.css and dark in shell-dark.css. Tuned on the Chromebook: kawase
-4.0 over 3 passes, an 85 % tint. No screen, no compositor.
+in shell.css and dark in shell-dark.css. Kawase 4.0 over 3 passes, tuned on
+the Chromebook; the tints, their greys and the edge are Windows 11's, measured
+on 26H2 in light and dark (owner, 2026-12-28: "I want kite os match it"). No
+screen, no compositor.
 
 Runs with pytest or plain python (python3 tests/shell/test_frosted_taskbar.py)."""
 import configparser
@@ -67,16 +69,113 @@ def test_blur_strength_as_tuned():
 def test_tint_follows_the_mode():
     light = css_colour(os.path.join(SHARE, "shell.css"), "shell_bar")
     dark = css_colour(os.path.join(SHARE, "shell-dark.css"), "shell_bar")
-    assert light == "alpha(@theme_bg_color, 0.85)", light
-    assert dark == "alpha(@kite_dark_page, 0.85)", dark
+    assert light == "alpha(#f0f0f0, 0.904)", light
+    assert dark == "alpha(#212121, 0.96)", dark
+
+
+# What was seen through Windows 11's glass over plain colours (26H2, 125 %):
+# {behind: what the screen showed}. "bar" the taskbar, "card" Start and quick settings.
+WINDOWS = {
+    ("light", "bar"): {"000000": (217, 217, 217), "FFFFFF": (241, 241, 241), "808080": (229, 229, 229),
+                       "806060": (240, 222, 222), "FF0000": (252, 212, 212), "00FF00": (202, 252, 202),
+                       "0000FF": (216, 216, 252), "0078D4": (208, 231, 248)},
+    ("light", "card"): {"000000": (227, 227, 227), "FFFFFF": (245, 245, 245), "808080": (236, 236, 236),
+                        "806060": (244, 230, 230), "0078D4": (220, 237, 250)},
+    ("dark", "bar"): {"000000": (32, 32, 32), "FFFFFF": (42, 42, 42), "808080": (37, 37, 37),
+                      "806060": (47, 32, 32), "FF0000": (74, 19, 19), "00FF00": (20, 50, 20),
+                      "0000FF": (20, 20, 142), "0078D4": (19, 40, 57)},
+    ("dark", "card"): {"000000": (40, 40, 40), "FFFFFF": (50, 50, 50), "808080": (45, 45, 45),
+                       "806060": (54, 40, 40), "0078D4": (27, 48, 64)},
+}
+
+
+def through(tint, alpha, behind, glass):
+    """What the blur's shader (patches/wayfire/44) makes of BEHIND under TINT."""
+    level, strength, opacity = (float(glass["glass_" + k]) for k in ("lightness", "colour", "opacity"))
+    luma = sum(w * c for w, c in zip((0.30, 0.59, 0.11), behind))
+    d = [c - luma for c in behind]
+    k = min(1.0, (1 - level) / max(max(d), 0.001), level / max(-min(d), 0.001))
+    part = min(1 - alpha, alpha * (1 - opacity) / opacity) * strength * k
+    return [255 * min(1.0, max(0.0, t * alpha + (1 - alpha) * c + part * x)) for t, c, x in zip(tint, behind, d)]
+
+
+def test_the_glass_looks_as_windows_does():
+    """Every tint with the compositor's values, against the measured colours."""
+    import sys
+    sys.path.insert(0, SHELL)
+    from kiteshell import thememode
+    sheets = {("light", "bar"): (("shell.css", "shell_bar"),), ("dark", "bar"): (("shell-dark.css", "shell_bar"),),
+              ("light", "card"): (("shell.css", "shell_glass"), ("start.css", "start_glass"), ("notify.css", "notify_glass")),
+              ("dark", "card"): tuple(("shell-dark.css", n) for n in ("shell_glass", "start_glass", "notify_glass"))}
+
+    def rgb(text):
+        return tuple(int(text[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    for (scheme, kind), names in sheets.items():
+        for sheet, name in names:
+            tint, alpha = re.fullmatch(r"alpha\(#(\w{6}), ([\d.]+)\)", css_colour(os.path.join(SHARE, sheet), name)).groups()
+            for behind, seen in WINDOWS[(scheme, kind)].items():
+                made = through(rgb(tint), float(alpha), rgb(behind), thememode.GLASS[scheme])
+                # within 3 of 255; pure red, green and blue behind dark glass within 6
+                room = 6 if scheme == "dark" and behind in ("FF0000", "00FF00", "0000FF") else 3
+                assert max(abs(a - b) for a, b in zip(made, seen)) <= room, (scheme, name, behind, made, seen)
+
+
+def test_the_compositor_gets_the_modes_glass():
+    import sys
+    sys.path.insert(0, SHELL)
+    from kiteshell import thememode
+    patch = read(os.path.join(REPO, "patches", "wayfire", "44-glass-shows-the-colour-behind-it.patch"))
+    for mode in thememode.MODES:
+        layer = thememode.compositor_layer(mode)["blur"]
+        assert layer == thememode.GLASS[thememode.shell_scheme(mode)]
+        for option in layer:
+            assert '<option name="%s" type="double">' % option in patch       # an option Wayfire knows
+            assert 'load_option("blur/%s")' % option in patch
+
+
+def test_the_lists_under_an_open_folder_are_taken_away():
+    """Else their icons show through the folder's glass."""
+    code = read(os.path.join(SHELL, "kiteshell", "startapps.py"))
+    assert """            cr.set_operator(cairo.OPERATOR_DEST_OUT)
+            cr.set_source_rgba(0, 0, 0, self.level ** 4)        # late: the panel covers it by then
+            cr.fill()
+""" in code
+
+
+def test_the_shader_adds_the_colour_and_spares_the_shadows():
+    """`through` above is what these lines of the patch do; without a screen nothing else sees them."""
+    patch = read(os.path.join(REPO, "patches", "wayfire", "44-glass-shows-the-colour-behind-it.patch"))
+    assert "+    gl_FragColor = wp + (1.0 - wp.a) * c + vec4(tint, 0.0);" in patch
+    assert "+        through *= clamp((wp.a - 0.5) * 4.0, 0.0, 1.0);" in patch
+    assert "+        tint = through * glass.y * colour_at(bp.rgb, glass.x);" in patch
+
+
+def test_an_account_from_before_gets_its_theme_made_again():
+    """Up to 2026.12.26 (look3) mixed mode's copies had dark title bars."""
+    accent = read(os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "desktop", "kite-accent"))
+    assert 'LOOK = "look4"' in accent
+
+
+def test_quick_settings_tiles_let_the_glass_through():
+    """Windows' are white at about 70 % in light mode and 6 % in dark (measured)."""
+    for sheet, low, high in (("shell.css", 0.6, 0.8), ("shell-dark.css", 0.04, 0.08)):
+        for name in ("quick_tile", "quick_tile_bottom"):
+            value = css_colour(os.path.join(SHARE, sheet), name)
+            assert value.startswith("alpha(") and low <= float(value.rstrip(")").split(",")[1]) <= high, (sheet, name, value)
+    face = re.search(r"\.kite-quick \.tile-face \{([^}]*)\}", read(os.path.join(SHARE, "shell.css"))).group(1)
+    assert "background-color: transparent;" in face and "@quick_tile, @quick_tile_bottom" in face
 
 
 def test_glass_edge_in_both_modes():
-    """Owner: "a thin top border like glass edge": a faint line on top and a
-    bright hair line under it, each light or dark with the mode."""
+    """Owner: "a thin top border like glass edge"; since 2026-12-28 Windows
+    11's: one line, 19 % black or 15.5 % white, and nothing bright under it."""
     for sheet in ("shell.css", "shell-dark.css"):
         for name in ("shell_bar_edge", "shell_bar_shine"):
             assert css_colour(os.path.join(SHARE, sheet), name).startswith("alpha(")
+    assert css_colour(os.path.join(SHARE, "shell.css"), "shell_bar_edge") == "alpha(black, 0.19)"
+    assert css_colour(os.path.join(SHARE, "shell-dark.css"), "shell_bar_edge") == "alpha(white, 0.155)"
+    for sheet in ("shell.css", "shell-dark.css"):
+        assert css_colour(os.path.join(SHARE, sheet), "shell_bar_shine") == "alpha(white, 0)"
     dark = re.sub(r"/\*.*?\*/", "", read(os.path.join(SHARE, "shell-dark.css")), flags=re.S)
     assert ".panel-bar" not in dark          # the colours alone, no rule of its own
 
@@ -97,7 +196,7 @@ def test_start_is_frosted_too():
     tint and the glass edge; the pinned title is frosted by start.py; the
     menus stay solid."""
     start = os.path.join(SHARE, "start.css")
-    assert css_colour(start, "start_glass") == "alpha(@theme_bg_color, 0.78)"   # 85 until 2026-12-25
+    assert css_colour(start, "start_glass") == "alpha(#f4f4f4, 0.93)"   # 78 % from 2026-12-25 to 28
     for sheet in (start, os.path.join(SHARE, "shell-dark.css")):
         for name in ("start_glass_edge", "start_glass_shine"):
             assert css_colour(sheet, name).startswith("alpha(")
@@ -121,12 +220,13 @@ def test_start_is_frosted_too():
     # the label is the pill: GTK 3 gives an event box no CSS padding or line
     assert 'self.pinned = style(Gtk.Label(xalign=0), "heading", "pinned-heading")' in code
     # The open folder is a frosted panel over the lists (owner, 2026-12-26, as
-    # Windows 11; for a day it was a card unfolded in place): what lies under
-    # it is blurred, and hardly seen through its tint in both modes.
+    # Windows 11; for a day it was a card unfolded in place). Since 2026-12-28
+    # ("the background when open looks weird") the glass is the compositor's: a
+    # small picture of the lists, stretched, left stains of the icons under it.
     apps = read(os.path.join(SHELL, "kiteshell", "startapps.py"))
-    panel = apps[apps.index("    def draw_panel(self"):apps.index("    # ---- opening and closing ----")]
-    assert '"start_folder"' in panel and '"start_line_strong"' in panel and "FILTER_BILINEAR" in panel and "\nRADIUS = 8 " in apps
-    assert css_colour(start, "start_folder") == "alpha(@theme_base_color, 0.72)"
+    panel = apps[apps.index("    def on_draw(self"):apps.index("    # ---- opening and closing ----")]
+    assert '"start_folder"' in panel and '"start_line_strong"' in panel and "OPERATOR_DEST_OUT" in panel and "\nRADIUS = 8 " in apps
+    assert css_colour(start, "start_folder") == "alpha(#fcfcfc, 0.93)"
     assert css_colour(os.path.join(SHARE, "shell-dark.css"), "start_folder").startswith("alpha(#")
 
 
@@ -189,14 +289,13 @@ def test_folder_animation_eases_out():
 def test_popups_and_notifications_are_frosted():
     """Owner, 2026-12-12: "apply frosted and tint to quick setting, calendar
     and notification": the pop-up cards (quick settings, the bar's overflow
-    lists), the calendar's two cards and the notification cards take an 85 %
-    tint of their own colour and the glass edge, light or dark with the mode."""
+    lists), the calendar's two cards and the notification cards take one tint
+    (Windows 11's) and the glass edge, light or dark with the mode."""
     shell = os.path.join(SHARE, "shell.css")
     notify = os.path.join(SHARE, "notify.css")
     dark = os.path.join(SHARE, "shell-dark.css")
-    assert css_colour(shell, "shell_glass") == "alpha(@shell_surface, 0.85)"
-    assert css_colour(notify, "notify_glass") == \
-        "alpha(mix(@theme_bg_color, @theme_base_color, 0.5), 0.85)"
+    assert css_colour(shell, "shell_glass") == css_colour(notify, "notify_glass") == "alpha(#f4f4f4, 0.93)"
+    assert css_colour(dark, "shell_glass") == css_colour(dark, "notify_glass") == "alpha(#2a2a2a, 0.96)"
     for sheet in (shell, notify, dark):
         for name in ("shell_glass_edge", "shell_glass_shine"):
             assert css_colour(sheet, name).startswith("alpha("), (sheet, name)

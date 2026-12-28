@@ -6,6 +6,7 @@ Everything here is built while Start is closed and kept. `Home.update` looks at
 what the arrangement and the apps say now and makes only the part again that
 says something else.
 """
+import cairo
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -27,10 +28,10 @@ CELL_WORDS = 104
 SIDE = 6                # px at both sides of the cards and rows, from the list's own margin
 CELL_HIGH, HEAD_HIGH = 88, 62       # px: an app in an open folder with the gap under it, and the folder's own head and edges
 RADIUS = 8              # the open folder's corners
+SHADOW = 14             # px its shadow reaches
 UNFOLD_MS = 160
 SMALL = 0.90            # it grows out of its card from this part of its size
 BEHIND = 0.45           # how much of Start is seen beside an open folder
-FROST = 14              # what lies under an open folder is drawn this many times smaller, and so blurred
 ASK_FROM = 9            # Launch All asks once more from this many apps
 INDEX_STEP = 11.2       # px between the letters of the index, at 100 % text
 
@@ -90,7 +91,6 @@ class Home(Gtk.Box):
         if wanted == self.drawn and opened is None:
             return
         page, place = self.pane.page if self.pane is not None else 0, s.scroll.get_vadjustment().get_value()
-        under = self.pane.under if self.pane is not None else None
         if self.pane is not None:
             self.drop_pane()
         if wanted["cards"] != self.drawn.get("cards"):
@@ -107,7 +107,7 @@ class Home(Gtk.Box):
             self.fill_phones(phones)
         self.drawn = wanted
         if opened is not None and opened in cfg["folders"]:
-            self.open_folder(opened, animate=False, under=under)
+            self.open_folder(opened, animate=False)
             if self.pane is not None and page:
                 self.pane.show_page(page)
             s.keep_place(place)
@@ -199,10 +199,9 @@ class Home(Gtk.Box):
         return item
 
     # ---------------------------------------------------------------- folders --
-    def open_folder(self, name, animate=True, under=None):
+    def open_folder(self, name, animate=True):
         """The folder NAME over Start, as Windows 11 opens one (owner, 2026-12-26: "we
-        need to follow windows about expand a folder"); the same again closes it.
-        UNDER: the glass of the one it is made for again."""
+        need to follow windows about expand a folder"); the same again closes it."""
         if self.pane is not None:
             same = self.pane.name == name and not self.pane.folding
             if same:
@@ -216,7 +215,7 @@ class Home(Gtk.Box):
             return
         self.pane = Pane(self, name, holder)
         self.start.lay_over(self.pane)
-        self.pane.unfold(animate, under)
+        self.pane.unfold(animate)
 
     def close_folder(self, animate=True):
         if self.pane is not None:
@@ -262,7 +261,7 @@ class Pane(Gtk.EventBox):
         super().__init__(visible_window=False)
         self.home, self.start, self.name, self.holder = home, home.start, name, holder
         self.folding = self.naming = False
-        self.level, self.tick, self.origin, self.under = 0.0, 0, (0, 0), None
+        self.level, self.tick, self.origin = 0.0, 0, (0, 0)
         self.page, self.wheel = 0, {"total": 0.0, "locked": False, "time": 0}
         self.edge = [0, 0]              # the timer that turns the page under a held app, and the way
         s = self.start
@@ -291,7 +290,8 @@ class Pane(Gtk.EventBox):
         self.first.connect("pressed", self.on_first_press)
         self.ground = ground
         self.add(ground)
-        card.pack_start(self.head(), False, False, 0)
+        self.top = self.head()
+        card.pack_start(self.top, False, False, 0)
         self.cells = Cells(self.columns, 8, 6, CELL_WORDS)
         self.cells.most = self.per
         self.cells.set_valign(Gtk.Align.START)
@@ -311,6 +311,7 @@ class Pane(Gtk.EventBox):
     # ---- where it stands ----
     def wide(self, room):
         wanted = self.columns * int(CELL_WORDS * self.start.text_scale()) + (self.columns - 1) * 8 + 28
+        wanted = max(wanted, self.top.get_preferred_width()[1] + 28)     # a small folder is as wide as its name
         return min(wanted, room - 2 * (SIDE + 14))
 
     def do_size_allocate(self, area):
@@ -397,7 +398,9 @@ class Pane(Gtk.EventBox):
     # ---- its looks ----
     def on_draw(self, _w, cr):
         """The panel at its size of the moment (GTK 3 has no such move of its
-        own): frosted glass, what lies under it drawn small and stretched."""
+        own): one even sheet of Start's own glass. What Start shows under it is
+        taken away, so that the compositor's blur of the desktop is behind it
+        and no stain of the icons it covers (owner, 2026-12-28)."""
         area, me = self.ground.get_allocation(), self.get_allocation()
         left, top = area.x - me.x, area.y - me.y
         if self.level <= 0 or area.width < 2:
@@ -409,6 +412,12 @@ class Pane(Gtk.EventBox):
         cr.translate(x, y)
         cr.scale(size, size)
         cr.translate(-x, -y)
+        if not self.start.card.get_style_context().has_class("solid"):
+            self.shape(cr, left, top, area.width, area.height)
+            cr.set_operator(cairo.OPERATOR_DEST_OUT)
+            cr.set_source_rgba(0, 0, 0, self.level ** 4)        # late: the panel covers it by then
+            cr.fill()
+            cr.set_operator(cairo.OPERATOR_OVER)
         if moving:
             cr.push_group()
         self.draw_panel(cr, left, top, area.width, area.height)
@@ -419,19 +428,23 @@ class Pane(Gtk.EventBox):
         cr.restore()
         return True
 
+    @staticmethod
+    def shape(cr, left, top, width, height, out=0.0):
+        """The panel's outline as cairo's path, OUT px larger all round."""
+        x1, y1, x2, y2, r = left + 0.5 - out, top + 0.5 - out, left + width - 0.5 + out, top + height - 0.5 + out, RADIUS + out
+        cr.new_path()
+        cr.arc(x2 - r, y1 + r, r, -1.5708, 0)
+        cr.arc(x2 - r, y2 - r, r, 0, 1.5708)
+        cr.arc(x1 + r, y2 - r, r, 1.5708, 3.14159)
+        cr.arc(x1 + r, y1 + r, r, 3.14159, 4.71239)
+        cr.close_path()
+
     def draw_panel(self, cr, left, top, width, height):
-        import cairo
         ctx = self.card.get_style_context()
         solid = self.start.card.get_style_context().has_class("solid")
 
         def outline(out=0.0):
-            x1, y1, x2, y2, r = left + 0.5 - out, top + 0.5 - out, left + width - 0.5 + out, top + height - 0.5 + out, RADIUS + out
-            cr.new_path()
-            cr.arc(x2 - r, y1 + r, r, -1.5708, 0)
-            cr.arc(x2 - r, y2 - r, r, 0, 1.5708)
-            cr.arc(x1 + r, y2 - r, r, 1.5708, 3.14159)
-            cr.arc(x1 + r, y1 + r, r, 3.14159, 4.71239)
-            cr.close_path()
+            self.shape(cr, left, top, width, height, out)
 
         def colour(name, part=1.0):
             found, c = ctx.lookup_color(name)
@@ -442,23 +455,12 @@ class Pane(Gtk.EventBox):
         cr.set_fill_rule(1)
         cr.append_path(self.path_of(cr, outline))
         cr.clip()
-        for out in range(1, 15, 2):
+        for out in range(1, SHADOW + 1):        # each ring fainter than the last: no edge where it ends
             outline(out)
-            colour("shell_shadow_near", 0.16)
+            colour("shell_shadow_near", 0.16 * (1 - out / (SHADOW + 1)))
             cr.fill()
         cr.restore()
         outline()
-        if self.under is not None and not solid:
-            cr.save()
-            cr.clip()
-            at = self.start.card.translate_coordinates(self, 0, 0) or (0, 0)
-            cr.translate(*at)
-            cr.scale(FROST, FROST)
-            cr.set_source_surface(self.under, 0, 0)
-            cr.get_source().set_filter(cairo.FILTER_BILINEAR)       # stretched, it is the blur
-            cr.paint()
-            cr.restore()
-            outline()
         colour("theme_base_color" if solid else "start_folder")
         cr.fill()
         outline()
@@ -477,30 +479,11 @@ class Pane(Gtk.EventBox):
         cr.restore()
         return path
 
-    def look_under(self):
-        """Start as it is now, small: the ground of the frosted panel."""
-        import cairo
-        card = self.start.card
-        width, height = card.get_allocated_width(), card.get_allocated_height()
-        self.under = cairo.ImageSurface(cairo.FORMAT_ARGB32, width // FROST + 1, height // FROST + 1)
-        cr = cairo.Context(self.under)
-        cr.scale(1 / FROST, 1 / FROST)
-        level, self.level = self.level, 0.0     # without the panel itself
-        card.draw(cr)
-        self.level = level
-        self.queue_draw()
-
     # ---- opening and closing ----
-    def unfold(self, animate, under=None):
+    def unfold(self, animate):
         mark(self.holder, "open", True)
-        self.under = under
         if not animate:
             self.fresh = 0              # it was open already
-        if under is None:
-            if animate:
-                self.look_under()
-            else:                       # the lists were made again just now and are not laid out yet
-                GLib.idle_add(lambda: self.home.pane is self and self.look_under() and False, priority=GLib.PRIORITY_LOW)
         self.show_all()
         self.cells.fit()
         if self.start.keyed and self.cells.shown_items() and self.start.drag is None:

@@ -14,6 +14,7 @@ SHELL = os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "shel
 PHONE = os.path.join(REPO, "packages", "kite-phone", "usr", "lib", "kite", "phone", "kite-phone")
 sys.path.insert(0, SHELL)
 
+from gi.repository import GLib  # noqa: E402  (here, as in every app: two threads must not be the first to ask for it)
 from kiteshell import mica  # noqa: E402
 
 
@@ -60,6 +61,40 @@ def test_the_frost_is_even_up_to_the_edges():
         for width, height in ((768, 1366), (360, 740), (1366, 768)):
             data = bytes(mica.make(path, "fill", width, height).get_data())
             assert min(data[0::4]) >= 190, (width, height, min(data[0::4]))
+
+
+def test_title_bars_and_columns_look_as_windows_settings_does():
+    """Settings on Windows 11 26H2, in front, over one wallpaper: the title bar
+    lay over its (76, 154, 204), the side column over its (72, 56, 51)."""
+    seen = {("light", (76, 154, 204)): (0xED, 0xF5, 0xF9), ("light", (72, 56, 51)): (0xF7, 0xF1, 0xEF),
+            ("dark", (76, 154, 204)): (0x1A, 0x22, 0x27), ("dark", (72, 56, 51)): (0x22, 0x1F, 0x1E)}
+    for (scheme, (r, g, b)), want in seen.items():
+        level, opacity = mica.LEVELS[scheme]
+        blue, green, red, _x = mica.at_level(bytes((b, g, r, 255)), level)
+        made = [level * opacity + c * (1 - opacity) for c in (red, green, blue)]
+        assert max(abs(a - c) for a, c in zip(made, want)) <= 2, (scheme, made, want)
+
+
+def test_the_level_is_the_same_whatever_the_wallpaper():
+    pixels = bytes((0, 0, 0, 255, 255, 255, 255, 255, 40, 120, 200, 255, 255, 0, 0, 255))
+    for level in (32, 243):
+        out = mica.at_level(pixels, level)
+        assert len(out) == len(pixels) and out[3::4] == pixels[3::4]
+        for i in range(0, len(out), 4):
+            assert abs(0.11 * out[i] + 0.59 * out[i + 1] + 0.30 * out[i + 2] - level) <= 1.5
+        assert out[0] == out[1] == out[2] == level         # black and white have no colour to show
+
+
+def test_a_picture_per_lightness_is_kept():
+    keep = dict(mica._frosted)
+    try:
+        mica._frosted.clear()
+        for key in ("a", "a-light", "a-dark", "b-light"):
+            mica._keep(key, 100, 50, object())
+        assert {k[0] for k in mica._frosted} == {"a", "a-dark", "b-light"}     # a new wallpaper takes the old one's place
+    finally:
+        mica._frosted.clear()
+        mica._frosted.update(keep)
 
 
 def test_picture_key_follows_the_file_and_fit():
@@ -147,6 +182,189 @@ def test_kite_place_reports_drags():
     assert mica.DRAG_WATCH == "kite-place/drag-watch"
 
 
+def test_a_window_is_painted_again_once_its_place_is_known():
+    """Seen on 2026-12-28: a title bar painted before the compositor had said where the
+    window is stayed plain, but for the part that was drawn again by itself."""
+    calls = []
+    f = follow_for(None, None)
+    f.changed = lambda: calls.append(f.output)
+    f.watch = f.drag_watch = object()               # no compositor here
+
+    def refresh():
+        f.output = ("eDP-1", 1536, 864)
+    f.refresh = lambda: None
+    f.start()
+    assert calls == []                              # not known yet: its map event tells
+    f.refresh = refresh
+    f.start()
+    assert calls == [("eDP-1", 1536, 864)]
+    f.watch = f.drag_watch = None
+    f.stop()
+    assert mica._watch.callbacks == [] and mica._watch.monitors == []
+
+
+def small(shade):
+    import cairo
+    surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 4, 4)
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(shade, shade, shade)
+    cr.paint()
+    return surface
+
+
+class Alike:
+    """PyGObject says that the queue_draw of two widgets are equal; these are, too."""
+
+    def __init__(self, calls, name):
+        self.calls, self.name = calls, name
+
+    def __eq__(self, _other):
+        return True
+
+    __hash__ = None
+
+    def __call__(self):
+        self.calls.append(self.name)
+
+
+def made_when(monkeypatch):
+    """The picture is made in its thread, but only from the moment this Event is set."""
+    import threading
+    go = threading.Event()
+    monkeypatch.setattr(mica, "make", lambda *_a: go.wait(20) and small(0.5))
+    return go
+
+
+def loop_until(done, seconds=5):
+    import time
+    end = time.monotonic() + seconds
+    while not done() and time.monotonic() < end:
+        GLib.MainContext.default().iteration(False)
+        time.sleep(0.005)
+    assert done()
+
+
+def test_everybody_who_waits_for_the_picture_is_drawn(tmp_path, monkeypatch):
+    """Settings on a new account: only the side column got the colour, its title bar stayed plain (audit, 2026-12-28)."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(mica, "_frosted", {})
+    monkeypatch.setattr(mica, "picture_for", lambda _name: ("/one.png", "fill"))
+    go = made_when(monkeypatch)
+    calls = []
+    for name in ("bar", "column", "rows"):
+        assert mica.frosted("o", 100, 80, ready=Alike(calls, name)) is None
+    go.set()
+    loop_until(lambda: len(calls) == 3)
+    assert calls == ["bar", "column", "rows"]
+
+
+def test_the_picture_before_stays_until_the_new_one_is_made(tmp_path, monkeypatch):
+    """No plain title bar for a third of a second at each slide; but nobody who keeps what he gets is given an old one."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(mica, "_frosted", {})
+    shown = ["/one.png"]
+    monkeypatch.setattr(mica, "picture_for", lambda _name: (shown[0], "fill"))
+    go = made_when(monkeypatch)
+    calls = []
+    go.set()
+    mica.frosted("o", 100, 80, ready=lambda: calls.append(1), old=True)
+    loop_until(lambda: calls)
+    first = mica.frosted("o", 100, 80)
+    go.clear()
+    shown[0] = "/two.png"
+    assert mica.frosted("o", 100, 80) is None
+    assert mica.frosted("o", 100, 80, ready=lambda: calls.append(2), old=True) is first
+    assert mica.frosted("o", 100, 80, scheme="dark", old=True) is None      # the other lightness is no stand-in
+    go.set()
+    loop_until(lambda: len(calls) == 2)
+    assert mica.frosted("o", 100, 80) not in (None, first)
+
+
+def test_the_cache_keeps_the_newest_pictures(tmp_path, monkeypatch):
+    monkeypatch.setattr(mica, "KEPT", 3)
+    for n in range(6):
+        (tmp_path / ("mica-%d.png" % n)).write_text("")
+        os.utime(tmp_path / ("mica-%d.png" % n), (n, n))
+    (tmp_path / "accent").write_text("")
+    mica._tidy(str(tmp_path))
+    assert sorted(os.listdir(tmp_path)) == ["accent", "mica-3.png", "mica-4.png", "mica-5.png"]
+
+
+def test_windows_hear_of_a_new_wallpaper_and_of_each_slide(tmp_path, monkeypatch):
+    """With an accent of one's own nothing redrew the windows: the old colour, and patches of the new one (audit, 2026-12-28)."""
+    import json
+    from kiteshell import shellconf, wallpaper
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setattr(shellconf, "_watch", None)
+    folder = tmp_path / "config" / "kite"
+    folder.mkdir(parents=True)
+    (tmp_path / "run").mkdir()                                  # (the shell has not made "kite" in it yet)
+    pictures = []
+    for name in ("a.png", "b.png", "c \udce9.png"):            # (a name that is no UTF-8)
+        pictures.append(str(tmp_path / name))
+        open(pictures[-1], "w").close()
+
+    def wallpaper_is(path):
+        (folder / "desktop.json").write_text(json.dumps({"wallpaper": path}))
+    wallpaper_is(pictures[0])
+    (folder / "shell.ini").write_text("[kite-shell]\n")
+    follows, seen = [], []
+    for n in range(2):
+        f = follow_for(None, None)
+        f.watch = f.drag_watch = None
+        f.changed = lambda n=n: seen.append(n)
+        follows.append(f)
+        mica.watch(f.new_picture)
+    try:
+        wallpaper_is(pictures[1])
+        loop_until(lambda: seen == [0, 1])
+        assert mica.picture_for("eDP-1")[0] == pictures[1]
+        (folder / "desktop.json").write_text(json.dumps({"wallpaper": pictures[1], "icons": 1}))    # nothing to do with it
+        with open(pictures[1], "w") as f:                       # Paint saves over it, and it is chosen again
+            f.write("another picture")
+        wallpaper_is(pictures[1])
+        loop_until(lambda: seen == [0, 1] * 2)
+        (folder / "shell.ini").write_text("[kite-shell]\nslideshow_folder = %s\nslideshow_minutes = 5\n" % tmp_path)
+        loop_until(lambda: seen == [0, 1] * 3)
+        wallpaper.note_slide(pictures[2])
+        loop_until(lambda: seen == [0, 1] * 4)
+        assert mica.picture_for("eDP-1")[0] == pictures[2]
+        follows[0].pause()                                      # it lost the focus
+        wallpaper.note_slide(pictures[0])
+        loop_until(lambda: seen == [0, 1] * 4 + [1])
+        (folder / "shell.ini").write_text("[kite-shell]\n")     # the slideshow is off; a file left behind says nothing
+        assert mica.picture_for("eDP-1")[0] == pictures[1]
+        wallpaper.note_slide(None)
+        wallpaper.note_slide(None)
+    finally:
+        for f in follows:
+            f.stop()
+    assert mica._watch.monitors == [] and mica._watch.callbacks == []
+
+
+def test_the_picture_before_is_what_a_title_bar_shows_and_the_cache_is_kept_small():
+    text = read(os.path.join(SHELL, "kiteshell", "mica.py"))
+    for name in ("paint", "paint_at"):
+        body = text[text.index("def %s(" % name):]
+        assert "old=True)" in body[:body.index("\ndef ")], name
+    assert "old=True" not in text[text.index("def screen_surface("):]       # (that one keeps what it gets)
+    assert "                _tidy(os.path.dirname(file))\n" in text
+
+
+def test_the_tablets_status_bar_hears_of_a_new_wallpaper():
+    text = read(os.path.join(SHELL, "kiteshell", "statusbar.py"))
+    assert "            mica.watch(self.new_picture)\n" in text and "        self.follow_wallpaper()\n" in text
+    assert "        mica.unwatch(self.new_picture)\n" in text
+
+
+def test_the_shell_writes_each_slide_down():
+    text = read(os.path.join(SHELL, "kiteshell", "wallpaper.py"))
+    setup = text[text.index("    def setup_slideshow("):text.index("    def stop_slideshow(")]
+    assert "note_slide(None)" in setup and "note_slide(self.slide)" in setup
+    assert "note_slide(nxt)" in text[text.index("    def on_slide_frame("):]
+
+
 def test_pause_keeps_the_drag_reports():
     closed = []
 
@@ -182,8 +400,12 @@ def test_every_kite_window_has_mica_and_phone_uses_it():
     assert "        self._mica_setup()\n" in ui
     assert 'self.header.connect("draw", self._draw_header)' in ui
     assert "Gtk.STYLE_PROVIDER_PRIORITY_USER + 5" in ui and "headerbar.kite-header.kite-mica" in ui
-    assert "MICA_TINT = 0.90" in ui
-    # the bar's own colour: the tab row's in a tabbed window, dark in dark and mixed mode
+    # the wallpaper's colour, then the bar's own at Windows' strength; none of it with high contrast
+    assert "_paint_mica(cr, header, self, colour)" in ui and "_paint_mica(cr, widget, win, colour)" in ui
+    assert "if win.mica_now() and not _high_contrast(widget):" in ui
+    assert "_mica_lib().paint(cr, widget, win._mica_follow, scheme)" in ui      # at the lightness of the bar's own colour
+    assert ".kite-window .kite-mica-side { background-color: transparent; }" in ui
+    # the bar's own colour: the tab row's in a tabbed window, dark in dark mode
     assert 'name = ("kite_dark_" if dark else "kite_") + ("tabbar" if tabbed else "page")' in ui
     # only focused or dragged (the compositor's drag takes the focus)
     assert "return f is not None and (self.is_active() or f.dragging())" in ui
@@ -217,6 +439,6 @@ def test_app_side_columns_opt_in():
 
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
+        if name.startswith("test_") and callable(fn) and not fn.__code__.co_argcount:      # (pytest gives those their folder)
             fn()
             print("ok", name)

@@ -265,20 +265,23 @@ def thememode():
 LOOK_RAW = "kite-look"      # look.ini: the accent and scale as the shell sent them
 
 
-def look_layer(accent=None, scale=None, scheme="light"):
+def look_layer(accent=None, scale=None, scheme="light", windows=None):
     """The compositor's settings that follow the accent colour (Alt+Tab's
     frame, the snap preview) and the text scale (its fonts), never a fixed
-    blue (A3-11, A3-12). SCHEME dark (the shell and the title bars dark:
-    dark and mixed mode): the accent on a dark base (thememode.dark_accent),
-    whatever accent the shell's own theme gave."""
+    blue (A3-11, A3-12). SCHEME dark (the shell dark: dark and mixed
+    mode): the accent on a dark base (thememode.dark_accent), whatever accent
+    the shell's own theme gave. WINDOWS: the title bars' scheme, when it is
+    another one (light in mixed mode)."""
     layer = {}
     rgb = parse_colour(accent) if accent else None
-    if rgb and scheme != "dark":
+    if rgb and (windows or scheme) != "dark":
         # the title bars kite-decor draws: the window's own colour
         tm = thememode()
         page = "\\#%sFF" % tm.hexc(tm.page(tm.parse(rgb)))[1:].upper()
         layer["kite-decor"] = {"active_color": page, "inactive_color": page}
+    if rgb and scheme != "dark":
         # and what Task view's cards lie on, a step darker
+        tm = thememode()
         layer["kite-overview"] = {"backdrop_color": "\\#%sFF" % tm.hexc(tm.backdrop(tm.parse(rgb)))[1:].upper()}
     if rgb and scheme == "dark":
         tm = thememode()
@@ -640,7 +643,8 @@ def look_file(choices):
     raw = look.pop(LOOK_RAW, None)
     if not raw:
         return look
-    return look_layer(raw.get("accent"), raw.get("scale"), thememode().shell_scheme(theme_mode(choices)))
+    mode = theme_mode(choices)
+    return look_layer(raw.get("accent"), raw.get("scale"), thememode().shell_scheme(mode), thememode().apps_scheme(mode))
 
 
 def theme_layer(choices):

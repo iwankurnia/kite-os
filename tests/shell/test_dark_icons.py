@@ -110,14 +110,13 @@ def test_kept_until_the_theme_changes(icons):
     assert kdi.build("Missing", str(cache), dirs=[str(root)]) is None
 
 
-@pytest.mark.parametrize("scope,mode,shell,whole,wanted", [
-    ("shell", "light", "light", False, False),
-    ("shell", "dark", "dark", True, True),
-    ("shell", "mixed", "dark", True, True),
-    ("app", "light", "light", False, False),
-    ("app", "dark", "dark", True, True),
-    ("app", "mixed", "dark", False, True),       # content plain; the title bar asks icon by icon
+@pytest.mark.parametrize("scope,mode,shell,whole", [
+    ("shell", "light", "light", False),
+    ("shell", "dark", "dark", True),
+    ("shell", "mixed", "dark", True),
+    ("app", "light", "light", False),
+    ("app", "dark", "dark", True),
+    ("app", "mixed", "dark", False),       # light, its title bar too
 ])
-def test_who_uses_the_copy(scope, mode, shell, whole, wanted):
+def test_who_uses_the_copy(scope, mode, shell, whole):
     assert kt.icons_dark(scope, mode, shell) is whole
-    assert kt.wants_copy(scope, mode, shell) is wanted
