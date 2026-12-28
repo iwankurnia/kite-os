@@ -28,7 +28,7 @@ All in kite-notes and kite-shell (`kitefiles/trash.py`); no new dependency, no n
 
 | Fault | Mend | The test that fails without it |
 |---|---|---|
-| A pull while Notes saves: the other computer's pages leave `notebook.json`, its new password with them | A `Notebook` knows which state of each file it has read (`own_mark`, `marks`) and writes over no other (`Changed`). In the window everything that writes goes through `_with_news()`: what came is taken first | `test_saving.py`; the old code fails 15 of its tests |
+| A pull while Notes saves: the other computer's pages leave `notebook.json`, its new password with them | A `Notebook` knows which state of each file it has read (`own_mark`, `marks`) and writes over no other (`Changed`). In the window everything that writes goes through `_with_news()`: what came is taken first | `test_saving.py`; the old code fails all 16 of its tests |
 | Git's merge over a page saved in the same moment | `sync.Files`: git's turn or the window's. A save that is due while git merges comes back after 0.2 s, so the pen does not stop | `test_storm.py`: the old code loses 25 to 37 of 120 strokes |
 | Other paper, or a password, over a page just merged | the same `_with_news()`: it looks at all pages, not only those written on | `test_strokes_that_a_pull_has_just_brought_are_not_written_away` |
 | Never syncs again after Notes was ended while git worked | `sync.Cut` and the file `kite-notes-work`: only what Notes had begun is brought to its end | `test_cuts.py` |
@@ -49,9 +49,9 @@ All in kite-notes and kite-shell (`kitefiles/trash.py`); no new dependency, no n
 - **`core.fsync=all` alone** makes a first commit of 1,500 pages take 18 s, with a limit of 20: a slow disk would never have finished. With `core.fsyncMethod=batch` 3.5 s.
 
 ### How it was tried
-- **At every step:** `tests/notes/cut.c` counts each file that Notes, git and the merge driver make, write, rename or delete, and ends them all at the n-th, in the middle of a write. @@CUTS@@
+- **At every step:** `tests/notes/cut.c` counts each file that Notes, git and the merge driver make, write, rename or delete, and ends them all at the n-th, in the middle of a write. All steps of commit, pull and push in four cases (pages and own files changed on both sides, deletions, a merge that cannot be, an empty folder's first pull), some 450 to 620 each: nothing lost, everything sent afterwards. The old code: 8 of 30 steps never synced again.
 - **An empty battery** also empties, halves or zeroes what nobody had waited for the disk to have.
-- **The storm:** two copies of the window's own code, real git without a pause, strokes, rubbing out, pages, paper, order, passwords. @@STORM@@
+- **The storm:** two copies of the window's own code, real git without a pause, strokes, rubbing out, pages, paper, order, passwords. 1,500 rounds without and 1,500 with passwords, ten minutes, 6,000 strokes: none lost, none that was rubbed out came back.
 - The real window in cage (`tests/notes-ui/run.sh`): 121 checks. The old and the new Notes by turns on one repository, plain and with three passwords: nothing lost by the new one.
 - `tests/test-notes.sh` takes some steps and a short storm; `KITE_CUTS=all` and `KITE_STORM=2000` all of it. The steps need a C compiler with libc's headers: in the container.
 
