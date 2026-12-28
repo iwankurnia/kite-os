@@ -12,7 +12,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from kitenotes import dialogs, model, sync, window  # noqa: E402
+from kitenotes import canvas, dialogs, model, sync, window  # noqa: E402
 
 
 def stroke(name, x=0, y=500):
@@ -32,7 +32,10 @@ class Window:
         nothing = lambda *_a: None                  # noqa: E731
         self.canvas = types.SimpleNamespace(
             page_changed=nothing, forget_history=nothing, finish_text=nothing, clear_selection=nothing,
-            pages_changed=nothing, show_page=nothing, current=None, cache={}, zoom=1, set_notebook=nothing)
+            pages_changed=nothing, show_page=nothing, current=None, cache={}, zoom=1, set_notebook=nothing,
+            active=None)
+        for name in ("erasing", "came_in"):
+            setattr(self.canvas, name, types.MethodType(getattr(canvas.Canvas, name), self.canvas))
         self.nb_title = types.SimpleNamespace(get_text=lambda: "Test", set_text=nothing)
         self.main_stack = types.SimpleNamespace(get_visible_child_name=lambda: "notebook")
         self._refresh_thumbs = self.set_title = self._fill_pages = self._schedule_save = nothing
@@ -214,6 +217,22 @@ def test_strokes_that_a_pull_has_just_brought_are_not_written_away(tmp):
                 dialogs.new_password, window.kiteui.confirm = was
         assert on_disk(nb, pid, None if what in ("paper", "password off") else "secret words") == ["mine", "old", "theirs"], what
         assert model.open_notebook(nb.path).page_ids == [pid, new], what
+
+
+def test_what_comes_while_the_eraser_is_down_is_not_undone_with_it(tmp):
+    """Undo went back to the page before the gesture, and deleted what had come in meanwhile, on every computer."""
+    for touched in (True, False):
+        nb, pid = notebook(tmp, "one", "two")
+        win, items = Window(nb), nb.page(pid)["items"]
+        win.canvas.active = {"kind": "erase", "page": pid, "before": list(items), "changed": touched}
+        if touched:
+            nb.page(pid)["items"] = items[1:]                       # "one" is rubbed out, the pen still down
+        other = model.open_notebook(nb.path)
+        other.page(pid)["items"] = [i for i in other.page(pid)["items"] if i["id"] != "two"] + [stroke("there", y=9000)]
+        other.save_page(pid)
+        win._take_news()
+        assert [i["id"] for i in nb.page(pid)["items"]] == (["there"] if touched else ["one", "there"])
+        assert [i["id"] for i in win.canvas.active["before"]] == ["one", "there"], "what Undo goes back to"
 
 
 def test_a_password_changed_elsewhere_is_asked_for_once(tmp):

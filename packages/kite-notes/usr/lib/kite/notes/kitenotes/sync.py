@@ -81,9 +81,10 @@ MESSAGES = {
 # And what git writes is on the disk before it has its name: without that a power cut leaves empty objects, and a repository that
 # is of no use without a terminal. ("batch": one wait for all the objects of a command, 1,500 pages in 2 s and not in 18.)
 SAFE_CONFIG = ("commit.gpgsign=false", "core.hooksPath=/dev/null", "core.fsync=all", "core.fsyncMethod=batch")
+LOOK_BACK = 500                     # so many changes of a notebook.json bring_back() looks at
 WORK = "kite-notes-work"            # in .git while Notes changes the repository: with the commit it merges, or empty
-# Never committed: model.write_text's temporary files and add_asset's .part.
-TEMP_EXCLUDES = (":(exclude,glob)**/.kite-notes-*", ":(exclude,glob)**/*.part")
+# Never committed: model.write_text's temporary files, a notebook that is put together (NotesWindow._whole_again) and add_asset's .part.
+TEMP_EXCLUDES = (":(exclude,glob)**/.kite-notes-*", ":(exclude,glob)**/.kite-notes-*/**", ":(exclude,glob)**/*.part")
 # The person's own operations in progress (files in .git), and what to call them.
 BUSY_MARKERS = (("MERGE_HEAD", "a git merge"), ("rebase-merge", "a rebase"), ("rebase-apply", "a rebase"),
                 ("CHERRY_PICK_HEAD", "a cherry-pick"), ("REVERT_HEAD", "a revert"), ("BISECT_LOG", "a bisect"))
@@ -371,6 +372,7 @@ class Cut:
         model.on_the_disk(self.git.gitdir)
 
     def done(self):
+        self.git.aside.let_go()
         with contextlib.suppress(OSError):
             os.unlink(self.path)
 
@@ -641,27 +643,39 @@ class Git:
         ours = [os.path.join(self.root, f) for f in sorted(folders) if self._our_notebook(f)]
         return self._commit(ours, "Notes") if ours else None
 
-    def bring_back(self, path, there):
+    def bring_back(self, path, there, salt=None):
         """The notebook PATH was deleted on another computer, and somebody goes
-        on in it here, where it is open: its files out of git into the folder THERE."""
+        on in it here, where it is open with the password of SALT (None:
+        without one): its files out of git into the folder THERE, as they were
+        when it last had that password. (Another one may have been put on just
+        before it was deleted: nobody here could open those.)"""
         rel = (self._relpaths([path]) or [None])[0]
         if not self.root or not rel:
             return
-        name = os.path.join(rel, "notebook.json")
-        out = self._out(["log", "-1", "--full-history", "-m", "--diff-filter=D", "--format=%H", "HEAD", "--", name]).split()
-        for parent in self._out(["rev-parse", out[0] + "^@"]).split() if out else ():
-            try:
-                files = {p: e for p, e in self.aside.tree(parent).items() if aside.place_of(p)[0] == rel}
-                if name not in files:
+        name, last = os.path.join(rel, "notebook.json"), None
+        for commit in self._out(["log", "-%d" % LOOK_BACK, "--full-history", "-m", "--format=%H %P", "HEAD", "--", name]).splitlines():
+            for parent in commit.split()[1:]:
+                then = self._blob_json("%s:%s" % (parent, name))
+                if then is None:
                     continue
-                data = self.aside.blobs(files.values())
-            except aside.CannotMerge:
+                last = last or parent
+                if (aside._password(then).get("salt") or None) == salt:
+                    last = parent
+                    break
+            else:
                 continue
-            for p, entry in files.items():
-                full = os.path.join(there, os.path.relpath(p, rel))
-                os.makedirs(os.path.dirname(full), exist_ok=True)
-                model.write_bytes(full, data[entry[1]])
+            break
+        if not last:
             return
+        try:
+            files = {p: e for p, e in self.aside.tree(last).items() if aside.place_of(p)[0] == rel}
+            data = self.aside.blobs(files.values())
+        except aside.CannotMerge:
+            return
+        for p, entry in files.items():
+            full = os.path.join(there, os.path.relpath(p, rel))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            model.write_bytes(full, data[entry[1]])
 
     def _look_left_out(self):
         """The repository's own .gitignore may name what Notes writes: such pictures never reach the other computers."""
@@ -822,7 +836,7 @@ class Git:
                 if mine:                # (files of a notebook that has no list of pages: no more of them were known)
                     self._commit([os.path.join(self.root, f) for f in {aside.place_of(p)[0] for p in mine}], "Notes")
                 onto = self.head()
-                if onto and self._git(["merge-base", "--is-ancestor", theirs, "HEAD"])[0] == 0:
+                if onto and self.aside.has("HEAD", theirs):
                     return []
                 plan = self.aside.prepare(onto, theirs)
                 mine = self.aside.place(plan)

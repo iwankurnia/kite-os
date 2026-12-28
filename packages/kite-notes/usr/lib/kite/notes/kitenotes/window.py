@@ -265,7 +265,7 @@ class NotesWindow(kiteui.Window):
         os.makedirs(there)
         try:
             if self.syncer:
-                self.syncer.git.bring_back(path, there)
+                self.syncer.git.bring_back(path, there, (nb.data.get("encryption") or {}).get("salt") if nb.encrypted else None)
             nb.path = there
             for pid in nb.page_ids:
                 if pid in nb.pages and pid not in nb.damaged:
@@ -2165,8 +2165,9 @@ class NotesWindow(kiteui.Window):
             mine, base = nb.pages[pid], nb.saved.get(pid)
             nb.pages[pid] = theirs
             nb.know(pid, seen)
-            if pid in self.dirty:
+            if pid in self.dirty or self.canvas.erasing(pid):
                 nb.pages[pid] = model.merge_page(base, mine, theirs)
+            self.canvas.came_in(pid, mine, nb.pages[pid])
             self.canvas.page_changed(pid)
             self.thumbs.pop(pid, None)
         for pid in nb.page_ids:         # (new ones, too: the notebook that is open is whole here, whatever becomes of its files)

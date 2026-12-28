@@ -1243,6 +1243,18 @@ class Canvas(Gtk.Overlay):
             a["changed"] = True
             self.page_changed(pid)
 
+    def erasing(self, pid):
+        """Has the eraser, which is down, taken something from this page? (It is not to be saved before it is lifted.)"""
+        a = self.active
+        return bool(a and a.get("kind") == "erase" and a.get("page") == pid and a.get("changed"))
+
+    def came_in(self, pid, was, now):
+        """Another computer's work came into the page while the eraser is
+        down: it belongs to what Undo goes back to, or Undo would delete it."""
+        a = self.active
+        if a and a.get("kind") == "erase" and a.get("page") == pid:
+            a["before"] = model.merge_page(was, dict(was, items=a["before"]), now)["items"]
+
     def _set_hover(self, hover):
         old = self.hover
         self.hover = hover

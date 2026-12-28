@@ -4,9 +4,10 @@ import os
 import random
 import shutil
 import subprocess
+import sys
 import time
 
-from kitenotes import crypt, model, sync
+from kitenotes import aside, crypt, model, sync
 from test_cuts import SYNC, cut_at, exchange, library, read, steps, write
 from test_saving import Window, answering, stroke, told
 from test_sync import git, two_computers
@@ -472,6 +473,172 @@ def test_a_picture_that_was_sealed_there_comes_back_readable_nowhere(tmp):
         assert nb.asset_bytes(next(i["asset"] for i in nb.page(pid)["items"] if i["type"] == "image")) == b"a picture" * 99
 
 
+def test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here(tmp):
+    """The copy has another page, or another name: the picture is the same, and must not come back readable."""
+    for n, how in enumerate(("copied page", "copied PDF page", "pasted elsewhere", "deleted there, too")):
+        a, b = pair(tmp, "p%d" % n)
+        nb = a.nb()
+        pid = nb.page_ids[0]
+        if "PDF" in how:
+            pid = nb.add_page(background={"pdf": nb.add_asset(b"%PDF a statement" * 50, "pdf"), "page": 0, "w": 21000, "h": 29700})
+        else:
+            a.add(nb, pid, picture(nb))
+        nb.add_page()
+        sync_all(a, b)
+        a.nb().encrypt("words one")
+        if "deleted" in how:
+            a.git.commit([a.path], "x")
+            nb = a.nb("words one")
+            nb.page(pid)["items"] = []
+            nb.save_page(pid)
+        a.git.commit([a.path], "x")
+        nb = b.nb()
+        if "page" in how:
+            nb.duplicate_page(pid)
+        else:
+            b.add(nb, nb.page_ids[-1], dict(nb.page(pid)["items"][0], id="pasted", t=model.now_ms() + 5))
+        sync_all(a, b)
+        nb = a.nb("words one")
+        assert not nb._plain_files(), how
+        shown = [i["asset"] for p in nb.page_ids for i in nb.page(p)["items"] if i["type"] == "image"]
+        shown += [nb.page(p)["background"]["pdf"] for p in nb.page_ids if nb.page(p).get("background")]
+        assert len(shown) == (1 if "deleted" in how else 2) and all(nb.asset_bytes(f) for f in shown), (how, shown)
+
+
+def test_odd_pages_do_not_stop_the_sync(tmp):
+    """A list that names a page without a file, items and names of another kind: whatever it is, it is no reason to stop."""
+    for n, odd in enumerate((None, '{"items": [{"id": ["x"], "type": "image", "asset": "ASSET"}]}', '{"items": [{"id": "x", "asset": 5}, 7]}',
+                             '{"background": "x", "items": []}', '{"id": "x"}', "", "\udcff{")):
+        a, b = pair(tmp, "p%d" % n)
+        nb = a.nb()
+        pid, other, asset = nb.page_ids[0], nb.add_page(), nb.add_asset(b"pic" * 99, "png")
+        a.add(nb, pid, picture(nb))
+        sync_all(a, b)
+        if odd is None:
+            os.unlink(nb.page_path(other))
+        else:
+            with open(nb.page_path(other), "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(odd.replace("ASSET", asset))
+        git(a.folder, "add", "-A")
+        git(a.folder, "commit", "-q", "-m", "odd")
+        b.nb().encrypt("words one")
+        assert not a.go() and not b.go(), odd
+
+
+def test_a_merge_that_was_cut_off_outlives_git_gc(tmp):
+    """Nothing named the merge while its files got their names: `git gc` took it, and nothing was synced any more."""
+    for n, taken_away in enumerate((False, True)):
+        a, b = pair(tmp, "p%d" % n)
+        pid = a.nb().page_ids[0]
+        a.add(a.nb(), pid, text("ta", "by a"))
+        b.add(b.nb(), pid, text("tb", "by b"))
+        a.go()
+        b.git.commit([b.path], "x")
+        code = SYNC.replace("git = sync.Git(sys.argv[1])", "git = sync.Git(sys.argv[1])\nimport os\n"
+                            "git.aside._put = lambda files, clean=None: os.kill(os.getpid(), 9)")
+        ended = subprocess.run([sys.executable, "-c", "import sys\nsys.path[:0] = %r\n%s" % (sys.path[:3], code), b.folder, b.path])
+        assert ended.returncode == -9 and read(b.folder, ".git/kite-notes-work").startswith("put ")
+        os.unlink(b.folder + "/.git/index.lock")
+        if taken_away:
+            git(b.folder, "update-ref", "-d", "refs/worktree/kite-notes/merge")
+        commit = read(b.folder, ".git/kite-notes-work").split()[1]
+        git(b.folder, "gc", "-q", "--prune=now")
+        there = subprocess.run(["git", "cat-file", "-e", commit], cwd=b.folder, capture_output=True).returncode == 0
+        assert there != taken_away
+        b = Computer(b.folder, os.path.basename(b.path))
+        sync_all(b, a)
+        assert a.words() == b.words() == ["by a", "by b"]
+        assert not git(b.folder, "for-each-ref", "refs/worktree") and not os.path.exists(b.folder + "/.git/kite-notes-work")
+
+
+def test_a_repository_with_long_names(tmp):
+    """git init --object-format=sha256: no commit could be made."""
+    at = os.path.join(tmp, "a")
+    git(tmp, "init", "-q", "--bare", "-b", "main", "--object-format=sha256", "hub.git")
+    git(tmp, "init", "-q", "-b", "main", "--object-format=sha256", "a")
+    git(at, "remote", "add", "origin", "../hub.git")
+    nb = model.create(at, "N")
+    a = Computer(at, nb.id)
+    assert a.git.commit([a.path], "x")["committed"] and a.git.push()["ok"], a.git.status()
+    write(at, "staged.txt", "s\n")
+    git(at, "add", "staged.txt")
+    second = nb.add_page()
+    assert a.git.commit([a.path], "x")["committed"]
+    nb.delete_page(second)
+    assert a.git.commit([a.path], "x")["committed"] and a.git.push()["ok"]
+    assert git(at, "diff", "--cached", "--name-only").split() == ["staged.txt"]
+
+
+def test_git_that_cannot_say_what_both_had_is_no_empty_past(tmp):
+    """Then everything that was deleted would have come back."""
+    a, b = pair(tmp)
+    nb = a.nb()
+    second = nb.add_page()
+    a.add(nb, second, text("t", "deleted later"))
+    sync_all(a, b)
+    a.nb().delete_page(second)
+    a.go()
+    b.add(b.nb(), b.nb().page_ids[0], text("u", "here"))
+    b.git.commit([b.path], "x")
+    was, tried = b.git._git, []
+
+    def broken(args, **more):
+        if args[:2] == ["merge-base", "--all"]:
+            tried.append(1)
+            return None, "", "timed out"
+        return was(args, **more)
+    b.git._git = broken
+    assert not b.git.pull()["ok"] and tried
+    b.git._git = was
+    sync_all(b, a)
+    assert a.words() == b.words() == ["here"]
+
+
+def test_what_the_person_does_in_the_moment_of_placing_stops_it(tmp):
+    """The checks right before the files get their names; and what has its name already is taken back."""
+    for how in ("saved", "staged", "in the way", "folder in the way"):
+        a, b = pair(tmp, how)
+        for c in (a, b):
+            write(c.folder, "own.txt", "as it was\n")
+        git(a.folder, "add", "own.txt")
+        git(a.folder, "commit", "-q", "-m", "own")
+        a.git.push()
+        os.unlink(b.folder + "/own.txt")
+        b.git.pull()
+        pid = a.nb().page_ids[0]
+        write(a.folder, "own.txt", "by a\n")
+        write(a.folder, "new", "new\n")
+        a.add(a.nb(), pid, text("ta", "by a"))
+        git(a.folder, "add", "-A")
+        git(a.folder, "commit", "-q", "-m", "more")
+        a.git.push()
+        b.add(b.nb(), pid, text("tb", "by b"))
+        b.git.commit([b.path], "x")
+        head, page = git(b.folder, "rev-parse", "HEAD"), read(b.folder, os.path.relpath(b.nb().page_path(pid), b.folder))
+        if how == "saved":
+            put = b.git.aside._put
+
+            def late(files, clean=None):
+                if clean is not None:
+                    write(b.folder, "own.txt", "my work\n")
+                return put(files, clean)
+            b.git.aside._put = late
+        elif how == "staged":
+            write(b.folder, "own.txt", "my work\n")
+            git(b.folder, "add", "own.txt")
+            write(b.folder, "own.txt", "as it was\n")
+        elif how == "in the way":
+            write(b.folder, "new", "my work\n")
+        else:
+            write(b.folder, "new/thing", "my work\n")
+        done = b.git.pull()
+        assert not done["ok"] and "ot synced" in done["error"], (how, done)
+        assert git(b.folder, "rev-parse", "HEAD") == head and read(b.folder, os.path.relpath(b.nb().page_path(pid), b.folder)) == page, how
+        assert how != "saved" or not os.path.exists(b.folder + "/new"), "what had its name already is taken back"
+        kept = {"saved": "own.txt", "in the way": "new", "folder in the way": "new/thing"}.get(how)
+        assert (read(b.folder, kept) if kept else git(b.folder, "show", ":own.txt")).strip() == "my work", how
+
+
 def test_a_former_password_is_known_and_asked_for_no_more(tmp):
     """Changed here, changed again, while the other computer writes with the first one: that needs no question."""
     a, b = pair(tmp)
@@ -832,6 +999,47 @@ def test_a_notebook_deleted_there_comes_back_with_its_pictures(tmp):
         nb = c.nb()
         assert c.words() == ["mine", "new", "pic"] and len(nb.page_ids) == 3
         assert all(nb.asset_bytes(i["asset"]) for p in nb.page_ids for i in nb.page(p)["items"] if i["type"] == "image")
+
+
+def test_a_notebook_deleted_there_with_a_new_password_comes_back_as_it_is_open_here(tmp):
+    """Its last state in git opens with a password that nobody here has: the pictures were gone."""
+    for how in ("changed", "put on", "taken off"):
+        a, b = pair(tmp, how)
+        nb = a.nb()
+        pid = nb.page_ids[0]
+        a.add(nb, pid, text("t0", "old"), picture(nb))
+        if how != "put on":
+            a.nb().encrypt("words one")
+        sync_all(a, b)
+        nb = a.nb("words one")
+        win = Window(nb, a.git, {nb.id: nb.codec.key} if nb.codec else {})
+        win.syncer, win.folder = types_of(a), a.folder
+        nb = b.nb("words one")
+        nb.change_password("words two") if how == "changed" else nb.encrypt("words two") if how == "put on" else nb.decrypt()
+        b.go()
+        shutil.rmtree(b.path)
+        b.go()
+        a.go()
+        assert not os.path.exists(a.path)
+        win.write(pid, text("t1", "after"))
+        win.save_now()
+        sync_all(a, b)
+        for c in (a, b):
+            nb = c.nb("words one")
+            assert c.words("words one") == ["after", "old", "pic"], how
+            assert all(nb.asset_bytes(i["asset"]) for i in nb.page(pid)["items"] if i["type"] == "image"), how
+
+
+def test_a_notebook_that_is_just_put_together_is_in_no_commit(tmp):
+    """Notes is ended while a deleted notebook comes back: what lies there has no name yet."""
+    a, b = pair(tmp)
+    left = os.path.join(a.folder, ".kite-notes-back-" + os.path.basename(a.path))
+    shutil.copytree(a.path, left)
+    a.add(a.nb(), a.nb().page_ids[0], text("t", "words"))
+    sync_all(a, b)
+    a.git.commit([a.folder], "all of it")
+    assert aside.place_of(os.path.basename(left) + "/notebook.json") == aside.place_of(os.path.basename(left) + "/pages/x.json") == (None, None)
+    assert ".kite-notes-back" not in git(a.folder, "ls-files") and os.path.isdir(left)
 
 
 def test_pages_without_a_list_are_no_hindrance(tmp):
