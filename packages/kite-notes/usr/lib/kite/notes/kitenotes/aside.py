@@ -142,6 +142,13 @@ class Aside:
             at = end + 1 + size + 1
         return out
 
+    def _lengths(self, entries):
+        """{blob: how long it is}, without reading it: a notebook can have hundreds of megabytes of pictures."""
+        names = list(dict.fromkeys(e[1] for e in entries if e))
+        said = self._do(["cat-file", "--batch-check=%(objectname) %(objectsize)"], data=("\n".join(names) + "\n").encode("ascii"),
+                        timeout=self.git.LONG) if names else ""
+        return {name: int(size) for name, size in (line.split() for line in said.splitlines())}
+
     def _store(self, texts):
         """{key: text} in git; {key: blob}"""
         if not texts:
@@ -476,8 +483,7 @@ class Aside:
         its password in the same commit or the picture was sealed before; another password gives it another name only.)"""
         inside = os.path.join(folder, "")
         new = {p[len(inside):]: e for p, e in then.items() if p.startswith(inside) and p not in was}
-        length = {blob: len(data) for blob, data in self.blobs(
-            [e for tree in (new, now) for p, e in tree.items() if p.endswith(".enc")] + [was[inside + f] for f in files]).items()}
+        length = self._lengths([e for tree in (new, now) for p, e in tree.items() if p.endswith(".enc")] + [was[inside + f] for f in files])
 
         def sealed(tree):
             return {(p[:-len(".enc")].rsplit(".", 1)[-1], length[e[1]] - SEAL) for p, e in tree.items()
