@@ -5683,6 +5683,8 @@ Owner: "please research this windows laptop, I want kite os match it", "light an
 
 ## Notes with git (2026-12-28 to 29, for KiteOS 2026.12.27: kite-notes 1.1.10)
 
+**Released, Latest** (tag on 28c23dce, 29 December, 03:17; run 52363322499, no failed check; before it the whole build with an encrypted install, run 52341691673). With it: the glass (the section above) and Start's open folders. The auditors' scripts are on `claude/audit-scripts-26`; never merge that.
+
 Owner: Notes' sync must lose nothing. What was found and why it is as it is: **docs/lessons/audit-26-notes.md** (one table per look, each with its test). Only what the next session needs is here.
 
 - **The merge is Notes' own** (`kitenotes/aside.py`): made beside the work tree in objects and an index of its own, put in place in one go, brought to its end by the next start (`sync.Cut`, the note `.git/kite-notes-work`, the ref `refs/worktree/kite-notes/merge`). git merges the person's own files. Nothing is stashed, no MERGE_HEAD is ever left.
