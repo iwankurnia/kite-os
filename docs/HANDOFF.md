@@ -5652,7 +5652,7 @@ Owner, the evening after 2026.12.24: "give back and reload button on the title b
 
 ## A session that does not end, a lock screen that tries again, copies that are whole (2026-12-28, for KiteOS 2026.12.26: kite-shell 2.1.95, kite-wayfire-plugins 0.5.51, kite-wayfire 0.9.0-5+kite6)
 
-RELEASE_LINE_26
+**Released, Latest** (tag on ecc81086, 28 December, 11:40; run 52225778227; before it the whole build with an encrypted install, run 52216276757, no failed check). The owner's laptop has it since 12:14.
 
 Four faults the phone project found in the desktop, one of Files, and what two audits added. What was seen, why, and how it is tested: **docs/lessons/phone-faults-26.md** and **docs/lessons/audit-26.md** (F1 to F10, G1 to G3). Only what the next session needs is here.
 
