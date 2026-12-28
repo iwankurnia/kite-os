@@ -317,7 +317,7 @@ class Notebook:
         if not crypt.fits(key, params, self.id):
             raise crypt.WrongPassword("That is not the key of this notebook")
         self.codec = crypt.ItemCodec(key, self.id, older=crypt.former_keys(key, self.id, params))
-        self.moved = crypt.former_names(key, self.id, params)
+        self.moved = crypt.former_names(key, self.id, params, self._has)
         if not keep_pages:
             self.forget_pages()
         for page in list(self.pages.values()) + list(self.saved.values()):      # (read before the new key was known)
@@ -464,7 +464,8 @@ class Notebook:
         if self.locked or not self.key_fits(self.codec.key):
             raise ValueError("This notebook is locked")
         ours, title, mine = self.data["encryption"], self.title, self.codec.key
-        moved = dict(crypt.former_names(key, self.id, theirs), **self.moved)
+        moved = crypt.former_names(key, self.id, theirs, self._has)
+        moved.update({old: new for old, new in self.moved.items() if old not in moved or self._has(new)})
         both = [[(mine, ours.get("salt") or "")] + crypt.former_pairs(mine, self.id, ours),
                 [(key, theirs.get("salt") or "")] + crypt.former_pairs(key, self.id, theirs)]
         first, second = both if keep == "ours" else both[::-1]
@@ -641,6 +642,9 @@ class Notebook:
                 os.unlink(self.asset_path(old))
             except OSError:
                 pass
+
+    def _has(self, asset):
+        return os.path.exists(self.asset_path(asset))
 
     def asset_bytes(self, asset):
         """A picture's or PDF's bytes (decrypted), or None."""

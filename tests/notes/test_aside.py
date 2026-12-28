@@ -191,6 +191,9 @@ def test_e_what_the_person_has_not_committed_is_never_touched(tmp):
             assert work_there(here.folder), "gone at step %d of %d" % (step, total)
             here = Computer(here.folder, os.path.basename(a.path))
             wrong = here.go()
+            if wrong and "another git program is busy" in wrong[0]:     # (the one that was cut has a git that outlived it by a moment)
+                time.sleep(2)
+                wrong = here.go()
             assert work_there(here.folder), "gone after step %d of %d" % (step, total)
             assert bool(wrong) == touched and ("theirs" in here.words()) != touched, (step, wrong)
             assert git(here.folder, "diff", "--cached", "--name-only") == "new.txt\n", step
@@ -475,7 +478,7 @@ def test_a_picture_that_was_sealed_there_comes_back_readable_nowhere(tmp):
 
 def test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here(tmp):
     """The copy has another page, or another name: the picture is the same, and must not come back readable."""
-    for n, how in enumerate(("copied page", "copied PDF page", "pasted elsewhere", "deleted there, too")):
+    for n, how in enumerate(("copied page", "copied PDF page", "pasted elsewhere", "deleted there, too", "deleted there in one go")):
         a, b = pair(tmp, "p%d" % n)
         nb = a.nb()
         pid = nb.page_ids[0]
@@ -487,7 +490,8 @@ def test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here(tmp):
         sync_all(a, b)
         a.nb().encrypt("words one")
         if "deleted" in how:
-            a.git.commit([a.path], "x")
+            if "too" in how:
+                a.git.commit([a.path], "x")
             nb = a.nb("words one")
             nb.page(pid)["items"] = []
             nb.save_page(pid)
@@ -507,21 +511,33 @@ def test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here(tmp):
 
 def test_a_merge_is_no_sealing(tmp):
     """a goes back to a copy from before the picture and gives it a password; it never had the picture sealed, whatever it merges."""
-    for n, how in enumerate(("then the password", "with the password")):
+    for n, how in enumerate(("then the password", "with the password", "sealed, and put back")):
         a, b = pair(tmp, "p%d" % n)
         nb = a.nb()
         first, second = nb.page_ids[0], nb.add_page()
         sync_all(a, b)
+        if n == 2:
+            a.nb().encrypt("words one")
+            a.git.commit([a.path], "x")
         old = git(a.folder, "rev-parse", "HEAD").strip()
-        a.add(a.nb(), second, picture(a.nb()))
-        sync_all(a, b)
+        where = b if n == 2 else a
+        where.add(where.nb(), second, picture(where.nb()))
+        if n == 2:
+            b.go()
+            a.go()
+            nb = a.nb("words one")
+            nb.seal_rest()
+            a.git.commit([a.path], "sealed")
+        else:
+            sync_all(a, b)
         shutil.copytree(b.folder, os.path.join(tmp, "p%d" % n, "c"), symlinks=True)
         c = Computer(os.path.join(tmp, "p%d" % n, "c"), os.path.basename(b.path))
         shutil.rmtree(a.path)
         git(a.folder, "checkout", "-q", old, "--", os.path.basename(a.path))
         if n == 0:
             a.git.commit([a.path], "as it was")
-        a.nb().encrypt("words one")
+        if n < 2:
+            a.nb().encrypt("words one")
         a.git.commit([a.path], "x")
         b.add(b.nb(), first, text("b", "by b"))
         b.go()
@@ -571,6 +587,60 @@ def test_pages_that_an_older_notes_left_out_are_sent(tmp):
     g = sync.Git(folder)
     assert g.pull()["ok"] and g.push()["ok"]
     assert git(a.folder, "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "origin/main", "--", page).strip("\0") == page
+
+
+def test_a_picture_that_two_have_sealed_and_one_has_opened_again(tmp):
+    """a and c sealed it, each with a password of their own and under a name of their own, and c took its password off: the page
+    looked for c's file, which was gone, and a's was there."""
+    a, b = pair(tmp)
+    nb = a.nb()
+    pid = nb.page_ids[0]
+    a.add(nb, pid, picture(nb))
+    sync_all(a, b)
+    nb = b.nb()
+    nb.encrypt("words two")
+    b.git.commit([b.path], "x")
+    there = dict(nb.data["encryption"])
+    nb.decrypt()
+    b.go()
+    nb = a.nb()
+    nb.encrypt("words one")
+    a.git.commit([a.path], "x")
+    a.go()
+    nb = a.nb("words one")
+    nb.join(there, crypt.unlock("words two", there, nb.id), "theirs")
+    assert [nb.asset_bytes(i["asset"]) for i in a.nb("words two").page(pid)["items"]] == [b"a picture" * 99]
+    first, second = {"assets/p.png": "assets/gone.png.enc"}, {"assets/p.png": "assets/there.png.enc", "assets/q.png": "assets/p.png"}
+    params, key = crypt.new_params("w", "nb")
+    for lists in ((first, second), (second, first)):
+        names = [crypt.seal_names(key, "nb", one) for one in lists]
+        found = crypt.former_names(key, "nb", dict(params, files=names[0], more_files=names[1:]), lambda name: "there" in name)
+        assert found == {"assets/p.png": "assets/there.png.enc", "assets/q.png": "assets/there.png.enc"}
+
+
+def test_a_file_that_became_a_folder_is_committed(tmp):
+    """git gave up at it, and nothing of the notebook was committed any more."""
+    a, b = pair(tmp)
+    for n, how in enumerate(("file", "link", "folder linked")):
+        at = os.path.join(a.path, "mine%d" % n)
+        if how == "file":
+            write(a.path, "mine%d" % n, "1")
+        elif how == "link":
+            os.symlink("pages", at)
+        else:
+            write(at, "in", "1")
+        sync_all(a, b)
+        if how == "folder linked":
+            shutil.move(at, os.path.join(tmp, "elsewhere"))
+            write(os.path.join(tmp, "elsewhere"), "in", "2")
+            os.symlink(os.path.join(tmp, "elsewhere"), at)
+        else:
+            os.unlink(at)
+            write(at, "in", "1")
+        a.add(a.nb(), a.nb().page_ids[0], text("t%d" % n, how))
+        sync_all(a, b)
+        assert how in b.words(), how
+        assert os.path.lexists(os.path.join(b.path, "mine%d" % n))
 
 
 def test_odd_pages_do_not_stop_the_sync(tmp):
