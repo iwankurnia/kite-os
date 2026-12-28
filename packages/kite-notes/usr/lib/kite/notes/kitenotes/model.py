@@ -152,6 +152,21 @@ def write_text(path, text, seen=ANYTHING):
     return mark(path)
 
 
+def write_bytes(path, data):
+    """A picture or PDF, whole or not at all."""
+    tmp = path + ".part"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError:                     # a full disk, which half a picture would keep full
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def on_the_disk(*paths):
     """Files, or the names in a folder, are on the disk itself before something
     follows that counts on them (a password's settings before what only they open)."""
@@ -358,7 +373,7 @@ class Notebook:
                 with contextlib.suppress(OSError):
                     with open(path, "rb") as f:
                         data = f.read()
-                    self._put_file(path + ".enc", crypt.seal_file(self.codec.key, self.id, data)[0])
+                    write_bytes(path + ".enc", crypt.seal_file(self.codec.key, self.id, data)[0])
                     os.unlink(path)
             elif not all("enc" in i for i in page["items"]):
                 page["items"] = [i if "enc" in i else self.codec.encrypt(i) for i in page["items"]]
@@ -422,6 +437,17 @@ class Notebook:
         self._seal_others()
         self._drop(renamed)
         self.readable = {p for p in self.readable if p in self.damaged}
+
+    def open_rest(self):
+        """The password was taken off on another computer. A picture that was
+        added here a moment before is sealed with it still, and nobody would
+        have the key any more. The pages in memory that show one now have another name for it."""
+        files = {name: data for name, data in self._open_files().items() if name.endswith(".enc")}
+        self.codec, self.moved = None, {}
+        renamed = self._store_files(files)
+        pages = {p: page for p, page in self.pages.items() if self._names_one(page, renamed)}
+        self._rename_in(pages, renamed)
+        return set(pages)
 
     @staticmethod
     def _names_one(page, names):
@@ -530,7 +556,7 @@ class Notebook:
                 try:
                     if name.endswith(".json.enc") and ".damaged-" in name:
                         with open(path, "rb") as f:
-                            self._put_file(path[:-len(".enc")], self.codec.open_file(f.read()))
+                            write_bytes(path[:-len(".enc")], self.codec.open_file(f.read()))
                         os.unlink(path)
                     elif folder and name.endswith(".json") and name[:-len(".json")] not in self.page_ids and ".damaged-" not in name:
                         page = clean_page(read_json(path), name[:-len(".json")])
@@ -833,24 +859,8 @@ class Notebook:
         path = self.asset_path(name)
         if not os.path.exists(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            self._put_file(path, data)
+            write_bytes(path, data)
         return name
-
-    @staticmethod
-    def _put_file(path, data):
-        tmp = path + ".part"
-        try:
-            with open(tmp, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        except OSError:                 # a full disk, which half a picture would keep full
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
 
     def sweep(self, older=86400):
         """Files that a save cut off by the battery left behind go (write_text,

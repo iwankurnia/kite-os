@@ -1054,7 +1054,9 @@ class NotesWindow(kiteui.Window):
     def _write_waiting(self):
         """The pages written on and notebook.json (inside _with_news): whether any page was."""
         nb, written = self.nb, False
-        for pid in nb.page_ids:         # a page whose file has gone (its notebook was deleted elsewhere), and it is whole here
+        if self.dirty and nb.own_mark and not os.path.exists(nb.own_path) and self.syncer:
+            self.syncer.git.bring_back(nb.path, [nb.page_path(p) for p in nb.pages])    # deleted elsewhere, written on here
+        for pid in nb.page_ids:         # a page whose file has gone, and it is whole here
             if pid in nb.pages and nb.marks.get(pid) and pid not in nb.damaged and not os.path.exists(nb.page_path(pid)):
                 self.dirty.add(pid)
         for pid in list(self.dirty):
@@ -2034,7 +2036,8 @@ class NotesWindow(kiteui.Window):
         _save_with_the_old_key())."""
         from . import crypt
         if not nb.encrypted:
-            nb.codec = None
+            if nb.codec is not None:
+                self.dirty |= nb.open_rest()
             self.keys.pop(nb.id, None)
             return True
         if nb.codec is not None and nb.key_fits(nb.codec.key):
@@ -2142,6 +2145,8 @@ class NotesWindow(kiteui.Window):
                 nb.pages[pid] = model.merge_page(base, mine, theirs)
             self.canvas.page_changed(pid)
             self.thumbs.pop(pid, None)
+        for pid in nb.page_ids:         # (new ones, too: the notebook that is open is whole here, whatever becomes of its files)
+            nb.page(pid)
         self.canvas.forget_history()
         self.canvas.clear_selection()
         self.set_title(nb.title)

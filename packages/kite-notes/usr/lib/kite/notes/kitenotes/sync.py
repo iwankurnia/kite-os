@@ -220,10 +220,6 @@ def explain(action, stderr, remote=""):
         return "%s: the disk is full" % verb
     if re.search(r"\.lock'?: file exists|index\.lock", low):
         return "%s: another git program is busy in this folder" % verb
-    if "would be overwritten by merge" in low:
-        files = re.findall(r"^\t(.+)$", err, re.M)
-        what = ", ".join(files[:3]) if files else "some files"
-        return "%s: %s has changes not committed in git" % (verb, what)
     first = next((ln.strip() for ln in err.splitlines()
                   if ln.strip() and not ln.lower().startswith(("hint:", "warning:"))), "")
     first = re.sub(r"^(fatal|error):\s*", "", first)
@@ -637,7 +633,7 @@ class Git:
         try:
             data = model.read_json(path)
         except FileNotFoundError:
-            data = self._blob_json("HEAD:" + name)
+            data = self._blob_json("HEAD:" + name) or self._blob_json(":" + name)
         except (OSError, ValueError):
             return False
         return isinstance(data, dict) and data.get("kind") == model.KIND
@@ -655,6 +651,29 @@ class Git:
         self._look_left_out()
         ours = [os.path.join(self.root, f) for f in sorted(folders) if self._our_notebook(f)]
         return self._commit(ours, "Notes") if ours else None
+
+    def bring_back(self, path, besides):
+        """The notebook PATH was deleted on another computer, and somebody
+        writes on in it here, where it is open: its pictures and all else that
+        nobody has in memory (BESIDES: the files of what is) come back out of git."""
+        rel = (self._relpaths([path]) or [None])[0]
+        if not self.root or not rel:
+            return
+        name, stay = os.path.join(rel, "notebook.json"), {os.path.realpath(p) for p in besides}
+        out = self._out(["log", "-1", "--full-history", "-m", "--diff-filter=D", "--format=%H", "HEAD", "--", name]).split()
+        for parent in self._out(["rev-parse", out[0] + "^@"]).split() if out else ():
+            try:
+                files = {p: e for p, e in self.aside.tree(parent).items() if aside.place_of(p)[0] == rel}
+                gone = {os.path.join(self.root, p): e for p, e in files.items() if name in files and p != name}
+                gone = {p: e for p, e in gone.items() if not os.path.lexists(p) and os.path.realpath(p) not in stay}
+                data = self.aside.blobs(gone.values())
+            except aside.CannotMerge:
+                continue
+            for path, entry in gone.items():
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                model.write_bytes(path, data[entry[1]])
+            if name in files:
+                return
 
     def _look_left_out(self):
         """The repository's own .gitignore may name what Notes writes: such pictures never reach the other computers."""
@@ -731,17 +750,23 @@ class Git:
 
     def _commit(self, paths, message):
         rel = self._relpaths(paths)
-        if rel:
-            rc, tracked, _err = self._git(["ls-files", "-z", "--"] + rel)
-            known = set(tracked.split("\0")) if rc == 0 else set()
-            rel = [p for p in rel if os.path.lexists(os.path.join(self.root, p))
-                   or any(k == p or k.startswith(p.rstrip("/") + "/") for k in known)]
         if not rel:
             return {"ok": True, "committed": False, "error": None}
+        rc, tracked, _err = self._git(["ls-files", "-z", "--"] + rel)
+        known = set(tracked.split("\0")) if rc == 0 else set()
+        there = [p for p in rel if os.path.lexists(os.path.join(self.root, p))
+                 or any(k == p or k.startswith(p.rstrip("/") + "/") for k in known)]
+        if there:
+            for _again in range(3):     # (a page can be deleted just as git looks at it)
+                rc, _out, err = self._git(["add", "-A", "--"] + there + list(TEMP_EXCLUDES), timeout=MERGE_TIMEOUT)
+                if rc == 0 or "No such file" not in err and "did not match" not in err:
+                    break
+                there = [p for p in there if os.path.lexists(os.path.join(self.root, p)) or p in known or
+                         any(k.startswith(p.rstrip("/") + "/") for k in known)]
+            if rc != 0:
+                return self._fail(explain("commit", err), committed=False)
+        # (all of REL again: what was deleted may be in git's index as that already, when Notes was ended before the commit)
         spec = ["--"] + rel + list(TEMP_EXCLUDES)
-        rc, _out, err = self._git(["add", "-A"] + spec, timeout=MERGE_TIMEOUT)
-        if rc != 0:
-            return self._fail(explain("commit", err), committed=False)
         rc, out, err = self._git(["diff", "--cached", "--name-only", "--no-renames", "-z"] + spec)
         names = [n for n in out.split("\0") if n]
         # (one that was never committed and has been deleted since matches nothing any more: an error for `git commit`)

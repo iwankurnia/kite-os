@@ -561,6 +561,26 @@ print(room, sorted(set(wrong)))
 """
 
 
+def test_a_deletion_that_only_gits_index_knows_is_committed(tmp):
+    """Ended between `git add` and `git commit`: no later save thought of it, and nothing was merged any more."""
+    _bare, a, b, nb_id = two_computers(tmp)
+    ga, gb = sync.Git(a), sync.Git(b)
+    gone = model.create(a, "Gone")
+    exchange((ga, a), (gb, b))
+    nb = model.open_notebook(os.path.join(b, gone.id))
+    nb.set_title("Renamed there")
+    nb.save_notebook()
+    exchange((gb, b))
+    shutil.rmtree(gone.path)
+    git(a, "add", "-A", gone.id)
+    short = model.create(a, "Never committed")
+    git(a, "add", "-A", short.id)
+    shutil.rmtree(short.path)
+    assert ga.pull()["ok"], ga.error
+    exchange((ga, a), (gb, b))
+    assert {n.id for n in model.list_notebooks(a)} == {n.id for n in model.list_notebooks(b)} == {nb_id, gone.id}
+
+
 def test_a_disk_that_is_full_in_the_middle_of_a_merge(tmp):
     """A small disk of its own (a user namespace may have one), with a little more room each time until the merge fits."""
     code = "import os, sys\nsys.path[:0] = [%r, %r]\n%s" % (NOTES, HERE, FULL)

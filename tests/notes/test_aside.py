@@ -457,6 +457,24 @@ def test_d_a_picture_stays_with_the_password_that_stays(tmp):
             assert len(pictures) == (2 if how == "copied" else 1) and all(nb.asset_bytes(i["asset"]) == b"a picture" * 99 for i in pictures), how
 
 
+def test_d_a_picture_added_in_the_moment_the_password_goes(tmp):
+    """Sealed here, not saved with its page yet, as the news comes that there is no password any more."""
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    a.nb().encrypt("words one")
+    sync_all(a, b)
+    w = Window(b.nb("words one"), b.git)
+    a.nb("words one").decrypt()
+    a.go()
+    assert b.git.pull()["ok"]
+    w.write(pid, picture(w.nb))
+    assert w.save_now() and not w.nb.encrypted
+    sync_all(b, a)
+    for c in (a, b):
+        nb = c.nb()
+        assert nb.asset_bytes(nb.page(pid)["items"][0]["asset"]) == b"a picture" * 99
+
+
 # ------------------------------------------------------------- 5, 6, 9, 10 --
 def readable(folder, *words):
     return subprocess.run(["grep", "-rlE", "|".join(words), "--exclude-dir=.git", "."], cwd=folder, capture_output=True, text=True).stdout.split()
@@ -626,3 +644,30 @@ def test_the_window_waits_for_moments_only(tmp):
     assert all({"by a", "by b"} <= {i["id"] for i in w.nb.page(p)["items"]} for p in a.nb().page_ids)
 
 
+
+
+def test_a_notebook_deleted_there_comes_back_with_its_pictures(tmp):
+    """It is open here, and somebody writes on in it: its pages were in memory, its pictures were gone."""
+    a, b = pair(tmp)
+    nb = a.nb()
+    pid = nb.page_ids[0]
+    a.add(nb, pid, picture(nb))
+    a.go()
+    w = Window(a.nb(), a.git)
+    w.syncer = types_of(a)
+    b.go()
+    nb = b.nb()
+    new = nb.add_page(items=[picture(nb, "new", b"another" * 99)])
+    b.go()
+    a.git.on_changed = w._files_changed
+    a.go()
+    shutil.rmtree(b.path)
+    sync_all(b, a)
+    assert not os.path.exists(a.path) and w.nb.page_ids == [pid, new]
+    w.write(pid, stroke("mine"))
+    assert w.save_now()
+    sync_all(a, b)
+    for c in (a, b):
+        nb = c.nb()
+        assert c.words() == ["mine", "new", "pic"]
+        assert all(nb.asset_bytes(i["asset"]) for p in nb.page_ids for i in nb.page(p)["items"] if i["type"] == "image")
