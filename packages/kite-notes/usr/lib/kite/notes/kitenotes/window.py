@@ -2014,9 +2014,12 @@ class NotesWindow(kiteui.Window):
                 error = "That is not the password it has there."
         if nb is self.nb and not self.save_now():
             return False
-        done, key = self._try("Couldn't put the passwords together", lambda: nb.join(twice["theirs"], key, twice["keep"]), nb)
+        done, key = self._try("Couldn't put the passwords together",
+                              # (the password may have been taken off here since the question came up: then it is none any more)
+                              lambda: nb.join(twice["theirs"], key, twice["keep"]) if nb.encrypted else None, nb)
         if done:
-            self.keys[nb.id] = key
+            if key:
+                self.keys[nb.id] = key
             self.syncer.saved([nb.path], self._message_for(nb, "one password"))
             self.syncer.sync_now()
         return False

@@ -331,6 +331,18 @@ def test_a_two_passwords_wait_until_both_are_known(tmp):
         assert "by words" not in git(c.folder, "log", "-p", "-3", "--", c.path), "it never lay in git readable on the way"
 
 
+def test_a_a_question_that_nobody_needs_any_more(tmp):
+    """The password is taken off here while the question about the other one is open."""
+    a, b, _pid = two_passwords(tmp)
+    b.go()
+    twice = b.git.status()["passwords"]
+    b.nb("words two").decrypt()
+    b.git.status = lambda: {"passwords": twice}
+    put_together(b, "words two", "words one")
+    sync_all(b, a)
+    assert b.words("words one") == ["by words one", "by words two", "old", "pone", "ptwo"]
+
+
 def test_a_ended_at_each_step_of_a_pull_with_two_passwords(tmp):
     lib = library(tmp)
     if lib is None:
