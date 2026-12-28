@@ -243,7 +243,7 @@ def cut_and_go_on(tmp, make, battery):
             ga, gb = sync.Git(a), sync.Git(b)
             case.ours = {"old", "mine"}
             if rnd.random() < .7:                   # Notes is opened (Syncer does this first) and written in, before it syncs
-                ga.cut.finish(0)
+                assert ga.cut.finish(sync.START_WAIT) is None
                 nb = model.open_notebook(os.path.join(a, case.id))
                 nb.page(case.pid)["items"].append(stroke("after"))
                 nb.save_page(case.pid)

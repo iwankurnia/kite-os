@@ -23,11 +23,43 @@ Run: shell tests 5,023 passed; all films at 125 % with 447 checks; the sanitiser
 - **The socket** keeps up to 4 MB for a client that does not read, then ends its connection; the shell's `Watch` makes a new one, as before.
 - **No ring for keyboard shortcuts still:** Wayfire's command plug-in starts them. It would take a signal from its `run()` and a look-up of which commands are apps: a patch and some 40 lines.
 
-## The phone's other lessons, not mended here (docs/desktop-lessons there)
-What can lose work, all in Notes with git (kite-notes, small to medium, the phone's `model.py`, `sync.py` and `window.py` have it; they build on each other, so take them together):
-1. A pull that comes in while Notes saves: the other computer's new pages leave `notebook.json`; a password it has just put on is lost with them, and those pages can never be opened again (audit-new.md).
-2. Git's merge over a page that Notes has saved in the same moment: 14 of 80 strokes in their storm (audit-new.md).
-3. Other paper, or a password, put on a page just merged: the other computer's strokes are gone (audit-last.md).
-4. Notes ended while git works: it never syncs again until somebody deletes git's locks; 73 of 140 (audit-last.md).
+## The faults that lose work: Notes with git, and Files' Restore (branch claude/notes-26)
+All in kite-notes and kite-shell (`kitefiles/trash.py`); no new dependency, no new file on the disk but two small ones in `.git`. The phone's `model.py`, `sync.py` and `window.py` were read and used as a pattern, not copied: here a save is written by the window itself, so its thread that writes aside, its `guard` and its page heads are not needed.
 
-Not as serious: Restore from the trash to another drive fails and leaves a hidden copy (audit-new.md); no login keyring on a new account's first day, Eject's error without the program `eject`, printers named `.local`, files by Bluetooth never arrive, Battery saver may outlast the charger (services.md); an input method's deletions (enhance.md 1); an open Settings window not brought forward by a busy compositor (slow.md).
+| Fault | Mend | The test that fails without it |
+|---|---|---|
+| A pull while Notes saves: the other computer's pages leave `notebook.json`, its new password with them | A `Notebook` knows which state of each file it has read (`own_mark`, `marks`) and writes over no other (`Changed`). In the window everything that writes goes through `_with_news()`: what came is taken first | `test_saving.py`; the old code fails 15 of its tests |
+| Git's merge over a page saved in the same moment | `sync.Files`: git's turn or the window's. A save that is due while git merges comes back after 0.2 s, so the pen does not stop | `test_storm.py`: the old code loses 25 to 37 of 120 strokes |
+| Other paper, or a password, over a page just merged | the same `_with_news()`: it looks at all pages, not only those written on | `test_strokes_that_a_pull_has_just_brought_are_not_written_away` |
+| Never syncs again after Notes was ended while git worked | `sync.Cut` and the file `kite-notes-work`: only what Notes had begun is brought to its end | `test_cuts.py` |
+| Restore from the Trash to another drive | copied beside its place in a folder that says "not finished", then named; the original goes last | `test_put_back_to_another_drive`, `test_what_cannot_go_back_...` |
+
+### What the phone's solution did not cover (worth taking back there)
+- **Two new passwords** (one on each computer, before they sync): the merge took one computer's settings and the other's pages. Nobody could ever open those again. Now it is no merge: both go on, and the sync line says that the password has to be removed on one of them.
+- **A password taken off here while the other computer writes:** what that one had sealed was left without its password. It stays on now, until it is taken off once more.
+- **A half merge that had already lost its conflict** was committed at the next start, with one side's file only: `git merge --abort` clears the index first and MERGE_HEAD last. A merge that was cut is never committed now, always taken back and made anew.
+- **What the half merge had deleted, or taken away to write it anew**, was committed as deleted here. It is put back, and before the window opens (`Syncer._before_anybody_writes`): on a page that was missing just then, the window began an empty one.
+- **The person's own files in the repository** (not notes) were left half merged: git then refuses every merge for "changes not committed".
+- **MERGE_HEAD or ORIG_HEAD empty** after a power cut. **A full disk in the middle of a merge** (tried with a disk of 24 MB, with 0 to 900 KB free): half files stay known until there is room to put them back.
+- **Between looking for a living git and deleting its lock** another git could begin: the locks are listed first, so a lock without a git was there before. Also seen: git in another worktree, `sudo git`, programs that hold the lock under another name.
+- **Locks from Notes up to 1.1.10** say nothing of who made them. They go when they are older than this start of the computer and the folder is on a disk of its own.
+- **A git that outlives Notes** (closed or killed in the middle of a merge) keeps its turn: it holds the lock file, too.
+- **Saved and never committed** (ended in between): the next pull commits it, also a new or a deleted notebook.
+- **A page written on here and deleted there**, and **a notebook deleted there and written on here**: the page stays, and the notebook comes back with all its pages, not only the one.
+- **`core.fsync=all` alone** makes a first commit of 1,500 pages take 18 s, with a limit of 20: a slow disk would never have finished. With `core.fsyncMethod=batch` 3.5 s.
+
+### How it was tried
+- **At every step:** `tests/notes/cut.c` counts each file that Notes, git and the merge driver make, write, rename or delete, and ends them all at the n-th, in the middle of a write. @@CUTS@@
+- **An empty battery** also empties, halves or zeroes what nobody had waited for the disk to have.
+- **The storm:** two copies of the window's own code, real git without a pause, strokes, rubbing out, pages, paper, order, passwords. @@STORM@@
+- The real window in cage (`tests/notes-ui/run.sh`): 121 checks. The old and the new Notes by turns on one repository, plain and with three passwords: nothing lost by the new one.
+- `tests/test-notes.sh` takes some steps and a short storm; `KITE_CUTS=all` and `KITE_STORM=2000` all of it. The steps need a C compiler with libc's headers: in the container.
+
+### What to know
+- 1,500 pages: a save 60 ms, a look at all files 7 ms, a merge some 150 ms for each page that both computers changed. A password on so many pages takes 25 s in which the window stands, as before.
+- Costs: no timer while idle; a commit waits for the disk (some 40 ms, in the thread that syncs).
+- **Both computers need the new version** for the two password faults: the merge is made by whichever pulls.
+- **Not covered:** a server that is only a folder (a stick, a network drive) and was cut off itself keeps git's lock there; pictures of a notebook deleted on the other computer while it is open here come back only with the merge of git's, not when Notes writes the pages anew; somebody's own `git pull` in a terminal does not wait its turn (seen at the last moment before the new file gets its name, some microseconds remain); a real power cut on a real disk.
+
+## The phone's other lessons, not mended here (docs/desktop-lessons there)
+No login keyring on a new account's first day, Eject's error without the program `eject`, printers named `.local`, files by Bluetooth never arrive, Battery saver may outlast the charger (services.md); an input method's deletions (enhance.md 1); an open Settings window not brought forward by a busy compositor (slow.md).

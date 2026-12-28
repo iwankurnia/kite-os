@@ -59,6 +59,7 @@ PUSH_DELAY = 30                     # seconds after the last save
 LOCAL_TIMEOUT = 20                  # seconds for a git command on this computer
 NETWORK_TIMEOUT = 60                # seconds for one that talks to the server
 MERGE_TIMEOUT = 300                 # seconds for a merge (some 100 ms for each page that both computers changed) or a commit
+START_WAIT = 1                      # seconds the window waits for a git that outlived the last one (after a crash only)
 LOCK_WAIT = 20                      # seconds the command line waits for another git command
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1199,7 +1200,7 @@ class Syncer:
             lock = RepoLock(self.git)
             try:
                 if lock.acquire(timeout=0):
-                    self.git.cut.finish(wait=0)
+                    self.git.cut.finish(START_WAIT)
             except Exception as exc:    # noqa: BLE001  (the worker tries again, and says so)
                 print("kite-notes: %s" % exc)
             finally:
