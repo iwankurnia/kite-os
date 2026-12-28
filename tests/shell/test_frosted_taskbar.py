@@ -133,6 +133,30 @@ def test_the_compositor_gets_the_modes_glass():
             assert 'load_option("blur/%s")' % option in patch
 
 
+def test_the_shader_adds_the_colour_and_spares_the_shadows():
+    """`through` above is what these lines of the patch do; without a screen nothing else sees them."""
+    patch = read(os.path.join(REPO, "patches", "wayfire", "44-glass-shows-the-colour-behind-it.patch"))
+    assert "+    gl_FragColor = wp + (1.0 - wp.a) * c + vec4(tint, 0.0);" in patch
+    assert "+        through *= clamp((wp.a - 0.5) * 4.0, 0.0, 1.0);" in patch
+    assert "+        tint = through * glass.y * colour_at(bp.rgb, glass.x);" in patch
+
+
+def test_an_account_from_before_gets_its_theme_made_again():
+    """Up to 2026.12.26 (look3) mixed mode's copies had dark title bars."""
+    accent = read(os.path.join(REPO, "packages", "kite-shell", "usr", "lib", "kite", "desktop", "kite-accent"))
+    assert 'LOOK = "look4"' in accent
+
+
+def test_quick_settings_tiles_let_the_glass_through():
+    """Windows' are white at about 70 % in light mode and 6 % in dark (measured)."""
+    for sheet, low, high in (("shell.css", 0.6, 0.8), ("shell-dark.css", 0.04, 0.08)):
+        for name in ("quick_tile", "quick_tile_bottom"):
+            value = css_colour(os.path.join(SHARE, sheet), name)
+            assert value.startswith("alpha(") and low <= float(value.rstrip(")").split(",")[1]) <= high, (sheet, name, value)
+    face = re.search(r"\.kite-quick \.tile-face \{([^}]*)\}", read(os.path.join(SHARE, "shell.css"))).group(1)
+    assert "background-color: transparent;" in face and "@quick_tile, @quick_tile_bottom" in face
+
+
 def test_glass_edge_in_both_modes():
     """Owner: "a thin top border like glass edge"; since 2026-12-28 Windows
     11's: one line, 19 % black or 15.5 % white, and nothing bright under it."""

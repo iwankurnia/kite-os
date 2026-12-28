@@ -151,6 +151,40 @@ def next_picture(pictures, current):
         return pictures[0]
 
 
+def slide_file():
+    """Where the shell writes which slide is up, for the apps' title bars (kiteshell.mica)."""
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "kite", "slide")
+
+
+def slide_now(choices):
+    """The slideshow's picture as the shell last wrote it down, or None."""
+    if not slideshow_settings(choices)[1]:
+        return None
+    try:
+        with open(slide_file(), encoding="utf-8", errors="surrogateescape") as f:
+            path = f.read()
+    except OSError:
+        return None
+    return path if os.path.isfile(path) else None
+
+
+def note_slide(path):
+    """PATH is the slide that is up now; None: there is no slideshow."""
+    file = slide_file()
+    try:
+        if path is None:
+            os.unlink(file)
+            return
+        os.makedirs(os.path.dirname(file), mode=0o700, exist_ok=True)
+        with open(file + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(path)
+        os.replace(file + ".new", file)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print("kiteshell.wallpaper: %s" % e)
+
+
 def slideshow_settings(choices):
     """(folder, minutes) from shell.ini's choices; minutes 0: no slideshow."""
     folder = (choices or {}).get("slideshow_folder") or ""
@@ -436,11 +470,13 @@ class Wallpaper:
             if self.slide is not None:
                 self.slide = None
                 self.redraw()
+            note_slide(None)
             return
         pictures = slideshow_pictures(folder)
         if self.slide not in pictures:
             self.slide = self.path if self.path in pictures else (pictures[0] if pictures else None)
             self.redraw()
+        note_slide(self.slide)
         if os.path.exists(POWER_STATE):
             try:
                 self.power_monitor = Gio.File.new_for_path(POWER_STATE).monitor_file(Gio.FileMonitorFlags.NONE, None)
@@ -515,6 +551,7 @@ class Wallpaper:
         nxt = next_picture(slideshow_pictures(folder), self.slide) if minutes else None
         if nxt and nxt != self.slide:
             self.slide = nxt
+            note_slide(nxt)
             self.redraw()
         self.arm_slideshow()
         return False

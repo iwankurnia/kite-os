@@ -43,12 +43,16 @@ WORK_HEIGHT rows high, blurred with the lock screen's Gaussian (three box
 blurs, kitelock.wallpaper.blur) and a touch more colour, kept in memory and
 in ~/.cache/kite/mica-<key>-<W>x<H>.png. It is made once per picture and
 screen size, in a thread (about 0.3 s on the Chromebook; the column shows its
-plain tint meanwhile), and only read afterwards. A slideshow's current picture is the shell's own:
-Mica shows the slideshow's starting picture (desktop.json's).
+plain tint meanwhile), and only read afterwards; the picture before it stays up until then. A
+slideshow's current picture is written down by the shell (wallpaper.note_slide).
+watch(CALLBACK) tells when the desktop shows another picture; a Follow does so
+while its window has the focus.
 
 Costs: nothing while the window is unmapped; while it is mapped one IPC
 connection, read only when the compositor sends a window event (a Python
-wake per event), and one scaled paint of a small picture per redraw.
+wake per event), and one scaled paint of a small picture per redraw. The
+wallpaper is watched by inotify on three files, only while somebody asks. A
+slide costs 0.22 s of a processor for each lightness that is on the screen.
 """
 import hashlib
 import os
@@ -58,6 +62,7 @@ SIGMA = 0.03                # the blur's sigma, of the screen height
 SATURATION = 1.2            # a touch more colour, as acrylic and the compositor's blur
 VERSION = 2                 # part of the cache key
 PREFIX = "mica-"
+KEPT = 40                   # pictures in the cache folder; a slideshow would fill it
 BACKDROP = (0.11, 0.16, 0.23)   # round a picture that does not fill the screen
 # An app's title bar and side column (kiteui) as Windows 11's Mica, worked out from
 # Settings on Windows 11 26H2 (owner, 2026-12-28): the wallpaper's colour at one
@@ -79,11 +84,77 @@ def picture_for(output_name):
         choices = shellconf.values()
     except Exception:
         choices = {}
-    fallback = wallpaper.wallpaper_path()
+    fallback = wallpaper.slide_now(choices) or wallpaper.wallpaper_path()
     if not os.path.isfile(fallback):
         fallback = wallpaper.DEFAULT
     return (wallpaper.screen_picture(choices, output_name, fallback),
             wallpaper.fit_mode(choices, output_name))
+
+
+def _shown():
+    """All that decides which picture is up."""
+    from . import shellconf, wallpaper
+    choices = shellconf.read()
+    return (wallpaper.wallpaper_path(), wallpaper.slide_now(choices),
+            sorted(i for i in choices.items() if i[0].startswith((wallpaper.SCREEN_KEY, "slideshow_"))))
+
+
+class _Watch:
+    """inotify on the files that say which picture is up, while anybody listens."""
+
+    def __init__(self):
+        self.callbacks, self.monitors, self.shown = [], [], None
+
+    def start(self):
+        from gi.repository import Gio, GLib
+        from . import shellconf, wallpaper
+        self.shown = _shown()
+        for path in (wallpaper.config_path(), shellconf.path(), wallpaper.slide_file()):
+            try:
+                monitor = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            except GLib.Error as e:
+                print("kiteshell.mica: %s" % e.message)
+                continue
+            monitor.connect("changed", self.on_changed)
+            self.monitors.append(monitor)
+
+    def stop(self):
+        for monitor in self.monitors:
+            monitor.cancel()
+        self.monitors = []
+
+    def on_changed(self, _monitor, _file, _other, event):
+        from gi.repository import Gio
+        if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.DELETED,
+                         Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED):
+            return                              # (a file that is being written says nothing yet)
+        shown = _shown()
+        if shown == self.shown:
+            return
+        self.shown = shown
+        for callback in list(self.callbacks):
+            try:
+                callback()
+            except Exception as e:              # one window must not stop the others
+                print("kiteshell.mica: %s" % e)
+
+
+_watch = _Watch()
+
+
+def watch(callback):
+    """CALLBACK() in the main loop when the desktop shows another picture."""
+    if callback not in _watch.callbacks:
+        _watch.callbacks.append(callback)
+        if len(_watch.callbacks) == 1:
+            _watch.start()
+
+
+def unwatch(callback):
+    if callback in _watch.callbacks:
+        _watch.callbacks.remove(callback)
+        if not _watch.callbacks:
+            _watch.stop()
 
 
 def picture_key(path, mode):
@@ -195,11 +266,12 @@ def make(path, mode, width, height, scheme=None):
     return cairo.ImageSurface.create_for_data(bytearray(data), cairo.FORMAT_RGB24, sw, sh, sw * 4)
 
 
-def frosted(output_name, width, height, ready=None, scheme=None):
+def frosted(output_name, width, height, ready=None, scheme=None, old=False):
     """The frosted picture of output OUTPUT_NAME (WIDTH x HEIGHT logical px):
     (small surface, WIDTH, HEIGHT), from memory or the cache. When it has to
-    be made it is made in a thread and this returns None; READY() is called
-    in the main loop once it is there. SCHEME: as for make()."""
+    be made it is made in a thread and this returns None (OLD: the one before
+    it, if there is one); READY() is called in the main loop once it is there.
+    SCHEME: as for make()."""
     import cairo
     path, mode = picture_for(output_name)
     key = picture_key(path, mode) + ("-" + scheme if scheme else "")
@@ -213,11 +285,12 @@ def frosted(output_name, width, height, ready=None, scheme=None):
         surface = None
     if surface is not None:
         return _keep(key, width, height, surface)
+    before = next((v for k, v in _frosted.items() if k[1:] == (width, height) and _kind(k[0]) == _kind(key)), None) if old else None
     waiting = _making.get((key, width, height))
     if waiting is not None:
-        if ready is not None and ready not in waiting:
+        if ready is not None:           # (never "not in": PyGObject says that two widgets' queue_draw are equal)
             waiting.append(ready)
-        return None
+        return before
     _making[(key, width, height)] = [ready] if ready is not None else []
 
     def work():
@@ -225,8 +298,10 @@ def frosted(output_name, width, height, ready=None, scheme=None):
         if surface is not None:
             try:
                 os.makedirs(os.path.dirname(file), exist_ok=True)
-                surface.write_to_png(file + ".tmp")
-                os.replace(file + ".tmp", file)
+                part = "%s.%d.tmp" % (file, os.getpid())
+                surface.write_to_png(part)
+                os.replace(part, file)
+                _tidy(os.path.dirname(file))
             except OSError:
                 pass
         from gi.repository import GLib
@@ -244,12 +319,23 @@ def frosted(output_name, width, height, ready=None, scheme=None):
         return False
     import threading
     threading.Thread(target=work, name="kite-mica", daemon=True).start()
-    return None
+    return before
+
+
+def _tidy(folder):
+    """The oldest pictures beyond KEPT go."""
+    with os.scandir(folder) as entries:
+        found = sorted((e.stat().st_mtime, e.path) for e in entries if e.name.startswith(PREFIX))
+    for _time, path in found[:-KEPT]:
+        os.unlink(path)
+
+
+def _kind(key):
+    return key.partition("-")[2]
 
 
 def _keep(key, width, height, surface):
-    kind = key.partition("-")[2]
-    for old in [k for k in _frosted if k[1:] == (width, height) and k[0].partition("-")[2] == kind]:
+    for old in [k for k in _frosted if k[1:] == (width, height) and _kind(k[0]) == _kind(key)]:
         del _frosted[old]                    # one picture per screen size (and lightness) in memory
     _frosted[(key, width, height)] = (surface, width, height)
     return _frosted[(key, width, height)]
@@ -284,9 +370,14 @@ class Follow:
             self.watch = wf.Watch(self.on_event, EVENTS, again=self.refresh)
         if self.drag_watch is None:
             self.drag_watch = wf.Watch(self.on_drag, method=DRAG_WATCH, again=self.drag_again)
+        watch(self.new_picture)
         if self.output is not None and self.changed is not None:
             self.changed()       # what was painted before its place was known has no wallpaper in it
         return False
+
+    def new_picture(self):
+        if self.changed is not None:
+            self.changed()
 
     def drag_again(self):
         """The drag's end may have been lost with the old connection."""
@@ -300,9 +391,11 @@ class Follow:
         if self.watch is not None:
             self.watch.close()
             self.watch = None
+        unwatch(self.new_picture)       # (without the focus it shows no wallpaper; start() paints it anew)
         return False
 
     def stop(self):
+        unwatch(self.new_picture)
         for name in ("watch", "drag_watch"):
             watch = getattr(self, name)
             if watch is not None:
@@ -439,7 +532,7 @@ def paint(cr, widget, follow, scheme=None):
     corner = window_corner(toplevel)
     spot = (spot[0] - corner[0], spot[1] - corner[1])
     name, width, height = follow.output
-    found = frosted(name, width, height, ready=widget.queue_draw, scheme=scheme)
+    found = frosted(name, width, height, ready=widget.queue_draw, scheme=scheme, old=True)
     if found is None:
         return False
     surface, sw_logical, _sh = found
@@ -481,7 +574,7 @@ def paint_at(cr, widget, monitor, x, y, alpha=1.0):
     if output is None or alpha <= 0:
         return False
     name, width, height = output
-    found = frosted(name, width, height, ready=widget.queue_draw)
+    found = frosted(name, width, height, ready=widget.queue_draw, old=True)
     if found is None:
         return False
     surface, sw_logical, _sh = found
