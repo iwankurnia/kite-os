@@ -114,17 +114,18 @@ def _git_env():
     return env
 
 
-def _run(args, cwd, env=None, timeout=LOCAL_TIMEOUT, config=(), raw=False):
+def _run(args, cwd, env=None, timeout=LOCAL_TIMEOUT, config=(), raw=False, keep=()):
     """Run git; (returncode, stdout, stderr). returncode None: it took
     longer than timeout and was stopped (with anything it started, such as
-    ssh); -1: git could not be run at all. RAW: stdout as bytes."""
+    ssh); -1: git could not be run at all. RAW: stdout as bytes. KEEP: open
+    files that it holds, too."""
     cmd = ["git"]
     for item in config:
         cmd += ["-c", item]
     cmd += list(args)
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, env=env or _git_env(), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, pass_fds=keep)
     except OSError as exc:
         return -1, b"" if raw else "", "git could not be run: %s" % exc
     try:
@@ -285,11 +286,13 @@ class Files:
     saved in that moment was gone, and at the next save it counted as deleted
     by the other computer. An flock on .git/kite-notes-files.lock, as the push
     process that a closed window leaves behind merges, too; and for the
-    threads of this one. `with files:` waits; it may be nested."""
+    threads of this one. `with files:` waits; it may be nested. A git that is
+    run meanwhile holds it as well (held()), so it still has its turn when
+    Notes ends before it."""
 
     def __init__(self, gitdir):
         self.path = os.path.join(gitdir, "kite-notes-files.lock") if gitdir else None
-        self.turn, self.depth, self.fd = threading.RLock(), 0, None
+        self.turn, self.depth, self.fd, self.whose = threading.RLock(), 0, None, None
 
     def take(self, wait=True):
         if not self.turn.acquire(blocking=wait):
@@ -305,7 +308,12 @@ class Files:
             except OSError:
                 pass                    # (a full disk, a folder without locks: at least among our own threads)
         self.depth += 1
+        self.whose = threading.get_ident()
         return True
+
+    def held(self):
+        """The open lock file, as a tuple, while this thread has its turn."""
+        return (self.fd,) if self.whose == threading.get_ident() and self.fd is not None else ()
 
     def _let_go(self):
         if self.fd is not None:
@@ -315,6 +323,7 @@ class Files:
     def leave(self):
         self.depth -= 1
         if self.depth == 0:
+            self.whose = None
             self._let_go()
         self.turn.release()
 
@@ -435,12 +444,13 @@ class Cut:
                 continue                # it has ended
         return False
 
-    def finish(self):
-        """-> why it has to wait, or None. What is known of the cut stays until all is done: whoever went on would write over it."""
+    def finish(self, wait=LOCK_WAIT):
+        """-> why it has to wait (after WAIT seconds), or None. What is known of the cut stays until all is done: whoever went on
+        would write over it."""
         locks, ours = self._locks(), self.there()       # before the look for a living git: a lock with none was left behind
         if not ours and not locks:
             return None
-        end = time.monotonic() + (LOCK_WAIT if ours else 0)
+        end = time.monotonic() + (wait if ours else 0)
         while self._somebody_works(locks):              # one that outlived the window may still come to its end
             if time.monotonic() >= end:
                 return "Waiting: another git program is busy in this folder" if ours else None
@@ -586,7 +596,8 @@ class Cut:
         for name, (was, blob) in names.items():
             path = os.path.join(git.root, name)
             if not os.path.lexists(path):
-                back = blob is None and not done or done and _notes_kind(name) == "page" and self._listed(path)
+                # (deleted by the merge, or taken away to be written anew; or it came to its end and the disk has not)
+                back = was.strip("0") != "" if not done else _notes_kind(name) == "page" and self._listed(path)
             elif blob is None or name not in there or os.path.islink(path) or there[name] == (blob if done else was):
                 back = False            # as it should be, or not for us
             else:                       # (Notes itself never writes half a file)
@@ -645,7 +656,7 @@ class Git:
         self.error = None
         self.on_changed = None
         self.state = "local" if self.root is None else "idle"
-        self.gitdir = ""
+        self.gitdir, self.files = "", Files(None)
         if self.root:
             self.gitdir = self._out(["rev-parse", "--absolute-git-dir"])
             ssh = self._out(["config", "--get", "core.sshCommand"])
@@ -663,8 +674,9 @@ class Git:
         there before it started."""
         lock = os.path.join(self.gitdir, "index.lock") if self.gitdir else None
         lock_before = bool(lock) and os.path.exists(lock)
-        rc, out, err = _run(args, cwd=self.root, env=self.env, timeout=timeout,
-                            config=list(SAFE_CONFIG) + list(config), raw=raw)
+        keep = self.files.held()        # (then no tidying up by git, which goes on alone for minutes)
+        rc, out, err = _run(args, cwd=self.root, env=self.env, timeout=timeout, raw=raw, keep=keep,
+                            config=list(SAFE_CONFIG) + (["gc.auto=0", "maintenance.auto=false"] if keep else []) + list(config))
         if rc is None:
             self.unfinished = True      # it may have left more behind: Cut looks, before anything else is done
         if rc is None and lock and not lock_before and os.path.exists(lock):
@@ -763,7 +775,7 @@ class Git:
         """Before anything is changed: why Notes has to wait, or None."""
         if self.working:                # (a push that pulls)
             return self.busy()
-        return self.cut.finish() or self.busy()
+        return self.cut.finish(LOCK_WAIT) or self.busy()
 
     @contextlib.contextmanager
     def _at_work(self, merging=""):
@@ -1168,6 +1180,7 @@ class Syncer:
         if not self.git.is_repo:
             GLib.idle_add(self._deliver, dict(self.status))
             return
+        self._before_anybody_writes()
         self._op_state = None
         self.git.on_changed = lambda changed: self._report(changed, state=self._op_state)
         self._thread = threading.Thread(target=self._work, name="kite-notes-git", daemon=True)
@@ -1177,6 +1190,20 @@ class Syncer:
     @property
     def is_repo(self):
         return self.git.is_repo
+
+    def _before_anybody_writes(self):
+        """Notes was ended while git worked (and only then this takes a moment):
+        a page can be missing just now, and would be begun anew, as if all on
+        it had been rubbed out."""
+        if self.git.cut.there():
+            lock = RepoLock(self.git)
+            try:
+                if lock.acquire(timeout=0):
+                    self.git.cut.finish(wait=0)
+            except Exception as exc:    # noqa: BLE001  (the worker tries again, and says so)
+                print("kite-notes: %s" % exc)
+            finally:
+                lock.close()
 
     # -- the worker --
     def _queue(self, op):

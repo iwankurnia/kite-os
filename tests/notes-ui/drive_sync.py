@@ -47,6 +47,11 @@ def wait_for(cond, seconds=15):
     return False
 
 
+def all_sent():
+    """Everything saved is on the server ("Synced" stands there from the time before until git has begun)."""
+    return not git("status", "--porcelain", cwd=MINE) and git("rev-parse", "HEAD", cwd=MINE) == git("rev-parse", "main", cwd=BARE)
+
+
 def setup():
     os.makedirs(ROOT, exist_ok=True)
     git("init", "--bare", "-b", "main", BARE)
@@ -105,7 +110,7 @@ def scenario(win):
         check("Sync now brings the other computer's stroke onto the open page", ok)
         check("...and the stroke written here meanwhile is still there",
               any(i["id"] == unsaved for i in win.nb.page(pid)["items"]))
-        wait_for(lambda: win.sync_status.get("state") == "pushed", 20)
+        wait_for(all_sent, 20)
         pump(500)
         subprocess.run(["grim", os.path.join(OUT, "20-synced.png")])
         git("pull", cwd=OTHER)
@@ -117,7 +122,7 @@ def scenario(win):
         win.keys[enb.id] = enb.codec.key
         win.syncer.saved([enb.path], "Notes: new")
         win.open_notebook(model.open_notebook(enb.path))
-        wait_for(lambda: win.sync_status.get("state") == "pushed", 20)
+        wait_for(all_sent, 20)
         epid = win.nb.page_ids[0]
         git("pull", cwd=OTHER)
         o = model.open_notebook(os.path.join(OTHER, enb.id))
@@ -140,7 +145,7 @@ def scenario(win):
         c._end("pointer", x2 + 180, y2 + 90)
         written = win.nb.page(epid)["items"][-1]["id"]
         win.sync_now()
-        wait_for(lambda: win.sync_status.get("state") == "pushed", 20)
+        wait_for(all_sent, 20)
         git("pull", cwd=OTHER)
         o2 = model.open_notebook(os.path.join(OTHER, enb.id))
         o2.unlock("second-pass")

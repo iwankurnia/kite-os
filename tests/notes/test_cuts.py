@@ -241,18 +241,14 @@ def cut_and_go_on(tmp, make, battery):
         why = "%s, step %d of %d%s: " % (make.__name__, step, total, ", empty battery" if battery else "")
         try:
             ga, gb = sync.Git(a), sync.Git(b)
-            nb = model.open_notebook(os.path.join(a, case.id)) if rnd.random() < .5 or not battery else None
-            if nb is not None:                      # Notes is open and writes before its git thread has looked
-                nb.page(case.pid)
-                if case.pid not in nb.damaged:
-                    nb.page(case.pid)["items"].append(stroke("after"))
-                    nb.save_page(case.pid)
-                    nb.save_notebook()
-                    case.ours = {"old", "mine", "after"}
-                else:
-                    nb = None
-            if nb is None:
-                case.ours = {"old", "mine"}
+            case.ours = {"old", "mine"}
+            if rnd.random() < .7:                   # Notes is opened (Syncer does this first) and written in, before it syncs
+                ga.cut.finish(0)
+                nb = model.open_notebook(os.path.join(a, case.id))
+                nb.page(case.pid)["items"].append(stroke("after"))
+                nb.save_page(case.pid)
+                nb.save_notebook()
+                case.ours.add("after")
             if make is Conflict:
                 for _again in range(2):
                     assert ga.commit([os.path.join(a, case.id)], "y")["ok"], ga.error
@@ -371,6 +367,48 @@ def test_ended_at_each_step_of_a_save(tmp):
             else:
                 assert ["second"] in ids, (why, ids)
         assert step > 4, (what, step)
+
+
+def test_the_window_opens_after_a_cut(tmp):
+    """A page that git had just taken away to write it anew: the window began an empty one in its place."""
+    _bare, a, b, nb_id = two_computers(tmp)
+    nb = model.open_notebook(os.path.join(a, nb_id))
+    pid = nb.page_ids[0]
+    nb.page(pid)["items"].append(stroke("old"))
+    nb.save_page(pid)
+    ga, gb = sync.Git(a), sync.Git(b)
+    exchange((ga, a), (gb, b))
+    theirs = model.open_notebook(os.path.join(b, nb_id))
+    theirs.page(pid)["items"].append(stroke("theirs"))
+    theirs.save_page(pid)
+    exchange((gb, b))
+    ga._git(["fetch", "-q"])
+    write(a, ".git/" + sync.WORK, ga._out(["rev-parse", "origin/main"]) + "\n")
+    os.unlink(nb.page_path(pid))
+    syncer = sync.Syncer(a, lambda _status: None)
+    try:
+        assert [i["id"] for i in model.open_notebook(nb.path).page(pid)["items"]] == ["old"]
+    finally:
+        syncer._closed = True
+        syncer.close()
+        syncer.detached.wait()
+
+
+def test_a_merge_that_outlives_notes_keeps_its_turn(tmp):
+    """The window is killed and opened again while git still writes the files."""
+    _bare, a, _b, _nb_id = two_computers(tmp)
+    ga, other, there = sync.Git(a), sync.Git(a), os.path.join(tmp, "there")
+    git(a, "config", "alias.slow", "!touch %s; sleep 1" % there)
+    code = "import sys\nsys.path[:0] = [%r]\nfrom kitenotes import sync\ng = sync.Git(sys.argv[1])\nwith g.files:\n    g._git(['slow'])\n" % NOTES
+    it = subprocess.Popen([sys.executable, "-B", "-c", code, a])
+    while not os.path.exists(there):
+        time.sleep(.02)
+    it.kill()
+    it.wait()
+    assert not other.files.take(wait=False)
+    with ga.files:
+        assert not subprocess.run(["pgrep", "-f", there], capture_output=True).stdout
+    assert ga._git(["fetch", "-q"])[0] == 0 and ga.files.held() == ()
 
 
 # ------------------------------------------------- what is not to be touched --

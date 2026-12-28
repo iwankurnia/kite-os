@@ -671,19 +671,18 @@ class NotesWindow(kiteui.Window):
             return
         if not self.close_notebook():
             return
-        try:
-            nb.reload()
-            if nb.locked:               # its password was changed on another computer while the old one was typed
-                if not self.unlocked(nb):
-                    self.fill_library()
-                    return
-        except (OSError, ValueError):
+        there = self._read_all(nb)
+        if not there or nb.damaged:
+            with self.files:            # git may have been writing one of its files just then
+                there = self._read_all(nb)
+        # (its password may have been changed on another computer while the old one was typed)
+        if not there or nb.locked and not self.unlocked(nb):
             self.fill_library()
             return
         nb.sweep()
         self.nb = nb
         self.saved_nb = copy.deepcopy(nb.data)
-        for pid in nb.page_ids:         # every page as it is now: what a later save compares its file with
+        for pid in nb.page_ids:
             nb.page(pid)
         self.thumbs = {}
         self.prefs["last"] = nb.id
@@ -702,6 +701,17 @@ class NotesWindow(kiteui.Window):
             self.syncer.pull()
         self.canvas.area.grab_focus()
         self._tell_damaged(nb)
+
+    @staticmethod
+    def _read_all(nb):
+        """NB and every page as they are now: what a later save compares its files with. False when its list of pages cannot be read."""
+        try:
+            nb.reload()
+        except (OSError, ValueError):
+            return False
+        for pid in nb.page_ids if not nb.locked else ():
+            nb.page(pid)
+        return True
 
     def _tell_damaged(self, nb):
         numbers = [str(n) for n, pid in enumerate(nb.page_ids, 1) if pid in nb.damaged]

@@ -424,3 +424,31 @@ def test_two_new_passwords_are_not_merged(tmp):
         assert model.merge_notebook(a, base, dict(a, modified=99))["encryption"] == a["encryption"]
         assert model.merge_notebook(a, dict(a, modified=99), base)["enc_title"] == a["enc_title"]
         assert "encryption" not in model.merge_notebook(a, base, a)
+
+
+def test_a_notebook_opened_while_git_writes_it(tmp):
+    """Git writes its files bit by bit: half a page, or half a list of pages, is not what there is."""
+    for name in ("notebook.json", "page"):
+        nb, pid = notebook(os.path.join(str(tmp), name), "old")
+        path = nb.own_path if name == "notebook.json" else nb.page_path(pid)
+        with open(path, encoding="utf-8") as f:
+            whole = f.read()
+        w = Window(nb)
+        w.nb, turns = None, []
+
+        class Merging:                              # its turn is over when the file is whole
+            def __enter__(self):
+                turns.append(1)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(whole)
+
+            def __exit__(self, *_why):
+                pass
+        w.files, w.prefs = Merging(), {}
+        w.side_stack = w.main_stack = w.centre = types.SimpleNamespace(set_visible_child_name=lambda _n: None)
+        w._save_prefs = w._show_mode = w._update_state = w._tell_damaged = lambda *_a: None
+        w.canvas.area = types.SimpleNamespace(grab_focus=lambda: None)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(whole[:40])
+        w.open_notebook(model.Notebook(nb.path, nb.data))
+        assert w.nb is not None and turns and not w.nb.damaged and [i["id"] for i in w.nb.page(pid)["items"]] == ["old"]
