@@ -5649,3 +5649,16 @@ Owner, the evening after 2026.12.24: "give back and reload button on the title b
 - **Decided:** two small Python programs (kite-headphones, kite-firewall-notify) stay outside the shell ("Leave them").
 - **Not tried:** anything signed in, real sleep, a real update of Brave with apps open, the Chromebook, two real screens.
 
+
+## A session that does not end, a lock screen that tries again, copies that are whole (2026-12-28, for KiteOS 2026.12.26: kite-shell 2.1.95, kite-wayfire-plugins 0.5.51, kite-wayfire 0.9.0-5+kite6)
+
+RELEASE_LINE_26
+
+Four faults the phone project found in the desktop, one of Files, and what two audits added. What was seen, why, and how it is tested: **docs/lessons/phone-faults-26.md** and **docs/lessons/audit-26.md** (F1 to F10, G1 to G3). Only what the next session needs is here.
+
+- **The session ended after the last X11 program**: wlroots 0.18 closes the file to Xwayland twice, and by the second time its number could be the X11 socket that it listens on (patch 41; an Xwayland that dies at its start is made anew). **Wayfire's IPC** keeps what a slow reader has not taken, up to 4 MB, instead of cutting it off at once (patch 42). **An X11 program's dialog** lies over its window (patch 43; DBeaver's could lie under it). The turning pointer's timer ends with the screen (F1: it woke the processor 33 times a second and could end the session).
+- **`kite-lock` has a watcher that tries again** when a page dies, hangs or is only slow; before the compositor has locked five times, afterwards without end. A page that does not answer is asked after 6 s and ended 3 s later, and **each try has more time than the last** (G1). If it cannot lock, whoever asked hears it and says so on the screen.
+- **Files**: a copy shorter than its original is a failure, and a move deletes nothing then (one that somebody shortened meanwhile is right as it is; the kernel's own file systems, whose sizes are a pretence, are left out: KERNEL_TYPES).
+- **Restore from the trash** to another drive works.
+- **Open, low**: a lock page that stands still for more than about 33 s at every one of its five tries leaves the screen open, with the notification (2026.12.25 locked after 36 s; mend in 2026.12.27: let the time double). G2, G3 in audit-26.md. Black corners at the menus of X11 programs.
+- **Notes with git is not in it**: the audit found more faults that lose work (docs/lessons/audit-26-notes.md on claude/notes-26); it follows as 2026.12.27.
