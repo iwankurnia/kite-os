@@ -86,3 +86,30 @@ On the laptop that built it, `kite-os-wt/film/audit26/in`: `killgrid.py`, `fault
 **Run at the end, on the packages** (kite-wayfire +kite6 with patches to 43): the lock screen killed once at 49 moments, twice at 10 and four times at 12; it and its watcher at 11, the watcher alone at 11: 93 of 93 locked, never "covered" while open, nobody told otherwise. Of your faults: a wallpaper that hangs, seen after 10.8 s and unlocked; five that die in the request, then a sixth that works.
 PrepareForSleep on and off after 0 to 1,200 ms, and with Wayfire stopped for 3 to 34 s: locked each time (before patch 43). All films at 125 %: 532 checks. The sanitiser over the new scenes, X11 programs, hostile and the crowd: 108 checks, one failed: 26 wake-ups/s in the dark, once in 20 rounds of that scene, with builds and a desk beside it; not seen again in 17 more, so the
 scene measures a second time now. Shell tests: 5,070 passed; `test_cast_engine` failed under that load and passes alone. Not run: the twice-killed rounds with the sanitiser's build, a real sleep, real screens.
+
+# Second look (28 December 2026, at 48c01e4a, packages of 7b0cc1ae)
+
+The auditor of the first part again, on desks and with the sanitiser's build. Nothing mended here.
+**Verdict: one thing to mend first, G1: a line in `kite-lock`. F1 to F10 are mended as said, and with G1 it can be released.**
+
+**G1. MEDIUM, NEW. A lock page that is slow, not hung, is ended too soon: the screen stays open where 2026.12.25 locked it, or stays blank for ever.**
+- It is ended when it does not answer for 9 s after "asked" (6 + 3). Between "asked" and its main loop it makes its windows and asks the system bus, and answers nobody. With 14 s of standing there (`fault slow=14`): **open after 54.6 s, five pages ended, exit 1 with the notification; 2026.12.25 locked after 15.2 s.** The same with 35 s.
+- When the compositor has locked already the times grow, but only up to four times: a page that stands for 20 s is seen at the third try (46.7 s), one that stands for 35 s never (seven tries in 130 s, and the tries have no end). That is how somebody with the right password is shut out.
+- How likely: the page run 10, 30, 60 and 100 times slower than here (stopped and let go in turns) locked each time, after 9.5, 16.9, 54 and 65 s. So it takes a standstill, not a slow processor: a small computer that swaps, a disk that wakes up, a system bus that does not answer.
+- Cause: `kite-lock:494`, `limit *= min(restarts + 1, 4) if ever_locked else 1`.
+- Mend: `limit *= restarts + 1`, always and without an upper end. Five pages then have 9, 15, 21, 27 and 33 s before the lock (still within WAIT), and a locked screen gets its page at some time however slow it is.
+
+**G2. LOW (OLD). The watcher outlives its compositor.** When that dies while the screen is locked, a new page is tried every 10 s for ever, at 5 % of a processor; on the same names the next session was locked by it 2.8 s after its start (the right password opens it). Mend: leave when the compositor that locked is gone (its process, from the socket).
+
+**G3. LOW. Page, watcher and both processes of kite-powerd killed at once: blank for ever,** Super+L and Ctrl+Alt+Delete do nothing. (With the inner kite-powerd only: back after 2 s.) Before, a page went on without its watcher and kite-powerd; now it ends with the watcher. It takes a `killall -9 python3`. Nothing starts kite-powerd again when its outer process is gone.
+
+**The questions**
+1. The rounds: the page killed once at 22 moments, with its watcher at 15, the watcher at 15, four in a row at 6, the page stopped (not killed) at 5: 63 of 63 locked, unlocked with the right password, never "covered" while open, no false word. F2 seen after 10.9 s; F3 with seven deaths, then unlocked; F3 for ever: covered, tried on.
+   Ctrl+Alt+Delete in eight states (asked, held, picture, between two pages, a page stopped later): a new page 3.5 to 11 s after the press, unlocked each time. A page that answers is never ended. The tries for ever cost 0.05 of a processor; the computer's own sleep is not held up by them.
+2. F1 under the sanitiser: 12 rounds of the first scene, seed 9206 again, 11 seeds of the storm (9401 to 9411), 48 rounds of a new one with the ring, the dark and another cursor size at random moments: nothing. **The 26 wake-ups are the measuring:** once in 171 rounds on the packed build 41/s were seen, and in the five looks right after it 0, 0, 0, 1, 0. The old fault stays at 33/s.
+3. Patch 43: 33 of 33 checks: a dialog of a dialog, a second one beside it, a menu over it, 25 of them five deep; their window chosen, moved, minimised (they go with it and come back), maximised, full screen, always on top, in Task view; another program over all and closed again; a dialog mapped before its window, two that are each other's parent, a window that goes before its dialog; the
+   keyboard is in the innermost each time. Windows without a parent, and transient ones that are not modal, as before.
+4. The ten tests: each of the ten fails now without its mend, and so do those for "asked", asking the compositor, the second watcher, `uncover`, the look after 6 s, and the key in the pause. **Still nothing fails** when `screen()` does not call `die_with_the_watcher`, and when `main` does not wait for the watch lock: the tests call both by themselves.
+   Not tried: the list of `KERNEL_TYPES`.
+
+F5 again: Xwayland killed 0.05 s after its start, and the next three programs had their windows. Scripts beside the others: `cad.py`, `dead2.py`, `orphan.py`, `thr.py`, `ring3.py`, `xd.py`.
