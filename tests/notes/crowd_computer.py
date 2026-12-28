@@ -3,6 +3,7 @@
     crowd_computer.py FOLDER NAME SEED SECONDS FLAGS LEDGER
 
 FLAGS: pics, del (pages), books (made and deleted), pw (put on, changed, taken off), clock (this one's is a day ahead)."""
+import contextlib
 import json
 import os
 import random
@@ -64,7 +65,10 @@ window.kiteui.confirm = lambda *_a, **_k: True
 window.kiteui.message = lambda _w, *words, **_k: log(op="told", words=[str(x) for x in words])
 git = sync.Git(folder)
 lock = sync.RepoLock(git)
-if git.cut.there():                     # as Syncer does it before the window opens anything
+OLD = not hasattr(git, "cut")           # a Notes before 1.1.10 (crowd.py: a capital letter): without a kill, which it does not survive
+if OLD:
+    git.files = contextlib.nullcontext()
+elif git.cut.there():                     # as Syncer does it before the window opens anything
     if lock.acquire(timeout=5):
         git.cut.finish(5)
         lock.release()
@@ -113,7 +117,10 @@ def opened(nb):
     w = Writing(nb, git, keys)
     w.syncer = type("S", (), {"git": git, "saved": lambda *_a: None, "sync_now": lambda *_a: None})()
     w.folder = folder
-    w._look_for_readable()
+    if OLD:
+        w.saved_nb, w.saved_items = model.copy.deepcopy(nb.data), {p: list(nb.page(p)["items"]) for p in nb.page_ids}
+    else:
+        w._look_for_readable()
     return w
 
 

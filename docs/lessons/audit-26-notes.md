@@ -33,9 +33,12 @@ It is `tests/notes/crowd.py` now (three processes, killed with and without git, 
 - A deletion, or a new notebook, that only git's index knew when Notes was ended: no later commit thought of it, and no merge began.
 - A page was in the list and not in the commit, or deleted in the list and still a file: `git commit -- FILES` reads the files a second time. What the other computer had written on such a page was in no list any more.
 - Pages without a list, left by a cut, were in the way of the same notebook from the server for ever.
+- A page deleted while git merged went into a commit of its own, without the list that named it no more.
+- git trusts the times in its index as far as they are older than the index, in seconds: a copy of it needs its time, too, or a file written twice in one second is not seen.
+- A window with something to save wrote its former password's settings over the other computer's, when neither knew the other: every page was closed for good.
 - `git add` of version 2.47 leaves out a file in a folder it does not know, without a word, when it stands beside two things to be excluded.
 
-@@RUNS@@
+**Run:** a hundred storms in a row of three computers, everything at once, some 15 kills each: nothing lost, nothing that does not open (seeds 800 to 899; the hundred before had one question that came too late, and lost nothing). @@MORE@@
 
 ### Not covered
 A real power cut, a stick (FAT, NTFS); a computer whose Notes is older than 1.1.10 makes its merges in the old way, so all of them should get it. Git's history keeps what was once readable. A server that is only a folder and is cut off itself keeps git's lock there.
