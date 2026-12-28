@@ -8,8 +8,6 @@
  *   kite-dark.css         full dark: points the theme's colour names and
  *                         KiteOS's own (kite_*, shell_*) at these. Apps in
  *                         dark mode, the shell in dark and mixed mode.
- *   kite-chrome-dark.css  mixed mode in the apps: the header bar, title-bar
- *                         tabs and caption buttons dark, the content light.
  *   shell-dark.css        the shell's own surfaces (bar, cards, Task view).
  *
  * The accent on a dark base (kite_dark_accent, kite_dark_on_accent) is

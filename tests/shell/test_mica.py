@@ -62,6 +62,40 @@ def test_the_frost_is_even_up_to_the_edges():
             assert min(data[0::4]) >= 190, (width, height, min(data[0::4]))
 
 
+def test_title_bars_and_columns_look_as_windows_settings_does():
+    """Settings on Windows 11 26H2, in front, over one wallpaper: the title bar
+    lay over its (76, 154, 204), the side column over its (72, 56, 51)."""
+    seen = {("light", (76, 154, 204)): (0xED, 0xF5, 0xF9), ("light", (72, 56, 51)): (0xF7, 0xF1, 0xEF),
+            ("dark", (76, 154, 204)): (0x1A, 0x22, 0x27), ("dark", (72, 56, 51)): (0x22, 0x1F, 0x1E)}
+    for (scheme, (r, g, b)), want in seen.items():
+        level, opacity = mica.LEVELS[scheme]
+        blue, green, red, _x = mica.at_level(bytes((b, g, r, 255)), level)
+        made = [level * opacity + c * (1 - opacity) for c in (red, green, blue)]
+        assert max(abs(a - c) for a, c in zip(made, want)) <= 2, (scheme, made, want)
+
+
+def test_the_level_is_the_same_whatever_the_wallpaper():
+    pixels = bytes((0, 0, 0, 255, 255, 255, 255, 255, 40, 120, 200, 255, 255, 0, 0, 255))
+    for level in (32, 243):
+        out = mica.at_level(pixels, level)
+        assert len(out) == len(pixels) and out[3::4] == pixels[3::4]
+        for i in range(0, len(out), 4):
+            assert abs(0.11 * out[i] + 0.59 * out[i + 1] + 0.30 * out[i + 2] - level) <= 1.5
+        assert out[0] == out[1] == out[2] == level         # black and white have no colour to show
+
+
+def test_a_picture_per_lightness_is_kept():
+    keep = dict(mica._frosted)
+    try:
+        mica._frosted.clear()
+        for key in ("a", "a-light", "a-dark", "b-light"):
+            mica._keep(key, 100, 50, object())
+        assert {k[0] for k in mica._frosted} == {"a", "a-dark", "b-light"}     # a new wallpaper takes the old one's place
+    finally:
+        mica._frosted.clear()
+        mica._frosted.update(keep)
+
+
 def test_picture_key_follows_the_file_and_fit():
     with tempfile.NamedTemporaryFile(suffix=".jpg") as f:
         a = mica.picture_key(f.name, "fill")
@@ -147,6 +181,24 @@ def test_kite_place_reports_drags():
     assert mica.DRAG_WATCH == "kite-place/drag-watch"
 
 
+def test_a_window_is_painted_again_once_its_place_is_known():
+    """Seen on 2026-12-28: a title bar painted before the compositor had said where the
+    window is stayed plain, but for the part that was drawn again by itself."""
+    calls = []
+    f = follow_for(None, None)
+    f.changed = lambda: calls.append(f.output)
+    f.watch = f.drag_watch = object()               # no compositor here
+
+    def refresh():
+        f.output = ("eDP-1", 1536, 864)
+    f.refresh = lambda: None
+    f.start()
+    assert calls == []                              # not known yet: its map event tells
+    f.refresh = refresh
+    f.start()
+    assert calls == [("eDP-1", 1536, 864)]
+
+
 def test_pause_keeps_the_drag_reports():
     closed = []
 
@@ -182,8 +234,11 @@ def test_every_kite_window_has_mica_and_phone_uses_it():
     assert "        self._mica_setup()\n" in ui
     assert 'self.header.connect("draw", self._draw_header)' in ui
     assert "Gtk.STYLE_PROVIDER_PRIORITY_USER + 5" in ui and "headerbar.kite-header.kite-mica" in ui
-    assert "MICA_TINT = 0.90" in ui
-    # the bar's own colour: the tab row's in a tabbed window, dark in dark and mixed mode
+    # the wallpaper's colour, then the bar's own at Windows' strength; none of it with high contrast
+    assert "_paint_mica(cr, header, self, colour)" in ui and "_paint_mica(cr, widget, win, colour)" in ui
+    assert "if win.mica_now() and not _high_contrast(widget):" in ui
+    assert ".kite-window .kite-mica-side { background-color: transparent; }" in ui
+    # the bar's own colour: the tab row's in a tabbed window, dark in dark mode
     assert 'name = ("kite_dark_" if dark else "kite_") + ("tabbar" if tabbed else "page")' in ui
     # only focused or dragged (the compositor's drag takes the focus)
     assert "return f is not None and (self.is_active() or f.dragging())" in ui

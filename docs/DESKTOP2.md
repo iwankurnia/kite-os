@@ -188,7 +188,7 @@ This mode can be toggled in quick settings."
 |---|---|---|---|
 | `light` | light | light | light |
 | `dark` | dark | dark | dark (every toolkit that follows the desktop) |
-| `mixed` | dark | dark | light |
+| `mixed` | dark | light (dark until 2026-12-28: as Windows now) | light |
 
 **One way in**: `kite-shell-config mode light|dark|mixed` (also reached as
 `kite-shell-config set kite-shell theme_mode X`). It writes `[kite-shell]
@@ -207,10 +207,7 @@ says what was last applied):
   choosers, Brave's and VS Code's GTK dialogs): the theme copy. Dark mode
   writes `KiteOS-Accent-Dark-A`/`-B` from Fluent-Light's own dark sheet
   (`gtk-dark.css`) with the dark-base accent; light and mixed write
-  `KiteOS-Accent-A`/`-B`; mixed adds the dark sheet's title-bar and
-  header-bar rules (each selector list cut down to the selectors inside a
-  header bar) to the light sheet, so the title bars apps draw themselves are
-  dark and their contents light. Every copy's `gtk-dark.css` is the dark
+  `KiteOS-Accent-A`/`-B`, title bars included. Every copy's `gtk-dark.css` is the dark
   sheet; every copy defines `@kite_accent_light`, `@kite_accent_dark` and
   `@kite_on_accent_dark` (B's style sheets use them). Fluent's pictures in its
   own blue (the slider's knob, the selected row's side line) are drawn with
@@ -252,12 +249,10 @@ says what was last applied):
   names), and `kite-colours.css` beside it, written by kite-accent for
   libadwaita only (libadwaita's own named colours, which Fluent never uses):
   `accent_bg_color`/`accent_fg_color` (light-base accent and white, or in
-  dark mode the dark-base accent and black) and in mixed mode the
-  `headerbar_*` colours of the compositor's dark bar plus AdwToolbarView's
-  flat top bars. Plain GTK 4 apps (pavucontrol) take their colours and mixed
-  title bars from the theme copy, live. GTK 4.18 reads the user style sheet
+  dark mode the dark-base accent and black). Plain GTK 4 apps
+  (pavucontrol) take their colours from the theme copy, live. GTK 4.18 reads the user style sheet
   only when an app starts and knows no `@media (prefers-color-scheme)`, so a
-  running libadwaita app keeps its accent and mixed-mode title bars until it
+  running libadwaita app keeps its accent until it
   is started again (its light/dark still switches live through the portal).
   Checked in the rig: `tests/rig/out/gtk4-sheet.png`.
 

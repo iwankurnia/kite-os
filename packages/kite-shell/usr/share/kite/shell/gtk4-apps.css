@@ -4,8 +4,8 @@
  * Windows 11 caption buttons, corners, tooltips and check boxes.
  *
  * Colours are not set here: plain GTK 4 apps (pavucontrol) take them from
- * the theme copy kite-accent writes (light, dark, or light with dark title
- * bars in mixed mode; it switches live), libadwaita apps, which never read
+ * the theme copy kite-accent writes (light or dark; it switches live),
+ * libadwaita apps, which never read
  * the GTK theme, from kite-colours.css beside the account's gtk.css (also
  * kite-accent's). Everything below draws with currentColor or the theme's
  * own colours, so it fits whichever of the two is in use.

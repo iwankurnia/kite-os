@@ -262,9 +262,9 @@ messagedialog:not(.kite-own) treeview.view radio:not(:checked):not(:disabled) {
     border-color: alpha(@theme_fg_color, 0.195);
     background-color: alpha(@theme_fg_color, 0.195);
 }
-/* The caption buttons in the title bar's own text colour: in mixed mode the
- * bar is dark over a light window, and the theme's text colour (above) could
- * not be seen on it. */
+/* The caption buttons in the title bar's own text colour: an app may draw a
+ * bar darker than its window, where the theme's text colour (above) could not
+ * be seen. */
 window:not(.kite-own) headerbar button.titlebutton:not(.close),
 window:not(.kite-own) headerbar button.titlebutton.close:not(:hover):not(:active) { color: inherit; }
 window:not(.kite-own) headerbar button.titlebutton:backdrop:not(:hover) { color: alpha(currentColor, 0.45); }

@@ -56,7 +56,7 @@ button.kite-preview-zoom-label {
 button.kite-preview-zoom-label:hover { background-color: @kite_fill_hover; }
 /* The zoom is information, drawn in the colour of the bar's own words: it
  * takes whatever the title bar has (dark words on a light bar, light ones on
- * the dark bar of the mixed mode), never a fixed colour (audit 4). */
+ * a dark one), never a fixed colour (audit 4). */
 button.kite-preview-zoom-label label { color: inherit; }
 button.kite-preview-zoom-label:disabled { opacity: 0.45; }
 

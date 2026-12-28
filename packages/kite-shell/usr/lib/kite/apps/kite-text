@@ -78,7 +78,7 @@ def make_app():
 
     def current_scheme():
         """The page's colours: "kate" (light), or KiteOS's own dark scheme in
-        dark mode (not in mixed mode, where only the title bar is dark)."""
+        dark mode (not in mixed mode, where only the shell is dark)."""
         if kiteui.dark_content():
             dark = scheme_manager.get_scheme("kite-dark") or scheme_manager.get_scheme("oblivion")
             if dark is not None:

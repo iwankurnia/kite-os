@@ -207,8 +207,7 @@ APPS_CSS = os.environ.get("KITE_GTK3_APPS_CSS", "/usr/share/kite/shell/gtk-apps.
 IMPORT = '@import url("%s");' % APPS_CSS
 # GTK 4 (libadwaita too, which reads no GTK theme but does read the
 # account's gtk.css): the GTK 4 twin, and the colours kite-accent writes
-# beside gtk.css (kite-colours.css: libadwaita's accent for both modes, and
-# the dark title bars of mixed mode).
+# beside gtk.css (kite-colours.css: libadwaita's accent for both modes).
 APPS4_CSS = os.environ.get("KITE_GTK4_APPS_CSS", "/usr/share/kite/shell/gtk4-apps.css")
 IMPORTS4 = ('@import url("%s");' % APPS4_CSS, '@import url("kite-colours.css");')
 

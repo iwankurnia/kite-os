@@ -2,7 +2,7 @@
 2026-12-02): the keys, which style sheets each process puts on, the dark
 accent, the palette's contrast, and that the light style sheets name every
 colour dark mode has to change (ui/kitetheme.py, ui/kite-palette.css,
-kite-dark.css, kite-chrome-dark.css, shell/shell-dark.css)."""
+kite-dark.css, shell/shell-dark.css)."""
 import os
 import re
 import sys
@@ -76,12 +76,22 @@ def test_layers_per_process():
     assert kt.layers("shell", "dark", "dark") == (True, [kt.DARK, kt.SHELL_DARK])
     assert kt.layers("app", "light", "dark") == (False, [])
     assert kt.layers("app", "dark", "dark") == (True, [kt.DARK])
-    # mixed: the title bar only, the content in the light theme variant
-    assert kt.layers("app", "mixed", "dark") == (False, [kt.CHROME])
+    # mixed: as Windows with light apps: nothing of an app is dark, its title bar neither
+    assert kt.layers("app", "mixed", "dark") == (False, [])
+
+
+def test_title_bars_are_dark_in_dark_mode_alone(monkeypatch):
+    """Owner, 2026-12-28: "in mix mode, why title bar still dark? dont windows use light in mix mode?\""""
+    class Follower:
+        state = None
+    monkeypatch.setattr(kt, "_follower", Follower())
+    for mode, shell, dark in (("light", "light", False), ("mixed", "dark", False), ("dark", "dark", True)):
+        kt._follower.state = (mode, shell)
+        assert kt.chrome_dark() is dark, mode
 
 
 def test_files_exist_and_priorities_order():
-    for name in (kt.PALETTE, kt.DARK, kt.CHROME):
+    for name in (kt.PALETTE, kt.DARK):
         assert os.path.isfile(os.path.join(UI_CSS, name)), name
     assert os.path.isfile(os.path.join(SHELL_CSS, kt.SHELL_DARK))
     # above gtk-apps.css (GTK's user priority); the shell's names over
@@ -192,7 +202,7 @@ def test_app_centre_words_read_on_dark():
     assert kt.contrast(rgb(pal["kite_dark_danger_text"]), card) >= 4.5   # kite_red in dark mode
 
 
-def test_mixed_title_bar_words_read():
+def test_dark_title_bar_words_read():
     pal = palette()
     for bg in ("kite_dark_page", "kite_dark_tabbar"):
         surface = rgb(pal[bg])
@@ -223,8 +233,7 @@ def light_names():
     return names
 
 
-@pytest.mark.parametrize("folder, name", [(UI_CSS, "kite-dark.css"), (UI_CSS, "kite-chrome-dark.css"),
-                                          (SHELL_CSS, "shell-dark.css")])
+@pytest.mark.parametrize("folder, name", [(UI_CSS, "kite-dark.css"), (SHELL_CSS, "shell-dark.css")])
 def test_dark_files_point_real_names_at_the_palette(folder, name):
     text = strip_comments(read(folder, name))
     pal = palette()
@@ -285,7 +294,7 @@ def test_css_parses_in_gtk():
     except (ImportError, ValueError):
         pytest.skip("no GTK 3")
     for folder, name in ((UI_CSS, "kite-palette.css"), (UI_CSS, "kite-dark.css"),
-                         (UI_CSS, "kite-chrome-dark.css"), (SHELL_CSS, "shell-dark.css"),
+                         (SHELL_CSS, "shell-dark.css"),
                          (UI_CSS, "kite-ui.css"), (SHELL_CSS, "shell.css"), (SHELL_CSS, "taskview.css"),
                          (SHELL_CSS, "notify.css"), (SHELL_CSS, "start.css")):
         provider = Gtk.CssProvider()

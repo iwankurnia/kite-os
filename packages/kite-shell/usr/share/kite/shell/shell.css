@@ -23,20 +23,21 @@
  * itself (a step under the cards in dark mode), the quick-settings tiles,
  * a slider's disc, and the one soft shadow under every card. */
 /* The bar is frosted: this tint over the compositor's blur of what is behind
- * it ([blur] in wayfire.ini), light here, dark in shell-dark.css. */
-@define-color shell_bar alpha(@theme_bg_color, 0.85);
+ * it ([blur] in wayfire.ini), light here, dark in shell-dark.css. Its grey, its
+ * opacity and its edge are Windows 11's, measured (owner, 2026-12-28); the colour
+ * behind comes through by the compositor's own blend (thememode.GLASS). */
+@define-color shell_bar alpha(#f0f0f0, 0.904);
 @define-color shell_statusbar alpha(@theme_bg_color, 0.85);   /* the tablet layout's status bar: as the taskbar (owner tried 70 %) */
-/* Its glass edge: a faint line along the top that parts it from what is
- * above, and a bright hair line just under it where light catches the
- * glass (shell-dark.css: a lighter line, a fainter shine). */
-@define-color shell_bar_edge alpha(black, 0.08);
-@define-color shell_bar_shine alpha(white, 0.70);
+/* Its glass edge: one line along the top that parts it from what is above
+ * (shell-dark.css: a light one), and nothing under it, as on Windows. */
+@define-color shell_bar_edge alpha(black, 0.19);
+@define-color shell_bar_shine alpha(white, 0);
 /* The pop-ups (quick settings, the calendar and its notifications, the bar's
  * overflow lists) are frosted the same way (owner, 2026-12-12): their own
- * colour as an 85 % tint over the compositor's blur, and the same glass edge
- * all round (dark mode: shell-dark.css). notify.css names them again for the
+ * grey as a 93 % tint over the compositor's blur (Windows 11's, measured), and
+ * a glass edge all round (dark mode: shell-dark.css). notify.css names them again for the
  * notification cards. */
-@define-color shell_glass alpha(@shell_surface, 0.85);
+@define-color shell_glass alpha(#f4f4f4, 0.93);
 @define-color shell_glass_edge alpha(black, 0.08);
 @define-color shell_glass_shine alpha(white, 0.70);
 @define-color shell_tile @theme_base_color;

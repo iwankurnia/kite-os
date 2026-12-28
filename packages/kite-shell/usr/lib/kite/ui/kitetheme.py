@@ -9,14 +9,14 @@ through `kite-shell-config set kite-shell KEY VALUE`:
     theme_shell   light | dark      (dark for both dark and mixed; when it
                                      is missing it follows theme_mode)
 
-What each mode darkens (mixed is Windows 11's "custom" mode, with the title
-bars dark too):
+What each mode darkens (mixed is Windows 11's "custom" mode: dark Windows,
+light apps, title bars included):
 
                       light   dark    mixed
     shell             light   dark    dark    taskbar, Start, pop-ups, menus,
                                               notifications, OSD, Task view,
                                               system dialogs, polkit prompt
-    app title bar     light   dark    dark    header bar, title-bar tabs,
+    app title bar     light   dark    light   header bar, title-bar tabs,
                                               caption buttons
     app content       light   dark    light   pages, cards, menus, dialogs
 
@@ -31,7 +31,6 @@ imports gtk-apps.css at GTK's user priority):
                            for too (gtk-application-prefer-dark-theme), so
                            the theme's own widgets (scroll bars, fields,
                            menus, file choosers) are dark as well
-    kite-chrome-dark.css   mixed mode in an app: the title bar only
     shell-dark.css         the shell's own surfaces (with kite-dark.css)
     (accent)               @kite_dark_accent / @kite_dark_on_accent: the
                            wallpaper's accent lightened until it reads on the
@@ -47,8 +46,7 @@ CSS, so kitedarkicons.py makes a filtered copy of the icon theme in use
 (coloured icons only, a little more saturation and light, a soft light edge
 for dark ones, nothing for near-white pages) and a process whose surfaces
 are dark (icons_dark()) uses it as its own icon theme: the shell in dark and
-mixed mode, an app in dark mode. In mixed mode an app's content keeps the
-plain icons; its title bar's icons ask for the copy themselves (dark_icon()).
+mixed mode, an app in dark mode.
 
 The colour sums at the top need no GTK and are tested on their own
 (tests/shell/test_theme_modes.py).
@@ -62,12 +60,11 @@ UI_SHARE = os.environ.get("KITE_UI_SHARE", "/usr/share/kite/ui")
 SHELL_SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 PALETTE = "kite-palette.css"
 DARK = "kite-dark.css"
-CHROME = "kite-chrome-dark.css"
 SHELL_DARK = "shell-dark.css"
 # Above GTK's user priority (the account's gtk.css imports gtk-apps.css
 # there), in this order: the shell's names over kite-dark.css's, the accent
 # over everything.
-PRIORITY = {DARK: 1, CHROME: 1, SHELL_DARK: 2, "accent": 3}
+PRIORITY = {DARK: 1, SHELL_DARK: 2, "accent": 3}
 
 DARK_PAGE = (0x20, 0x20, 0x20)
 DARK_CARD = (0x2b, 0x2b, 0x2b)
@@ -123,15 +120,8 @@ def modes(values):
 
 def icons_dark(scope, mode, shell):
     """Whether a process's own icon theme is the dark-surface copy: the
-    shell while theme_shell is dark, an app in dark mode (in mixed mode only
-    its title bar is dark, and that asks for the copy icon by icon)."""
+    shell while theme_shell is dark, an app in dark mode."""
     return shell == "dark" if scope == "shell" else mode == "dark"
-
-
-def wants_copy(scope, mode, shell):
-    """Whether the process needs the copy at all (also an app in mixed
-    mode, for its title bar)."""
-    return icons_dark(scope, mode, shell) or (scope == "app" and mode == "mixed")
 
 
 def layers(scope, mode, shell):
@@ -141,8 +131,6 @@ def layers(scope, mode, shell):
         return (True, [DARK, SHELL_DARK]) if shell == "dark" else (False, [])
     if mode == "dark":
         return True, [DARK]
-    if mode == "mixed":
-        return False, [CHROME]
     return False, []
 
 
@@ -393,7 +381,7 @@ class Follower:
         self.icons_on = False       # this process uses the copy as its theme now
         self._icon_job = None
         self._interface = None
-        self._dark_theme = None     # a Gtk.IconTheme of the copy (title bars in mixed mode)
+        self._dark_theme = None     # a Gtk.IconTheme of the copy (dark_icon)
         self._watch_icons()
         self._load(PALETTE, UI_SHARE, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION, add=True)
         if watch is not None:
@@ -560,7 +548,7 @@ class Follower:
         theme again when they are not."""
         mode, shell = self.state or ("light", "light")
         whole = icons_dark(self.scope, mode, shell)
-        if wants_copy(self.scope, mode, shell) and self.icon_variant is None:
+        if icons_dark(self.scope, mode, shell) and self.icon_variant is None:
             self._make_copy()
             whole = False
         if whole and not self.icons_on:
@@ -604,7 +592,7 @@ class Follower:
         self.icon_variant = folder
         self._dark_theme = None
         self._apply_icons()
-        self._notify()                    # title bars in mixed mode draw their icons again
+        self._notify()                    # icons on a dark title bar are drawn again
 
     def dark_icon_theme(self):
         """A Gtk.IconTheme of the copy (None until it is made)."""
@@ -652,15 +640,14 @@ def is_dark():
 
 
 def chrome_dark():
-    """An app's title bar is dark now (dark and mixed mode)."""
+    """An app's title bar is dark now (dark mode; light in mixed mode, as Windows')."""
     mode, _shell = (_follower.state if _follower is not None and _follower.state else ("light", "light"))
-    return mode in ("dark", "mixed")
+    return mode == "dark"
 
 
 def dark_icon(image, name, px, on_dark):
     """Show icon NAME at PX pixels in IMAGE, through the dark-surface filter
-    when ON_DARK and the process does not use the filtered theme already
-    (an app's title bar in mixed mode). True when it was filtered."""
+    when ON_DARK and the process does not use the filtered theme already. True when it was filtered."""
     f = _follower
     if on_dark and name and f is not None and not f.icons_on and f.icon_variant is not None:
         try:

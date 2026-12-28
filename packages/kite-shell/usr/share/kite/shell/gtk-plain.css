@@ -64,7 +64,7 @@ window:not(.kite-own) headerbar button:not(.suggested-action):not(.destructive-a
     background-color: transparent;
     background-image: none;
 }
-/* (a title bar can be dark over a light window, in mixed mode: its own text's colour) */
+/* (an app may draw a title bar darker than its window: its own text's colour) */
 window:not(.kite-own) headerbar button:not(.suggested-action):not(.destructive-action) { color: inherit; }
 window:not(.kite-own) button.flat { padding: 4px 8px; }
 window:not(.kite-own) button.flat.image-button { padding: 4px; }

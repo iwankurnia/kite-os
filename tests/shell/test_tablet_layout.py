@@ -439,7 +439,7 @@ def test_status_bar_28_px_and_the_taskbar_tint():
     assert "@define-color shell_statusbar alpha(@theme_bg_color, 0.85);" in light
     assert "@define-color shell_statusbar alpha(@kite_dark_page, 0.85);" in dark
     assert "background-color: @shell_statusbar;" in light
-    assert "@define-color shell_bar alpha(@theme_bg_color, 0.85);" in light     # the taskbar keeps 85 %
+    assert "@define-color shell_bar alpha(#f0f0f0, 0.904);" in light     # the taskbar has Windows 11's
 
 
 def test_portrait_shades_centred_at_their_own_width():
