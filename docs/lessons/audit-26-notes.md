@@ -73,6 +73,21 @@ It is `tests/notes/crowd.py` now (three processes, killed with and without git, 
 
 **On the last code, on another laptop** (28 December, evening; seeds 1000 to 1099, with kills): 99 runs with nothing wrong. In seed 1059 a picture was gone on all three: a notebook deleted on one computer came back from another one as it was before the picture, while the third had written on the page with it. The page stayed, its picture's file had not changed there and went. Now a page that stays has what it shows (`Aside._pictures`, `test_a_page_that_stays_has_its_pictures`). `test_a_ended_at_each_step_of_a_pull_with_two_passwords` had looked at one step only; it looks at all of them now.
 
+### The audit of the new merge (28 December, evening; on 715c9b73)
+| | What | Done | Test |
+|---|---|---|---|
+| 1 | A readable picture came back into a notebook with a password when the other computer had copied its page meanwhile (new in 715c9b73) | git's history says whether that computer sealed the file (`Aside._sealed`), whichever page shows it now | `test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here` |
+| 2 | A page in the list without a file, or an id that is no text, ended every pull in an error (new in 715c9b73) | passed over | `test_odd_pages_do_not_stop_the_sync` |
+| 3 | Ended while the files get their names, then `git gc`: the merge was gone, nothing was synced any more | a ref holds it for those moments (`refs/worktree/kite-notes/merge`); if it is gone all the same, it is made anew | `test_a_merge_that_was_cut_off_outlives_git_gc` |
+| 4 | SHA-256 repositories: no commit | the length of git's names is asked for | `test_a_repository_with_long_names` |
+| 5 | Undo of an eraser stroke deleted what had come in while the eraser was down, everywhere (old) | it belongs to what Undo goes back to | `test_what_comes_while_the_eraser_is_down_is_not_undone_with_it` |
+| 6 | Deleted there just after its password was changed, open here: came back without its pictures | it comes back as it was when it last had the password it is open with (`Git.bring_back`) | `test_a_notebook_deleted_there_with_a_new_password_...` |
+| 7 | An older Notes that changes the password of a notebook in which two passwords came together loses the keys of one | not mended: the release notes say so | |
+| 8 | `.kite-notes-back-ID`, left by a cut, was committed | left out | `test_a_notebook_that_is_just_put_together_is_in_no_commit` |
+| | git that cannot say what both had counted as "nothing" | the pull stops and says so | `test_git_that_cannot_say_what_both_had_is_no_empty_past` |
+
+Open, all low: a notebook's folder that is moved while the other computer writes gives two with one id; 60,000 ignored files make each commit 0.3 s longer; a pull closes the text box in mid-typing (nothing typed is lost); a notebook that `.gitignore` names stops syncing without a word; the last stroke drawn on a page that is deleted elsewhere in that moment goes with it.
+
 ### Not covered
 A real power cut, a stick (FAT, NTFS); a computer whose Notes is older than 1.1.10 makes its merges in the old way, so all of them should get it. Git's history keeps what was once readable. A server that is only a folder and is cut off itself keeps git's lock there.
 

@@ -27,7 +27,7 @@ import time
 from . import model
 
 NOTEBOOK = "notebook.json"
-NOTHING = "0" * 40
+KEPT = "refs/worktree/kite-notes/merge"         # the merge while its files get their names: `git gc` must not take it away
 
 
 class CannotMerge(Exception):
@@ -42,11 +42,18 @@ def place_of(path):
     """(the notebook's folder, the name in it) of a path shaped like one of ours, or (None, None)."""
     folder, name = os.path.split(path)
     if name == NOTEBOOK:
-        return folder, name
+        return (None, None) if _not_yet(folder) else (folder, name)
     above, kind = os.path.split(folder)
+    if _not_yet(above):
+        return None, None
     if kind == "assets" or kind == "pages" and name.endswith((".json", ".json.enc")):
         return above, kind + "/" + name
     return None, None
+
+
+def _not_yet(folder):
+    """A notebook that is just put together, and has no name yet (NotesWindow._whole_again)?"""
+    return os.path.basename(folder).startswith(".kite-notes-")
 
 
 def _page_id(name):
@@ -88,6 +95,15 @@ class Aside:
         self.git = git
         self.new = os.path.join(git.gitdir, "kite-notes-new")           # the files, before they get their names
         self.index = os.path.join(git.gitdir, "kite-notes-index")       # git's index of the merge, before it is git's
+        self.kept = False                                               # is there a KEPT?
+        self._nothing = None
+
+    @property
+    def nothing(self):
+        """git's name for no object: 40 zeros, or 64 in a repository with SHA-256."""
+        if self._nothing is None:
+            self._nothing = "0" * (64 if self.git._out(["rev-parse", "--show-object-format"]) == "sha256" else 40)
+        return self._nothing
 
     # -- git's objects --
     def _do(self, args, what="merge", **more):
@@ -173,7 +189,7 @@ class Aside:
             tree = self._do(["write-tree"], "commit", index=self.index).strip()
             made = self._do(["commit-tree", tree] + (["-p", head] if head else []) + ["-m", message], "commit",
                             config=git._identity_config()).strip()
-            rc, _out, err = git._git(["update-ref", "-m", "commit: " + message, "HEAD", made, head or NOTHING])
+            rc, _out, err = git._git(["update-ref", "-m", "commit: " + message, "HEAD", made, head or self.nothing])
             if rc != 0:
                 if git.head() != head:
                     return None
@@ -202,7 +218,7 @@ class Aside:
         self._index_info({n: entries.get(n) for n in names})
 
     def _index_info(self, entries):
-        words = "".join("%s %s\t%s\0" % ((e[0], e[1], n) if e else ("0", NOTHING, n)) for n, e in entries.items())
+        words = "".join("%s %s\t%s\0" % ((e[0], e[1], n) if e else ("0", self.nothing, n)) for n, e in entries.items())
         if words:
             self._do(["update-index", "-z", "--index-info"], "commit", index=self.index, data=os.fsencode(words))
 
@@ -243,10 +259,10 @@ class Aside:
         """The merge of the commit THEIRS into ONTO as a Plan. Nothing on the disk is touched."""
         git = self.git
         ours = self.tree(onto)
-        if not onto or git._git(["merge-base", "--is-ancestor", onto, theirs])[0] == 0:
+        if not onto or self.has(theirs, onto):
             commit, files = theirs, self.tree(theirs)
         else:
-            files = self._merged(self._base(onto, theirs), ours, self.tree(theirs))
+            files = self._merged(self._base(onto, theirs), ours, self.tree(theirs), revs=(onto, theirs))
             commit = self._do(["commit-tree", self._write_tree(files), "-p", onto, "-p", theirs, "-m", "Notes: from two computers"],
                               config=git._identity_config()).strip()
         plan = Plan(commit, onto, {p: (ours.get(p), files.get(p)) for p in ours.keys() | files.keys() if ours.get(p) != files.get(p)})
@@ -255,9 +271,18 @@ class Aside:
         self._write_beside(plan)
         return plan
 
+    def has(self, rev, commit):
+        """Is COMMIT in the history of REV?"""
+        rc, _out, err = self.git._git(["merge-base", "--is-ancestor", commit, rev])
+        if rc not in (0, 1):                    # (git could not say: that is no "no")
+            raise CannotMerge(self.git.explained("merge", err))
+        return rc == 0
+
     def _base(self, one, other, depth=0):
         """What both had. Two computers can each have merged the other's work: then there are several, which are merged first."""
-        rc, out, _err = self.git._git(["merge-base", "--all", one, other])
+        rc, out, err = self.git._git(["merge-base", "--all", one, other])
+        if rc not in (0, 1):                    # (without what both had, everything deleted would come back)
+            raise CannotMerge(self.git.explained("merge", err))
         commits = out.split() if rc == 0 else []
         if not commits:
             return {}
@@ -273,8 +298,9 @@ class Aside:
         data = self.blobs([e for entries in lists.values() for e in entries])
         return {f for f, entries in lists.items() if any((_json(data[e[1]]) or {}).get("kind") == model.KIND for e in entries)}
 
-    def _merged(self, base, ours, theirs, lax=False):
-        """{path: (mode, blob)} of the merge. LAX: it is only a base for another one, so what is in conflict is left out."""
+    def _merged(self, base, ours, theirs, lax=False, revs=None):
+        """{path: (mode, blob)} of the merge. LAX: it is only a base for another one, so what is in conflict is left out.
+        REVS: the commits OURS and THEIRS."""
         differ = [p for p in ours.keys() | theirs.keys() if ours.get(p) != theirs.get(p)]
         books = self._books(differ, ours, theirs, base)
         out = dict(ours)
@@ -289,7 +315,7 @@ class Aside:
                            if len({s.get(name) for s in three}) == 3 or name == NOTEBOOK for side in three])
         texts = {}
         for folder, three in sorted(sides.items()):
-            for name, entry in self._book(folder, *three, data, lax).items():
+            for name, entry in self._book(folder, *three, data, lax, revs).items():
                 path = os.path.join(folder, name)
                 out.pop(path, None)
                 if isinstance(entry, str):
@@ -324,7 +350,7 @@ class Aside:
             if entry:
                 out[path] = entry
 
-    def _book(self, folder, base, ours, theirs, data, lax):
+    def _book(self, folder, base, ours, theirs, data, lax, revs):
         """One notebook, each side as {name in it: (mode, blob)}: {name: what becomes of it: an entry, a new text, None}."""
         def read(side, name):
             return _json(data[side[name][1]]) if name in side else None
@@ -374,40 +400,50 @@ class Aside:
             name = "pages/%s.json" % page
             if not out.get(name):
                 out[name] = ours.get(name) or theirs.get(name) or base.get(name)
-        self._pictures(out, merged, (ours, theirs, base), settings)
+        self._pictures(folder, out, merged, (ours, theirs, base), settings, revs)
         out[NOTEBOOK] = model.dumps_notebook(merged)
         return {name: entry for name, entry in out.items() if entry != ours.get(name)}
 
-    def _pictures(self, out, merged, sides, settings):
+    def _pictures(self, folder, out, merged, sides, settings, revs):
         """Never a page without what it shows: one computer deleted the page, or the whole notebook, with its pictures, and
-        the page stays because the other one wrote on it. SIDES: ours, theirs, base. With a password in the end, the
-        computer that has the page's item has its picture too, sealed under another name: then the readable one stays away."""
+        the page stays because the other one wrote on it. SIDES: ours, theirs, base. A file that is away because a password
+        sealed it under another name stays away, whichever page shows it now."""
         gone = {n for side in sides for n in side if n.startswith("assets/") and not n.endswith(".enc") and not out.get(n)}
         if not gone:
             return
-        names = ["pages/%s.json" % page for page in merged["pages"]]
-        data = self.blobs([out[n] for n in names if not isinstance(out[n], str)])
-        shown = [(None, None, merged.get("pdf"))]               # (page, item, the file)
-        for name in names:
-            page = _json(out[name] if isinstance(out[name], str) else data[out[name][1]])
+        pages = [out.get("pages/%s.json" % page) for page in merged["pages"]]
+        data = self.blobs([p for p in pages if p and not isinstance(p, str)])
+        shown = {merged.get("pdf") if isinstance(merged.get("pdf"), str) else None}
+        for page in [_json(p if isinstance(p, str) else data[p[1]]) for p in pages if p]:
             if _is_page(page):
-                paper = page.get("background")
-                shown.append((name, None, paper.get("pdf") if isinstance(paper, dict) else None))
-                shown += [(name, i.get("id"), i.get("asset")) for i in page["items"] if isinstance(i, dict)]
-        shown = [x for x in shown if isinstance(x[2], str) and x[2] in gone]
-        known = set()
-        if settings and shown:                                  # (page, item) that a computer without the picture has
-            for file in {x[2] for x in shown}:
-                for side in [s for s in sides[:2] if file not in s]:
-                    entries = {n: side[n] for n, _i, f in shown if f == file and n in side}
-                    there = self.blobs(entries.values())
-                    for name, entry in entries.items():
-                        page = _json(there[entry[1]])
-                        items = page["items"] if _is_page(page) else ()
-                        known |= {(name, None, file)} | {(name, i.get("id"), file) for i in items if isinstance(i, dict)}
-        for one in shown:
-            if one not in known:
-                out[one[2]] = next(side[one[2]] for side in sides if one[2] in side)
+                shown |= set(_shown(page))
+        shown &= gone
+        if shown and settings and revs:
+            shown -= self._sealed(folder, shown, sides, revs, settings)
+        for file in shown:
+            out[file] = next(side[file] for side in sides if file in side)
+
+    def _sealed(self, folder, files, sides, revs, settings):
+        """Those of FILES that one of the two computers took away in a commit that has the notebook with a password which
+        SETTINGS know: it had them, so they are there sealed, and it says under which name. git's history knows that, and
+        nothing else does: a notebook that was deleted and put back older has the password, but never saw the picture."""
+        from . import crypt
+        found, names = set(), {os.path.join(folder, f): f for f in files}
+        for side, rev in zip(sides, revs):
+            away = [n for n, f in names.items() if f not in side]
+            own = _password(self.blobs([side.get(NOTEBOOK)]).get(side.get(NOTEBOOK, ("", ""))[1])) if away else None
+            if not own:
+                continue
+            salts = {x for x in crypt.former_salts(own) if x} & set(crypt.former_salts(settings))
+            log = self._do(["--literal-pathspecs", "log", "--full-history", "-m", "--no-renames", "--diff-filter=D", "--name-only",
+                            "-z", "--format=%x01%H", rev, "--"] + away, timeout=self.git.LONG)
+            for entry in log.split("\1")[1:]:
+                commit, *gone = [x.strip("\n") for x in entry.split("\0") if x.strip("\n")]
+                gone = {names[n] for n in gone if n in names} - found
+                then = self.git._blob_json("%s:%s" % (commit, os.path.join(folder, NOTEBOOK))) if gone else None
+                if _password(then).get("salt") in salts:
+                    found |= gone
+        return found
 
     @staticmethod
     def _page(base, ours, theirs, o, t, sealed):
@@ -478,11 +514,13 @@ class Aside:
                 saved = self._may_be_written(plan)
                 if saved:
                     return saved
+                self.kept = True
+                self._do(["update-ref", KEPT, plan.commit])
                 git.cut.note("put %s %s" % (plan.commit, plan.onto or "none"))
                 try:
                     self._put({p: e for p, e in plan.files.items() if p not in plan.absent}, plan.clean)
                     model.on_the_disk(*sorted({d for p in plan.files for d in [os.path.dirname(self._path(p))] if os.path.isdir(d)}))
-                    self._do(["update-ref", "-m", "notes: from the server", "HEAD", plan.commit, plan.onto or NOTHING])
+                    self._do(["update-ref", "-m", "notes: from the server", "HEAD", plan.commit, plan.onto or self.nothing])
                 except (OSError, CannotMerge) as e:
                     git.unfinished = not self._back(plan.files, plan.onto)
                     raise e if isinstance(e, CannotMerge) else CannotMerge("Couldn't merge: %s" % (e.strerror or e)) from None
@@ -651,6 +689,11 @@ class Aside:
         self._clear()
         self._drop_index()
 
+    def let_go(self):
+        """The merge has its place, or was taken back: git may do with its commit what it does."""
+        if self.kept:
+            self.kept = self.git._git(["update-ref", "-d", KEPT])[0] != 0
+
     # -- cut off in the middle --
     def finish(self, commit, onto):
         """Notes was ended while the merge COMMIT got its place: on with it,
@@ -658,8 +701,12 @@ class Aside:
         since; then what the merge had written is taken back. False when that
         could not be done yet (no room). The caller has sync.Files."""
         git, onto = self.git, "" if onto == "none" else onto
+        self.kept = True
         try:
             head = git.head()
+            if not self._there_is(commit) and (not head or self._there_is(head)):
+                self.clear()                # (somebody took KEPT away, and `git gc` the merge: it is made anew)
+                return True
             if head not in (commit, onto) or git.busy():    # (a merge, rebase, ... of the person's own since)
                 self.clear()
                 return True
@@ -683,7 +730,7 @@ class Aside:
                 if head == onto:
                     self._put(left)
                     model.on_the_disk(*sorted({d for p in files for d in [os.path.dirname(self._path(p))] if os.path.isdir(d)}))
-                    self._do(["update-ref", "-m", "notes: from the server", "HEAD", commit, onto or NOTHING])
+                    self._do(["update-ref", "-m", "notes: from the server", "HEAD", commit, onto or self.nothing])
                 self._index_in_place(lock)
                 lock = None
             finally:
@@ -696,6 +743,10 @@ class Aside:
         return True
 
 
+    def _there_is(self, commit):
+        return self.git._git(["cat-file", "-e", commit + "^{commit}"])[0] == 0
+
+
 def _json(data):
     try:
         found = json.loads(data)
@@ -706,3 +757,16 @@ def _json(data):
 
 def _is_page(data):
     return isinstance(data, dict) and isinstance(data.get("items"), list)
+
+
+def _shown(page):
+    """The files that PAGE names."""
+    paper = page.get("background")
+    names = [paper.get("pdf")] if isinstance(paper, dict) else []
+    return [n for n in names + [i.get("asset") for i in page["items"] if isinstance(i, dict)] if isinstance(n, str)]
+
+
+def _password(notebook):
+    """The settings of the password of NOTEBOOK (its data, or bytes), {} when it has none."""
+    found = (notebook if isinstance(notebook, dict) else _json(notebook) or {}).get("encryption")
+    return found if isinstance(found, dict) else {}
