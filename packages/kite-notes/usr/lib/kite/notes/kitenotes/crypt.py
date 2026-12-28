@@ -256,19 +256,22 @@ def _name_lists(params):
     return [x for x in [params.get("files")] + (more if isinstance(more, list) else []) if isinstance(x, str)]
 
 
-def former_names(master, nb_id, params):
-    """{former file name: name now} of PARAMS and all that a merge added to it."""
-    out, chains = {}, _chains(params)
+def former_names(master, nb_id, params, there=lambda _name: True):
+    """{former file name: name now} of PARAMS and all that a merge added to it. Two computers can have sealed a file under
+    two names, and one of them has taken its password off again since: the name counts of which a file is THERE."""
+    names, chains, out = {}, _chains(params), {}
     for key, salt, one in [(master, "", params)] + [(k, x, chains.get(x) or {}) for k, x in former_pairs(master, nb_id, params)]:
-        for names in _name_lists(one):
-            for old, new in open_names(key, nb_id, names).items():
-                out.setdefault(old, new)
-    for old in out:                     # (one that had two passwords after each other: to the end)
-        new, seen = out[old], {old}
-        while new in out and new not in seen:
-            seen.add(new)
-            new = out[new]
-        out[old] = new
+        for sealed in _name_lists(one):
+            for old, new in open_names(key, nb_id, sealed).items():
+                if isinstance(new, str) and new not in names.setdefault(old, []):
+                    names[old].append(new)
+    for old in names:
+        ways, seen = [old], [old]
+        while ways:                     # (one that had two passwords after each other: to the end)
+            ways = [n for n in names.get(ways.pop(0), ()) if n not in seen] + ways
+            seen += [n for n in ways if n not in seen]
+        ends = [n for n in seen[1:] if n not in names] or seen[1:]
+        out[old] = next((n for n in ends + seen[1:] if there(n)), ends[0] if ends else old)
     return out
 
 

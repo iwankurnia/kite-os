@@ -27,6 +27,7 @@ import time
 from . import model
 
 NOTEBOOK = "notebook.json"
+SEAL = 28               # crypt.seal_file makes a file so much longer
 KEPT = "refs/worktree/kite-notes/merge"         # the merge while its files get their names: `git gc` must not take it away
 
 
@@ -245,9 +246,21 @@ class Aside:
             if rc == 0:
                 return
             err = err or "failed"
+            away = [n for n in names if self._no_file(n)]
+            if away:                            # (git looks for the old one there, and gives up)
+                self._do(["update-index", "--force-remove", "-z", "--stdin"], "commit", index=self.index,
+                         data=os.fsencode("\0".join(away) + "\0"))
+                continue
             if "No such file" not in err and "does not exist" not in err:
                 break                               # (a page can be deleted just as git looks at it)
         raise CannotMerge(self.git.explained("commit", err))
+
+    def _no_file(self, name):
+        """A folder has its name now, or a link one of the folders it was in."""
+        if os.path.isdir(self._path(name)) and not os.path.islink(self._path(name)):
+            return not os.path.lexists(self._path(name + "/.git"))      # (a repository in this one: git knows what that is)
+        parts = name.split("/")
+        return any(os.path.islink(self._path("/".join(parts[:n]))) for n in range(1, len(parts)))
 
     def _torn(self, rel):
         """Does a list of pages in self.index name one that is not there?"""
@@ -451,23 +464,23 @@ class Aside:
                 then, was = self.tree(commit), self.tree(before)
                 gone = {names[n] for n in away if n in was and n not in then} - found
                 if gone and _password(self.git._blob_json("%s:%s" % (commit, os.path.join(folder, NOTEBOOK)))).get("salt") in salts:
-                    found |= self._knew(folder, gone, was, then)
+                    found |= self._became(folder, gone, was, then, side)
         return found
 
-    def _knew(self, folder, files, was, then):
-        """Those of FILES of which something that showed them in the tree WAS is in THEN, too. (An older copy of the notebook
-        that was put back and got its password in one commit has nothing of a newer picture, sealed or not.)"""
-        both = []
-        for tree in (was, then):
-            pages = {p: e for p, e in tree.items() if place_of(p)[0] == folder and _page_id(place_of(p)[1])}
-            data, seen = self.blobs(pages.values()), {}         # {page or item: the files it shows}
-            for path, entry in pages.items():
-                page = _json(data[entry[1]])
-                if _is_page(page):
-                    seen[path] = set(_shown(dict(page, items=[])))
-                    seen.update({i["id"]: set(_shown({"items": [i]})) for i in page["items"] if isinstance(i, dict) and isinstance(i.get("id"), str)})
-            both.append(seen)
-        return {f for one, shown in both[0].items() if one in both[1] for f in shown} & files
+    def _became(self, folder, files, was, then, now):
+        """Those of FILES that a commit has sealed, and that are there sealed NOW: it brought a sealed one of the same kind and
+        length, and there is one. (An older copy of the notebook that is put back has none of a newer picture, whether it got
+        its password in the same commit or the picture was sealed before; another password gives it another name only.)"""
+        inside = os.path.join(folder, "")
+        new = {p[len(inside):]: e for p, e in then.items() if p.startswith(inside) and p not in was}
+        length = {blob: len(data) for blob, data in self.blobs(
+            [e for tree in (new, now) for p, e in tree.items() if p.endswith(".enc")] + [was[inside + f] for f in files]).items()}
+
+        def sealed(tree):
+            return {(p[:-len(".enc")].rsplit(".", 1)[-1], length[e[1]] - SEAL) for p, e in tree.items()
+                    if p.startswith("assets/") and p.endswith(".enc")}
+        there = sealed(new) & sealed(now)
+        return {f for f in files if (f.rsplit(".", 1)[-1], length[was[inside + f][1]]) in there}
 
     @staticmethod
     def _page(base, ours, theirs, o, t, sealed):

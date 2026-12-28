@@ -94,8 +94,18 @@ It is `tests/notes/crowd.py` now (three processes, killed with and without git, 
 | 12 | New: a merge counted as the sealing of a picture that computer never had: gone everywhere | only a commit of its own counts, and only for what was still shown after it | `test_a_merge_is_no_sealing` |
 | 13 | New, low: odd `log.date` or `diff.orderFile` settings stopped such a merge | `rev-list` in place of `log` | |
 
-Random histories with git's past modelled: 4,500 without a fault; with whole notebooks put back older by hand again and again,
-1 of 2,700 lost a picture (seed 7204; it is still in git's history). Lesson: a tool's silence is no proof. The tests had
+**The third look (on 8a96bc3c), the storm and the histories:**
+
+| | What | Done | Test |
+|---|---|---|---|
+| 14 | The storm, seed 2040: two computers sealed a picture under two names, one took its password off again; the page looked for the name that was gone, the other file was there | the name counts of which there is a file (`crypt.former_names`) | `test_a_picture_that_two_have_sealed_and_one_has_opened_again` |
+| 15 | A picture that was deleted and sealed in one go came back readable when it had been copied there | sealed is what became an `.enc` of the same kind and length (`Aside._became`) | `test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here` |
+| 16 | A sealed picture that a restored older copy no longer has counted as sealed | it must be there now | `test_a_merge_is_no_sealing` |
+| 17 | A file or link in a notebook's folder that became a folder stopped that notebook's commits | the old name is taken out first | `test_a_file_that_became_a_folder_is_committed` |
+
+Random histories with git's past modelled, whole notebooks put back older by hand among them: 4,500 without a fault. Known and
+left: a readable picture still lies in a notebook with a password, one computer deletes it and another copies it in the same
+moment (seeds 51349, 81232; it is in git's history). Lesson: a tool's silence is no proof. The tests had
 notebooks only at the top of the repository; the check that found it asks the server for what is on the disk.
 
 Open, all low: a notebook's folder that is moved while the other computer writes gives two with one id; 60,000 ignored files make each commit 0.3 s longer; a pull closes the text box in mid-typing (nothing typed is lost); a notebook that `.gitignore` names stops syncing without a word; the last stroke drawn on a page that is deleted elsewhere in that moment goes with it.
