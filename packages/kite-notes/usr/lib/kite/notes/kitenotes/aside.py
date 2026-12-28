@@ -263,13 +263,16 @@ class Aside:
         return any(os.path.islink(self._path("/".join(parts[:n]))) for n in range(1, len(parts)))
 
     def _torn(self, rel):
-        """Does a list of pages in self.index name one that is not there?"""
+        """Does a list of pages in self.index name one that is not there, or are there files of a notebook without its list?
+        (It was just being deleted: the rest of them stayed in git for good.)"""
         files = {}
         for entry in self._do(["ls-files", "-s", "-z", "--"] + rel, "commit", index=self.index).split("\0"):
             if entry:
                 info, path = entry.split("\t", 1)
                 files[path] = info.split()[:2]
         lists = {os.path.dirname(p): e for p, e in files.items() if os.path.basename(p) == NOTEBOOK}
+        if {place_of(p)[0] for p in files} - {None} - lists.keys():
+            return True
         data = self.blobs(lists.values())
         for folder, (_mode, blob) in lists.items():
             pages = (_json(data[blob]) or {}).get("pages")
