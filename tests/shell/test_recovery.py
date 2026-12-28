@@ -866,6 +866,9 @@ if how == "refused":
 if how == "asked":
     os.write(notify, b"asked\n")
     os.kill(os.getpid(), 9)
+if how == "deaf":
+    os.write(notify, b"asked\n")
+    time.sleep(60)
 if how == "unseen":
     os.write(notify, b"asked\nheld\n")
     time.sleep(60)
@@ -882,6 +885,7 @@ sys.exit(0)
     ("dies locks", "full full", b"locked"),
     ("dies dies locks", "full full plain", b"locked"),                      # (the third without pictures)
     ("hangs locks", "full plain", b"locked"),                               # (after a hang the next one)
+    ("deaf locks", "full plain", b"locked"),                                # asked for the lock, and hangs
     ("unseen locks", "full plain", b"locked"),                              # held, and nothing to see: ended
     ("unseen " * 6 + "locks", "full" + " plain" * 6, b"locked"),            # ... for ever
     ("dies dies dies dies dies", "full full plain plain plain", b"failed"),
@@ -1064,6 +1068,19 @@ def test_a_killed_watcher_is_followed_by_another(lock, tmp_path, monkeypatch):
         os.write(int(argv[-1]), words.pop(0))
     monkeypatch.setattr(lock.subprocess, "Popen", popen)
     assert lock.call() == 0 and len(started) == 3
+
+
+def test_refused_because_another_one_was_quicker(lock, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    there = []
+    monkeypatch.setattr(lock, "lock_state", lambda: bool(there) or None)
+
+    def popen(argv, **_k):
+        there.append(1)
+        os.write(int(argv[-1]), b"refused")
+    monkeypatch.setattr(lock.subprocess, "Popen", popen)
+    assert lock.call() == 0
 
 
 def test_a_lock_screen_ends_with_its_watcher(tmp_path):

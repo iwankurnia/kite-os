@@ -203,7 +203,8 @@ def call():
             break
         print("kite-lock: the watcher was killed; the next one", file=sys.stderr)
         time.sleep(0.2 * (n + 1))
-    if told == b"locked":
+    # (refused: perhaps by one that another kite-lock started at the same moment)
+    if told == b"locked" or (told == b"refused" and join(until)):
         return 0
     print("kite-lock: the screen could not be locked (see ~/.local/state/kite/lock.log)", file=sys.stderr)
     # (noted: the compositor has locked, only its page is not there)
@@ -488,7 +489,8 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
             if b"locked" in got:
                 limit = None
             else:                   # the longer it goes on, the more time each has
-                limit = (SEEN_WAIT if looked else LOOK_WAIT) if has(said) else FIRST_WAIT[min(restarts, 1)]
+                begun = has(said) or b"asked" in got        # it has loaded all it needs, and has time to answer
+                limit = LOOK_WAIT if begun and not looked else SEEN_WAIT if has(said) else FIRST_WAIT[min(restarts, 1)]
                 limit *= min(restarts + 1, 4) if ever_locked else 1
                 limit = max(0.0, since + limit - time.monotonic())
             try:
@@ -497,7 +499,7 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
                 continue
             if not ready:
                 if limit is not None and shorter(limit, keys.left()) == limit:
-                    if has(said) and not looked:
+                    if begun and not looked:
                         looked = True           # it may be the compositor that has no time (covered.Patience)
                         state, said = ping(ping_write, read_end, said, ask=b".")
                         if state == "ok":
@@ -510,7 +512,7 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
                     child.kill()
                     break
                 continue
-            had = has(said)
+            had, stage = has(said), len(got)
             if keys.check in ready:
                 # (one that has only just begun has no time to answer yet)
                 if keys.pressed() and (had or time.monotonic() - began > PONG_WAIT + 2):
@@ -527,9 +529,10 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
                 if not chunk:
                     break
                 said += chunk
-            if has(said) and not had:
+            if has(said):
                 ever_locked = True
-                since = time.monotonic()
+            if not had and len(words(said)) > stage:        # "asked", "held": the time for the next step begins
+                since, looked = time.monotonic(), False
             if b"locked" in words(said):
                 tell(b"locked")
         os.close(read_end)
