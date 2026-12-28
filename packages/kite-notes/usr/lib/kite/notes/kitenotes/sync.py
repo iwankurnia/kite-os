@@ -58,7 +58,7 @@ from kitenotes import model
 PUSH_DELAY = 30                     # seconds after the last save
 LOCAL_TIMEOUT = 20                  # seconds for a git command on this computer
 NETWORK_TIMEOUT = 60                # seconds for one that talks to the server
-MERGE_TIMEOUT = 300                 # seconds for a merge: some 50 ms for each page that both computers changed
+MERGE_TIMEOUT = 300                 # seconds for a merge (some 100 ms for each page that both computers changed) or a commit
 LOCK_WAIT = 20                      # seconds the command line waits for another git command
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -87,8 +87,8 @@ MESSAGES = {
 
 # On every git command: hooks and commit signing would prompt or hang.
 # And what git writes is on the disk before it has its name: without that a power cut leaves empty objects, and a repository that
-# is of no use without a terminal.
-SAFE_CONFIG = ("commit.gpgsign=false", "core.hooksPath=/dev/null", "core.fsync=all")
+# is of no use without a terminal. ("batch": one wait for all the objects of a command, 1,500 pages in 2 s and not in 18.)
+SAFE_CONFIG = ("commit.gpgsign=false", "core.hooksPath=/dev/null", "core.fsync=all", "core.fsyncMethod=batch")
 WORK = "kite-notes-work"            # in .git while Notes changes the repository: with the commit it merges, or empty
 # Never committed: model.write_text's temporary files and add_asset's .part.
 TEMP_EXCLUDES = (":(exclude,glob)**/.kite-notes-*", ":(exclude,glob)**/*.part")
@@ -222,10 +222,10 @@ def explain(action, stderr, remote=""):
                "early eof", "the remote end hung up")
     if any(s in low for s in network):
         return "Couldn't reach the server, will try again later"
+    if any(w in low for w in ("no space left on device", "out of diskspace", "disk quota exceeded")):
+        return "%s: the disk is full" % verb
     if re.search(r"\.lock'?: file exists|index\.lock", low):
         return "%s: another git program is busy in this folder" % verb
-    if "no space left on device" in low or "disk quota exceeded" in low:
-        return "%s: the disk is full" % verb
     if "would be overwritten by merge" in low:
         files = re.findall(r"^\t(.+)$", err, re.M)
         what = ", ".join(files[:3]) if files else "some files"
@@ -565,10 +565,16 @@ class Cut:
             new, old = "HEAD", "HEAD^1" if git._out(["rev-parse", "-q", "--verify", "HEAD^2"]) == merging else "HEAD"
         else:
             old = "HEAD" if head else git._out(["hash-object", "-t", "tree", "/dev/null"])
-            new = merging if not head else git._git(
-                ["merge-tree", "--write-tree", "--allow-unrelated-histories", "HEAD", merging])[1].split("\n")[0].strip()
-        rc, out, _err = git._git(["diff-tree", "-r", "-z", "--no-renames", old, new]) if new else (1, "", "")
-        parts, names = out.split("\0") if rc == 0 else [], {}
+            rc, new = 0, merging
+            if head:
+                rc, new, _err = git._git(["merge-tree", "--write-tree", "--allow-unrelated-histories", "HEAD", merging])
+                new = new.split("\n")[0].strip()
+            if rc not in (0, 1) or not old or not new:
+                return False            # a full disk: what the merge would have made is not known yet
+        rc, out, _err = git._git(["diff-tree", "-r", "-z", "--no-renames", old, new])
+        if rc != 0:
+            return False
+        parts, names = out.split("\0"), {}
         for info, name in zip(parts[::2], parts[1::2]):
             _mode, mode, was, blob, how = info.split()
             if how == "D" or mode.startswith("100"):
@@ -873,14 +879,14 @@ class Git:
         if not rel:
             return {"ok": True, "committed": False, "error": None}
         spec = ["--"] + rel + list(TEMP_EXCLUDES)
-        rc, _out, err = self._git(["add", "-A"] + spec)
+        rc, _out, err = self._git(["add", "-A"] + spec, timeout=MERGE_TIMEOUT)
         if rc != 0:
             return self._fail(explain("commit", err), committed=False)
         rc, _out, err = self._git(["diff", "--cached", "--quiet"] + spec)
         if rc == 0:
             return {"ok": True, "committed": False, "error": None}
         rc, _out, err = self._git(["commit", "-q", "--no-verify", "--no-edit", "-m", message or "Notes"] + spec,
-                                  config=self._identity_config())
+                                  timeout=MERGE_TIMEOUT, config=self._identity_config())
         if rc != 0:
             return self._fail(explain("commit", err), committed=False)
         self.state = "committed" if self.remotes() else "no-remote"

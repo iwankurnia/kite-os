@@ -226,8 +226,8 @@ def cut_and_go_on(tmp, make, battery):
     a, _b = fresh()
     total, _ended = cut_at(lib, tmp, 0, SYNC, a, os.path.join(a, case.id))
     assert total > 100, total
-    faults = []
-    for step in steps(total, rnd):
+    faults, tried = [], steps(total, rnd)
+    for step in tried:
         a, b = fresh()
         before = state(a)
         _n, _ended = cut_at(lib, tmp, step, SYNC, a, os.path.join(a, case.id))
@@ -275,7 +275,8 @@ def cut_and_go_on(tmp, make, battery):
                 shutil.rmtree(keep, ignore_errors=True)
                 shutil.copytree(at, keep, symlinks=True)
             faults.append(why + repr(e) + " (left in .git: %s)" % [n for n in left if ".lock" in n or "MERGE" in n or n == sync.WORK])
-    assert not faults, "%d of %d:\n%s" % (len(faults), len(list(steps(total, rnd))), "\n".join(faults[:20]))
+    assert not faults, "%d of %d:\n%s" % (len(faults), len(tried), "\n".join(faults[:20]))
+    print("%s: ended at %d of %d steps" % (make.__name__, len(tried), total))
 
 
 def test_ended_at_each_step_of_git(tmp):
@@ -490,3 +491,147 @@ def test_the_first_pull_into_an_empty_folder_is_cut(tmp):
                 assert done["ok"], (step, done["error"])
         assert read(at, "own.txt") == "own\n" * 3000 and len(model.open_notebook(os.path.join(at, nb_id)).page_ids) == 1, step
         assert git(at, "status", "--porcelain") == "", (step, git(at, "status", "--porcelain"))
+
+
+# ------------------------------------------------- a full disk, no server --
+FULL = """
+import shutil
+from kitenotes import model, sync
+from test_saving import stroke
+from test_sync import two_computers
+os.makedirs("/mnt/x")
+_bare, a, b, nb_id = two_computers("/mnt/x")
+ours, theirs = (model.open_notebook(os.path.join(f, nb_id)) for f in (a, b))
+ga, gb, pid = sync.Git(a), sync.Git(b), ours.page_ids[0]
+pages = [theirs.add_page(items=[stroke("there %d.%d" % (n, m)) for m in range(60)]) for n in range(20)]
+with open(b + "/own.bin", "wb") as f:
+    f.write(os.urandom(300000))
+theirs.page(pid)["items"].append(stroke("theirs"))
+theirs.save_page(pid)
+gb.commit([b], "b")
+assert gb.push()["pushed"], gb.error
+ours.page(pid)["items"].append(stroke("mine"))
+ours.save_page(pid)
+ours.save_notebook()
+free = lambda: os.statvfs("/mnt").f_bavail * os.statvfs("/mnt").f_frsize
+wrong = []
+for room in range(0, 1400000, 40000):       # so much is free when Notes begins to sync
+    with open("/mnt/filler", "wb") as f:
+        while free() > room:
+            try:
+                f.write(b"x" * 4096)
+                f.flush()
+            except OSError:
+                break
+    for _again in range(2):
+        done = ga.commit([ours.path], "x"), ga.pull()
+    if not done[1]["ok"]:
+        wrong.append(done[1]["error"])
+    os.unlink("/mnt/filler")
+    nb = model.open_notebook(ours.path)
+    assert "mine" in [i["id"] for i in nb.page(pid)["items"]], room
+    assert ga.commit([ours.path], "x")["ok"] and not ga.busy(), (room, ga.error)
+    if done[1]["ok"] and done[1]["changed"] or "theirs" in [i["id"] for i in nb.page(pid)["items"]]:
+        break
+assert wrong and all("disk is full" in w or "the disk full" in w for w in wrong), wrong
+for each in (ga, gb):
+    assert each.pull()["ok"] and each.push()["ok"], each.error
+assert ga.pull()["ok"]
+for folder in (a, b):
+    nb = model.open_notebook(os.path.join(folder, nb_id))
+    assert nb.page_ids == [pid] + pages and [i["id"] for i in nb.page(pid)["items"]] == ["mine", "theirs"]
+    assert [len(nb.page(p)["items"]) for p in pages] == [60] * 20 and not nb.damaged
+assert open(a + "/own.bin", "rb").read() == open(b + "/own.bin", "rb").read()
+import subprocess
+assert subprocess.run(["git", "status", "--porcelain"], cwd=a, capture_output=True).stdout == b""
+print(room, sorted(set(wrong)))
+"""
+
+
+def test_a_disk_that_is_full_in_the_middle_of_a_merge(tmp):
+    """A small disk of its own (a user namespace may have one), with a little more room each time until the merge fits."""
+    code = "import os, sys\nsys.path[:0] = [%r, %r]\n%s" % (NOTES, HERE, FULL)
+    it = subprocess.run(["unshare", "-rm", "sh", "-c", "mount -t tmpfs -o size=24m kite /mnt && echo mounted >&2 && exec \"$@\"", "_",
+                         sys.executable, "-B", "-c", code], capture_output=True, text=True)
+    if "mounted" not in it.stderr:
+        print("not tried: no disk of its own here")
+        return
+    assert it.returncode == 0, it.stderr[-3000:]
+    if os.environ.get("KITE_CUTS"):
+        print(it.stdout)
+
+
+def test_no_server_and_no_git(tmp):
+    """What was written is in git on this computer when the server is away; without git the notes are files, and are saved."""
+    _bare, a, _b, nb_id = two_computers(tmp)
+    ga = sync.Git(a)
+    git(a, "remote", "set-url", "origin", os.path.join(tmp, "away.git"))
+    nb = model.open_notebook(os.path.join(a, nb_id))
+    nb.add_page()
+    assert ga.pull()["error"].startswith("Couldn't reach the server") and git(a, "status", "--porcelain") == ""
+    assert sync.WORK not in os.listdir(os.path.join(a, ".git")) and ga.files.take(wait=False)
+    ga.files.leave()
+    was, os.environ["PATH"] = os.environ["PATH"], "/nowhere"
+    try:
+        alone = sync.Git(a)
+        assert alone.pull()["ok"] and alone.commit([nb.path], "x")["ok"] and alone.status()["state"] == "local"
+        with alone.files:
+            nb.add_page()
+        ga.env["PATH"] = "/nowhere"         # it is taken away while Notes is open
+        assert "git is not installed" in ga.commit([nb.path], "x")["error"]
+    finally:
+        os.environ["PATH"] = was
+        ga.env["PATH"] = was
+    assert ga.commit([nb.path], "x")["committed"], ga.error
+
+
+def test_a_new_password_on_both_computers(tmp):
+    """Each knows only its own: nothing is merged, both go on, and it says what to do; done, everything of both is there."""
+    _bare, a, b, nb_id = two_computers(tmp)
+    ga, gb = sync.Git(a), sync.Git(b)
+    ours, theirs = (model.open_notebook(os.path.join(f, nb_id)) for f in (a, b))
+    pid = ours.page_ids[0]
+    for nb, words in ((ours, "mine"), (theirs, "theirs")):
+        nb.page(pid)["items"].append(stroke(words))
+        nb.save_page(pid)
+        nb.encrypt(words)
+    assert ga.commit([a], "a")["ok"] and gb.commit([b], "b")["ok"] and gb.push()["pushed"]
+    for _again in range(2):
+        found = ga.pull()
+        assert not found["ok"] and "“Shared” was given a new password on two computers" in found["error"], found
+        assert git(a, "status", "--porcelain") == "" and not ga.busy()
+    ours = model.open_notebook(ours.path)
+    ours.unlock("mine")
+    ours.page(pid)["items"].append(stroke("later"))
+    ours.save_page(pid)
+    ours.save_notebook()
+    assert ga.commit([a], "a")["committed"]
+    ours.decrypt()
+    exchange((ga, a), (gb, b))
+    for folder in (a, b):
+        nb = model.open_notebook(os.path.join(folder, nb_id))
+        nb.unlock("theirs")
+        assert sorted(i["id"] for i in nb.page(pid)["items"]) == ["later", "mine", "theirs"], folder[-1]
+
+
+def test_a_password_taken_off_while_the_other_computer_writes(tmp):
+    """What it sealed meanwhile would be left without the password that opens it."""
+    _bare, a, b, nb_id = two_computers(tmp)
+    ga, gb = sync.Git(a), sync.Git(b)
+    ours = model.open_notebook(os.path.join(a, nb_id))
+    pid = ours.page_ids[0]
+    ours.encrypt("words")
+    exchange((ga, a), (gb, b))
+    theirs = model.open_notebook(os.path.join(b, nb_id))
+    theirs.unlock("words")
+    theirs.page(pid)["items"].append(stroke("theirs"))
+    theirs.save_page(pid)
+    theirs.save_notebook()
+    ours.page(pid)["items"].append(stroke("mine"))
+    ours.save_page(pid)
+    ours.decrypt()
+    exchange((ga, a), (gb, b))
+    for folder in (a, b):
+        nb = model.open_notebook(os.path.join(folder, nb_id))
+        nb.unlock("words")
+        assert sorted(i["id"] for i in nb.page(pid)["items"]) == ["mine", "theirs"] and nb.title == "Shared"
