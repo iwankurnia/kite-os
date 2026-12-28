@@ -4,8 +4,8 @@ This is the state of the project when it moved from the Claude Code cloud
 session that built it to the owner's local machine. Read this before changing
 anything.
 
-> **Going on (28 December 2026):** 2026.12.26 is released; 2026.12.27 (Notes with git) is being made on the branches
-> `claude/next-26` and `claude/notes-26`. Start with "START HERE" in docs/NEXT-2026-12-28.md **on `claude/next-26`**.
+> **Going on (29 December 2026):** 2026.12.27 is the newest version (Notes with git, glass as on Windows 11). What it left open is at
+> the end of this file; nothing is half done on a branch.
 
 ## What was asked
 
@@ -5666,7 +5666,7 @@ Four faults the phone project found in the desktop, one of Files, and what two a
 - **Open, low**: a lock page that stands still for more than about 33 s at every one of its five tries leaves the screen open, with the notification (2026.12.25 locked after 36 s; mended for 2026.12.27, kite-shell 2.1.96: the time doubles, `more_time`). G2, G3 in audit-26.md. Black corners at the menus of X11 programs.
 - **Notes with git is not in it**: the audit found more faults that lose work (docs/lessons/audit-26-notes.md on claude/notes-26); it follows as 2026.12.27.
 
-## Glass as on Windows 11 (2026-12-28, not released: kite-shell 2.1.97, kite-wayfire 0.9.0-5+kite7)
+## Glass as on Windows 11 (2026-12-28, for KiteOS 2026.12.27: kite-shell 2.1.97, kite-wayfire 0.9.0-5+kite7)
 
 Owner: "please research this windows laptop, I want kite os match it", "light and dark ya", "also learn mixed mode from windows", "also look at app titlebar and sidebar in explorer and setting"; of four ways he chose the full match ("Measured opacity, greys and edges, plus a new colour blend; bar stays 40 px").
 
@@ -5680,3 +5680,16 @@ Owner: "please research this windows laptop, I want kite os match it", "light an
 - **Battery:** nothing new runs. The blend is a few more sums per pixel where the blur is drawn anyway; not measured on a laptop.
 - **Mixed mode:** title bars are light, as Windows' ("in mix mode, why title bar still dark? dont windows use light in mix mode?"); they were dark by the wish of 2026-12-02. Only the shell and the compositor's cards are dark: `thememode.apps_scheme` decides the compositor's title bars (kite-decor) too. The code that darkened them alone is gone (kite-chrome-dark.css, kite-accent's titlebar_rules and MIXED_BAR); LOOK is "look4", so that every account's theme copy is made again at its next login.
 - **Not as Windows, and open:** File Explorer has a stronger colour in its tabbed title bar (Mica Alt: lightness 218, dark 10) and a plain side column. The tablet layout's status bar, its shades and the on-screen keyboard keep 85 % over the old picture. The pop-ups' own edges were not measured.
+
+## Notes with git (2026-12-28 to 29, for KiteOS 2026.12.27: kite-notes 1.1.10)
+
+Owner: Notes' sync must lose nothing. What was found and why it is as it is: **docs/lessons/audit-26-notes.md** (one table per look, each with its test). Only what the next session needs is here.
+
+- **The merge is Notes' own** (`kitenotes/aside.py`): made beside the work tree in objects and an index of its own, put in place in one go, brought to its end by the next start (`sync.Cut`, the note `.git/kite-notes-work`, the ref `refs/worktree/kite-notes/merge`). git merges the person's own files. Nothing is stashed, no MERGE_HEAD is ever left.
+- **Never `git add -A -- FOLDER` beside an exclusion**: git 2.47.3 passes over files it does not know, depending on the length of the path, and says nothing. `Aside._add` lists the files and adds them by name.
+- **What a password sealed** is told by git's history and the sealed file's length (`_sealed`, `_became`), as nobody without the password can open it. A former name leads to the file that exists (`crypt.former_names`).
+- **The tests that found the most:** `tests/notes/crowd.py` (the storm: three windows that write, change passwords and are killed; `--runs 100 --jobs 4 25 pics,del,books,pw abc kill`, about 35 minutes; KITE_KEEP keeps what a failure leaves) and `KITE_CUTS=all` (Notes ended at every single step; `KITE_PART=n/40` in shares, about an hour in all). Both go before a release that touches the merge.
+- **A worktree's `.git` is a file that points outside a container**: run the Notes tests on a copy without it.
+- **Open, all low:** a picture that still lies readable in a notebook with a password, deleted on one computer and copied on another in the same moment (it is in git's history); a notebook's folder moved by hand while the other computer writes gives two with one id; a pull closes the text box in mid-typing; a notebook that `.gitignore` names stops syncing without a word; an older Notes that changes the password of a notebook in which two came together loses the keys of one (the release notes say: update every computer).
+- **Not tried:** a real power cut, a real slow server, the pen on real hardware while a pull comes in.
+- **The phone** has the same Notes: it needs this version before both write in one notebook.
