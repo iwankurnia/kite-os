@@ -723,6 +723,43 @@ def test_pages_without_a_list_are_no_hindrance(tmp):
     assert [i["id"] for i in model.open_notebook(os.path.join(a.folder, other.id)).page(pid)["items"]] == ["here", "there"]
 
 
+def test_a_page_deleted_in_the_list_only_and_written_on_there(tmp):
+    """The commit came between the two steps of a deletion: what the other computer wrote on that page was in no list any more."""
+    a, b = pair(tmp)
+    second = a.nb().add_page()
+    sync_all(a, b)
+    nb = a.nb()
+    nb.data["pages"].remove(second)
+    nb.save_notebook()
+    a.git.commit([a.path], "x")
+    b.add(b.nb(), second, text("t", "written there"))
+    sync_all(b, a)
+    assert a.words() == b.words() == ["written there"]
+    nb = a.nb()                                         # (and nobody writes on it: its file goes, too)
+    nb.data["pages"].remove(second)
+    nb.save_notebook()
+    a.git.commit([a.path], "x")
+    b.add(b.nb(), b.nb().page_ids[0], text("u", "elsewhere"))
+    sync_all(b, a)
+    assert a.words() == b.words() == ["elsewhere"] and not os.path.exists(nb.page_path(second))
+
+
+def test_what_the_person_has_staged_is_in_no_commit_of_notes(tmp):
+    a, _b = pair(tmp)
+    write(a.folder, "own.txt", "one\n")
+    git(a.folder, "add", ".")
+    git(a.folder, "commit", "-qm", "own")
+    write(a.folder, "own.txt", "two\n")
+    write(a.folder, "new.txt", "new\n")
+    git(a.folder, "add", ".")
+    write(a.folder, "own.txt", "three\n")
+    a.nb().add_page()
+    assert a.git.commit([a.path], "x")["committed"]
+    assert git(a.folder, "show", "--name-only", "--format=", "HEAD").count("\n") == 2
+    assert git(a.folder, "status", "--porcelain") == "A  new.txt\nMM own.txt\n"
+    assert git(a.folder, "show", ":own.txt") == "two\n"
+
+
 def test_a_commit_never_has_a_page_without_its_file(tmp):
     """git looks for the pages first and reads the list then: one that is added in between was only in the list."""
     a, _b = pair(tmp)

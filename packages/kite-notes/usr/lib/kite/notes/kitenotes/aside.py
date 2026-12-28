@@ -63,6 +63,10 @@ def _mark(path):
     return None if stat.S_ISDIR(found.st_mode) else (found.st_ino, found.st_size, found.st_mtime_ns)
 
 
+def _inside(path, folder):
+    return folder in (path, ".") or path.startswith(folder.rstrip("/") + "/")
+
+
 def _names(files, most=3):
     files = sorted(files)
     return ", ".join(files[:most]) + (" and %d more" % (len(files) - most) if len(files) > most else "")
@@ -137,6 +141,95 @@ class Aside:
         words = "".join("%s %s\t%s\0" % (mode, blob, path) for path, (mode, blob) in files.items())
         self._do(["update-index", "-z", "--index-info"], index=self.index, data=os.fsencode(words))
         return self._do(["write-tree"], index=self.index).strip()
+
+    # -- a commit --
+    def commit(self, rel, message):
+        """The files and folders REL as they are now, in a commit of their own:
+        True, or False when nothing of them is new. What the person has staged
+        stays that and is not in it. (`git commit -- FILES` reads the files a
+        second time: a page deleted in between was still in the list of pages.)
+        None: the branch has moved meanwhile."""
+        git, lock = self.git, self._lock("commit")
+        try:
+            head = git.head()
+            self._copy_index()
+            staged = self._staged(head)
+            if staged:                              # the person's, or ours that nobody committed: not in this
+                self._reset(head, staged)
+            self._add(rel)
+            if self._torn(rel):                     # a page was added or deleted just as git looked
+                with git.files:
+                    self._add(rel)
+            names = self._staged(head)
+            if not names:
+                return False
+            tree = self._do(["write-tree"], "commit", index=self.index).strip()
+            made = self._do(["commit-tree", tree] + (["-p", head] if head else []) + ["-m", message], "commit",
+                            config=git._identity_config()).strip()
+            rc, _out, err = git._git(["update-ref", "-m", "commit: " + message, "HEAD", made, head or NOTHING])
+            if rc != 0:
+                if git.head() != head:
+                    return None
+                raise CannotMerge(git.explained("commit", err))
+            if staged:                              # git's index has those, and our files as they are committed
+                entries = self.tree(made)
+                self._copy_index()
+                self._reset(made, [n for n in staged if place_of(n)[0] is not None and any(_inside(n, p) for p in rel)])
+                self._index_info({n: entries.get(n) for n in names})
+            self._index_in_place(lock, refresh=False)
+            lock = None
+            return True
+        finally:
+            if lock:
+                os.unlink(lock)
+            self._drop_index()
+
+    def _staged(self, rev):
+        """The files that are otherwise in self.index than in the commit REV."""
+        out = self._do(["diff-index", "--cached", "--name-only", "-z", "--no-renames", "--ignore-submodules", rev] if rev else
+                       ["ls-files", "-z"], "commit", index=self.index)
+        return [n for n in out.split("\0") if n]
+
+    def _reset(self, rev, names):
+        entries = self.tree(rev) if names else {}
+        self._index_info({n: entries.get(n) for n in names})
+
+    def _index_info(self, entries):
+        words = "".join("%s %s\t%s\0" % ((e[0], e[1], n) if e else ("0", NOTHING, n)) for n, e in entries.items())
+        if words:
+            self._do(["update-index", "-z", "--index-info"], "commit", index=self.index, data=os.fsencode(words))
+
+    def _add(self, rel):
+        """(git 2.47 leaves out a file in a folder it does not know, without a word, when it is named beside what is to be excluded.)"""
+        for _again in range(3):
+            known = set(self._do(["ls-files", "-z", "--"] + rel, "commit", index=self.index).split("\0"))
+            there = [p for p in rel if os.path.lexists(self._path(p)) or any(_inside(k, p) for k in known if k)]
+            folders = [p for p in there if os.path.isdir(self._path(p)) or p not in known and not os.path.lexists(self._path(p))]
+            err = ""
+            for some, excluded in ((folders, list(self.git.TEMP)), ([p for p in there if p not in folders], [])):
+                if some and not err:
+                    rc, _out, err = self.git._git(["add", "-A", "--"] + some + excluded, timeout=self.git.LONG, index=self.index)
+                    err = err or "failed" if rc != 0 else ""
+            if not err:
+                return
+            if "No such file" not in err and "did not match" not in err:
+                break                               # (a page can be deleted just as git looks at it)
+        raise CannotMerge(self.git.explained("commit", err))
+
+    def _torn(self, rel):
+        """Does a list of pages in self.index name one that is not there?"""
+        files = {}
+        for entry in self._do(["ls-files", "-s", "-z", "--"] + rel, "commit", index=self.index).split("\0"):
+            if entry:
+                info, path = entry.split("\t", 1)
+                files[path] = info.split()[:2]
+        lists = {os.path.dirname(p): e for p, e in files.items() if os.path.basename(p) == NOTEBOOK}
+        data = self.blobs(lists.values())
+        for folder, (_mode, blob) in lists.items():
+            pages = (_json(data[blob]) or {}).get("pages")
+            if isinstance(pages, list) and any(os.path.join(folder, "pages", "%s.json" % p) not in files for p in pages):
+                return True
+        return False
 
     # -- the merge --
     def prepare(self, onto, theirs):
@@ -245,10 +338,12 @@ class Aside:
             raise CannotMerge("“%s” has two passwords" % (lists[1].get("title") or "A notebook"), {
                 "folder": folder, "theirs": lists[2]["encryption"], "keep": e.keep}) from None
         side, settings = model.whose_password(lists[0] or {}, lists[1], lists[2], wrote)
-        out = {}
+        out, listed = {}, [set((x or {}).get("pages") or ()) for x in lists]
         for name in base.keys() | ours.keys() | theirs.keys():
             b, o, t = base.get(name), ours.get(name), theirs.get(name)
             page = _page_id(name)
+            if page and page in set().union(*listed):       # a page that its own list does not name (any more) is deleted there
+                b, o, t = (x if page in pages else None for x, pages in zip((b, o, t), listed))
             if name == NOTEBOOK:
                 continue
             if o == t or t == b:
@@ -264,7 +359,7 @@ class Aside:
                 # name, and only who has the password can see that. (The next change of the password takes away what is there twice.)
                 entry = o or t
             out[name] = entry
-            if page and entry and page not in merged["pages"] and not (o and t) and (o or t) != b:
+            if page and entry and page not in merged["pages"] and not (o and t):
                 order = lists[1 if o else 2].get("pages") or []
                 if page in order:
                     merged["pages"] = model.merge_pages(merged["pages"], order, [page])
@@ -360,7 +455,7 @@ class Aside:
         self._clear()
         return None
 
-    def _lock(self, wait=5):
+    def _lock(self, what="merge", wait=5):
         """git's own lock on its index: no `git add` or `git commit` of the person's comes in between, nor do we in one of theirs."""
         lock, end = os.path.join(self.git.gitdir, "index.lock"), time.monotonic() + wait
         while True:
@@ -369,21 +464,21 @@ class Aside:
                 return lock
             except FileExistsError:
                 if time.monotonic() > end:
-                    raise CannotMerge("Couldn't merge: another git program is busy in this folder") from None
+                    raise CannotMerge(self.git.explained(what, "index.lock")) from None
                 time.sleep(.05)
             except OSError as e:
-                raise CannotMerge("Couldn't merge: %s" % (e.strerror or e)) from None
+                raise CannotMerge(self.git.explained(what, os.strerror(e.errno))) from None
 
     def _may_be_written(self, plan):
         """Is everything that will be written over in a commit? Then the new index is made. The files that Notes has saved meanwhile."""
         look = {p: e for p, e in plan.files.items() if p not in plan.clean or _mark(self._path(p)) != plan.clean[p]}
         there, mine, saved = self._there(look), [], []
         self._copy_index()
-        staged = set(self._do(["diff-index", "--cached", "--name-only", "-z", "--no-renames", plan.onto], index=self.index).split("\0")
-                     if plan.onto else self._do(["ls-files", "-z"], index=self.index).split("\0"))
+        staged = set(self._staged(plan.onto))
+        self._reset(plan.onto, [n for n in staged if n in plan.notes])      # (of Notes' own files only what is on the disk counts)
         for path, (was, new) in plan.files.items():
             now, mark = there.get(path, (was, plan.clean.get(path)))
-            if path in staged and now != new or now not in (was, new) and self._changed(path):
+            if path in staged and path not in plan.notes and now != new or now not in (was, new) and self._changed(path):
                 (saved if path in plan.notes else mine).append(path)
             elif new and not was and self._in_the_way(path, plan.files):
                 mine.append(path)
@@ -491,8 +586,9 @@ class Aside:
         except FileNotFoundError:
             self._do(["read-tree", "--empty"], index=self.index)
 
-    def _index_in_place(self, lock):
-        self.git._git(["update-index", "-q", "--refresh"], index=self.index, timeout=self.git.LONG)
+    def _index_in_place(self, lock, refresh=True):
+        if refresh:
+            self.git._git(["update-index", "-q", "--refresh"], index=self.index, timeout=self.git.LONG)
         model.on_the_disk(self.index)
         os.replace(self.index, lock)
         os.replace(lock, os.path.join(self.git.gitdir, "index"))

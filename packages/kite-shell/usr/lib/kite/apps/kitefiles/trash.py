@@ -339,7 +339,14 @@ def restore(item, conflict=None, cancel=None):
 def _copied_beside(item, target, cancel):
     """A copy of ITEM on TARGET's drive, whole and in a folder of its own that says "not finished" (engine.PART): a name can only
     be given on the drive a thing is on. None when CANCEL stopped it; nothing of it is left then, nor after an error."""
-    aside = engine.temp_name(os.path.dirname(target), os.path.basename(target))
+    folder, name = os.path.split(engine.temp_name(os.path.dirname(target), os.path.basename(target)))
+    begun = name[:-6]                   # (what a computer that was switched off in the middle left there)
+    for left in os.listdir(folder):
+        path = os.path.join(folder, left)
+        if left.startswith(begun) and len(left) == len(name) and os.path.isdir(path) and not os.path.islink(path) and \
+                time.time() - os.lstat(path).st_mtime > 3600:
+            _drop(path)
+    aside = os.path.join(folder, name)
     os.mkdir(aside, 0o700)
     try:
         res = engine.Job("copy", [item.path], aside, cancel=cancel).run()

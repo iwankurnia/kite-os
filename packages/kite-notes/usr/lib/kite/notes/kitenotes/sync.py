@@ -521,7 +521,7 @@ class Git:
         rc, out, _err = self._git(args)
         return out.strip() if rc == 0 else ""
 
-    LONG = MERGE_TIMEOUT
+    LONG, TEMP = MERGE_TIMEOUT, TEMP_EXCLUDES
     on_the_disk = staticmethod(on_the_disk)
 
     def explained(self, what, err):
@@ -652,28 +652,6 @@ class Git:
         ours = [os.path.join(self.root, f) for f in sorted(folders) if self._our_notebook(f)]
         return self._commit(ours, "Notes") if ours else None
 
-    def _add(self, rel):
-        """(git 2.47 leaves out a file in a folder it does not know, without a word, when it is named beside what is to be excluded.)"""
-        folders = [p for p in rel if os.path.isdir(os.path.join(self.root, p))]
-        files, rc, err = [p for p in rel if p not in folders], 0, ""
-        if folders:
-            rc, _out, err = self._git(["add", "-A", "--"] + folders + list(TEMP_EXCLUDES), timeout=MERGE_TIMEOUT)
-        if files and rc == 0:
-            rc, _out, err = self._git(["add", "-A", "--"] + files, timeout=MERGE_TIMEOUT)
-        return rc, err
-
-    def _torn(self, rel):
-        """Does a list of pages in git's index name one that is not there?"""
-        out = self._git(["ls-files", "-s", "-z", "--"] + rel)[1]
-        files = {e.split("\t", 1)[1]: ("", e.split()[1]) for e in out.split("\0") if e}
-        lists = [p for p in files if os.path.basename(p) == "notebook.json"]
-        try:
-            data = self.aside.blobs([files[p] for p in lists])
-            return any("%s/pages/%s.json" % (os.path.dirname(p), page) not in files for p in lists
-                       for page in model.clean_notebook(json.loads(data[files[p][1]]))["pages"])
-        except (aside.CannotMerge, ValueError, AttributeError):
-            return False
-
     def bring_back(self, path, there):
         """The notebook PATH was deleted on another computer, and somebody goes
         on in it here, where it is open: its files out of git into the folder THERE."""
@@ -773,39 +751,20 @@ class Git:
         rel = self._relpaths(paths)
         if not rel:
             return {"ok": True, "committed": False, "error": None}
-        rc, tracked, _err = self._git(["ls-files", "-z", "--"] + rel)
-        known = set(tracked.split("\0")) if rc == 0 else set()
-        there = [p for p in rel if os.path.lexists(os.path.join(self.root, p))
-                 or any(k == p or k.startswith(p.rstrip("/") + "/") for k in known)]
-        if there:
-            for _again in range(3):     # (a page can be deleted just as git looks at it)
-                rc, err = self._add(there)
-                if rc == 0 or "No such file" not in err and "did not match" not in err:
+        try:
+            for _again in range(3):
+                done = self.aside.commit(rel, message or "Notes")
+                if done is not None:            # (None: somebody else has committed just then)
                     break
-                there = [p for p in there if os.path.lexists(os.path.join(self.root, p)) or p in known or
-                         any(k.startswith(p.rstrip("/") + "/") for k in known)]
-            if rc != 0:
-                return self._fail(explain("commit", err), committed=False)
-            if self._torn(there):       # a page was added just then: its file was looked for before it was there, the list after
-                with self.files:
-                    self._add(there)
-        # (all of REL again: what was deleted may be in git's index as that already, when Notes was ended before the commit)
-        spec = ["--"] + rel + list(TEMP_EXCLUDES)
-        rc, out, err = self._git(["diff", "--cached", "--name-only", "--no-renames", "-z"] + spec)
-        names = [n for n in out.split("\0") if n]
-        # (one that was never committed and has been deleted since matches nothing any more: an error for `git commit`)
-        rel = [p for p in rel if p == "." or any(n == p or n.startswith(p.rstrip("/") + "/") for n in names)]
-        if rc == 0 and not (rel and names):
-            return {"ok": True, "committed": False, "error": None}
-        spec = ["--"] + rel + list(TEMP_EXCLUDES)
-        rc, _out, err = self._git(["commit", "-q", "--no-verify", "--no-edit", "-m", message or "Notes"] + spec,
-                                  timeout=MERGE_TIMEOUT, config=self._identity_config())
-        if rc != 0:
-            return self._fail(explain("commit", err), committed=False)
+        except aside.CannotMerge as e:
+            return self._fail(str(e), committed=False)
+        except OSError as e:
+            return self._fail("Couldn't save to git: %s" % (e.strerror or e), committed=False)
         self._look_left_out()
-        self.state = "committed" if self.remotes() else "no-remote"
-        self.error = None
-        return {"ok": True, "committed": True, "error": None}
+        if done:
+            self.state = "committed" if self.remotes() else "no-remote"
+        self.error = None if done else self.error
+        return {"ok": True, "committed": bool(done), "error": None}
 
     # -- pull --
     def _changed(self, old, new):
