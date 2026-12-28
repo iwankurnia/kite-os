@@ -505,6 +505,74 @@ def test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here(tmp):
         assert len(shown) == (1 if "deleted" in how else 2) and all(nb.asset_bytes(f) for f in shown), (how, shown)
 
 
+def test_a_merge_is_no_sealing(tmp):
+    """a goes back to a copy from before the picture and gives it a password; it never had the picture sealed, whatever it merges."""
+    for n, how in enumerate(("then the password", "with the password")):
+        a, b = pair(tmp, "p%d" % n)
+        nb = a.nb()
+        first, second = nb.page_ids[0], nb.add_page()
+        sync_all(a, b)
+        old = git(a.folder, "rev-parse", "HEAD").strip()
+        a.add(a.nb(), second, picture(a.nb()))
+        sync_all(a, b)
+        shutil.copytree(b.folder, os.path.join(tmp, "p%d" % n, "c"), symlinks=True)
+        c = Computer(os.path.join(tmp, "p%d" % n, "c"), os.path.basename(b.path))
+        shutil.rmtree(a.path)
+        git(a.folder, "checkout", "-q", old, "--", os.path.basename(a.path))
+        if n == 0:
+            a.git.commit([a.path], "as it was")
+        a.nb().encrypt("words one")
+        a.git.commit([a.path], "x")
+        b.add(b.nb(), first, text("b", "by b"))
+        b.go()
+        a.go()
+        nb = c.nb()
+        c.add(nb, first, dict(nb.page(second)["items"][0], id="copy", t=model.now_ms() + 5))
+        sync_all(c, a, b)
+        for one in (a, b, c):
+            nb = one.nb("words one")
+            shown = [i for p in nb.page_ids for i in nb.page(p)["items"] if i["type"] == "image"]
+            assert "copy" in [i["id"] for i in shown] and all(nb.asset_bytes(i["asset"]) for i in shown), how
+
+
+def test_notes_in_a_folder_of_the_repository_are_committed(tmp):
+    """New pages and notebooks stayed out of git, "Pushed" it said: `git add` with something excluded passes over them, by the path."""
+    for n, sub in enumerate(("Notes", "Meine Notizen", "Documents/notes", "a/b/c/d/e/f", "school/2026", "[x]*?", " \u00e9 \u6f22\n")):
+        a, _b = pair(tmp, "p%d" % n)
+        folder = os.path.join(a.folder, sub)
+        os.makedirs(folder)
+        nb = model.create(folder, "Sub")
+        g = sync.Git(folder)
+        assert g.commit([nb.path], "x")["committed"], sub
+        pid = nb.add_page()
+        nb.page(pid)["items"] = [picture(nb)]
+        nb.save_page(pid)
+        write(nb.path, "assets/half.part", "half")
+        write(nb.path, "pages/.kite-notes-1234", "half")
+        assert g.commit([nb.path], "x")["committed"] and g.push()["ok"], sub
+        there = {p for p in git(a.folder, "ls-tree", "-r", "-z", "--name-only", "origin/main").split("\0") if p.startswith(sub + "/")}
+        assert there == {os.path.relpath(os.path.join(top, f), a.folder) for top, _d, files in os.walk(nb.path) for f in files} - {
+            os.path.relpath(nb.path + x, a.folder) for x in ("/assets/half.part", "/pages/.kite-notes-1234")}, (sub, there)
+        nb.delete_page(pid)
+        assert g.commit([nb.path], "x")["committed"] and "%s.json" % pid not in git(a.folder, "ls-tree", "-r", "--name-only", "HEAD"), sub
+
+
+def test_pages_that_an_older_notes_left_out_are_sent(tmp):
+    """Notes in a folder of the repository: the list is there, on the server too, its pages were never committed. Nobody has to write
+    on them first."""
+    a, _b = pair(tmp)
+    folder = os.path.join(a.folder, "Meine Notizen")
+    os.makedirs(folder)
+    nb = model.create(folder, "Sub")
+    page = os.path.relpath(nb.page_path(nb.page_ids[0]), a.folder)
+    git(a.folder, "--literal-pathspecs", "add", "Meine Notizen/%s/notebook.json" % os.path.basename(nb.path))
+    git(a.folder, "commit", "-q", "-m", "the list only")
+    git(a.folder, "push", "-q", "origin", "HEAD:main")
+    g = sync.Git(folder)
+    assert g.pull()["ok"] and g.push()["ok"]
+    assert git(a.folder, "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "origin/main", "--", page).strip("\0") == page
+
+
 def test_odd_pages_do_not_stop_the_sync(tmp):
     """A list that names a page without a file, items and names of another kind: whatever it is, it is no reason to stop."""
     for n, odd in enumerate((None, '{"items": [{"id": ["x"], "type": "image", "asset": "ASSET"}]}', '{"items": [{"id": "x", "asset": 5}, 7]}',
@@ -1154,15 +1222,13 @@ def test_a_commit_never_has_a_page_without_its_file(tmp):
     real, nb = a.git._git, a.nb()
 
     def slow(args, **more):
-        if args[0] == "add" and not later:
-            later.append(1)
-            new = nb.add_page()
-            os.rename(nb.page_path(new), a.folder + "/later")
+        if "ls-files" in args and "-m" in args and not later:
             done = real(args, **more)
-            os.rename(a.folder + "/later", nb.page_path(new))
+            later.append(nb.add_page())                     # (the list, which is read next, names it already)
             return done
         return real(args, **more)
     later, a.git._git = [], slow
     nb.add_page()
     a.git.commit([a.path], "x")
+    assert later
     assert len(git(a.folder, "ls-tree", "-r", "--name-only", "HEAD", "--", os.path.basename(a.path) + "/pages/").splitlines()) == 3

@@ -86,6 +86,18 @@ It is `tests/notes/crowd.py` now (three processes, killed with and without git, 
 | 8 | `.kite-notes-back-ID`, left by a cut, was committed | left out | `test_a_notebook_that_is_just_put_together_is_in_no_commit` |
 | | git that cannot say what both had counted as "nothing" | the pull stops and says so | `test_git_that_cannot_say_what_both_had_is_no_empty_past` |
 
+**The second look (on 1497038b)** found three more:
+
+| | What | Done | Test |
+|---|---|---|---|
+| 11 | High, old: notes in a sub-folder of the repository (`Meine Notizen`, `Documents/notes`): new pages and notebooks stayed out of git, "Pushed" it said. git 2.47.3 passes over files it does not know when `add -A -- FOLDER` stands beside a path to be excluded; it depends on the path | the files are listed (`ls-files`) and added by name; what was left out goes with the first sync | `test_notes_in_a_folder_of_the_repository_are_committed`, `test_pages_that_an_older_notes_left_out_are_sent` |
+| 12 | New: a merge counted as the sealing of a picture that computer never had: gone everywhere | only a commit of its own counts, and only for what was still shown after it | `test_a_merge_is_no_sealing` |
+| 13 | New, low: odd `log.date` or `diff.orderFile` settings stopped such a merge | `rev-list` in place of `log` | |
+
+Random histories with git's past modelled: 4,500 without a fault; with whole notebooks put back older by hand again and again,
+1 of 2,700 lost a picture (seed 7204; it is still in git's history). Lesson: a tool's silence is no proof. The tests had
+notebooks only at the top of the repository; the check that found it asks the server for what is on the disk.
+
 Open, all low: a notebook's folder that is moved while the other computer writes gives two with one id; 60,000 ignored files make each commit 0.3 s longer; a pull closes the text box in mid-typing (nothing typed is lost); a notebook that `.gitignore` names stops syncing without a word; the last stroke drawn on a page that is deleted elsewhere in that moment goes with it.
 
 ### Not covered
