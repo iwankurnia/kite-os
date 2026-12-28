@@ -2,7 +2,7 @@
 
 Fresh eyes on `264325b4..d1ee2f6d` (kite-notes 1.1.10, `kitefiles/trash.py`). No product code was changed. Everything ran in a container without a network, with servers that are folders. The lines are those of d1ee2f6d. "Before": whether v2026.12.25 has the same fault (R: by reading, not run).
 
-**Verdict: not yet.** The builder's own faults are mended and their tests hold, and the storm of strokes is lost nowhere. A to F below lose what was written, or stop the sync for good; each has a small mend, and C and E were tried with it.
+**Verdict: not yet.** The builder's own faults are mended and their tests hold; without passwords and page deletions no storm lost anything. A to F below lose what was written, or stop the sync for good; each has a small mend, and C and E were tried with it.
 
 ## Findings
 | | Severity | What a person sees | Before |
