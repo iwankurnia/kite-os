@@ -195,7 +195,9 @@ def busy_in_the_dark(s):
             ask("kite-power-key/screen-off")
             time.sleep(0.3)
             per = woken()
-            s.ok("in the dark nothing turns", per < 8, f"{per:.0f} wake-ups a second")
+            if per >= 8:                        # a computer with other work is late with the last of it; a ring goes on for ever
+                per = woken(3)
+            s.ok("in the dark nothing turns", per < 8, f"{per:.0f} wake-ups a second ({n})")
             if n == 1:                          # what is opened ends in the dark
                 ask("kite-busy/end", token=f"dark{n}")
             ask("wayfire/set-config-options", **{"input/cursor_size": 32 if n % 2 == 0 else 24})
