@@ -94,3 +94,7 @@ container"; "by default after fresh install no pinned apps and no app in folder"
 - A fresh installation (and "reset the desktop"): nothing pinned, no folders, every app in All Apps; only the live stick pins "Install KiteOS". An arrangement somebody has stays as it is.
 - 30 px over a section's title (19 before).
 
+## The open folder's background (owner, 28 December 2026: "the background when open looks weird")
+Its glass was a picture of Start drawn 14 times smaller and stretched (see "The open folder, as Windows 11 has it"): each icon under it was a coloured stain. Now the lists under the panel are taken away (`startapps.Pane.on_draw`,
+`OPERATOR_DEST_OUT`) and the panel is one sheet of glass over the compositor's own blur, #fcfcfc at 93 %, dark #363636 at 96 %. No small picture is made any more. The shadow fades out instead of ending in a step, and a folder of
+few apps is as wide as its name ("Sound and pictures" was cut). Looked at in light, dark and dark at 125 % text, open and half open, on a desk.

@@ -27,8 +27,9 @@
 @define-color start_tile alpha(@theme_base_color, 0.42);
 @define-color start_tile_hover alpha(@theme_base_color, 0.66);
 @define-color start_tile_strong alpha(@theme_base_color, 0.48);
-/* an open folder lies over the lists: they must not be read through it */
-@define-color start_folder alpha(@theme_base_color, 0.72);
+/* an open folder: glass a step lighter than the drawer's, over the compositor's
+ * blur itself; the lists under it are taken away (startapps.Pane.on_draw) */
+@define-color start_folder alpha(#fcfcfc, 0.93);
 @define-color start_field alpha(@theme_base_color, 0.82);
 @define-color start_tile_shine alpha(white, 0.55);
 @define-color start_line alpha(@theme_fg_color, 0.11);

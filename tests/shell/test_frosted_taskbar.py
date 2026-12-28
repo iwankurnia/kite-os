@@ -187,12 +187,13 @@ def test_start_is_frosted_too():
     # the label is the pill: GTK 3 gives an event box no CSS padding or line
     assert 'self.pinned = style(Gtk.Label(xalign=0), "heading", "pinned-heading")' in code
     # The open folder is a frosted panel over the lists (owner, 2026-12-26, as
-    # Windows 11; for a day it was a card unfolded in place): what lies under
-    # it is blurred, and hardly seen through its tint in both modes.
+    # Windows 11; for a day it was a card unfolded in place). Since 2026-12-28
+    # ("the background when open looks weird") the glass is the compositor's: a
+    # small picture of the lists, stretched, left stains of the icons under it.
     apps = read(os.path.join(SHELL, "kiteshell", "startapps.py"))
-    panel = apps[apps.index("    def draw_panel(self"):apps.index("    # ---- opening and closing ----")]
-    assert '"start_folder"' in panel and '"start_line_strong"' in panel and "FILTER_BILINEAR" in panel and "\nRADIUS = 8 " in apps
-    assert css_colour(start, "start_folder") == "alpha(@theme_base_color, 0.72)"
+    panel = apps[apps.index("    def on_draw(self"):apps.index("    # ---- opening and closing ----")]
+    assert '"start_folder"' in panel and '"start_line_strong"' in panel and "OPERATOR_DEST_OUT" in panel and "\nRADIUS = 8 " in apps
+    assert css_colour(start, "start_folder") == "alpha(#fcfcfc, 0.93)"
     assert css_colour(os.path.join(SHARE, "shell-dark.css"), "start_folder").startswith("alpha(#")
 
 
