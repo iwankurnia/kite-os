@@ -628,7 +628,7 @@ class Aside:
         git, onto = self.git, "" if onto == "none" else onto
         try:
             head = git.head()
-            if head not in (commit, onto):
+            if head not in (commit, onto) or git.busy():    # (a merge, rebase, ... of the person's own since)
                 self.clear()
                 return True
             was, new = self.tree(onto), self.tree(commit)

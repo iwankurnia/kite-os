@@ -226,17 +226,6 @@ def explain(action, stderr, remote=""):
     return "%s: %s" % (verb, first[:160]) if first else verb
 
 
-def _notes_kind(path):
-    """"notebook" or "page" for a repository path shaped like one of ours
-    (the merge attributes' patterns), None otherwise."""
-    parts = path.split("/")
-    if parts[-1] == "notebook.json":
-        return "notebook"
-    if len(parts) >= 2 and parts[-2] == "pages" and parts[-1].endswith(".json"):
-        return "page"
-    return None
-
-
 def _identity():
     """(name, email) for commits when the repository has none: the account's
     real name (or login) and login@hostname. Given with -c, never saved."""

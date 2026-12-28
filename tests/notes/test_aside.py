@@ -261,6 +261,17 @@ def test_f_a_merge_by_hand_is_the_persons(tmp):
         assert os.path.exists(os.path.join(a.folder, ".git", "MERGE_HEAD")) and read(a.folder, "own.txt") == "an hour of work\n"
         assert "a git merge is in progress" in a.git.pull()["error"] and git(a.folder, "diff", "--name-only") == ""
         git(a.folder, "merge", "--abort")
+    write(b.folder, "own.txt", "ours\n")                # nothing to resolve: the merge that Notes had begun, made by hand and not committed
+    git(b.folder, "commit", "-qam", "own")
+    git(b.folder, "push", "-q")
+    git(a.folder, "fetch", "-q")
+    a.git = sync.Git(a.folder)
+    plan = a.git.aside.prepare(a.git.head(), git(a.folder, "rev-parse", "origin/main").strip())
+    git(a.folder, "merge", "--no-commit", "origin/main")
+    write(a.folder, ".git/" + sync.WORK, "put %s %s\n" % (plan.commit, plan.onto))
+    before = git(a.folder, "status", "--porcelain")
+    assert a.git.cut.finish(1) is None and git(a.folder, "rev-parse", "HEAD").strip() == ours
+    assert git(a.folder, "status", "--porcelain") == before and os.path.exists(os.path.join(a.folder, ".git", "MERGE_HEAD"))
 
 
 # --------------------------------------------------------------- A and B --
