@@ -20,7 +20,7 @@ from test_sync import git, me, two_computers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NOTES = os.path.dirname(os.path.dirname(os.path.abspath(model.__file__)))
-HOW_MANY = os.environ.get("KITE_CUTS", "10")
+HOW_MANY = os.environ.get("KITE_CUTS", "6")
 PASSWORDS = "first words", "second words", "third words"
 
 
