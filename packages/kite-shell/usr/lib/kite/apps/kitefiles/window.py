@@ -1950,7 +1950,9 @@ class FilesWindow(kiteui.Window):
                     res.cancelled = True
                     break
                 try:
-                    res.created.append(trash.restore(item))
+                    back = trash.restore(item, cancel=cancel)
+                    if back:
+                        res.created.append(back)
                 except OSError as e:
                     res.failed.append((item.original, engine._message(e)))
             return res

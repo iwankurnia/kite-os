@@ -287,44 +287,78 @@ def why_not(error):
     return None
 
 
-def restore(item, conflict=None):
+def restore(item, conflict=None, cancel=None):
     """Put ITEM back where it came from. If that name is taken, CONFLICT
     (item, taken_path) -> new full path, or None to leave it in the trash.
-    The folder it was in is made again if it has gone. Returns the path."""
+    The folder it was in is made again if it has gone. Returns the path
+    (None: left in the trash, by CONFLICT or CANCEL)."""
     target = item.trash.place_for(item.original, item.name)     # the drive may have changed since the list
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    while True:
-        if os.path.lexists(target):
-            if conflict is None:
-                folder, name = os.path.split(target)
-                target = os.path.join(folder, names.free_name(
-                    name, lambda n: os.path.lexists(os.path.join(folder, n)),
-                    is_dir=os.path.isdir(item.path) and not os.path.islink(item.path)))
-            else:
-                target = conflict(item, target)
-                if target is None:
+    copied = None                       # (its folder is on another drive: the copy there, still without its name)
+    try:
+        while True:
+            if os.path.lexists(target):
+                if conflict is None:
+                    folder, name = os.path.split(target)
+                    target = os.path.join(folder, names.free_name(
+                        name, lambda n: os.path.lexists(os.path.join(folder, n)),
+                        is_dir=os.path.isdir(item.path) and not os.path.islink(item.path)))
+                else:
+                    target = conflict(item, target)
+                    if target is None:
+                        return None
+                    continue
+            try:
+                engine.rename_noreplace(copied or item.path, target)
+            except FileExistsError:
+                continue
+            except OSError as e:
+                if e.errno != errno.EXDEV or copied:
+                    raise
+                copied = _copied_beside(item, target, cancel)
+                if copied is None:
                     return None
                 continue
-        try:
-            engine.rename_noreplace(item.path, target)
-        except FileExistsError:
-            continue
-        except OSError as e:
-            if e.errno != errno.EXDEV:
-                raise
-            # Restoring across drives (an odd set-up): copy, then remove.
-            job = engine.Job("copy", [item.path], None)
-            res = job.run()
-            if not res.ok:
-                raise OSError(errno.EIO, "Could not restore", item.path)
-            engine.rename_noreplace(res.created[0], target)
-            engine.remove_tree(item.path)
-        break
+            break
+        if copied:
+            try:
+                engine.write_out(os.path.dirname(target))   # before the only other one goes
+                engine.remove_tree(item.path)
+            except OSError:
+                return target           # it is back; what cannot be deleted stays in the trash as well
+    finally:
+        if copied:
+            _drop(os.path.dirname(copied))
     try:
         os.unlink(item.info)
     except OSError:
         pass
     return target
+
+
+def _copied_beside(item, target, cancel):
+    """A copy of ITEM on TARGET's drive, whole and in a folder of its own that says "not finished" (engine.PART): a name can only
+    be given on the drive a thing is on. None when CANCEL stopped it; nothing of it is left then, nor after an error."""
+    aside = engine.temp_name(os.path.dirname(target), os.path.basename(target))
+    os.mkdir(aside, 0o700)
+    try:
+        res = engine.Job("copy", [item.path], aside, cancel=cancel).run()
+        if res.ok and res.created:
+            aside, done = None, res.created[0]
+            return done
+        if res.cancelled:
+            return None
+        raise OSError(errno.EXDEV, res.trouble or (res.failed[0][1] if res.failed else "Could not restore"), item.path)
+    finally:
+        if aside:
+            _drop(aside)
+
+
+def _drop(folder):
+    try:
+        engine.remove_tree(folder)
+    except OSError:
+        pass
 
 
 def delete(item, cancel=None):
