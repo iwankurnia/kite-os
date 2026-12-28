@@ -199,7 +199,8 @@ class Tray:
         """The signs, at the front of the tray's box, so they go with the tray to the
         tablet layout's status bar: casting to a wireless display (kiteshell/castui.py),
         "Your screen is being shared" (kiteshell/screenshare.py), then the microphone
-        and the camera in use (kiteshell/privacy.py)."""
+        and the camera in use (kiteshell/privacy.py), and that a container or a virtual
+        machine runs (kiteshell/machinestray.py)."""
         self.sign = None
         self.signs = []
         self.cast_sign = None
@@ -227,6 +228,14 @@ class Tray:
             self.signs.extend(self.privacy.signs)
         except Exception as e:
             print("kiteshell.tray: microphone and camera signs: %s" % e, flush=True)
+        try:
+            from . import machinestray
+            machines = machinestray.Sign(self)
+            self.widget.pack_start(machines.widget, False, False, 0)
+            self.widget.reorder_child(machines.widget, len(self.signs))
+            self.signs.append(machines)
+        except Exception as e:
+            print("kiteshell.tray: machines sign: %s" % e, flush=True)
 
     def set_icon_size(self, px):
         """The icons' size in px: they follow Settings' Taskbar size (panel.size_dock)."""

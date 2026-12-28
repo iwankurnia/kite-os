@@ -1541,6 +1541,11 @@ KITE_EXTRAS = (
     ("kite-git-credentials", "Git Credential Manager",
      "Signs git in to GitHub, Bitbucket, GitLab and Azure Repos, and remembers it in your keyring",
      "kite-passwords", None),
+    # (owner, 2026-12-29) like Windows Spotlight. Open shows its switch: each
+    # account chooses for itself, as it asks a server of Microsoft's.
+    ("kite-daily-picture", "Picture of the day",
+     "A new wallpaper from Bing every day, on the desktop and the lock screen",
+     "preferences-desktop-wallpaper", ["/usr/bin/kite-settings", "appearance", "daily"]),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)

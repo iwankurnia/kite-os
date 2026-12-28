@@ -633,10 +633,10 @@ inking_tool: actions/kite-paint-marker notes/kite-notes-marker
 notebook: notes/kite-notes-notebook
 tap_single: notes/kite-notes-touch
 broom: machines/kite-machines-clean
-=container: machines/kite-machines-container
+=container: machines/kite-machines-container status/kite-machines hicolor/kite-machines
 ram: machines/kite-machines-memory
 desktop_cursor: machines/kite-machines-screen
-=vm: machines/kite-machines-vm
+=vm: machines/kite-machines-vm status/kite-virtual-machine hicolor/kite-virtual-machine
 phone_vibrate: phone/kite-phone-vibrate
 """
 

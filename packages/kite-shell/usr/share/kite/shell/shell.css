@@ -235,7 +235,9 @@ window.kite-panel button.show-desktop:active { background-color: alpha(@theme_fg
 .kite-privacy .privacy-title { padding: 0 8px 6px; font-size: 11pt; font-weight: 600; }
 .kite-privacy .privacy-row { min-height: 40px; padding: 0 8px; }
 .kite-privacy .privacy-app { font-size: 10pt; }
-.kite-privacy button.link-row {
+.kite-privacy button.link-row,
+.kite-machines button.link-row,
+.kite-machines button.machines-row {
     min-height: 36px;
     padding: 0 8px;
     margin-top: 4px;
@@ -246,8 +248,25 @@ window.kite-panel button.show-desktop:active { background-color: alpha(@theme_fg
     background-color: transparent;
     color: @shell_accent;
 }
-.kite-privacy button.link-row:hover { background-color: alpha(@theme_fg_color, 0.05); }
-.kite-privacy button.link-row:active { background-color: alpha(@theme_fg_color, 0.09); }
+.kite-privacy button.link-row:hover,
+.kite-machines button.link-row:hover,
+.kite-machines button.machines-row:hover { background-color: alpha(@theme_fg_color, 0.05); }
+.kite-privacy button.link-row:active,
+.kite-machines button.link-row:active,
+.kite-machines button.machines-row:active { background-color: alpha(@theme_fg_color, 0.09); }
+
+/* What runs in Machines (kiteshell/machinestray.py): numbers, then what they are. */
+.kite-popup-card.kite-machines { padding: 12px 8px 8px; min-width: 336px; }
+.kite-machines .machines-title { padding: 0 8px 8px; font-size: 11pt; font-weight: 600; }
+.kite-machines .machines-words { padding: 8px 12px; }
+.kite-machines .machines-tile { border-radius: 6px; background-color: alpha(@theme_fg_color, 0.05); }
+.kite-machines .machines-number { font-size: 11pt; font-weight: 600; }
+.kite-machines .machines-small { font-size: 9pt; color: @shell_muted; }
+.kite-machines .machines-heading { padding: 12px 8px 4px; font-size: 9pt; font-weight: 600; }
+.kite-machines .machines-name { font-size: 10pt; }
+.kite-machines .machines-more { padding: 4px 8px 0 36px; font-size: 9pt; color: @shell_muted; }
+
+.kite-machines button.machines-row { min-height: 44px; margin-top: 0; color: @theme_fg_color; }
 
 /* The small lists the bar opens: an app's windows, its right-click menu,
  * a tray icon's menu. */
