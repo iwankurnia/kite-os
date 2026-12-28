@@ -40,6 +40,12 @@ page is next saved. Until then somebody with the old password and the files
 can read those pages, and only those: the old key opens nothing that was
 written with the new one, and does not lead to it.
 
+Beside the sealed keys stand the salts of their passwords ("salts", since
+1.1.10; a salt is no secret): so git's merge, which knows no password, sees
+whether one computer's settings open what the other one wrote (covers()).
+When neither does, both got a password of their own: nothing is merged until
+somebody has typed the other one, too (Notebook.join).
+
 The AES itself is python3-cryptography's (Debian's package, a dependency of
 kite-notes); it is imported only when an encrypted notebook is used, so
 everything else works without it.
@@ -144,24 +150,72 @@ def unwrap_previous(master, nb_id, data):
         return None
 
 
-def seal_former(new_master, former, nb_id):
+def seal_former(new_master, former, nb_id, salts=()):
     """The settings that keep the FORMER keys (the latest first) for whoever
-    has the new one: {"previous", "older"}. Notes before 1.1.3 knows only
-    "previous"."""
+    has the new one: {"previous", "older", "salts"}. Notes before 1.1.3 knows
+    only "previous". SALTS: of those keys' passwords ("" for one not known)."""
+    return _with_former([(wrap_previous(new_master, key, nb_id), salt)
+                         for key, salt in zip(former, list(salts) + [""] * len(former))])
+
+
+def _with_former(sealed):
     out = {}
-    if former:
-        out["previous"] = wrap_previous(new_master, former[0], nb_id)
-    if former[1:]:
-        out["older"] = [wrap_previous(new_master, key, nb_id) for key in former[1:]]
+    if sealed:
+        out["previous"] = sealed[0][0]
+        out["salts"] = [salt for _key, salt in sealed]
+    if sealed[1:]:
+        out["older"] = [key for key, _salt in sealed[1:]]
     return out
+
+
+def _former(params):
+    """[(sealed key, its password's salt or "")] of PARAMS, the latest first."""
+    older, salts = params.get("older"), params.get("salts")
+    sealed = [x for x in [params.get("previous")] + (older if isinstance(older, list) else []) if isinstance(x, str)]
+    salts = [x if isinstance(x, str) else "" for x in salts] if isinstance(salts, list) else []
+    return list(zip(sealed, salts + [""] * len(sealed)))
 
 
 def former_keys(master, nb_id, params):
     """The keys seal_former() kept in PARAMS, the latest first."""
-    older = params.get("older")
-    sealed = [params.get("previous")] + (older if isinstance(older, list) else [])
-    keys = [unwrap_previous(master, nb_id, x) for x in sealed if isinstance(x, str)]
-    return [k for k in keys if k]
+    return [k for k in (unwrap_previous(master, nb_id, x) for x, _salt in _former(params)) if k]
+
+
+def former_salts(params):
+    """The salts of the password of PARAMS and of those before it, as long as they are known."""
+    return [params.get("salt") or ""] + [salt for _key, salt in _former(params)]
+
+
+def covers(params, other, base=None):
+    """Does the password of PARAMS open everything that was written with the
+    one of OTHER? BASE: the settings that both had. (Notes before 1.1.10 says
+    only that there was a former password: the one that both knew.)"""
+    if other.get("salt") in former_salts(params):
+        return True
+    return bool(params.get("previous")) and "salts" not in params and base is not None and other.get("salt") == base.get("salt")
+
+
+def united(ours, theirs):
+    """Two settings of the same password: every former key and every list of
+    files' former names that either has."""
+    out = dict(ours)
+    mine, more = _former(ours), _former(theirs)
+    known = {salt for _key, salt in mine if salt}
+    keys = {key for key, _salt in mine}
+    out.update(_with_former(mine + [(k, s) for k, s in more if (s not in known if s else k not in keys)]))
+    lists = [x for x in name_lists(ours) + name_lists(theirs)]
+    lists = [x for n, x in enumerate(lists) if x not in lists[:n]]
+    if lists:
+        out["files"] = lists[0]
+        out.pop("more_files", None)
+        if lists[1:]:
+            out["more_files"] = lists[1:]
+    return out
+
+
+def name_lists(params):
+    more = params.get("more_files")
+    return [x for x in [params.get("files")] + (more if isinstance(more, list) else []) if isinstance(x, str)]
 
 
 def seal_names(master, nb_id, names):

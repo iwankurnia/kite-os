@@ -24,8 +24,10 @@ Units on disk are whole numbers: lengths in hundredths of a millimetre
 "t" is when the item last changed (milliseconds since 1970): when both
 computers changed the same item, the newer change wins.
 """
+import contextlib
 import copy
 import errno
+import hashlib
 import json
 import os
 import secrets
@@ -66,8 +68,14 @@ class Changed(OSError):
 
 
 class TwoPasswords(ValueError):
-    """Both computers gave a notebook a new password: each can open only what
-    it wrote itself, so neither may be written over the other."""
+    """Both computers gave a notebook a password of their own, or one of them
+    a new one that knows nothing of the one the other still writes with: each
+    opens only what it wrote itself, so neither may be written over the other
+    (Notebook.join puts it right). KEEP: whose password is the newer one."""
+
+    def __init__(self, keep="theirs"):
+        super().__init__("This notebook has two passwords")
+        self.keep = keep
 
 
 ANYTHING = object()                     # write_text(): whatever stands there now
@@ -252,6 +260,7 @@ class Notebook:
         self.saved = {}             # id -> the page as it was read or written last: what a merge starts from
         self.marks = {}             # id -> mark() of its file at that moment
         self.damaged = {}           # id -> why its file cannot be read: shown empty, never written
+        self.readable = set()       # ids of pages with something in clear, although there is a password (seal_rest)
 
     def know(self, page_id, seen):
         """The page in memory is the one in the file, whose mark() is SEEN."""
@@ -293,7 +302,10 @@ class Notebook:
         if not crypt.fits(key, params, self.id):
             raise crypt.WrongPassword("That is not the key of this notebook")
         self.codec = crypt.ItemCodec(key, self.id, older=crypt.former_keys(key, self.id, params))
-        self.moved = crypt.open_names(key, self.id, params.get("files"))
+        self.moved = {}
+        for names in crypt.name_lists(params):
+            for old, new in crypt.open_names(key, self.id, names).items():
+                self.moved.setdefault(old, new)
         if not keep_pages:
             self.forget_pages()
 
@@ -313,9 +325,10 @@ class Notebook:
 
     def encrypt(self, password):
         """Put a password on this notebook. Crash-safe order: the pictures
-        and PDFs are sealed under new names first, then notebook.json gets
-        the settings (from then on the password opens it, plain items
-        included), then the pages, then the plain files go."""
+        and PDFs (also those that no page shows any more) are sealed under new
+        names first, then notebook.json gets the settings (from then on the
+        password opens it, plain items included), then the pages, then what no
+        list names (seal_rest), then the plain files go."""
         from . import crypt
         if self.encrypted:
             raise ValueError("already encrypted")
@@ -331,8 +344,120 @@ class Notebook:
         self.set_title(title)
         self._save_settings()
         self._write_pages(pages)
+        self._seal_others()
         self._drop(renamed)
+        self.readable = set()
         return key
+
+    def _seal_others(self):
+        """Files with something readable in them that are no page of the
+        notebook: one whose adding was cut off, and damaged ones kept beside
+        the whole ones (whole and sealed as X.json.enc; decrypt() opens them)."""
+        from . import crypt
+        for name in self._others():
+            path = os.path.join(self.path, name)
+            page = self._read_other(path)
+            if page is None:            # no page: whole
+                with contextlib.suppress(OSError):
+                    with open(path, "rb") as f:
+                        data = f.read()
+                    self._put_file(path + ".enc", crypt.seal_file(self.codec.key, self.id, data)[0])
+                    os.unlink(path)
+            elif not all("enc" in i for i in page["items"]):
+                page["items"] = [i if "enc" in i else self.codec.encrypt(i) for i in page["items"]]
+                write_text(path, dumps_page(page))
+
+    @staticmethod
+    def _read_other(path):
+        """One of _others() when it is a whole page, or None."""
+        try:
+            page = read_json(path)
+            if ".damaged-" not in path and isinstance(page["items"], list):
+                return clean_page(page, os.path.basename(path)[:-len(".json")])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return None
+
+    def _others(self):
+        """The names of those files, sealed or not."""
+        found = []
+        for folder in ("", "pages"):
+            try:
+                names = os.listdir(os.path.join(self.path, folder))
+            except OSError:
+                continue
+            for name in names:
+                if ".damaged-" in name and name.endswith(".json") or \
+                        folder and name.endswith(".json") and name[:-len(".json")] not in self.page_ids and not name.startswith("."):
+                    found.append(os.path.join(folder, name))
+        return found
+
+    def look_for_readable(self):
+        """Is anything readable in this notebook, which has a password? What
+        another computer wrote before it had heard of the password comes in
+        with a pull; Notes before 1.1.10 left more (seal_rest)."""
+        if not self.encrypted or self.codec is None:
+            return False
+        return bool(self.readable or self._plain_files() or self._others_readable())
+
+    def _others_readable(self):
+        pages = [self._read_other(os.path.join(self.path, name)) for name in self._others()]
+        return any(page is None or not all("enc" in i for i in page["items"]) for page in pages)
+
+    def _plain_files(self):
+        try:
+            return [n for n in os.listdir(os.path.join(self.path, "assets")) if not n.endswith((".enc", ".part")) and n[0] != "."]
+        except OSError:
+            return []
+
+    def seal_rest(self):
+        """Seal what look_for_readable() finds: each page that has such items is
+        written again, pictures and PDFs are sealed under new names."""
+        renamed = self._store_files(self._open_files(plain_only=True))
+        pages = {p: self.page(p) for p in self.page_ids if renamed or p in self.readable}
+        pages = {p: page for p, page in pages.items() if p not in self.damaged}
+        named = {p for p, page in pages.items() if self._names_one(page, renamed)}
+        if renamed:
+            self._rename_in(pages, renamed)
+            self._keep_names(self.moved, renamed)
+            self._save_settings()
+        self._write_pages({p: page for p, page in pages.items() if p in self.readable or p in named})
+        self._seal_others()
+        self._drop(renamed)
+        self.readable = {p for p in self.readable if p in self.damaged}
+
+    @staticmethod
+    def _names_one(page, names):
+        return (page.get("background") or {}).get("pdf") in names or any(i.get("asset") in names for i in page["items"])
+
+    def join(self, theirs, key, keep="theirs"):
+        """This notebook has two passwords: the one it is open with here, and
+        the one of the settings THEIRS, whose KEY it is. From now on it opens
+        with KEEP's, and that opens what was written with either."""
+        from . import crypt
+        if self.locked or not self.key_fits(self.codec.key):
+            raise ValueError("This notebook is locked")
+        ours, title = self.data["encryption"], self.title
+        mine = [self.codec.key] + self.codec.older, crypt.former_salts(ours)
+        other = [key] + crypt.former_keys(key, self.id, theirs), crypt.former_salts(theirs)
+        first, second, params = (mine, other, ours) if keep == "ours" else (other, mine, theirs)
+        keys, salts = first[0][1:], (first[1][1:] + [""] * len(first[0]))[:len(first[0]) - 1]
+        for k, salt in zip(second[0], second[1] + [""] * len(second[0])):
+            if k not in keys and k != first[0][0]:
+                keys, salts = keys + [k], salts + [salt]
+        moved = dict(self.moved)
+        for names in crypt.name_lists(theirs):
+            for old, new in crypt.open_names(key, self.id, names).items():
+                moved.setdefault(old, new)
+        params = {k: v for k, v in params.items() if k not in ("previous", "older", "salts", "files", "more_files")}
+        params.update(crypt.seal_former(first[0][0], keys, self.id, salts))
+        if moved:
+            params["files"] = crypt.seal_names(first[0][0], self.id, moved)
+        self.data["encryption"] = params
+        self.use_key(first[0][0], keep_pages=True)
+        self.set_title(title)
+        self._save_settings()
+        return first[0][0]
 
     def change_password(self, password):
         """A new password. notebook.json first gets the new settings and the
@@ -347,8 +472,9 @@ class Notebook:
         title = self.title
         files = self._open_files()
         former, moved = [self.codec.key] + self.codec.older, self.moved
+        salts = crypt.former_salts(self.data["encryption"])
         params, key = crypt.new_params(password, self.id)
-        params.update(crypt.seal_former(key, former, self.id))
+        params.update(crypt.seal_former(key, former, self.id, salts))
         self.data["encryption"] = params
         self.use_key(key, keep_pages=True)
         self.set_title(title)
@@ -357,7 +483,9 @@ class Notebook:
         self._keep_names(moved, renamed)
         self._save_settings()
         self._write_pages(pages)
+        self._seal_others()
         self._drop(renamed)
+        self.readable = set()
         return key
 
     def decrypt(self):
@@ -372,6 +500,7 @@ class Notebook:
                                  % (self.page_ids.index(page["id"]) + 1))
         title = self.title
         files = self._open_files()
+        self._open_others()
         self.codec = None               # from here everything is written plain
         self._plain_on_purpose = True
         try:
@@ -398,9 +527,39 @@ class Notebook:
                                   % (self.page_ids.index(pid) + 1))
         return pages
 
-    def _open_files(self):
-        out = {}
-        for name in self.used_assets():
+    def _open_others(self):
+        """What _seal_others() sealed."""
+        for folder in ("", "pages"):
+            try:
+                names = os.listdir(os.path.join(self.path, folder))
+            except OSError:
+                continue
+            for name in names:
+                path = os.path.join(self.path, folder, name)
+                try:
+                    if name.endswith(".json.enc") and ".damaged-" in name:
+                        with open(path, "rb") as f:
+                            self._put_file(path[:-len(".enc")], self.codec.open_file(f.read()))
+                        os.unlink(path)
+                    elif folder and name.endswith(".json") and name[:-len(".json")] not in self.page_ids and ".damaged-" not in name:
+                        page = clean_page(read_json(path), name[:-len(".json")])
+                        page["items"] = [self.codec.decrypt(i) or i for i in page["items"]]
+                        write_text(path, dumps_page(page))
+                except (OSError, ValueError):
+                    continue
+
+    def _open_files(self, plain_only=False):
+        """{name: bytes} of the pictures and PDFs, also of those that no page
+        shows any more (their former names are kept, for a page of another
+        computer may still show them)."""
+        out, used = {}, set() if plain_only else self.used_assets()
+        try:
+            used |= {"assets/" + n for n in os.listdir(os.path.join(self.path, "assets")) if n[0] != "." and not n.endswith(".part")}
+        except OSError:
+            pass
+        for name in used:
+            if plain_only and name.endswith(".enc"):
+                continue
             data = self.asset_bytes(name)
             if data is not None:
                 out[name] = data
@@ -425,6 +584,7 @@ class Notebook:
         self.moved.update(renamed)
         if self.moved:
             self.data["encryption"]["files"] = crypt.seal_names(self.codec.key, self.id, self.moved)
+            self.data["encryption"].pop("more_files", None)
 
     def _rename_in(self, pages, renamed):
         for page in pages.values():
@@ -539,6 +699,8 @@ class Notebook:
             raise DamagedPage("Its file is not a page")
         page = clean_page(page, page_id)
         if self.codec is not None:
+            if self.encrypted and not all("enc" in i for i in page["items"]):
+                self.readable.add(page_id)
             page["items"] = [self.codec.decrypt(i) or i for i in page["items"]]
             for item in page["items"]:
                 self._name_now(item, "asset")
@@ -605,6 +767,7 @@ class Notebook:
         if self.codec is not None and self.encrypted:
             page = dict(page, items=[i if "enc" in i else self.codec.encrypt(i) for i in page.get("items", [])])
         self.know(page_id, write_text(self.page_path(page_id), dumps_page(page), self.marks.get(page_id)))
+        self.readable.discard(page_id)
 
     def add_page(self, after=None, pattern=None, background=None, items=()):
         page_id = new_id()
@@ -629,6 +792,7 @@ class Notebook:
     def _forget(self, page_id):
         for known in (self.pages, self.saved, self.marks, self.damaged):
             known.pop(page_id, None)
+        self.readable.discard(page_id)
         try:
             os.unlink(self.page_path(page_id))
         except OSError:
@@ -665,7 +829,6 @@ class Notebook:
     def add_asset(self, data, ext):
         """Store a picture or PDF once, named by its contents (the same file
         added twice, or on two computers, is one file)."""
-        import hashlib
         ext = ext.lower().lstrip(".")
         if self.codec is not None and self.encrypted:   # encrypted: keyed name, sealed contents
             from . import crypt
@@ -676,20 +839,24 @@ class Notebook:
         path = self.asset_path(name)
         if not os.path.exists(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = path + ".part"
-            try:
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, path)
-            except OSError:             # a full disk, which half a picture would keep full
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                raise
+            self._put_file(path, data)
         return name
+
+    @staticmethod
+    def _put_file(path, data):
+        tmp = path + ".part"
+        try:
+            with open(tmp, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except OSError:                 # a full disk, which half a picture would keep full
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def sweep(self, older=86400):
         """Files that a save cut off by the battery left behind go (write_text,
@@ -832,11 +999,18 @@ def _after(order, prev, ours_new):
     return pos
 
 
-def _merge_items(base, ours, theirs):
+def _another(item):
+    """The name of the copy of a text that lost: the same on every computer that merges the same two."""
+    return hashlib.sha256(_key(item).encode("utf-8")).hexdigest()[:12]
+
+
+def _merge_items(base, ours, theirs, sealed="ours"):
     """Three-way merge of page items by id. An item changed on one side only
     takes that change; changed on both, the newer ("t") wins, and for text
     the older text is kept beside it as a copy (nothing typed is lost). An
     item deleted on one side is deleted unless the other side changed it.
+    SEALED: whose password the notebook has ("ours", "theirs" or None), for an
+    item that is the same but for that.
     Order: ours, with items new in theirs after the item they follow there."""
     b = {i["id"]: i for i in base}
     o = {i["id"]: i for i in ours}
@@ -850,6 +1024,11 @@ def _merge_items(base, ours, theirs):
                 result[item_id] = oi
             elif bi is not None and _key(oi) == _key(bi):
                 result[item_id] = ti
+            elif _resealed(oi, ti):             # the same, sealed by both or by one of them
+                if "enc" in oi and "enc" in ti:
+                    result[item_id] = ti if sealed == "theirs" else oi
+                else:
+                    result[item_id] = oi if ("enc" in oi) == (sealed is not None) else ti
             elif bi is not None and _resealed(ti, bi) and not _resealed(oi, bi) and ("enc" not in oi or "enc" in ti):
                 result[item_id] = oi            # theirs only has another password
             elif bi is not None and _resealed(oi, bi) and not _resealed(ti, bi) and ("enc" not in ti or "enc" in oi):
@@ -859,7 +1038,7 @@ def _merge_items(base, ours, theirs):
                 result[item_id] = newer
                 if newer.get("type") == "text" and (older.get("text") != newer.get("text") or
                                                     older.get("enc") != newer.get("enc")):
-                    copy_item = dict(older, id=new_id())
+                    copy_item = dict(older, id=_another(older))
                     if "enc" not in older:      # an encrypted one cannot be moved without its password
                         copy_item["y"] = older.get("y", 0) + max(600, older.get("size", 120) * 6)
                     extra.append((item_id, copy_item))
@@ -882,6 +1061,8 @@ def _merge_items(base, ours, theirs):
             prev = item_id
     merged = [result[i] for i in order]
     for after, copy_item in extra:
+        if copy_item["id"] in result:
+            continue
         merged.insert(order.index(after) + 1 if after in order else len(merged), copy_item)
         order.insert(order.index(after) + 1 if after in order else len(order), copy_item["id"])
     return merged
@@ -922,7 +1103,7 @@ def merge_pages(pages, order, kept):
     return pages
 
 
-def merge_page(base, ours, theirs):
+def merge_page(base, ours, theirs, sealed="ours"):
     base, ours, theirs = (clean_page(copy.deepcopy(x)) for x in (base or {}, ours, theirs))
     out = {}
     for key in set(ours) | set(theirs):
@@ -931,35 +1112,50 @@ def merge_page(base, ours, theirs):
         value = _merge_value(base.get(key), ours.get(key), theirs.get(key))
         if value is not None:
             out[key] = value
-    out["items"] = _merge_items(base.get("items", []), ours.get("items", []), theirs.get("items", []))
+    out["items"] = _merge_items(base.get("items", []), ours.get("items", []), theirs.get("items", []), sealed)
     return out
 
 
-def _merge_password(base, ours, theirs):
-    """Whose "encryption" (with the title that goes with it) the merged
-    notebook has. Everything written on either side must open with it:
-    without a password only what is plain does, with one that and what it
-    sealed. So a password taken off here stays on when the other computer
-    wrote something meanwhile, which it sealed. TwoPasswords for two new ones."""
-    b, o, t = (x.get("encryption") or None for x in (base, ours, theirs))
+def whose_password(base, ours, theirs, wrote=(True, True)):
+    """("ours" or "theirs", the settings "encryption"): what the merged
+    notebook opens with. Everything written on either side must open with it:
+    without a password only what is plain does, with one that and what it (or
+    a former one it knows) sealed. So a password taken off here stays on when
+    the other computer wrote something meanwhile, which it sealed. WROTE: did
+    this computer, and the other one, write anything in the notebook since
+    BASE? TwoPasswords when neither opens all of it."""
+    from . import crypt
+    b, o, t = (x.get("encryption") if isinstance(x.get("encryption"), dict) else None for x in (base, ours, theirs))
     if o == t:
-        return ours
+        return "ours", o
     if o is None or t is None:
-        having, without = (theirs, ours) if o is None else (ours, theirs)
-        return without if having == base else having
-    if o == b or t == b:
-        return theirs if o == b else ours
-    raise TwoPasswords("This notebook was given a new password on both computers")
+        having, same, busy = ("theirs", t == b, wrote[1]) if o is None else ("ours", o == b, wrote[0])
+        if same and not busy:
+            return "ours" if o is None else "theirs", None
+        return having, t if o is None else o
+    if o.get("salt") == t.get("salt"):
+        return "ours", crypt.united(o, t)
+    if crypt.covers(o, t, b) or t == b and not wrote[1]:
+        return "ours", o
+    if crypt.covers(t, o, b) or o == b and not wrote[0]:
+        return "theirs", t
+    raise TwoPasswords("ours" if t == b else "theirs")
 
 
-def merge_notebook(base, ours, theirs):
+def merge_notebook(base, ours, theirs, wrote=(True, True)):
     base = base or {}
     newer_is_ours = (ours.get("modified") or 0) >= (theirs.get("modified") or 0)
     out = {}
-    sealed = _merge_password(base, ours, theirs)
+    side, settings = whose_password(base, ours, theirs, wrote)
     keys = set(ours) | set(theirs)
     if ours.get("encryption") != theirs.get("encryption"):
-        out = {k: sealed[k] for k in ("encryption", "enc_title", "title") if k in sealed}
+        sealed = ours if side == "ours" else theirs
+        out = {k: sealed[k] for k in ("enc_title", "title") if k in sealed}
+        if settings:
+            out["encryption"] = settings
+            same = (ours.get("encryption") or {}).get("salt") == (theirs.get("encryption") or {}).get("salt")
+            if same:                    # one password: a title changed on either side opens
+                out["enc_title"] = _merge_value(base.get("enc_title"), ours.get("enc_title"), theirs.get("enc_title"), newer_is_ours)
         keys -= {"encryption", "enc_title", "title"}
     for key in keys:
         if key == "pages":

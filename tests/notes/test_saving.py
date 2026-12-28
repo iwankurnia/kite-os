@@ -423,7 +423,7 @@ def test_two_new_passwords_are_not_merged(tmp):
         # taken off here: it stays on while the other computer has written something with it, and goes otherwise
         assert model.merge_notebook(a, base, dict(a, modified=99))["encryption"] == a["encryption"]
         assert model.merge_notebook(a, dict(a, modified=99), base)["enc_title"] == a["enc_title"]
-        assert "encryption" not in model.merge_notebook(a, base, a)
+        assert "encryption" not in model.merge_notebook(a, base, a, (True, False))
 
 
 def test_a_notebook_opened_while_git_writes_it(tmp):
