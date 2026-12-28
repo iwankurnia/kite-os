@@ -134,3 +134,5 @@ So a person with the right password always gets in, and an open screen locks for
 A page that really hangs: with the wallpaper, seen after 14 s; before the lock, locked after 11.7 s; both unlocked. Kill rounds: ten of ten locked, at most 3.3 s, unlocked, no false word.
 
 **Verdict: release it.**
+- **The doubling, on a desk** (28 December, evening; a Tiger Lake laptop at a load of 15; `fault.py`, `slow=35`): the tries were ended after 10, 16 and 27 s, the fourth stood its 35 s and locked 93 and 94 s after the call (two runs), `kite-lock` ended with 0,
+  and the right password opened it. The screen is open until then. Before 2.1.96 it never locked.
