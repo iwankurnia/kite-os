@@ -83,8 +83,6 @@ MESSAGES = {
 SAFE_CONFIG = ("commit.gpgsign=false", "core.hooksPath=/dev/null", "core.fsync=all", "core.fsyncMethod=batch")
 LOOK_BACK = 500                     # so many changes of a notebook.json bring_back() looks at
 WORK = "kite-notes-work"            # in .git while Notes changes the repository: with the commit it merges, or empty
-# Never committed: model.write_text's temporary files, a notebook that is put together (NotesWindow._whole_again) and add_asset's .part.
-TEMP_EXCLUDES = (":(exclude,glob)**/.kite-notes-*", ":(exclude,glob)**/.kite-notes-*/**", ":(exclude,glob)**/*.part")
 # The person's own operations in progress (files in .git), and what to call them.
 BUSY_MARKERS = (("MERGE_HEAD", "a git merge"), ("rebase-merge", "a rebase"), ("rebase-apply", "a rebase"),
                 ("CHERRY_PICK_HEAD", "a cherry-pick"), ("REVERT_HEAD", "a revert"), ("BISECT_LOG", "a bisect"))
@@ -512,7 +510,7 @@ class Git:
         rc, out, _err = self._git(args)
         return out.strip() if rc == 0 else ""
 
-    LONG, TEMP = MERGE_TIMEOUT, TEMP_EXCLUDES
+    LONG = MERGE_TIMEOUT
     on_the_disk = staticmethod(on_the_disk)
 
     def explained(self, what, err):
@@ -653,8 +651,8 @@ class Git:
         if not self.root or not rel:
             return
         name, last = os.path.join(rel, "notebook.json"), None
-        for commit in self._out(["log", "-%d" % LOOK_BACK, "--full-history", "-m", "--format=%H %P", "HEAD", "--", name]).splitlines():
-            for parent in commit.split()[1:]:
+        for commit in self._out(["--literal-pathspecs", "rev-list", "-%d" % LOOK_BACK, "--full-history", "HEAD", "--", name]).split():
+            for parent in [commit] + self._out(["rev-parse", commit + "^@"]).split():
                 then = self._blob_json("%s:%s" % (parent, name))
                 if then is None:
                     continue

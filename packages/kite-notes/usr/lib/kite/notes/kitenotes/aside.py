@@ -56,6 +56,11 @@ def _not_yet(folder):
     return os.path.basename(folder).startswith(".kite-notes-")
 
 
+def _temporary(path):
+    """What model.write_text and add_asset write before it has its name, and a notebook that has none yet."""
+    return path.endswith(".part") or any(part.startswith(".kite-notes-") for part in path.split("/"))
+
+
 def _page_id(name):
     """The page whose file NAME (in the notebook) is, or None: a picture, a damaged page kept aside."""
     return name[len("pages/"):-len(".json")] if name.startswith("pages/") and name.endswith(".json") and ".damaged-" not in name else None
@@ -223,19 +228,24 @@ class Aside:
             self._do(["update-index", "-z", "--index-info"], "commit", index=self.index, data=os.fsencode(words))
 
     def _add(self, rel):
-        """(git 2.47 leaves out a file in a folder it does not know, without a word, when it is named beside what is to be excluded.)"""
+        """What is new, changed or deleted in REL goes into self.index, but for
+        temporary files. (Not by `git add -A -- REL ':(exclude)...'`: git 2.47
+        leaves out files that it does not know yet, without a word, when a path is
+        named beside one to be excluded and is some folders deep, or long. Notes
+        in a folder of the repository said "Pushed", and were not.)"""
+        err = ""
         for _again in range(3):
-            known = set(self._do(["ls-files", "-z", "--"] + rel, "commit", index=self.index).split("\0"))
-            there = [p for p in rel if os.path.lexists(self._path(p)) or any(_inside(k, p) for k in known if k)]
-            folders = [p for p in there if os.path.isdir(self._path(p)) or p not in known and not os.path.lexists(self._path(p))]
-            err = ""
-            for some, excluded in ((folders, list(self.git.TEMP)), ([p for p in there if p not in folders], [])):
-                if some and not err:
-                    rc, _out, err = self.git._git(["add", "-A", "--"] + some + excluded, timeout=self.git.LONG, index=self.index)
-                    err = err or "failed" if rc != 0 else ""
-            if not err:
+            names = self._do(["--literal-pathspecs", "ls-files", "-z", "-m", "-d", "-o", "--exclude-standard", "--"] + rel, "commit",
+                             index=self.index, timeout=self.git.LONG).split("\0")
+            names = [n for n in dict.fromkeys(names) if n and n[-1] != "/" and not _temporary(n)]      # ("/": a repository in this one)
+            if not names:
                 return
-            if "No such file" not in err and "did not match" not in err:
+            rc, _out, err = self.git._git(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], index=self.index,
+                                          data=os.fsencode("\0".join(names) + "\0"), timeout=self.git.LONG)
+            if rc == 0:
+                return
+            err = err or "failed"
+            if "No such file" not in err and "does not exist" not in err:
                 break                               # (a page can be deleted just as git looks at it)
         raise CannotMerge(self.git.explained("commit", err))
 
@@ -435,15 +445,29 @@ class Aside:
             if not own:
                 continue
             salts = {x for x in crypt.former_salts(own) if x} & set(crypt.former_salts(settings))
-            log = self._do(["--literal-pathspecs", "log", "--full-history", "-m", "--no-renames", "--diff-filter=D", "--name-only",
-                            "-z", "--format=%x01%H", rev, "--"] + away, timeout=self.git.LONG)
-            for entry in log.split("\1")[1:]:
-                commit, *gone = [x.strip("\n") for x in entry.split("\0") if x.strip("\n")]
-                gone = {names[n] for n in gone if n in names} - found
-                then = self.git._blob_json("%s:%s" % (commit, os.path.join(folder, NOTEBOOK))) if gone else None
-                if _password(then).get("salt") in salts:
-                    found |= gone
+            for commit in self._do(["--literal-pathspecs", "rev-list", "--full-history", "--no-merges", rev, "--"] + away,
+                                   timeout=self.git.LONG).split():      # (a merge only takes over what somebody has sealed)
+                before = self.git._out(["rev-parse", "-q", "--verify", commit + "^"])
+                then, was = self.tree(commit), self.tree(before)
+                gone = {names[n] for n in away if n in was and n not in then} - found
+                if gone and _password(self.git._blob_json("%s:%s" % (commit, os.path.join(folder, NOTEBOOK)))).get("salt") in salts:
+                    found |= self._knew(folder, gone, was, then)
         return found
+
+    def _knew(self, folder, files, was, then):
+        """Those of FILES of which something that showed them in the tree WAS is in THEN, too. (An older copy of the notebook
+        that was put back and got its password in one commit has nothing of a newer picture, sealed or not.)"""
+        both = []
+        for tree in (was, then):
+            pages = {p: e for p, e in tree.items() if place_of(p)[0] == folder and _page_id(place_of(p)[1])}
+            data, seen = self.blobs(pages.values()), {}         # {page or item: the files it shows}
+            for path, entry in pages.items():
+                page = _json(data[entry[1]])
+                if _is_page(page):
+                    seen[path] = set(_shown(dict(page, items=[])))
+                    seen.update({i["id"]: set(_shown({"items": [i]})) for i in page["items"] if isinstance(i, dict) and isinstance(i.get("id"), str)})
+            both.append(seen)
+        return {f for one, shown in both[0].items() if one in both[1] for f in shown} & files
 
     @staticmethod
     def _page(base, ours, theirs, o, t, sealed):
