@@ -491,7 +491,9 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
             else:                   # the longer it goes on, the more time each has
                 begun = has(said) or b"asked" in got        # it has loaded all it needs, and has time to answer
                 limit = LOOK_WAIT if begun and not looked else SEEN_WAIT if has(said) else FIRST_WAIT[min(restarts, 1)]
-                limit *= min(restarts + 1, 4) if ever_locked else 1
+                # (without an upper end: one that is only slow must get there at some time, or the right password never
+                # opens the screen; before the lock only once it has begun, as the screen is open until then)
+                limit *= restarts + 1 if begun or ever_locked else 1
                 limit = max(0.0, since + limit - time.monotonic())
             try:
                 ready, _w, _x = select.select([read_end] + keys.fds(), [], [], shorter(limit, keys.left()))

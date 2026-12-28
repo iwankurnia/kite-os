@@ -872,6 +872,9 @@ if how == "deaf":
 if how == "unseen":
     os.write(notify, b"asked\nheld\n")
     time.sleep(60)
+if how in ("slow", "slowheld"):     # it stands still for a while and answers nobody; then it locks
+    os.write(notify, b"asked\n" + b"held\n" * (how == "slowheld"))
+    time.sleep(float(os.environ["STANDS"]))
 if how == "held":                   # the compositor has locked; it ends before it is drawn
     os.write(notify, b"held\n")
     sys.exit(1)
@@ -965,6 +968,15 @@ def test_the_compositor_knows_what_a_dead_lock_screen_could_not_hear(lock, tmp_p
     runs, told = watch_with(lock, tmp_path, monkeypatch, "asked " * 7 + "locks", is_locked=lambda: True)
     assert len(away) == 7                       # the desktop's picture that each may have left over the screen
     assert len(runs) == 8 and told == b"locked" and covered.noted()     # (kite-powerd looks after it from the first on)
+
+
+@pytest.mark.parametrize("how, stands, locked", [("slow", 0.95, False), ("slowheld", 1.75, True)])
+def test_a_lock_screen_that_is_only_slow_gets_there(lock, tmp_path, monkeypatch, how, stands, locked):
+    """2026.12.26: each was ended after the same time: the screen stayed open, or shut the right password out for ever."""
+    monkeypatch.setenv("STANDS", str(stands))
+    monkeypatch.setattr(lock, "PONG_WAIT", 0.3)
+    runs, told = watch_with(lock, tmp_path, monkeypatch, (how + " ") * 12 + "locks", is_locked=lambda: locked, SEEN_WAIT=9.0)
+    assert told == b"locked" and 1 < len(runs) <= 12        # (the thirteenth would lock at once)
 
 
 SLOW_SCREEN = r'''

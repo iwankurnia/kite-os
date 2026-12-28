@@ -113,3 +113,8 @@ The auditor of the first part again, on desks and with the sanitiser's build. No
    Not tried: the list of `KERNEL_TYPES`.
 
 F5 again: Xwayland killed 0.05 s after its start, and the next three programs had their windows. Scripts beside the others: `cad.py`, `dead2.py`, `orphan.py`, `thr.py`, `ring3.py`, `xd.py`.
+
+## After the second look
+- **G1 mended** (`kite-lock`, `limit *= restarts + 1`, no upper end, once a page has begun or the screen is locked). `test_a_lock_screen_that_is_only_slow_gets_there` covers both cases, and both fail without it. Its first form passed the open case without the mend: "is it locked?" answered "nobody knows", which counts as locked.
+- **G2, G3 are open**, low and written down for a later release.
+- `tests/local/run.sh bash -c "xvfb-run ..."` hangs: a shell with one command makes way for it, and xvfb-run waits for ever as process 1. Write `; exit $?` after it.
