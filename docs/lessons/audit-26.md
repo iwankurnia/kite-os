@@ -118,3 +118,19 @@ F5 again: Xwayland killed 0.05 s after its start, and the next three programs ha
 - **G1 mended** (`kite-lock`, `limit *= restarts + 1`, no upper end, once a page has begun or the screen is locked). `test_a_lock_screen_that_is_only_slow_gets_there` covers both cases, and both fail without it. Its first form passed the open case without the mend: "is it locked?" answered "nobody knows", which counts as locked.
 - **G2, G3 are open**, low and written down for a later release.
 - `tests/local/run.sh bash -c "xvfb-run ..."` hangs: a shell with one command makes way for it, and xvfb-run waits for ever as process 1. Write `; exit $?` after it.
+
+## After the second look (28 December 2026, df6f0adb: G1 mended)
+
+The auditor's G1 trials again, on desks, the shell from the checkout over the packages. A "standstill" is the time the page answers nobody between "asked" and its main loop.
+
+| Trial | Before the mend | Now | 2026.12.25 |
+|---|---|---|---|
+| Open screen, 14 s | open after 54.6 s, notification | locked after 25.1 s, second page | locked after 15.7 s |
+| Open screen, 35 s | open after 54.6 s, notification | **open after 116 s, notification**, five pages | locked after 35.9 s; its caller was told "not locked" at 20 s, no notification |
+| Locked already, 20 s | page after 46.7 s | page after 48.5 s, third page, unlocked | not tried |
+| Locked already, 35 s | never (seven tries in 130 s) | page after 157 s, sixth page, unlocked | not tried |
+
+So a person with the right password always gets in, and an open screen locks for any standstill up to about 33 s (the fifth page's time, by reckoning; 14 s was tried). **Above that we are still worse than 2026.12.25,** which waits for as long as it takes; here it ends open, and says so. The sleep's own limit is shorter than either, and a computer that slept open is locked on waking.
+A page that really hangs: with the wallpaper, seen after 14 s; before the lock, locked after 11.7 s; both unlocked. Kill rounds: ten of ten locked, at most 3.3 s, unlocked, no false word.
+
+**Verdict: release it.**
