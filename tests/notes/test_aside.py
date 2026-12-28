@@ -213,7 +213,7 @@ def test_e_the_person_works_in_the_same_repository_meanwhile(tmp):
             nb = c.nb()
             c.add(nb, nb.page_ids[0], stroke("%s%d" % (name, n)))
             wrong.extend(w for w in c.go() if "busy" not in w and "other commits" not in w and "just now" not in w and "both" not in w
-                         and "not committed" not in w and "Couldn't push" not in w)
+                         and "not committed" not in w and "Couldn't push" not in w and "changes this folder" not in w)
     threads = [threading.Thread(target=notes, args=(c, name)) for c, name in ((a, "a"), (b, "b"))]
     for t in threads:
         t.start()
@@ -721,6 +721,22 @@ def test_pages_without_a_list_are_no_hindrance(tmp):
     b.git.commit([other.path], "x")
     sync_all(b, a)
     assert [i["id"] for i in model.open_notebook(os.path.join(a.folder, other.id)).page(pid)["items"]] == ["here", "there"]
+
+
+def test_an_index_that_is_behind_is_no_hindrance(tmp):
+    """Ended between the branch and git's index: `git status` shows changes that nobody has made."""
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    old = git(a.folder, "rev-parse", "HEAD").strip()
+    a.add(a.nb(), pid, stroke("one"))
+    sync_all(a, b)
+    git(a.folder, "reset", "-q", old, "--", os.path.basename(a.path))
+    assert git(a.folder, "status", "--porcelain")
+    b.add(b.nb(), pid, stroke("two"))
+    sync_all(b, a)
+    assert a.words() == ["one", "two"] and git(a.folder, "status", "--porcelain") == ""
+    git(a.folder, "reset", "-q", old, "--", os.path.basename(a.path))
+    assert a.git.pull()["ok"] and git(a.folder, "status", "--porcelain") == ""
 
 
 def test_a_page_deleted_in_the_list_only_and_written_on_there(tmp):

@@ -161,7 +161,13 @@ class Aside:
                 with git.files:
                     self._add(rel)
             names = self._staged(head)
+            ours = [n for n in staged if place_of(n)[0] is not None and any(_inside(n, p) for p in rel)]
             if not names:
+                if ours:                            # git's index alone was behind, or ahead
+                    self._copy_index()
+                    self._reset(head, ours)
+                    self._index_in_place(lock)
+                    lock = None
                 return False
             tree = self._do(["write-tree"], "commit", index=self.index).strip()
             made = self._do(["commit-tree", tree] + (["-p", head] if head else []) + ["-m", message], "commit",
@@ -174,7 +180,7 @@ class Aside:
             if staged:                              # git's index has those, and our files as they are committed
                 entries = self.tree(made)
                 self._copy_index()
-                self._reset(made, [n for n in staged if place_of(n)[0] is not None and any(_inside(n, p) for p in rel)])
+                self._reset(made, ours)
                 self._index_info({n: entries.get(n) for n in names})
             self._index_in_place(lock, refresh=False)
             lock = None
@@ -488,11 +494,11 @@ class Aside:
         if saved:
             return saved
         if self._git_index(plan)[0] != 0:           # (staged as the merge has it, too: git's own words)
-            self._do(["read-tree", "-m", plan.onto or self._empty(), plan.commit], index=self.index)
+            self._do(["read-tree", "-i", "-m", plan.onto or self._empty(), plan.commit], index=self.index)
         return []
 
     def _git_index(self, plan):
-        return self.git._git(["read-tree", "-m", plan.onto or self._empty(), plan.commit], index=self.index)
+        return self.git._git(["read-tree", "-i", "-m", plan.onto or self._empty(), plan.commit], index=self.index)
 
     def _empty(self):
         return self._do(["hash-object", "-t", "tree", "/dev/null"]).strip()

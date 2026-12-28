@@ -839,7 +839,7 @@ class Git:
                 mine = self.aside.place(plan)
                 if mine is None:
                     return [os.path.join(self.root, p) for p in sorted(plan.files)]
-        raise aside.CannotMerge("Couldn't merge: something else writes in the notes, too")
+        raise aside.CannotMerge("Couldn't merge: another program changes this folder just now")
 
     # -- push --
     def _others_unsent(self):
