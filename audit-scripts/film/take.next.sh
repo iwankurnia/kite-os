@@ -1,0 +1,32 @@
+#!/bin/bash
+# take.sh NAME WAY   (in the container)  WAY: poweroff | reboot | logout-poweroff | greeter-poweroff
+# Films a start, a sign-in and the way out, on a copy-on-write layer over disk/run/emmc.qcow2.
+set -u
+NAME=$1 WAY=${2:-poweroff}; cd /film/vm; export KITEVM_DIR=/tmp/kv KITEVM_RES=1360x768 KITEVM_MEM=${MEM:-2560} KITEVM_CPU=host; mkdir -p "$KITEVM_DIR" "/film/out/$NAME"
+O=/film/out/$NAME; rm -f "$O"/*.png "$O"/stop "$O"/film.tsv
+BASE=${BASE:-/film/disk/run/emmc.qcow2}
+qemu-img create -q -f qcow2 -b "$BASE" -F qcow2 /tmp/kv/d.qcow2
+k() { ./kitevm.py "$@"; }
+mark() { echo "$(python3 -c 'import time;print("%.3f"%time.time())') $*" >> "$O/marks"; }
+: > "$O/marks"
+k start v --disk /tmp/kv/d.qcow2 >/dev/null || { echo "no VM"; exit 1; }
+[ "${GPU:-}" ] && true
+python3 /film/camera.py /tmp/kv/v.cam "$O" "${SECS:-240}" & CAM=$!
+mark start
+k wait v "Password" 120 >/dev/null 2>&1 && mark "login page read"; sleep 3
+if [ "$WAY" = greeter-poweroff ]; then
+    timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; sleep 1; mark "poweroff asked at the login page"; k sh v "sudo systemctl poweroff" 4 >/dev/null 2>&1
+else
+    k type v kitepass1; mark "Enter"; k keys v ret; sleep 14; mark "desktop"
+    case $WAY in
+        poweroff|reboot|signout) WORD="Shut down"; [ "$WAY" = reboot ] && WORD=Restart; [ "$WAY" = signout ] && WORD="Sign out"
+            k click v ${START:-540 748} >/dev/null 2>&1; sleep 2; k shot v "$O/x-start.png" >/dev/null; k clicktext v "$WORD" 3 >/dev/null 2>&1 || { k click v ${POWER:-942 692} >/dev/null; sleep 1.5; k shot v "$O/x-power.png" >/dev/null; mark "$WAY pressed"; k clicktext v "$WORD" 8 --last >/dev/null; } ;;
+    esac
+    if [ "$WAY" = lock-poweroff ]; then
+        k keys v meta_l-l >/dev/null; sleep 4; k shot v "$O/x-lock.png" >/dev/null
+        timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; mark "poweroff asked, locked"; k sh v "sudo systemctl poweroff" 4 >/dev/null 2>&1
+    else mark "$WAY asked"; fi
+fi
+if [ "$WAY" = reboot ] || [ "$WAY" = signout ]; then k wait v "Password" 120 >/dev/null 2>&1; mark "login page again"; sleep 2; touch "$O/stop"; timeout 60 ./kitevm.py login v tester kitepass1 >/dev/null; ./kitevm.py sh v "sudo journalctl -b $([ $WAY = reboot ] && echo -1 || echo 0) --no-pager -o short-precise | grep -iE 'kite-login|cover|farewell|plymouth-reboot|Reached target .*(Shutdown|Reboot)' | tail -40 | cut -c1-200" 60 > "$O/journal.txt"; else
+    for _ in $(seq 60); do sleep 1; kill -0 "$CAM" 2>/dev/null || break; done; touch "$O/stop"; fi
+wait $CAM; k stop v >/dev/null 2>&1; cat "$O/marks"; tail -1 "$O/film.tsv"

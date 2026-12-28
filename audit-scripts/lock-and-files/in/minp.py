@@ -1,0 +1,5 @@
+src=open("/a26/xd.py").read().split("bad=0")[0]; import sys; sys.argv=["/a26/xd.py"]; __file__="/a26/xd.py"; exec(src.replace("__file__",'"/a26/xd.py"'))
+wf.call("wayfire/set-config-options",{"idle/dpms_timeout":-1}); wf.call("stipc/move_cursor",{"x":5,"y":400}); key("KEY_LEFTSHIFT"); time.sleep(1)
+a=A(); a("new","main",1.5,w=900,h=600,c="blue"); a("new","d1",1,w=420,h=300,c="red",parent="main",modal=1); print("before",front("d1"))
+wf.call("wm-actions/set-minimized",{"view_id":V("main")["id"],"state":True}); time.sleep(1); subprocess.run(["grim","/a26/min.png"]); print("parent minimised, seen where the dialog was:",front("d1"))
+wf.call("wm-actions/set-minimized",{"view_id":V("main")["id"],"state":False}); time.sleep(1); print(front("d1")); a.p.kill()

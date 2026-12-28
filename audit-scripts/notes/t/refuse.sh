@@ -1,0 +1,4 @@
+cd $(mktemp -d); export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b
+git init -q -b main .; echo 1 > own; echo 1 > p; git add .; git commit -qm b; git checkout -qb x; echo x > p; echo x>own; git commit -qam x; git checkout -q main; echo q > q; git add q; git commit -qm y
+echo work >> own; echo "== dirty, touched by the merge"; ls -i own; GIT_TRACE=1 git merge -q --no-edit x 2>&1 | grep -v "^hint" | cut -c1-140; ls -i own; cat own
+git checkout -q x; git checkout -q own 2>/dev/null; git checkout -qf x~1 -- own; git reset -q --hard; echo; git checkout -q main; echo work >> own; git add own; echo more >> own; echo "== staged and dirty"; ls -i own;  GIT_TRACE=1 git merge -q --no-edit x 2>&1 | cut -c1-140; ls -i own; cat own; git status --short; git stash list
