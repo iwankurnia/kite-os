@@ -4,6 +4,9 @@ This is the state of the project when it moved from the Claude Code cloud
 session that built it to the owner's local machine. Read this before changing
 anything.
 
+> **Going on (28 December 2026):** 2026.12.26 is released; 2026.12.27 (Notes with git) is being made on the branches
+> `claude/next-26` and `claude/notes-26`. Start with "START HERE" in docs/NEXT-2026-12-28.md **on `claude/next-26`**.
+
 ## What was asked
 
 The owner (a senior IT engineer) asked for:
