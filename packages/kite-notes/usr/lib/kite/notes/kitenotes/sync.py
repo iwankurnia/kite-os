@@ -742,9 +742,13 @@ class Git:
         rc, _out, err = self._git(["add", "-A"] + spec, timeout=MERGE_TIMEOUT)
         if rc != 0:
             return self._fail(explain("commit", err), committed=False)
-        rc, _out, err = self._git(["diff", "--cached", "--quiet"] + spec)
-        if rc == 0:
+        rc, out, err = self._git(["diff", "--cached", "--name-only", "--no-renames", "-z"] + spec)
+        names = [n for n in out.split("\0") if n]
+        # (one that was never committed and has been deleted since matches nothing any more: an error for `git commit`)
+        rel = [p for p in rel if p == "." or any(n == p or n.startswith(p.rstrip("/") + "/") for n in names)]
+        if rc == 0 and not (rel and names):
             return {"ok": True, "committed": False, "error": None}
+        spec = ["--"] + rel + list(TEMP_EXCLUDES)
         rc, _out, err = self._git(["commit", "-q", "--no-verify", "--no-edit", "-m", message or "Notes"] + spec,
                                   timeout=MERGE_TIMEOUT, config=self._identity_config())
         if rc != 0:

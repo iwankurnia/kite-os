@@ -302,10 +302,7 @@ class Notebook:
         if not crypt.fits(key, params, self.id):
             raise crypt.WrongPassword("That is not the key of this notebook")
         self.codec = crypt.ItemCodec(key, self.id, older=crypt.former_keys(key, self.id, params))
-        self.moved = {}
-        for names in crypt.name_lists(params):
-            for old, new in crypt.open_names(key, self.id, names).items():
-                self.moved.setdefault(old, new)
+        self.moved = crypt.former_names(key, self.id, params)
         if not keep_pages:
             self.forget_pages()
 
@@ -437,20 +434,14 @@ class Notebook:
         from . import crypt
         if self.locked or not self.key_fits(self.codec.key):
             raise ValueError("This notebook is locked")
-        ours, title = self.data["encryption"], self.title
-        mine = [self.codec.key] + self.codec.older, crypt.former_salts(ours)
-        other = [key] + crypt.former_keys(key, self.id, theirs), crypt.former_salts(theirs)
-        first, second, params = (mine, other, ours) if keep == "ours" else (other, mine, theirs)
-        keys, salts = first[0][1:], (first[1][1:] + [""] * len(first[0]))[:len(first[0]) - 1]
-        for k, salt in zip(second[0], second[1] + [""] * len(second[0])):
-            if k not in keys and k != first[0][0]:
-                keys, salts = keys + [k], salts + [salt]
-        moved = dict(self.moved)
-        for names in crypt.name_lists(theirs):
-            for old, new in crypt.open_names(key, self.id, names).items():
-                moved.setdefault(old, new)
-        params = {k: v for k, v in params.items() if k not in ("previous", "older", "salts", "files", "more_files")}
-        params.update(crypt.seal_former(first[0][0], keys, self.id, salts))
+        ours, title, mine = self.data["encryption"], self.title, self.codec.key
+        moved = dict(crypt.former_names(key, self.id, theirs), **self.moved)
+        both = [[(mine, ours.get("salt") or "")] + crypt.former_pairs(mine, self.id, ours),
+                [(key, theirs.get("salt") or "")] + crypt.former_pairs(key, self.id, theirs)]
+        first, second = both if keep == "ours" else both[::-1]
+        former = first[1:] + [(k, salt) for k, salt in second if all(k != x for x, _s in first)]
+        params = {k: v for k, v in (ours if keep == "ours" else theirs).items() if k not in crypt.FORMER + ("chains",)}
+        params.update(crypt.seal_former(first[0][0], former, self.id))
         if moved:
             params["files"] = crypt.seal_names(first[0][0], self.id, moved)
         self.data["encryption"] = params
@@ -471,10 +462,10 @@ class Notebook:
         pages = self._whole()
         title = self.title
         files = self._open_files()
-        former, moved = [self.codec.key] + self.codec.older, self.moved
-        salts = crypt.former_salts(self.data["encryption"])
+        old, moved = self.data["encryption"], self.moved
+        former = [(self.codec.key, old.get("salt") or "")] + crypt.former_pairs(self.codec.key, self.id, old)
         params, key = crypt.new_params(password, self.id)
-        params.update(crypt.seal_former(key, former, self.id, salts))
+        params.update(crypt.seal_former(key, former, self.id))
         self.data["encryption"] = params
         self.use_key(key, keep_pages=True)
         self.set_title(title)
@@ -585,6 +576,9 @@ class Notebook:
         if self.moved:
             self.data["encryption"]["files"] = crypt.seal_names(self.codec.key, self.id, self.moved)
             self.data["encryption"].pop("more_files", None)
+            for chain in (self.data["encryption"].get("chains") or {}).values():
+                chain.pop("files", None)        # (they are all in this one now)
+                chain.pop("more_files", None)
 
     def _rename_in(self, pages, renamed):
         for page in pages.values():
@@ -1136,9 +1130,9 @@ def whose_password(base, ours, theirs, wrote=(True, True)):
     if o.get("salt") == t.get("salt"):
         return "ours", crypt.united(o, t)
     if crypt.covers(o, t, b) or t == b and not wrote[1]:
-        return "ours", o
+        return "ours", crypt.united(o, t) if crypt.covers(o, t, b) else o
     if crypt.covers(t, o, b) or o == b and not wrote[0]:
-        return "theirs", t
+        return "theirs", crypt.united(t, o) if crypt.covers(t, o, b) else t
     raise TwoPasswords("ours" if t == b else "theirs")
 
 

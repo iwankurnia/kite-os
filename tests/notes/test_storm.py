@@ -148,3 +148,11 @@ def test_two_computers_at_once(tmp):
 
 def test_two_computers_and_passwords(tmp):
     storm(tmp, True, ROUNDS, SEED)
+
+
+def test_a_crowd_of_three_with_everything(tmp):
+    """Each a process of its own, killed now and then: crowd.py, which also makes a hundred long ones."""
+    from crowd import crowd
+    wrong, words = crowd(tmp, SEED, float(os.environ.get("KITE_SECONDS", "10")), "pics,del,books,pw", "abc", True)
+    print(words)
+    assert not wrong, "\n".join(wrong)

@@ -412,6 +412,26 @@ def test_a_former_password_is_known_and_asked_for_no_more(tmp):
         assert crypt.former_salts(nb.data["encryption"])[1:] and "" not in crypt.former_salts(nb.data["encryption"])
 
 
+def test_a_what_only_the_older_settings_know_is_not_forgotten(tmp):
+    """One computer put two passwords together, the other one changed its own meanwhile: that one knows the middle one, not the first."""
+    a, b, pid = two_passwords(tmp)
+    b.go()
+    put_together(b, "words two", "words one")               # ("words one" knows "words two" now)
+    b.git.commit([b.path], "x")
+    a.nb("words one").change_password("words three")        # (knows "words one", nothing of "words two")
+    sync_all(b, a)
+    for c in (a, b):
+        assert c.words("words three") == ["by words one", "by words two", "old", "pone", "ptwo"]
+    nb = b.nb("words three")
+    assert all(nb.asset_bytes(i["asset"]) for i in nb.page(pid)["items"] if i["type"] == "image")
+    b.nb("words three").change_password("words four")
+    sync_all(b, a)
+    nb = a.nb("words four")
+    assert a.words("words four") == ["by words one", "by words two", "old", "pone", "ptwo"] and "chains" not in nb.data["encryption"]
+    nb.decrypt()
+    assert a.words() == ["by words one", "by words two", "old", "pone", "ptwo"]
+
+
 # ------------------------------------------------------------------- D --
 def test_d_a_picture_stays_with_the_password_that_stays(tmp):
     """The password is taken off here while the page is copied, or the picture moved, there."""
