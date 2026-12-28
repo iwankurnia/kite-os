@@ -133,6 +133,15 @@ def test_the_compositor_gets_the_modes_glass():
             assert 'load_option("blur/%s")' % option in patch
 
 
+def test_the_lists_under_an_open_folder_are_taken_away():
+    """Else their icons show through the folder's glass."""
+    code = read(os.path.join(SHELL, "kiteshell", "startapps.py"))
+    assert """            cr.set_operator(cairo.OPERATOR_DEST_OUT)
+            cr.set_source_rgba(0, 0, 0, self.level ** 4)        # late: the panel covers it by then
+            cr.fill()
+""" in code
+
+
 def test_the_shader_adds_the_colour_and_spares_the_shadows():
     """`through` above is what these lines of the patch do; without a screen nothing else sees them."""
     patch = read(os.path.join(REPO, "patches", "wayfire", "44-glass-shows-the-colour-behind-it.patch"))

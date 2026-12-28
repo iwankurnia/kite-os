@@ -299,7 +299,7 @@ def test_windows_hear_of_a_new_wallpaper_and_of_each_slide(tmp_path, monkeypatch
     monkeypatch.setattr(shellconf, "_watch", None)
     folder = tmp_path / "config" / "kite"
     folder.mkdir(parents=True)
-    (tmp_path / "run" / "kite").mkdir(parents=True)
+    (tmp_path / "run").mkdir()                                  # (the shell has not made "kite" in it yet)
     pictures = []
     for name in ("a.png", "b.png", "c \udce9.png"):            # (a name that is no UTF-8)
         pictures.append(str(tmp_path / name))
@@ -321,14 +321,18 @@ def test_windows_hear_of_a_new_wallpaper_and_of_each_slide(tmp_path, monkeypatch
         loop_until(lambda: seen == [0, 1])
         assert mica.picture_for("eDP-1")[0] == pictures[1]
         (folder / "desktop.json").write_text(json.dumps({"wallpaper": pictures[1], "icons": 1}))    # nothing to do with it
-        (folder / "shell.ini").write_text("[kite-shell]\nslideshow_folder = %s\nslideshow_minutes = 5\n" % tmp_path)
+        with open(pictures[1], "w") as f:                       # Paint saves over it, and it is chosen again
+            f.write("another picture")
+        wallpaper_is(pictures[1])
         loop_until(lambda: seen == [0, 1] * 2)
-        wallpaper.note_slide(pictures[2])
+        (folder / "shell.ini").write_text("[kite-shell]\nslideshow_folder = %s\nslideshow_minutes = 5\n" % tmp_path)
         loop_until(lambda: seen == [0, 1] * 3)
+        wallpaper.note_slide(pictures[2])
+        loop_until(lambda: seen == [0, 1] * 4)
         assert mica.picture_for("eDP-1")[0] == pictures[2]
         follows[0].pause()                                      # it lost the focus
         wallpaper.note_slide(pictures[0])
-        loop_until(lambda: seen == [0, 1] * 3 + [1])
+        loop_until(lambda: seen == [0, 1] * 4 + [1])
         (folder / "shell.ini").write_text("[kite-shell]\n")     # the slideshow is off; a file left behind says nothing
         assert mica.picture_for("eDP-1")[0] == pictures[1]
         wallpaper.note_slide(None)
@@ -337,6 +341,21 @@ def test_windows_hear_of_a_new_wallpaper_and_of_each_slide(tmp_path, monkeypatch
         for f in follows:
             f.stop()
     assert mica._watch.monitors == [] and mica._watch.callbacks == []
+
+
+def test_the_picture_before_is_what_a_title_bar_shows_and_the_cache_is_kept_small():
+    text = read(os.path.join(SHELL, "kiteshell", "mica.py"))
+    for name in ("paint", "paint_at"):
+        body = text[text.index("def %s(" % name):]
+        assert "old=True)" in body[:body.index("\ndef ")], name
+    assert "old=True" not in text[text.index("def screen_surface("):]       # (that one keeps what it gets)
+    assert "                _tidy(os.path.dirname(file))\n" in text
+
+
+def test_the_tablets_status_bar_hears_of_a_new_wallpaper():
+    text = read(os.path.join(SHELL, "kiteshell", "statusbar.py"))
+    assert "            mica.watch(self.new_picture)\n" in text and "        self.follow_wallpaper()\n" in text
+    assert "        mica.unwatch(self.new_picture)\n" in text
 
 
 def test_the_shell_writes_each_slide_down():

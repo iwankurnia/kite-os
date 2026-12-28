@@ -92,11 +92,12 @@ def picture_for(output_name):
 
 
 def _shown():
-    """All that decides which picture is up."""
+    """All that decides which picture is up, and whether it is still the same one: a picture can be saved again under its name."""
     from . import shellconf, wallpaper
     choices = shellconf.read()
-    return (wallpaper.wallpaper_path(), wallpaper.slide_now(choices),
-            sorted(i for i in choices.items() if i[0].startswith((wallpaper.SCREEN_KEY, "slideshow_"))))
+    own = sorted(i for i in choices.items() if i[0].startswith((wallpaper.SCREEN_KEY, "slideshow_")))
+    pictures = [wallpaper.wallpaper_path(), wallpaper.slide_now(choices)] + [value for _key, value in own]
+    return own, [path and wallpaper.stamp(path) for path in pictures]
 
 
 class _Watch:
@@ -109,6 +110,10 @@ class _Watch:
         from gi.repository import Gio, GLib
         from . import shellconf, wallpaper
         self.shown = _shown()
+        try:                                    # (GLib looks for a folder that is not there every four seconds)
+            os.makedirs(os.path.dirname(wallpaper.slide_file()), mode=0o700, exist_ok=True)
+        except OSError:
+            pass
         for path in (wallpaper.config_path(), shellconf.path(), wallpaper.slide_file()):
             try:
                 monitor = Gio.File.new_for_path(path).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
