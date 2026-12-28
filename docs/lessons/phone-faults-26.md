@@ -5,10 +5,12 @@ kite-shell 2.1.95, plug-ins 0.5.51, kite-wayfire +kite6. The plug-ins need nothi
 | Fault | Mend | The test that fails without it |
 |---|---|---|
 | The session ends ten seconds after the last X11 program | patch 41 | `tests/film/ends.py`, `xwayland_goes_while_busy`: died in its first round on +kite5 |
-| kite-place frees a pop-up inside the search | `kite-let-go.hpp` | `tests/let-go.cpp`; `menus_never_shown` under the sanitiser |
+| kite-place frees a pop-up inside the search | `kite-let-go.hpp` | `tests/let-go.cpp` (with `erase(remove_if)` the entry is freed while it is in the list). `menus_never_shown` goes the same way, but passes on the old code here, also under the sanitiser: our compiler reads what it needs before the entry is freed. The phone's run did not have that luck |
 | The computer stays open when the lock screen has an accident | `kite-lock`, `covered.py`, `powerd.py`, `cover.py` | `test_recovery.py`, `test_lock_covered.py`, `test_powerd_session.py`, `test_cover.py` |
 | Slow readers of the compositor's socket were cut off | patch 42 | `odd_requests` |
 | Half a file counted as the copy, and a move deleted the original | `kitefiles/engine.py` | `test_an_end_in_the_middle_is_no_copy` |
+
+Run: shell tests 5,023 passed; all films at 125 % with 447 checks; the sanitiser over the new scenes, the busy pointer, web apps put away, hostile and the crowd, with Xwayland ending between its rounds: 158 checks. On a desk: the lock screen killed one to three times in its first second, ten of ten locked, the last after 4.9 s (before: open after the first that was killed early enough); Wayfire stopped for six seconds at nine moments of locking: never "covered" too early. Not tried: a real sleep, a real laptop.
 
 ## What to know
 - **Xwayland's file.** xcb closes it, wlroots 0.18 closes the number again. Ours forgets the number as Xwayland is ready, after wlroots' own listener (it must be connected later than `wlr_xwayland_create`). Compared with upstream's 879243e3: the same number is set to -1 at the
