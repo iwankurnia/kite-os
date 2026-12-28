@@ -362,11 +362,12 @@ def test_a_ended_at_each_step_of_a_pull_with_two_passwords(tmp):
     for c in (a, b):
         git(c.folder, "remote", "set-url", "origin", "../hub.git")
     now, code, rnd = os.path.join(tmp, "now"), SYNC.replace('"both" not in done["error"]', '"two passwords" not in done["error"]'), random.Random(9)
+    case, name = os.path.dirname(a.folder), os.path.basename(a.path)
 
     def fresh():
         shutil.rmtree(now, ignore_errors=True)
-        shutil.copytree(os.path.dirname(a.folder), now, symlinks=True)
-        return [Computer(os.path.join(now, n), os.path.basename(a.path)) for n in "ab"]
+        shutil.copytree(case, now, symlinks=True)
+        return [Computer(os.path.join(now, n), name) for n in "ab"]
     _a, b = fresh()
     total, _ended = cut_at(lib, tmp, 0, code, b.folder, b.path)
     for step in steps(total, rnd):
@@ -417,6 +418,58 @@ def test_b_what_was_written_with_the_first_password_still_opens(tmp):
                 sync_all(first, second)
                 for c in (a, b):
                     assert c.words("words two") == ["old", "written away"], (between, its_list_too, who_pulls)
+
+
+def test_a_page_that_stays_has_its_pictures(tmp):
+    """The notebook is deleted on one computer and comes back from another one, older than the picture; the third has written on
+    the page with it: the page stayed, the picture's file went (the storm's seed 1059)."""
+    for n, password in enumerate((None, "here", "there")):
+        a, b = pair(tmp, "p%d" % n)
+        first = a.nb().page_ids[0]
+        old = git(a.folder, "rev-parse", "HEAD").strip()
+        nb = a.nb()
+        pid = nb.add_page()
+        a.add(nb, pid, picture(nb), text("t", "beside it"))
+        a.add(nb, first, picture(nb, "moved", b"another" * 99))
+        sync_all(a, b)
+        if password == "here":
+            a.nb().encrypt("words one")
+            sync_all(a, b)
+        nb = a.nb("words one")
+        a.add(nb, pid, text("new", "written on"))
+        nb.page(first)["items"] = [dict(i, x=77, t=model.now_ms() + 5) if i["id"] == "moved" else i for i in nb.page(first)["items"]]
+        nb.save_page(first)
+        a.git.commit([a.path], "x")
+        shutil.rmtree(b.path)                               # deleted, and as it was before the picture again
+        b.git.commit([b.path], "x")
+        git(b.folder, "checkout", "-q", old, "--", os.path.basename(b.path))
+        b.add(b.nb(), first, text("other", "written there"))
+        if password == "there":
+            b.nb().encrypt("words one")
+        b.git.commit([b.path], "x")
+        sync_all(b, a)
+        for c in (a, b):
+            nb = c.nb("words one")
+            seen = {i["id"]: nb.asset_bytes(i["asset"]) for p in nb.page_ids for i in nb.page(p)["items"] if i["type"] == "image"}
+            assert seen == {"pic": b"a picture" * 99, "moved": b"another" * 99}, (password, seen)
+
+
+def test_a_picture_that_was_sealed_there_comes_back_readable_nowhere(tmp):
+    """A password is put on while the other computer moves the picture."""
+    a, b = pair(tmp)
+    nb = a.nb()
+    pid = nb.page_ids[0]
+    a.add(nb, pid, picture(nb))
+    sync_all(a, b)
+    b.nb().encrypt("words one")
+    nb = a.nb()
+    nb.page(pid)["items"] = [dict(i, x=77, t=model.now_ms() + 5) if i["id"] == "pic" else i for i in nb.page(pid)["items"]]
+    a.add(nb, pid, text("t", "meanwhile"))
+    sync_all(b, a)
+    for c in (a, b):
+        nb = c.nb("words one")
+        assert [n for n in os.listdir(os.path.join(c.path, "assets"))] and not nb._plain_files()
+        assert nb.asset_bytes(next(i["asset"] for i in nb.page(pid)["items"] if i["type"] == "image")) == b"a picture" * 99
 
 
 def test_a_former_password_is_known_and_asked_for_no_more(tmp):

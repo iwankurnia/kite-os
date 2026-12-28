@@ -374,8 +374,40 @@ class Aside:
             name = "pages/%s.json" % page
             if not out.get(name):
                 out[name] = ours.get(name) or theirs.get(name) or base.get(name)
+        self._pictures(out, merged, (ours, theirs, base), settings)
         out[NOTEBOOK] = model.dumps_notebook(merged)
         return {name: entry for name, entry in out.items() if entry != ours.get(name)}
+
+    def _pictures(self, out, merged, sides, settings):
+        """Never a page without what it shows: one computer deleted the page, or the whole notebook, with its pictures, and
+        the page stays because the other one wrote on it. SIDES: ours, theirs, base. With a password in the end, the
+        computer that has the page's item has its picture too, sealed under another name: then the readable one stays away."""
+        gone = {n for side in sides for n in side if n.startswith("assets/") and not n.endswith(".enc") and not out.get(n)}
+        if not gone:
+            return
+        names = ["pages/%s.json" % page for page in merged["pages"]]
+        data = self.blobs([out[n] for n in names if not isinstance(out[n], str)])
+        shown = [(None, None, merged.get("pdf"))]               # (page, item, the file)
+        for name in names:
+            page = _json(out[name] if isinstance(out[name], str) else data[out[name][1]])
+            if _is_page(page):
+                paper = page.get("background")
+                shown.append((name, None, paper.get("pdf") if isinstance(paper, dict) else None))
+                shown += [(name, i.get("id"), i.get("asset")) for i in page["items"] if isinstance(i, dict)]
+        shown = [x for x in shown if isinstance(x[2], str) and x[2] in gone]
+        known = set()
+        if settings and shown:                                  # (page, item) that a computer without the picture has
+            for file in {x[2] for x in shown}:
+                for side in [s for s in sides[:2] if file not in s]:
+                    entries = {n: side[n] for n, _i, f in shown if f == file and n in side}
+                    there = self.blobs(entries.values())
+                    for name, entry in entries.items():
+                        page = _json(there[entry[1]])
+                        items = page["items"] if _is_page(page) else ()
+                        known |= {(name, None, file)} | {(name, i.get("id"), file) for i in items if isinstance(i, dict)}
+        for one in shown:
+            if one not in known:
+                out[one[2]] = next(side[one[2]] for side in sides if one[2] in side)
 
     @staticmethod
     def _page(base, ours, theirs, o, t, sealed):

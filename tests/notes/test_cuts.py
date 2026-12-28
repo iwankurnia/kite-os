@@ -3,7 +3,8 @@ deleted by Notes and git, and ends them all at the n-th), and as an empty batter
 files empty or cut short that nobody waited for. The next start goes on by itself: nothing of either computer is lost, the
 person's own files in the repository are right, and everything is sent.
 
-KITE_CUTS=all takes every step (half an hour), a number so many of each case; without it some. KITE_STEP: only that one,
+KITE_CUTS=all takes every step (half an hour), a number so many of each case; without it some. KITE_PART=2/6 with it: the
+second of six shares, which can run beside each other. KITE_STEP: only that one,
 and KITE_KEEP a folder for what a failure leaves."""
 import os
 import random
@@ -54,7 +55,8 @@ def steps(total, rnd):
     if os.environ.get("KITE_STEP"):
         return [int(os.environ["KITE_STEP"])]
     if HOW_MANY == "all":
-        return range(1, total + 1)
+        part, parts = (int(n) for n in os.environ.get("KITE_PART", "1/1").split("/"))
+        return range(part, total + 1, parts)
     return sorted(rnd.sample(range(1, total + 1), min(int(HOW_MANY), total)))
 
 

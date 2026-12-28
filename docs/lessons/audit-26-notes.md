@@ -71,6 +71,8 @@ It is `tests/notes/crowd.py` now (three processes, killed with and without git, 
 
 **Run:** a hundred storms in a row of three computers, everything at once, some 15 kills each: nothing lost, nothing that does not open (seeds 800 to 899; the hundred before had one question that came too late, and lost nothing).
 
+**On the last code, on another laptop** (28 December, evening; seeds 1000 to 1099, with kills): 99 runs with nothing wrong. In seed 1059 a picture was gone on all three: a notebook deleted on one computer came back from another one as it was before the picture, while the third had written on the page with it. The page stayed, its picture's file had not changed there and went. Now a page that stays has what it shows (`Aside._pictures`, `test_a_page_that_stays_has_its_pictures`). `test_a_ended_at_each_step_of_a_pull_with_two_passwords` had looked at one step only; it looks at all of them now.
+
 ### Not covered
 A real power cut, a stick (FAT, NTFS); a computer whose Notes is older than 1.1.10 makes its merges in the old way, so all of them should get it. Git's history keeps what was once readable. A server that is only a folder and is cut off itself keeps git's lock there.
 
