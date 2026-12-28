@@ -4,6 +4,37 @@ Fresh eyes on `264325b4..d1ee2f6d` (kite-notes 1.1.10, `kitefiles/trash.py`). No
 
 **Verdict: not yet.** The builder's own faults are mended and their tests hold; without passwords and page deletions no storm lost anything. A to F below lose what was written, or stop the sync for good; each has a small mend, and C and E were tried with it.
 
+## Where it stands (28 December, 13:30: stopped, to go on with on another laptop)
+Product code: last changed in 5b679635. After it only tests and words (49e050f3 and the commit of this section).
+
+**The storm** (three computers, 25 s, everything at once, killed some 15 times)
+| Code | Runs | |
+|---|---|---|
+| 4adff484 | 100 (seeds 800 to 899) | nothing wrong in any |
+| 83876b58 | 100 (700 to 799) | nothing lost; one ended in an error of the program (the question that came too late), mended in 4adff484 |
+| 5b679635 (one check more in `Aside.finish`, unused code gone) | 12 (950 to 961), without kills, one clock a day ahead | nothing wrong; **the hundred with kills has not been run on it** |
+
+Every loss that was seen before is traced and mended, each with a test; none is open. (In seed 120 of an early series the pictures that were gone were taken for the same cause as in seed 125 and not traced by themselves; nothing like it came since.)
+
+**Green on 5b679635:** `test_aside.py` (31; without a C compiler, so its two tests that end Notes at each step were passed over there).
+**Green before it, not run on it:** `test_saving.py` and the real window, `tests/notes-ui/run.sh`, 124 checks (83876b58); the shell tests of Files, 495 (162bd984; nothing of kite-shell changed since).
+**Not run on the new way of merging:** `KITE_CUTS=all`. It was begun three times and never came to its end; no result, good or bad. Only a few steps of each case have been, within the whole suite (last around 162bd984).
+**Not run on the last commit:** all of `tests/test-notes.sh` in the container; the shell suite. **No result:** an older Notes as one of the three (`aBc`): the first try failed in the storm's own code, which is mended and has not been run since.
+
+**Half done:** nothing in the product. Open: the runs above, a new audit of `aside.py`, `whose_password`/`united`/`join` and `_whole_again`, and the release's own version numbers (kite-notes is at 1.1.10, which never went out; kite-shell has the change of finding 14 and needs a bump).
+
+**To run it elsewhere** (in the checkout; Docker or Podman):
+```bash
+tests/local/run.sh true                                     # makes the image kite-tests, some 1.8 GB, once
+T=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep kite-tests | head -1); mkdir -p ../keep
+box() { docker run --rm --init --pids-limit 4096 --network none --memory 2500m -v "$PWD":/w:ro -v "$(realpath ../keep)":/keep -w /w -e KITE_KEEP=/keep "$@"; }
+box -e KITE_SEED=1000 "$T" python3 -B tests/notes/crowd.py --runs 100 --jobs 3 25 pics,del,books,pw abc kill      # some 35 minutes
+box -e KITE_CUTS=all "$T" python3 -B tests/notes/run.py test_ended_at_each      # and: battery, first_pull, test_e_what, test_a_ended
+tests/local/run.sh tests/test-notes.sh; tests/notes-ui/run.sh OUT
+```
+`--init` is needed: without it the killed programs fill the container. An older Notes: `git archive v2026.12.25 packages/kite-notes`, unpacked in `../keep/old`, then `-e KITE_NOTES_OLD=/keep/old/packages/kite-notes/usr/lib/kite/notes`, flags `pics,books`, sides `aBc`, no `kill`.
+A failure leaves its three repositories in `../keep/SEED`; `tests/notes/trace/` finds the commit: `gone.py /keep/SEED a NOTEBOOK PAGE ITEM`, `miss.py` (pages without a file), `trace.py` (which password seals an item in each commit). Nothing that is needed is only on this laptop.
+
 ## What was done about it (28 December, for a release of its own)
 **Notes does not run `git merge` any more.** `kitenotes/aside.py` makes the merge beside the work tree: from git's three trees, file by file by its name, its own pages with `model.py`, the person's files among themselves with `git merge-tree`. The commit is whole in git before a file changes; the files are written in `.git/kite-notes-new`,
 wait for the disk and get their names under git's own lock. Commits are made the same way (`Aside.commit`), from one look at the files. A, C, E, F and 8 had their causes in `git merge` and `git commit -- FILES`; the mends of `MERGE_HEAD`, half files and deletions (`end_merge`, `mend_files`, `_settle_deletions`) are gone with them.
@@ -38,7 +69,7 @@ It is `tests/notes/crowd.py` now (three processes, killed with and without git, 
 - A window with something to save wrote its former password's settings over the other computer's, when neither knew the other: every page was closed for good.
 - `git add` of version 2.47 leaves out a file in a folder it does not know, without a word, when it stands beside two things to be excluded.
 
-**Run:** a hundred storms in a row of three computers, everything at once, some 15 kills each: nothing lost, nothing that does not open (seeds 800 to 899; the hundred before had one question that came too late, and lost nothing). @@MORE@@
+**Run:** a hundred storms in a row of three computers, everything at once, some 15 kills each: nothing lost, nothing that does not open (seeds 800 to 899; the hundred before had one question that came too late, and lost nothing).
 
 ### Not covered
 A real power cut, a stick (FAT, NTFS); a computer whose Notes is older than 1.1.10 makes its merges in the old way, so all of them should get it. Git's history keeps what was once readable. A server that is only a folder and is cut off itself keeps git's lock there.
