@@ -188,12 +188,13 @@ def test_e_what_the_person_has_not_committed_is_never_touched(tmp):
         for step in steps(total, rnd):
             here = fresh()
             cut_at(lib, tmp, step, code, here.folder, here.path)
+            for top, _dirs, files in os.walk(os.path.join(now, "hub.git")):     # (the server is another computer: it goes on)
+                for name in files:
+                    if name.endswith(".lock"):
+                        os.unlink(os.path.join(top, name))
             assert work_there(here.folder), "gone at step %d of %d" % (step, total)
             here = Computer(here.folder, os.path.basename(a.path))
             wrong = here.go()
-            if wrong and "another git program is busy" in wrong[0]:     # (the one that was cut has a git that outlived it by a moment)
-                time.sleep(2)
-                wrong = here.go()
             assert work_there(here.folder), "gone after step %d of %d" % (step, total)
             assert bool(wrong) == touched and ("theirs" in here.words()) != touched, (step, wrong)
             assert git(here.folder, "diff", "--cached", "--name-only") == "new.txt\n", step
@@ -641,6 +642,29 @@ def test_a_file_that_became_a_folder_is_committed(tmp):
         sync_all(a, b)
         assert how in b.words(), how
         assert os.path.lexists(os.path.join(b.path, "mine%d" % n))
+
+
+def test_a_notebook_that_is_deleted_while_git_looks_goes_whole(tmp):
+    """Its list and pages were out of the commit, its pictures in it, and nobody thought of them any more."""
+    a, b = pair(tmp)
+    a.add(a.nb(), a.nb().page_ids[0], picture(a.nb()))
+    sync_all(a, b)
+    real, done = a.git._git, []
+
+    def slow(args, **more):
+        if "ls-files" in args and "-m" in args and len(done) < 2:
+            done.append(1)
+            if len(done) == 1:
+                shutil.rmtree(a.path + "/pages")
+                os.unlink(a.path + "/notebook.json")
+                return real(args, **more)
+            shutil.rmtree(a.path)
+        return real(args, **more)
+    a.git._git = slow
+    a.git.commit([a.path], "x")
+    assert len(done) == 2 and os.path.basename(a.path) not in git(a.folder, "ls-tree", "-r", "--name-only", "HEAD")
+    sync_all(a, b)
+    assert not os.path.exists(b.path)
 
 
 def test_odd_pages_do_not_stop_the_sync(tmp):

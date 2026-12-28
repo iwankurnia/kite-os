@@ -102,6 +102,7 @@ It is `tests/notes/crowd.py` now (three processes, killed with and without git, 
 | 15 | A picture that was deleted and sealed in one go came back readable when it had been copied there | sealed is what became an `.enc` of the same kind and length (`Aside._became`) | `test_a_picture_that_was_sealed_there_is_shown_by_a_copy_here` |
 | 16 | A sealed picture that a restored older copy no longer has counted as sealed | it must be there now | `test_a_merge_is_no_sealing` |
 | 17 | A file or link in a notebook's folder that became a folder stopped that notebook's commits | the old name is taken out first | `test_a_file_that_became_a_folder_is_committed` |
+| 18 | The storm, seed 2048: a commit in the moment in which a notebook was deleted took its list and pages, and left its pictures in git for good | git looks again while nobody writes, as for a page (`Aside._torn`) | `test_a_notebook_that_is_deleted_while_git_looks_goes_whole` |
 
 Random histories with git's past modelled, whole notebooks put back older by hand among them: 4,500 without a fault. Known and
 left: a readable picture still lies in a notebook with a password, one computer deletes it and another copies it in the same
