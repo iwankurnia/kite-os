@@ -320,6 +320,9 @@ class Notebook:
         self.moved = crypt.former_names(key, self.id, params)
         if not keep_pages:
             self.forget_pages()
+        for page in list(self.pages.values()) + list(self.saved.values()):      # (read before the new key was known)
+            if any("enc" in i for i in page["items"]):
+                page["items"] = [self.codec.decrypt(i) or i for i in page["items"]]
 
     def lock(self):
         self.codec = None
@@ -824,7 +827,8 @@ class Notebook:
             raise DamagedPage("This page cannot be read, so it cannot be copied.")
         stamp = now_ms()
         return self.add_page(after=page_id, pattern=src.get("pattern"), background=copy.deepcopy(src.get("background")),
-                             items=[dict(copy.deepcopy(item), id=new_id(), t=stamp) for item in src.get("items", [])])
+                             items=[dict(copy.deepcopy(item), id=new_id(), t=item.get("t") if "enc" in item else stamp)
+                                    for item in src.get("items", [])])      # (its time is part of what is sealed)
 
     def delete_page(self, page_id):
         self._with_pages([p for p in self.page_ids if p != page_id])

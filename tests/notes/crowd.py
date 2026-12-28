@@ -141,7 +141,7 @@ def crowd(tmp, seed, seconds, flags, names, kill=False):
         lost = [(r["kind"], r["what"], r["nb"], r["page"]) for r in made if r["what"] not in there[r["kind"]]]
         if lost:
             wrong.append("%s: %d of %d lost: %s" % (n, len(lost), len(made), lost[:4]))
-        rest = [x for x in git(folder, "status", "--porcelain").splitlines() if "/.kite-notes-" not in x and not x.endswith(".part")]
+        rest = [x for x in git(folder, "status", "--porcelain", "--untracked-files=all").splitlines() if "/.kite-notes-" not in x and not x.endswith(".part")]
         if rest:                            # (those of a save that was cut off go a day later)
             wrong.append("%s: not committed: %s" % (n, rest[:3]))
     odd = Counter((r["op"], str(r["words"])[-900:]) for r in rows if r["op"] in ("CRASH", "FAILED", "LOCKED OUT"))

@@ -8,7 +8,7 @@ import time
 
 from kitenotes import crypt, model, sync
 from test_cuts import SYNC, cut_at, exchange, library, read, steps, write
-from test_saving import Window, stroke, told
+from test_saving import Window, answering, stroke, told
 from test_sync import git, two_computers
 
 
@@ -432,10 +432,39 @@ def test_a_what_only_the_older_settings_know_is_not_forgotten(tmp):
     assert a.words() == ["by words one", "by words two", "old", "pone", "ptwo"]
 
 
+def test_a_page_read_before_its_new_password_was_known(tmp):
+    """The file of a page is the other computer's already, the settings are not looked at yet: it was shown empty, and a copy of
+    it could never be opened."""
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    a.nb().encrypt("words one")
+    a.add(a.nb("words one"), pid, text("t", "old"))
+    sync_all(a, b)
+    w = Window(b.nb("words one"), b.git)
+    nb = a.nb("words one")
+    nb.change_password("words two")
+    a.add(nb, pid, text("u", "new"))
+    a.go()
+    assert b.git.pull()["ok"]
+    own = w.nb.own_mark
+    w.nb.own_mark = model.mark(w.nb.own_path)           # (as if git had put that file in its place a moment later)
+    w._files_changed([])
+    raw = [i for i in w.nb.page(pid)["items"] if "enc" in i]
+    copied = a.nb("words two")                          # (somebody who cannot open them copies the page all the same)
+    copied.pages[pid] = dict(copied.page(pid), items=raw)
+    copied.duplicate_page(pid)
+    w.nb.own_mark = own
+    asked = answering("words two", lambda: w._files_changed([]))
+    assert len(asked) == 1 and sorted(i["text"] for i in w.nb.page(pid)["items"]) == ["new", "old"]
+    assert raw and w.save_now()
+    sync_all(b, a)
+    assert a.words("words two") == ["new", "new", "old", "old"], a.words("words two")
+
+
 # ------------------------------------------------------------------- D --
 def test_d_a_picture_stays_with_the_password_that_stays(tmp):
     """The password is taken off here while the page is copied, or the picture moved, there."""
-    for how in ("copied", "moved"):
+    for how in ("copied", "moved", "moved, and another password put on"):
         a, b = pair(tmp, how)
         nb = a.nb()
         pid = nb.page_ids[0]
@@ -443,6 +472,8 @@ def test_d_a_picture_stays_with_the_password_that_stays(tmp):
         nb.encrypt("words one")
         sync_all(a, b)
         a.nb("words one").decrypt()
+        if "another" in how:
+            a.nb().encrypt("words two")
         nb = b.nb("words one")
         if how == "copied":
             nb.duplicate_page(pid)
@@ -450,9 +481,13 @@ def test_d_a_picture_stays_with_the_password_that_stays(tmp):
             nb.page(pid)["items"] = [dict(nb.page(pid)["items"][0], x=500, t=model.now_ms())]
             nb.save_page(pid)
             nb.save_notebook()
+        if "another" in how:
+            b.go()
+            a.go()
+            put_together(a, "words two", "words one")
         sync_all(b, a)
         for c in (a, b):
-            nb = c.nb("words one")
+            nb = c.nb("words one", "words two")
             pictures = [i for p in nb.page_ids for i in nb.page(p)["items"]]
             assert len(pictures) == (2 if how == "copied" else 1) and all(nb.asset_bytes(i["asset"]) == b"a picture" * 99 for i in pictures), how
 
@@ -664,10 +699,45 @@ def test_a_notebook_deleted_there_comes_back_with_its_pictures(tmp):
     shutil.rmtree(b.path)
     sync_all(b, a)
     assert not os.path.exists(a.path) and w.nb.page_ids == [pid, new]
+    w.add_page()                                        # (not only a stroke brings it back)
+    assert [i["id"] for p in model.open_notebook(a.path).page_ids for i in model.open_notebook(a.path).page(p)["items"]] == ["pic", "new"]
     w.write(pid, stroke("mine"))
     assert w.save_now()
     sync_all(a, b)
     for c in (a, b):
         nb = c.nb()
-        assert c.words() == ["mine", "new", "pic"]
+        assert c.words() == ["mine", "new", "pic"] and len(nb.page_ids) == 3
         assert all(nb.asset_bytes(i["asset"]) for p in nb.page_ids for i in nb.page(p)["items"] if i["type"] == "image")
+
+
+def test_pages_without_a_list_are_no_hindrance(tmp):
+    """What is left of a notebook that was being written as the battery went: the same notebook comes from the server."""
+    a, b = pair(tmp)
+    other = model.create(b.folder, "Other")
+    pid = other.page_ids[0]
+    write(a.folder, "%s/pages/%s.json" % (other.id, pid), model.dumps_page({"id": pid, "format": 1, "items": [stroke("here")]}))
+    other.page(pid)["items"].append(stroke("there"))
+    other.save_page(pid)
+    b.git.commit([other.path], "x")
+    sync_all(b, a)
+    assert [i["id"] for i in model.open_notebook(os.path.join(a.folder, other.id)).page(pid)["items"]] == ["here", "there"]
+
+
+def test_a_commit_never_has_a_page_without_its_file(tmp):
+    """git looks for the pages first and reads the list then: one that is added in between was only in the list."""
+    a, _b = pair(tmp)
+    real, nb = a.git._git, a.nb()
+
+    def slow(args, **more):
+        if args[0] == "add" and not later:
+            later.append(1)
+            new = nb.add_page()
+            os.rename(nb.page_path(new), a.folder + "/later")
+            done = real(args, **more)
+            os.rename(a.folder + "/later", nb.page_path(new))
+            return done
+        return real(args, **more)
+    later, a.git._git = [], slow
+    nb.add_page()
+    a.git.commit([a.path], "x")
+    assert len(git(a.folder, "ls-tree", "-r", "--name-only", "HEAD", "--", os.path.basename(a.path) + "/pages/").splitlines()) == 3

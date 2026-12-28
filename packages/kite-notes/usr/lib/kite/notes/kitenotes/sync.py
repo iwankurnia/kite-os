@@ -61,7 +61,7 @@ LOCAL_TIMEOUT = 20                  # seconds for a git command on this computer
 NETWORK_TIMEOUT = 60                # seconds for one that talks to the server
 MERGE_TIMEOUT = 300                 # seconds for a command that goes through many files
 START_WAIT = 1                      # seconds the window waits for a git that outlived the last one (after a crash only)
-MERGE_TURNS = 5                     # a merge is made again so often, when Notes has saved something meanwhile
+MERGE_TURNS = 10                    # a merge is made again so often, when Notes has saved something meanwhile
 LOCK_WAIT = 20                      # seconds the command line waits for another git command
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -652,28 +652,49 @@ class Git:
         ours = [os.path.join(self.root, f) for f in sorted(folders) if self._our_notebook(f)]
         return self._commit(ours, "Notes") if ours else None
 
-    def bring_back(self, path, besides):
-        """The notebook PATH was deleted on another computer, and somebody
-        writes on in it here, where it is open: its pictures and all else that
-        nobody has in memory (BESIDES: the files of what is) come back out of git."""
+    def _add(self, rel):
+        """(git 2.47 leaves out a file in a folder it does not know, without a word, when it is named beside what is to be excluded.)"""
+        folders = [p for p in rel if os.path.isdir(os.path.join(self.root, p))]
+        files, rc, err = [p for p in rel if p not in folders], 0, ""
+        if folders:
+            rc, _out, err = self._git(["add", "-A", "--"] + folders + list(TEMP_EXCLUDES), timeout=MERGE_TIMEOUT)
+        if files and rc == 0:
+            rc, _out, err = self._git(["add", "-A", "--"] + files, timeout=MERGE_TIMEOUT)
+        return rc, err
+
+    def _torn(self, rel):
+        """Does a list of pages in git's index name one that is not there?"""
+        out = self._git(["ls-files", "-s", "-z", "--"] + rel)[1]
+        files = {e.split("\t", 1)[1]: ("", e.split()[1]) for e in out.split("\0") if e}
+        lists = [p for p in files if os.path.basename(p) == "notebook.json"]
+        try:
+            data = self.aside.blobs([files[p] for p in lists])
+            return any("%s/pages/%s.json" % (os.path.dirname(p), page) not in files for p in lists
+                       for page in model.clean_notebook(json.loads(data[files[p][1]]))["pages"])
+        except (aside.CannotMerge, ValueError, AttributeError):
+            return False
+
+    def bring_back(self, path, there):
+        """The notebook PATH was deleted on another computer, and somebody goes
+        on in it here, where it is open: its files out of git into the folder THERE."""
         rel = (self._relpaths([path]) or [None])[0]
         if not self.root or not rel:
             return
-        name, stay = os.path.join(rel, "notebook.json"), {os.path.realpath(p) for p in besides}
+        name = os.path.join(rel, "notebook.json")
         out = self._out(["log", "-1", "--full-history", "-m", "--diff-filter=D", "--format=%H", "HEAD", "--", name]).split()
         for parent in self._out(["rev-parse", out[0] + "^@"]).split() if out else ():
             try:
                 files = {p: e for p, e in self.aside.tree(parent).items() if aside.place_of(p)[0] == rel}
-                gone = {os.path.join(self.root, p): e for p, e in files.items() if name in files and p != name}
-                gone = {p: e for p, e in gone.items() if not os.path.lexists(p) and os.path.realpath(p) not in stay}
-                data = self.aside.blobs(gone.values())
+                if name not in files:
+                    continue
+                data = self.aside.blobs(files.values())
             except aside.CannotMerge:
                 continue
-            for path, entry in gone.items():
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                model.write_bytes(path, data[entry[1]])
-            if name in files:
-                return
+            for p, entry in files.items():
+                full = os.path.join(there, os.path.relpath(p, rel))
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                model.write_bytes(full, data[entry[1]])
+            return
 
     def _look_left_out(self):
         """The repository's own .gitignore may name what Notes writes: such pictures never reach the other computers."""
@@ -758,13 +779,16 @@ class Git:
                  or any(k == p or k.startswith(p.rstrip("/") + "/") for k in known)]
         if there:
             for _again in range(3):     # (a page can be deleted just as git looks at it)
-                rc, _out, err = self._git(["add", "-A", "--"] + there + list(TEMP_EXCLUDES), timeout=MERGE_TIMEOUT)
+                rc, err = self._add(there)
                 if rc == 0 or "No such file" not in err and "did not match" not in err:
                     break
                 there = [p for p in there if os.path.lexists(os.path.join(self.root, p)) or p in known or
                          any(k.startswith(p.rstrip("/") + "/") for k in known)]
             if rc != 0:
                 return self._fail(explain("commit", err), committed=False)
+            if self._torn(there):       # a page was added just then: its file was looked for before it was there, the list after
+                with self.files:
+                    self._add(there)
         # (all of REL again: what was deleted may be in git's index as that already, when Notes was ended before the commit)
         spec = ["--"] + rel + list(TEMP_EXCLUDES)
         rc, out, err = self._git(["diff", "--cached", "--name-only", "--no-renames", "-z"] + spec)
@@ -842,15 +866,19 @@ class Git:
     def _merge(self, theirs):
         """The commit THEIRS comes in. The files it brought or changed. The
         window goes on writing meanwhile, so what it has saved may have to be
-        merged again; the last time it waits."""
+        merged again; after some turns it waits."""
+        mine = []
         for turn in range(MERGE_TURNS):
-            with self.files if turn == MERGE_TURNS - 1 else contextlib.nullcontext():
+            with self.files if turn >= MERGE_TURNS // 2 else contextlib.nullcontext():
                 self._commit_rest()
+                if mine:                # (files of a notebook that has no list of pages: no more of them were known)
+                    self._commit([os.path.join(self.root, p) for p in mine], "Notes")
                 onto = self.head()
                 if onto and self._git(["merge-base", "--is-ancestor", theirs, "HEAD"])[0] == 0:
                     return []
                 plan = self.aside.prepare(onto, theirs)
-                if self.aside.place(plan):
+                mine = self.aside.place(plan)
+                if mine is None:
                     return [os.path.join(self.root, p) for p in sorted(plan.files)]
         raise aside.CannotMerge("Couldn't merge: something else writes in the notes, too")
 
@@ -1035,6 +1063,9 @@ class Syncer:
             self._report()
         elif kind == "status":
             self.git.cut.finish()
+            for left in glob.glob(glob.escape(self.folder) + "/.kite-notes-back-*"):    # (NotesWindow._whole_again, cut off)
+                if time.time() - os.lstat(left).st_mtime > 86400:
+                    shutil.rmtree(left, ignore_errors=True)
             self.git._settle()
             self._report()
 

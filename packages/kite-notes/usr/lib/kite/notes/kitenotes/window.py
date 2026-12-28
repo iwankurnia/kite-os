@@ -13,6 +13,7 @@ password it has put on, without which nobody opens what it has encrypted.
 """
 import copy
 import os
+import shutil
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
@@ -246,11 +247,47 @@ class NotesWindow(kiteui.Window):
                     before = news       # (the same again: it cannot be read, and stays as _news_first left it)
                     continue
                 try:
+                    self._whole_again()
                     return True, work()
                 except model.Changed:   # another program, which does not wait its turn
                     if not more or self.nb is not nb:
                         raise
         return False, None
+
+    def _whole_again(self):
+        """The open notebook was deleted on another computer, and somebody goes
+        on in it here: all of it comes back, not only what is written now. Its
+        pages are in memory, the rest is in git. It gets its name when it is whole."""
+        nb = self.nb
+        if nb is None or not nb.own_mark or os.path.exists(nb.own_path):
+            return
+        path, there = nb.path, os.path.join(os.path.dirname(nb.path), ".kite-notes-back-" + nb.id)
+        shutil.rmtree(there, ignore_errors=True)
+        os.makedirs(there)
+        try:
+            if self.syncer:
+                self.syncer.git.bring_back(path, there)
+            nb.path = there
+            for pid in nb.page_ids:
+                if pid in nb.pages and pid not in nb.damaged:
+                    nb.marks[pid] = model.mark(nb.page_path(pid))
+                    nb.save_page(pid)
+            nb.own_mark = model.mark(nb.own_path)
+            nb.save_notebook()
+            nb.path = path
+            try:
+                os.rename(there, path)
+            except OSError:             # (something of the person's is still in that folder)
+                for top, _dirs, files in sorted(os.walk(there), reverse=True):      # notebook.json last
+                    for name in files:
+                        full = os.path.join(path, os.path.relpath(os.path.join(top, name), there))
+                        os.makedirs(os.path.dirname(full), exist_ok=True)
+                        os.replace(os.path.join(top, name), full)
+        finally:
+            nb.path = path
+            shutil.rmtree(there, ignore_errors=True)
+        nb.own_mark = model.mark(nb.own_path)
+        nb.marks = {p: model.mark(nb.page_path(p)) for p in nb.pages}
 
     def _news(self, pages=None):
         """[(file, its mark)] of the open notebook's files that are not as they are known here."""
@@ -1054,8 +1091,6 @@ class NotesWindow(kiteui.Window):
     def _write_waiting(self):
         """The pages written on and notebook.json (inside _with_news): whether any page was."""
         nb, written = self.nb, False
-        if self.dirty and nb.own_mark and not os.path.exists(nb.own_path) and self.syncer:
-            self.syncer.git.bring_back(nb.path, [nb.page_path(p) for p in nb.pages])    # deleted elsewhere, written on here
         for pid in nb.page_ids:         # a page whose file has gone, and it is whole here
             if pid in nb.pages and nb.marks.get(pid) and pid not in nb.damaged and not os.path.exists(nb.page_path(pid)):
                 self.dirty.add(pid)
@@ -1712,7 +1747,6 @@ class NotesWindow(kiteui.Window):
                                   % e.message.rstrip("."), ok="Delete for good", destructive=True):
                 self.fill_library()
                 return
-            import shutil
             try:
                 with self.files:
                     shutil.rmtree(nb.path)

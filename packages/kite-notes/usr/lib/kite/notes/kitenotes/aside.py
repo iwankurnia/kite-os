@@ -228,12 +228,9 @@ class Aside:
         """One notebook, each side as {name in it: (mode, blob)}: {name: what becomes of it: an entry, a new text, None}."""
         def read(side, name):
             return _json(data[side[name][1]]) if name in side else None
-        if NOTEBOOK not in ours or NOTEBOOK not in theirs:
-            if NOTEBOOK in base:                # deleted on one computer: unless the other one has written in it meanwhile
-                left = ours if NOTEBOOK in ours else theirs
-                keep = {} if left == base else left
-            else:
-                keep = {**theirs, **ours}
+        if NOTEBOOK in base and (NOTEBOOK not in ours or NOTEBOOK not in theirs):
+            left = ours if NOTEBOOK in ours else theirs     # deleted on one computer: unless the other one has written in it meanwhile
+            keep = {} if left == base else left
             return {name: keep.get(name) for name in ours.keys() | keep.keys()}
         lists = [read(side, NOTEBOOK) for side in (base, ours, theirs)]
         lists[1], lists[2] = lists[1] or lists[2], lists[2] or lists[1]
@@ -262,10 +259,10 @@ class Aside:
                 entry = self._page(read(base, name), read(ours, name), read(theirs, name), o, t, settings and side)
             else:                               # deleted here and written on there; a picture is what its name says
                 entry = o or t
-            if not entry and name.endswith(".enc") and settings and (o or t):
-                gone = lists[1] if not o else lists[2]
-                if not gone.get("encryption"):  # taken away with the password, which stays on: the other's page may show it
-                    entry = o or t
+            if not entry and name.endswith(".enc") and settings and all(wrote):
+                # Taken away with a password, or for another one. What the other computer wrote meanwhile may show it, under this
+                # name, and only who has the password can see that. (The next change of the password takes away what is there twice.)
+                entry = o or t
             out[name] = entry
             if page and entry and page not in merged["pages"] and not (o and t) and (o or t) != b:
                 order = lists[1 if o else 2].get("pages") or []
@@ -336,16 +333,17 @@ class Aside:
 
     # -- in their places --
     def place(self, plan):
-        """The files get their names, the branch moves on, git's index with it.
-        False: Notes itself has saved something meanwhile, merge again.
-        CannotMerge: nothing was changed."""
+        """The files get their names, the branch moves on, git's index with it:
+        None. A list: Notes itself has saved something meanwhile, in these
+        files as far as they are known: merge again. CannotMerge: nothing was changed."""
         git, lock = self.git, self._lock()
         try:
             with git.files:                         # the window waits for this, and for nothing else
                 if git.head() != plan.onto:
-                    return False
-                if not self._may_be_written(plan):
-                    return False
+                    return []
+                saved = self._may_be_written(plan)
+                if saved:
+                    return saved
                 git.cut.note("put %s %s" % (plan.commit, plan.onto or "none"))
                 try:
                     self._put(plan.files, plan.clean)
@@ -360,7 +358,7 @@ class Aside:
             if lock:
                 os.unlink(lock)
         self._clear()
-        return True
+        return None
 
     def _lock(self, wait=5):
         """git's own lock on its index: no `git add` or `git commit` of the person's comes in between, nor do we in one of theirs."""
@@ -377,26 +375,26 @@ class Aside:
                 raise CannotMerge("Couldn't merge: %s" % (e.strerror or e)) from None
 
     def _may_be_written(self, plan):
-        """Is everything that will be written over in a commit? And the new index is made: False when Notes has saved something."""
+        """Is everything that will be written over in a commit? Then the new index is made. The files that Notes has saved meanwhile."""
         look = {p: e for p, e in plan.files.items() if p not in plan.clean or _mark(self._path(p)) != plan.clean[p]}
-        there, mine = self._there(look), []
+        there, mine, saved = self._there(look), [], []
         self._copy_index()
         staged = set(self._do(["diff-index", "--cached", "--name-only", "-z", "--no-renames", plan.onto], index=self.index).split("\0")
                      if plan.onto else self._do(["ls-files", "-z"], index=self.index).split("\0"))
         for path, (was, new) in plan.files.items():
             now, mark = there.get(path, (was, plan.clean.get(path)))
             if path in staged and now != new or now not in (was, new) and self._changed(path):
-                if path in plan.notes:
-                    return False
-                mine.append(path)
+                (saved if path in plan.notes else mine).append(path)
             elif new and not was and self._in_the_way(path, plan.files):
                 mine.append(path)
             plan.clean[path] = mark
         if mine:
             raise CannotMerge("Not synced: %s %s changes that are not committed in git" % (_names(mine), "has" if len(mine) == 1 else "have"))
+        if saved:
+            return saved
         if self._git_index(plan)[0] != 0:           # (staged as the merge has it, too: git's own words)
             self._do(["read-tree", "-m", plan.onto or self._empty(), plan.commit], index=self.index)
-        return True
+        return []
 
     def _git_index(self, plan):
         return self.git._git(["read-tree", "-m", plan.onto or self._empty(), plan.commit], index=self.index)
