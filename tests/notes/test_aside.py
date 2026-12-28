@@ -804,6 +804,46 @@ def test_what_the_person_has_staged_is_in_no_commit_of_notes(tmp):
     assert git(a.folder, "show", ":own.txt") == "two\n"
 
 
+def test_a_page_deleted_while_git_merges(tmp):
+    """Only that page went into a commit of its own, not the list that names it no more; what the other computer had written on it
+    was in no list afterwards."""
+    a, b = pair(tmp)
+    second = a.nb().add_page(items=[stroke("old")])
+    sync_all(a, b)
+    b.add(b.nb(), second, stroke("theirs"))
+    b.go()
+    real, done = a.git.aside.prepare, []
+
+    def prepare(*args):
+        plan = real(*args)
+        if not done:
+            done.append(a.nb().delete_page(second))
+        return plan
+    a.git.aside.prepare = prepare
+    assert a.git.pull()["ok"] and done
+    for commit in git(a.folder, "rev-list", "HEAD").split():
+        if git(a.folder, "ls-tree", commit, "--", os.path.basename(a.path)):
+            listed = [p for p in (second,) if p in git(a.folder, "show", "%s:%s/notebook.json" % (commit, os.path.basename(a.path)))]
+            assert bool(listed) == (second in git(a.folder, "ls-tree", "-r", commit)), commit
+    assert a.words() == ["old", "theirs"], "written on there: it stays"
+
+
+def test_a_file_written_twice_in_a_second_is_committed(tmp):
+    """The same size, the same number on the disk, the same second: git looks at the time of its index to be sure."""
+    a, _b = pair(tmp)
+    path = os.path.join(a.path, "pages", a.nb().page_ids[0] + ".json")
+    now = int(time.time()) - 5
+    for n in range(4):
+        with open(path, "r+", encoding="utf-8") as f:       # (in its place, so that the number is the same for certain)
+            f.write(model.dumps_page({"id": a.nb().page_ids[0], "format": 1, "items": [stroke("s%d" % n)]}))
+            f.truncate()
+        os.utime(path, (now, now))
+        if n < 3:
+            assert a.git.commit([a.path], "x")["ok"]
+            os.utime(os.path.join(a.folder, ".git", "index"), (now, now))
+    assert a.git.commit([a.path], "x")["ok"] and "s3" in git(a.folder, "show", "HEAD:%s/pages/%s" % (os.path.basename(a.path), os.path.basename(path)))
+
+
 def test_a_commit_never_has_a_page_without_its_file(tmp):
     """git looks for the pages first and reads the list then: one that is added in between was only in the list."""
     a, _b = pair(tmp)

@@ -598,7 +598,9 @@ class Aside:
     def _copy_index(self):
         self._drop_index()
         try:
-            shutil.copyfile(os.path.join(self.git.gitdir, "index"), self.index)
+            # With its time: git trusts the times in it only as far as they are older than the index itself (it compares seconds),
+            # and would take a file that was written twice in one second for unchanged.
+            shutil.copy2(os.path.join(self.git.gitdir, "index"), self.index)
         except FileNotFoundError:
             self._do(["read-tree", "--empty"], index=self.index)
 

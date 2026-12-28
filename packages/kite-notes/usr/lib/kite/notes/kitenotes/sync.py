@@ -831,7 +831,7 @@ class Git:
             with self.files if turn >= MERGE_TURNS // 2 else contextlib.nullcontext():
                 self._commit_rest()
                 if mine:                # (files of a notebook that has no list of pages: no more of them were known)
-                    self._commit([os.path.join(self.root, p) for p in mine], "Notes")
+                    self._commit([os.path.join(self.root, f) for f in {aside.place_of(p)[0] for p in mine}], "Notes")
                 onto = self.head()
                 if onto and self._git(["merge-base", "--is-ancestor", theirs, "HEAD"])[0] == 0:
                     return []
