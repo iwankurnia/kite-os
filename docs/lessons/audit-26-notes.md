@@ -1,0 +1,107 @@
+# Audit of Notes' mends and of Restore to another drive (28 December 2026)
+
+Fresh eyes on `264325b4..d1ee2f6d` (kite-notes 1.1.10, `kitefiles/trash.py`). No product code was changed. Everything ran in a container without a network, with servers that are folders. The lines are those of d1ee2f6d. "Before": whether v2026.12.25 has the same fault (R: by reading, not run).
+
+**Verdict: not yet.** The builder's own faults are mended and their tests hold, and the storm of strokes is lost nowhere. A to F below lose what was written, or stop the sync for good; each has a small mend, and C and E were tried with it.
+
+## Findings
+| | Severity | What a person sees | Before |
+|---|---|---|---|
+| A | **High** | Both have set a password, and Notes is ended in the middle of the pull that is refused: what the other computer wrote can never be opened again | other fault |
+| B | **High** | A password is taken off and later another put on; what a computer that was away wrote with the first can never be opened | yes |
+| C | **High** | Pages deleted and pages added: the sync stops for good, "... were changed on both computers", and nothing in Notes helps | R |
+| D | **High** | A password taken off here while a page with a picture is copied, or the picture moved, there: the picture is gone on both | other fault |
+| E | **High** | Uncommitted work of the person's own in the repository is gone when Notes is ended in a pull, and sometimes without that | yes |
+| F | **High** | A merge the person has begun by hand after an accident of Notes is undone at the next start, with all that was resolved in it | new |
+| 5 | Medium | What the other computer wrote before it had heard of the password stays readable on the disk, pictures for ever | R |
+| 6 | Medium | A picture that was rubbed out, a page whose adding was cut off and a damaged page set aside stay readable when the notebook gets a password | yes |
+| 7 | Medium | Two passwords: the way out does not fit in the line, and the notebook has another name there | new words |
+| 8 | Medium | The window stands while git merges, when the person does more than write: 2.4 and 3.7 s with 60 pages | new |
+| 9 | Medium | Pictures that the repository's `.gitignore` leaves out never arrive on the other computer, and the line says "Synced" | R |
+| 10 | Low | After a password change a text written meanwhile is there twice (`_merge_items`, both seal it anew) | R |
+| 11 | Low | The branch has another name on the server: "Up to date" for ever, nothing comes | R |
+| 12 | Low | A notes folder reached by a link: the open page does not show what came until something is saved (`_files_changed` compares paths with `/link/...`) | R |
+| 13 | Low | The person's `.gitattributes` for `*.json` wins over Notes' merge: `merge=union` leaves a damaged page, `-merge` stops the sync | R |
+| 14 | Low | Restore: a computer switched off in the middle leaves the hidden `.NAME.kite-part-...` folder there for ever (`journal.clean` takes files only); a name of 61 emojis (244 bytes) cannot go back to another drive | new |
+| 15 | Low | "some files has changes not committed in git" (`sync.py:234`) names no file, and is no English | yes |
+
+### A. Half of a merge that was refused stays
+`mend_files` leaves a page that was merged from both computers, "as it is whole" (`sync.py:600`). After a merge refused for two passwords it is not: it has the other computer's items, which only that one's password opens. They are committed as this computer's.
+- B's pull ended at each step from 130 to 369: after 23 of them B's page has items B cannot open. "Remove the password" on B is then refused in all 23 ("... written with a password that this notebook does not know").
+- Taken off on A instead, as the message says: A's stroke is `enc` on both computers, and the settings of the password that opens it are gone from both. A's texts survive, beside copies that nobody opens.
+- By itself in a storm of 20 s with two computers that were killed at times.
+
+**Mend:** look for two passwords before the merge begins (the three `notebook.json` of base, here and there), so that no half of it is ever on the disk.
+
+### B. A new password that does not know the old one
+`change_password` seals the former keys under the new one; `decrypt` and then `encrypt` begin anew without them. A computer that was away goes on with the first password; git takes the new settings (`model.py:950`, only one side "changed" them) and the other's items. Both computers, no accident needed, deterministic, also when each step was synced by itself: the item is `enc` for ever, and "Remove the password" is refused from then on.
+**Mend (half tried):** each `encrypt` gives the settings a name of their own that `change_password` keeps; two settings with different names are two passwords, and the same way out holds. Without a change to the format: the settings that win have no "previous" while the other side had a password. A page written by `_save_with_the_old_key` alone does not change `notebook.json`, so the look must be before the merge here, too.
+
+### C. Renames
+Git takes a deleted page and a new one that look alike for a renamed page. Two pages with little on them always look alike.
+- **Stuck:** both computers delete the same page and each adds one. Deterministic. In the storm of three computers it came by itself in 2 of 7 runs of half a minute; in one, 97 of 527 strokes and texts never reached the others.
+- **In the wrong place:** a page is deleted here and another added, and there somebody writes on the deleted one: the writing lands on the new page. Across notebooks, too: a notebook deleted here and a new one made, a page added there to the old one: the page is in both, and with passwords it cannot be read in the new one. The page itself stays readable in the old notebook.
+- Pages in the list without a file (shown empty): 3 to 5 in some runs, none with the mend.
+
+Cause: `sync.py:1056` (`git merge` with rename detection), then `_settle_deletions` at `:961` gives up on a conflict that has neither side.
+**Mend (tried):** `-s recursive -Xno-renames`. `-Xno-renames` or `merge.renames=false` alone does **not** help: git 2.47's `ort` ignores both (shown with three files and no Notes). The same for the `merge-tree` in `mend_files` (`:582`), which has no such choice: compare there with the names the merge itself would touch, or accept that a rename is mended as deletion and addition.
+With the mend: no conflict, nothing lost in all storms below.
+
+### E. `git merge` resets the person's files
+When git refuses a merge ("your local changes would be overwritten"), it has already made a stash, and puts everything back with `git read-tree --reset -u` and `git stash apply` (GIT_TRACE shows it). All uncommitted changes in the repository are away for that moment. Notes tries this at each pull as long as something is uncommitted.
+- Ended at each step of a pull with two uncommitted files of the person's own: **44 of 410 steps** lose them, one or both. They are only in a stash that no list shows (`git fsck --lost-found`). `mend_files` does not know of it.
+- Without any end: a person who saves his file and commits in a terminal while Notes syncs lost five lines or more of some fifty in both runs of 25 s, one with the old Notes ("127 -> 55 bytes by git merge").
+
+Cause: `sync.py:1056`. The builder's cut tests commit the person's files first, so they do not see it.
+**Mend (tried):** look before merging. Anything staged, or a file changed or untracked here that the merge touches: say so, and do not begin. With it no step loses anything, nor did two runs with the person at work.
+
+### F. The person's own merge undone
+`end_merge` (`sync.py:509`) knows Notes' merge only by the commit it merges. Notes is killed in a merge; the person sees git stuck, does `git merge --abort` and `git merge origin/main` himself, resolves for an hour, and opens Notes: `git merge --abort` in `_before_anybody_writes`. `own.txt` was back at the old words, MERGE_HEAD gone.
+**Mend:** tell the two apart, for example by MERGE_MSG (Notes merges a bare commit, "Merge commit '…'"; a person's says "branch") or by MERGE_HEAD being newer than the note by more than the merge can take. When in doubt it is the person's: wait and say so. A rebase of the person's is left alone (tried).
+
+### D. The picture that goes with the password
+Here the password is taken off: the sealed picture gets a plain name and the sealed file goes. There the page is duplicated, or the picture moved, meanwhile. The merge keeps the password (as intended) and the other computer's item, which names the sealed file, and deletes that file. `asset_bytes` is None on both; the picture is on the disk under its plain name, but nothing says so.
+Cause: `model.py:384-388` drops the sealed files, and no list of old names is left without "encryption" (`_keep_names`).
+**Mend:** after a merge, each picture or PDF that a page names and that is missing is taken from either parent of the merge (`git checkout PARENT -- FILE`).
+
+### 5 and 6. Readable in a notebook with a password
+- After everything was synced, 37, 59, 55 and 11 items stood readable in locked notebooks (4 of 6 storms with passwords). They are sealed only when their page is next written on. A picture is never sealed: `save_page` seals items, not files.
+- `encrypt()` goes by `used_assets()` and `page_ids` (`model.py:712`, `:393`): a picture whose item was deleted, `pages/ID.json` that is in no list, and `*.damaged-*.json` stay. The dialog says "Its pages, title, pictures and PDFs are encrypted".
+
+**Mend:** on opening with the key, write anew what has plain items or plain files; in `encrypt()`, seal or delete what no page names. Git's history keeps what was there before; the dialog says that.
+
+### 7. The way out of two passwords
+The way itself works in both directions, and when both take theirs off (tried). But the line is cut: "… Remove the password on …", in a column much wider than KiteOS's 232 pixels; the whole is only in a tooltip, which a finger does not get. It names the notebook by its old title, or "A notebook", while the library calls it "Locked notebook". Only the computer that pulls hears of it; the other one says "Synced". It does not say which password is left (the other computer's).
+**Mend:** a message once, with the notebook's name as shown, a button "Remove the password here", and the sentence "Afterwards it opens with the other computer's password."
+
+### 8. The window waits
+The pen does not: a save that is due looks again after 0.2 s, 0.1 s at most. Adding, moving and deleting a page, closing the notebook or Notes and signing out go through `with self.files` (`window.py:246`) and wait for the whole merge, some 40 to 60 ms for each page changed on both, up to MERGE_TIMEOUT of 300 s.
+**Mend:** ask with `take(wait=False)` first and say "Getting changes…" meanwhile.
+
+## The storm
+Mine is another than the builder's: each computer is a process of its own, two or three of them, that write strokes, texts and pictures, change and rub out, add, copy, move and delete pages, make and delete notebooks, set passwords on any side, and are killed (git with them, or not). Every thing written goes into a list; at the end each has to be there unless somebody deleted it who had seen it.
+
+| | Runs | |
+|---|---|---|
+| as it is, 2 computers, no password | 6 | nothing lost |
+| as it is, 3 computers, no password | 7 | 2 stopped for good (C), 2 more with pages without a file |
+| with C's mend: 2 or 3 computers; the old Notes on one side (2); a clock a day ahead (2); killed 16 to 20 times (3) | 10 | nothing lost |
+| with C's mend, passwords, killed or not, 2 or 3 computers | 21 | something lost or never to be opened in 7: A traced in one, D in one; one lost 20 strokes without an unreadable item, not traced; the others stopped at "written with a password that this notebook does not know" (A or B) |
+
+## Do the tests fail without the mends?
+23 mutations; 20 were caught. **Not caught:** the note of a merge without waiting for the disk (`Cut.note`), Restore without `write_out` before the original goes (nothing can show either without a real power cut; a test may look for the call), and an ORIG_HEAD cut short (`sync.py:466`), with the six steps a case that run by default; `KITE_CUTS=all` was not tried with it.
+The tests do not have: deleted pages in the storm, files of the person's own that are not committed, an end in a merge that is refused for two passwords, pictures with a password that is taken off.
+`test_a_disk_that_is_full_in_the_middle_of_a_merge` failed once in the unchanged tree on a busy computer, its words not kept; 17 runs after that passed, 12 of them four at a time.
+
+## What held
+- Kill, half files and empty battery with the person's files committed; locks: a living `git commit` in its editor is seen when run with `cd`, `-C`, `--git-dir` or `GIT_DIR`; a rebase of the person's is left alone; hooks and signing never run; a submodule and a file of 30 MB beside it.
+- A server that never answers: 8 s of a limit set to 8, saves meanwhile at most 141 ms, nothing left running. History rewritten by force: both have all, also with other strokes on both; with another password, the message of two passwords.
+- The way out of two passwords, on either side and on both, when nothing was cut off.
+- 500 pages of 40 strokes: open 0.47 s (before 0.49), save 18 to 35 ms (31 to 36), a page added 153 ms (149). Idle for ten seconds: no processor time, woken twice, as before.
+- Restore: no room (said before a byte is copied), name taken, also by a broken link, its folder gone or a file by now, read-only place, links kept as links, rights and times, killed at six moments: always whole on one side.
+- No readable temporary files of a notebook that has a password; what `.kite-notes-*` a kill leaves is sealed and goes a day later.
+
+## Not proved
+A real power cut and a real stick (FAT, NTFS: no loop devices here), a full disk of my own and a read-only `.git` (root in the container writes anyway; the builder's test has the first), git older than 2.38 (`merge-tree --write-tree`; Debian 13 has 2.47), a real touch screen, KiteOS's own look for the picture of finding 7.
+
+Scripts: `~/Project/Personal/kite-os-wt/film/audit26n/t` on the Linux laptop (`storm.py`, `w.py`, `cutpw.py`, `cutown.py`, `hand.py`, `h1.py` to `h6.py`, `mut.py`, `rest.py`).
