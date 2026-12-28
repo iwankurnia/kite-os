@@ -99,6 +99,8 @@ def main(argv):
         return line_merge(base, ours, theirs)
     try:
         merged = model.merge_texts(read(base), ours_text, theirs_text)
+    except model.TwoPasswords:
+        return 1                            # a conflict: neither computer's pages may be left without their password
     except (ValueError, AttributeError, TypeError, OSError):
         # not one of ours (or broken): merge it the way git normally would
         return line_merge(base, ours, theirs)

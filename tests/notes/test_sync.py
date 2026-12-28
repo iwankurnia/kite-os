@@ -551,13 +551,13 @@ def test_a_stopped_command_leaves_no_lock(tmp):
     with open(slow, "w") as f:
         f.write("import time\ntime.sleep(30)\n")      # run by python, like the real driver
     os.chmod(slow, 0o755)
-    old_driver, old_timeout = sync.MERGE_DRIVER, sync.NETWORK_TIMEOUT
-    sync.MERGE_DRIVER, sync.NETWORK_TIMEOUT = slow, 2
+    old_driver, old_timeout = sync.MERGE_DRIVER, sync.MERGE_TIMEOUT
+    sync.MERGE_DRIVER, sync.MERGE_TIMEOUT = slow, 2
     try:
         start = time.monotonic()
         res = gb.pull()
     finally:
-        sync.MERGE_DRIVER, sync.NETWORK_TIMEOUT = old_driver, old_timeout
+        sync.MERGE_DRIVER, sync.MERGE_TIMEOUT = old_driver, old_timeout
     assert time.monotonic() - start < 15
     assert res["error"] == "Couldn't merge: git took too long", res
     assert not os.path.exists(os.path.join(b, ".git", "index.lock"))
