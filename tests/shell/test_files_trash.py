@@ -3,6 +3,7 @@ cache paths (kitefiles.trash, .search, .archive, .thumbs)."""
 import os
 import shutil
 import sys
+import tempfile
 import threading
 import time
 
@@ -298,3 +299,55 @@ def test_a_small_stick_may_be_filled_with_what_fits():
     assert archive._spare(10 ** 12) == archive.SPARE
     assert archive._spare(150 * 10 ** 6) == 7_500_000
     assert archive._spare(0) == 0               # a network folder that does not say: never stopped
+
+
+@pytest.fixture
+def two_drives(home):
+    """Something in the trash whose folder is on another drive by now (its folder was moved there), and that drive's folder."""
+    if not os.access("/dev/shm", os.W_OK) or os.stat("/dev/shm").st_dev == os.stat(home).st_dev:
+        pytest.skip("one drive only")
+    other = tempfile.mkdtemp(dir="/dev/shm")
+
+    def item(name, original=None):
+        it = trash.trash(str(home / "files" / name), data_home=str(home / "data"))
+        it.original = os.path.join(other, original or os.path.basename(name))
+        return it
+    yield other, item
+    shutil.rmtree(other)
+
+
+def test_put_back_to_another_drive(two_drives):
+    """It stayed in the trash, with a second copy beside it that nobody saw."""
+    other, item = two_drives
+    it = item("Docs/report.pdf")
+    write(it.original, b"another")
+    assert trash.restore(it) == os.path.join(other, "report (2).pdf")
+    with open(os.path.join(other, "report (2).pdf"), "rb") as f, open(it.original, "rb") as g:
+        assert (f.read(), g.read()) == (b"pdf", b"another")
+    assert not os.path.exists(it.info) and os.listdir(it.trash.files) == []
+    it = item("Docs")
+    assert trash.restore(it) == it.original and sorted(os.listdir(it.original)) == ["notes.txt"]
+    assert sorted(os.listdir(other)) == ["Docs", "report (2).pdf", "report.pdf"] and os.listdir(it.trash.files) == []
+
+
+def test_what_cannot_go_back_to_another_drive_stays_whole_in_the_trash(two_drives, monkeypatch):
+    other, item = two_drives
+    it, real = item("Docs"), trash.engine.Job._copy_file
+    stopped = threading.Event()
+
+    def full(job, src, target, st, replace):
+        if src.endswith("report.pdf"):
+            raise OSError(28, "No space left on device")
+        return real(job, src, target, st, replace)
+
+    def stop(job, src, target, st, replace):
+        stopped.set()
+        return real(job, src, target, st, replace)
+    monkeypatch.setattr(trash.engine.Job, "_copy_file", full)
+    with pytest.raises(OSError) as e:
+        trash.restore(it)
+    assert "no space" in trash.engine._message(e.value)
+    assert os.listdir(other) == [] and sorted(os.listdir(it.path)) == ["notes.txt", "report.pdf"] and os.path.exists(it.info)
+    monkeypatch.setattr(trash.engine.Job, "_copy_file", stop)
+    assert trash.restore(it, cancel=stopped) is None
+    assert os.listdir(other) == [] and sorted(os.listdir(it.path)) == ["notes.txt", "report.pdf"]
