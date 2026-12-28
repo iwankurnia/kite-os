@@ -230,17 +230,17 @@ def _password_entry(placeholder):
     return entry
 
 
-def ask_password(parent, title, error=None):
-    """The password of an encrypted notebook, or None."""
+def ask_password(parent, title, error=None, hint=None):
+    """The password of an encrypted notebook, or None. HINT: which one, when it is not only to open it."""
     dialog, area = _dialog(parent, title, width=420)
-    area.pack_start(kiteui.label("Type its password. It stays open until you close Notes or lock it.",
+    area.pack_start(kiteui.label(hint or "Type its password. It stays open until you close Notes or lock it.",
                                  "kite-muted", wrap=True), False, False, 0)
     entry = _password_entry("Password")
     area.pack_start(entry, False, False, 0)
     if error:
         area.pack_start(kiteui.label(error, "kite-notes-error", wrap=True), False, False, 0)
     dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-    ok = dialog.add_button("Open", Gtk.ResponseType.OK)
+    ok = dialog.add_button("Continue" if hint else "Open", Gtk.ResponseType.OK)
     kiteui.add_class(ok, "suggested-action")
     dialog.set_default_response(Gtk.ResponseType.OK)
     dialog.show_all()

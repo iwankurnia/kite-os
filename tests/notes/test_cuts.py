@@ -1,5 +1,5 @@
 """Notes is ended while it saves and while git works for it: at every single step (cut.c counts what is written, renamed and
-deleted by Notes, git and the merge driver, and ends them all at the n-th), and as an empty battery does it, which also leaves
+deleted by Notes and git, and ends them all at the n-th), and as an empty battery does it, which also leaves
 files empty or cut short that nobody waited for. The next start goes on by itself: nothing of either computer is lost, the
 person's own files in the repository are right, and everything is sent.
 
@@ -369,31 +369,6 @@ def test_ended_at_each_step_of_a_save(tmp):
         assert step > 4, (what, step)
 
 
-def test_the_window_opens_after_a_cut(tmp):
-    """A page that git had just taken away to write it anew: the window began an empty one in its place."""
-    _bare, a, b, nb_id = two_computers(tmp)
-    nb = model.open_notebook(os.path.join(a, nb_id))
-    pid = nb.page_ids[0]
-    nb.page(pid)["items"].append(stroke("old"))
-    nb.save_page(pid)
-    ga, gb = sync.Git(a), sync.Git(b)
-    exchange((ga, a), (gb, b))
-    theirs = model.open_notebook(os.path.join(b, nb_id))
-    theirs.page(pid)["items"].append(stroke("theirs"))
-    theirs.save_page(pid)
-    exchange((gb, b))
-    ga._git(["fetch", "-q"])
-    write(a, ".git/" + sync.WORK, ga._out(["rev-parse", "origin/main"]) + "\n")
-    os.unlink(nb.page_path(pid))
-    syncer = sync.Syncer(a, lambda _status: None)
-    try:
-        assert [i["id"] for i in model.open_notebook(nb.path).page(pid)["items"]] == ["old"]
-    finally:
-        syncer._closed = True
-        syncer.close()
-        syncer.detached.wait()
-
-
 def test_a_merge_that_outlives_notes_keeps_its_turn(tmp):
     """The window is killed and opened again while git still writes the files."""
     _bare, a, _b, _nb_id = two_computers(tmp)
@@ -571,7 +546,7 @@ for room in range(0, 1400000, 40000):       # so much is free when Notes begins 
     assert ga.commit([ours.path], "x")["ok"] and not ga.busy(), (room, ga.error)
     if done[1]["ok"] and done[1]["changed"] or "theirs" in [i["id"] for i in nb.page(pid)["items"]]:
         break
-assert wrong and all("disk is full" in w or "the disk full" in w for w in wrong), wrong
+assert wrong and all("disk is full" in w or "the disk full" in w or "No space" in w for w in wrong), wrong
 for each in (ga, gb):
     assert each.pull()["ok"] and each.push()["ok"], each.error
 assert ga.pull()["ok"]
@@ -623,35 +598,6 @@ def test_no_server_and_no_git(tmp):
     assert ga.commit([nb.path], "x")["committed"], ga.error
 
 
-def test_a_new_password_on_both_computers(tmp):
-    """Each knows only its own: nothing is merged, both go on, and it says what to do; done, everything of both is there."""
-    _bare, a, b, nb_id = two_computers(tmp)
-    ga, gb = sync.Git(a), sync.Git(b)
-    ours, theirs = (model.open_notebook(os.path.join(f, nb_id)) for f in (a, b))
-    pid = ours.page_ids[0]
-    for nb, words in ((ours, "mine"), (theirs, "theirs")):
-        nb.page(pid)["items"].append(stroke(words))
-        nb.save_page(pid)
-        nb.encrypt(words)
-    assert ga.commit([a], "a")["ok"] and gb.commit([b], "b")["ok"] and gb.push()["pushed"]
-    for _again in range(2):
-        found = ga.pull()
-        assert not found["ok"] and "“Shared” was given a new password on two computers" in found["error"], found
-        assert git(a, "status", "--porcelain") == "" and not ga.busy()
-    ours = model.open_notebook(ours.path)
-    ours.unlock("mine")
-    ours.page(pid)["items"].append(stroke("later"))
-    ours.save_page(pid)
-    ours.save_notebook()
-    assert ga.commit([a], "a")["committed"]
-    ours.decrypt()
-    exchange((ga, a), (gb, b))
-    for folder in (a, b):
-        nb = model.open_notebook(os.path.join(folder, nb_id))
-        nb.unlock("theirs")
-        assert sorted(i["id"] for i in nb.page(pid)["items"]) == ["later", "mine", "theirs"], folder[-1]
-
-
 def test_a_password_taken_off_while_the_other_computer_writes(tmp):
     """What it sealed meanwhile would be left without the password that opens it."""
     _bare, a, b, nb_id = two_computers(tmp)
@@ -673,24 +619,3 @@ def test_a_password_taken_off_while_the_other_computer_writes(tmp):
         nb = model.open_notebook(os.path.join(folder, nb_id))
         nb.unlock("words")
         assert sorted(i["id"] for i in nb.page(pid)["items"]) == ["mine", "theirs"] and nb.title == "Shared"
-
-
-def test_the_persons_own_changes_are_not_taken_for_half_a_file(tmp):
-    """Notes was cut off just after a merge had come to its end: a file that somebody has made shorter meanwhile is not mended."""
-    _bare, a, b, nb_id = two_computers(tmp)
-    ga, gb = sync.Git(a), sync.Git(b)
-    write(a, "own.txt", "one\ntwo\n")
-    write(b, "theirs.txt", "three\nfour\n")
-    exchange((gb, b), (ga, a))
-    model.open_notebook(os.path.join(b, nb_id)).add_page()
-    exchange((gb, b))
-    old = ga.head()
-    ga._git(["pull", "-q", "--ff-only"])
-    for name, words in (("own.txt", "one\n"), ("theirs.txt", "three\n")):
-        write(a, name, words)
-    page, = [p for p in ga._changed(old, "HEAD") if "/pages/" in p]
-    os.truncate(page, 20)
-    write(a, ".git/" + sync.WORK, "%s %s\n" % (ga.head(), old))
-    assert ga.cut.finish() is None and not ga.cut.there()
-    assert read(a, "own.txt") == "one\n" and read(a, "theirs.txt") == "three\n"
-    assert model.read_json(page)["items"] == []

@@ -3,8 +3,11 @@
 
     kite-notes-merge BASE OURS THEIRS [PATH]
 
-Git runs it (merge.kite-notes.driver, set by kitenotes.sync on the commands
-it runs, with PATH = %P, the file's place in the repository) for files named
+Notes does not run `git merge` any more (kitenotes.aside, since 1.1.10). This
+is for a window of an older one that was open while the new package came, and
+may go some releases later: without it git would merge pages as lines of text.
+Git runs it (merge.kite-notes.driver, given on the command line, with
+PATH = %P, the file's place in the repository) for files named
 notebook.json or pages/*.json when both computers changed the same file.
 The gitattributes patterns also match other projects' files, so with PATH
 the driver first checks the file really is ours:

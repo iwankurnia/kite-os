@@ -54,6 +54,7 @@ textview.kite-notes-editor { border: 1px dashed alpha(@kite_accent, 0.7); border
 /* sync line at the foot of the side column */
 .kite-notes-sync-line { font-size: 0.92em; }
 .kite-notes-sync-where { font-size: 0.85em; }
+.kite-notes-sync-words { padding: 2px 4px; margin: -2px -4px; min-height: 0; font-weight: normal; }
 .kite-notes-field-label { font-weight: 600; }
 .kite-notes-error { color: @kite_danger_text; }
 

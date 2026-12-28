@@ -1,0 +1,608 @@
+"""Merging beside the work tree (kitenotes.aside): what `git merge` did to the person's files, to pages that look alike, and with
+two passwords. The findings of the audit of 28 December 2026 (docs/lessons/audit-26-notes.md), by their letters."""
+import os
+import random
+import shutil
+import subprocess
+import time
+
+from kitenotes import crypt, model, sync
+from test_cuts import SYNC, cut_at, exchange, library, read, steps, write
+from test_saving import Window, stroke, told
+from test_sync import git, two_computers
+
+
+def text(name, words, t=None):
+    return {"id": name, "type": "text", "x": 0, "y": 1000, "w": 5000, "text": words, "size": 120, "bold": False,
+            "colour": "#000000", "t": t or model.now_ms()}
+
+
+def picture(nb, name="pic", data=b"a picture" * 99):
+    return {"id": name, "type": "image", "asset": nb.add_asset(data, "png"), "x": 0, "y": 0, "w": 9, "h": 9, "t": model.now_ms()}
+
+
+class Computer:
+    def __init__(self, folder, nb_id):
+        self.folder, self.path, self.git = folder, os.path.join(folder, nb_id), sync.Git(folder)
+
+    def nb(self, *passwords):
+        nb = model.open_notebook(self.path)
+        for words in passwords if nb.encrypted else ():
+            try:
+                nb.unlock(words)
+                break
+            except ValueError:              # crypt.WrongPassword
+                continue
+        assert not nb.locked, "no password opens it"
+        return nb
+
+    def add(self, nb, pid, *items):
+        nb.page(pid)["items"] = nb.page(pid)["items"] + list(items)
+        nb.save_page(pid)
+        nb.save_notebook()
+
+    def go(self):
+        """Commit, pull, push; what went wrong."""
+        return [r["error"] for r in (self.git.commit([self.path], "x"), self.git.pull(), self.git.push()) if not r["ok"]]
+
+    def words(self, *passwords):
+        """The texts of the notebook, "?" for what does not open."""
+        nb = self.nb(*passwords)
+        assert not nb.damaged and len(set(nb.page_ids)) == len(nb.page_ids)
+        assert all(os.path.exists(nb.page_path(p)) for p in nb.page_ids), "a page in the list has no file"
+        return sorted("?" if "enc" in i else i.get("text") or i["id"] for p in nb.page_ids for i in nb.page(p)["items"])
+
+
+def pair(tmp, name=""):
+    at = os.path.join(tmp, name or "pair")
+    os.makedirs(at)
+    _bare, a, b, nb_id = two_computers(at)
+    return Computer(a, nb_id), Computer(b, nb_id)
+
+
+def sync_all(*computers):
+    for _round in range(3):
+        for c in computers:
+            c.git.commit([c.path], "x")
+            for done in (c.git.pull(), c.git.push()):
+                assert done["ok"], done["error"]
+    assert len({git(c.folder, "rev-parse", "HEAD") for c in computers}) == 1
+
+
+# ------------------------------------------------------------------- C --
+def test_c_a_deleted_page_and_a_new_one_are_no_renamed_page(tmp):
+    """Two pages with little on them look alike. Both delete the same one and each adds another: the sync stopped for good."""
+    a, b = pair(tmp, "both")
+    second = a.nb().add_page()
+    sync_all(a, b)
+    new = []
+    for c in (a, b):
+        nb = c.nb()
+        nb.delete_page(second)
+        new.append(nb.add_page())
+    sync_all(a, b)
+    for c in (a, b):
+        assert c.nb().page_ids[0] != second and set(c.nb().page_ids[1:]) == set(new) and c.words() == []
+
+    a, b = pair(tmp, "written on")              # deleted here, another added; there somebody writes on the deleted one
+    second = a.nb().add_page()
+    sync_all(a, b)
+    nb = a.nb()
+    nb.delete_page(second)
+    new = nb.add_page()
+    assert a.go() == []
+    b.add(b.nb(), second, text("t", "written there"))
+    sync_all(a, b)
+    for c in (a, b):
+        nb = c.nb()
+        assert [i["text"] for i in nb.page(second)["items"]] == ["written there"] and nb.page(new)["items"] == []
+        assert set(nb.page_ids[1:]) == {second, new}
+
+
+def test_c_pages_do_not_go_from_one_notebook_to_another(tmp):
+    a, b = pair(tmp)
+    old = model.create(a.folder, "Old", password="words one")
+    a.git.commit([a.folder], "x")
+    sync_all(a, b)
+    there = model.open_notebook(os.path.join(b.folder, old.id))
+    there.unlock("words one")
+    page = there.add_page(items=[text("t", "written there")])
+    shutil.rmtree(old.path)
+    new = model.create(a.folder, "New", password="words one")
+    for c in (a, b):
+        c.git.commit([c.folder], "x")
+    sync_all(a, b)
+    for c in (a, b):
+        books = {nb.id: nb for nb in model.list_notebooks(c.folder)}
+        for nb in (books[old.id], books[new.id]):
+            nb.unlock("words one")
+        assert len(books[new.id].page_ids) == 1 and page in books[old.id].page_ids
+        assert [i["text"] for i in books[old.id].page(page)["items"]] == ["written there"]
+        assert len(books[old.id].page_ids) == 2, "written in meanwhile: it is back, with all its pages"
+
+
+# ------------------------------------------------------------------- E --
+def dirty_case(at):
+    """The person has two files that are not committed; the other computer changed one of them, or neither."""
+    a, b = pair(at)
+    for name in ("report.txt", "other.txt", "third.txt"):
+        write(a.folder, name, "first line\n")
+    git(a.folder, "add", ".")
+    git(a.folder, "commit", "-qm", "own")
+    git(a.folder, "push", "-q", "origin", "main")
+    sync_all(a, b)
+    return a, b
+
+
+WORK = {"report.txt": "first line\na day of work\n", "other.txt": "another\n", "new.txt": "staged\n", "loose.txt": "in no list\n"}
+
+
+def leave_work(folder):
+    for name, words in WORK.items():
+        write(folder, name, words)
+    git(folder, "add", "new.txt")
+
+
+def work_there(folder):
+    return {n: read(folder, n) if os.path.exists(os.path.join(folder, n)) else None for n in WORK} == WORK
+
+
+def test_e_what_the_person_has_not_committed_is_never_touched(tmp):
+    """`git merge` put it aside for a moment at every pull; ended just then, it was gone."""
+    lib = library(tmp)
+    for touched in (True, False):               # the other computer changed one of these files: it says so, and waits
+        at = os.path.join(tmp, str(touched))
+        a, b = dirty_case(at)
+        write(b.folder, "report.txt" if touched else "third.txt", "first line\nfrom there\n")
+        git(b.folder, "commit", "-qam", "own there")
+        git(b.folder, "push", "-q", "origin", "main")
+        nb = b.nb()
+        b.add(nb, nb.page_ids[0], stroke("theirs"))
+        assert b.go() == []
+        leave_work(a.folder)
+        a.nb().add_page()
+        for c in (a, b):
+            git(c.folder, "remote", "set-url", "origin", "../hub.git")
+        case, now = os.path.dirname(a.folder), at + ".now"
+        shutil.copytree(case, now, symlinks=True)
+        here = Computer(os.path.join(now, "a"), os.path.basename(a.path))
+        wrong = here.go()
+        assert work_there(here.folder) and git(here.folder, "diff", "--cached", "--name-only") == "new.txt\n"
+        if touched:
+            assert wrong and "report.txt has changes that are not committed" in wrong[0] and "theirs" not in here.words(), wrong
+            git(here.folder, "commit", "-qm", "mine", "--", "report.txt")
+            assert "report.txt was changed on both computers" in here.go()[0] and work_there(here.folder)
+        else:
+            assert wrong == [] and "theirs" in here.words() and read(here.folder, "third.txt") == "first line\nfrom there\n"
+        if lib is None:
+            continue
+        code, rnd = SYNC.replace('"both" not in done["error"]', '"committed" not in done["error"]'), random.Random(4)
+
+        def fresh():
+            shutil.rmtree(now)
+            shutil.copytree(case, now, symlinks=True)
+            return Computer(os.path.join(now, "a"), os.path.basename(a.path))
+        here = fresh()
+        total, _ended = cut_at(lib, tmp, 0, code, here.folder, here.path)
+        for step in steps(total, rnd):
+            here = fresh()
+            cut_at(lib, tmp, step, code, here.folder, here.path)
+            assert work_there(here.folder), "gone at step %d of %d" % (step, total)
+            here = Computer(here.folder, os.path.basename(a.path))
+            wrong = here.go()
+            assert work_there(here.folder), "gone after step %d of %d" % (step, total)
+            assert bool(wrong) == touched and ("theirs" in here.words()) != touched, (step, wrong)
+            assert git(here.folder, "diff", "--cached", "--name-only") == "new.txt\n", step
+
+
+def test_e_the_person_works_in_the_same_repository_meanwhile(tmp):
+    """Saves and commits in a terminal while Notes pulls again and again: no line is lost, whoever is quicker."""
+    import threading
+    a, b = pair(tmp)
+    write(a.folder, "own.txt", "")
+    git(a.folder, "add", ".")
+    git(a.folder, "commit", "-qm", "own")
+    sync_all(a, b)
+    git(a.folder, "push", "-q", "origin", "main")
+    ended, wrong = threading.Event(), []
+
+    def notes(c, name):
+        n = 0
+        while not ended.is_set():
+            n += 1
+            nb = c.nb()
+            c.add(nb, nb.page_ids[0], stroke("%s%d" % (name, n)))
+            wrong.extend(w for w in c.go() if "busy" not in w and "other commits" not in w and "just now" not in w and "both" not in w
+                         and "not committed" not in w and "Couldn't push" not in w)
+    threads = [threading.Thread(target=notes, args=(c, name)) for c, name in ((a, "a"), (b, "b"))]
+    for t in threads:
+        t.start()
+    path, lines = os.path.join(a.folder, "own.txt"), []
+    end = time.monotonic() + float(os.environ.get("KITE_SECONDS", "6"))
+    try:
+        while time.monotonic() < end:
+            lines.append("line %d" % len(lines))
+            with open(path, "a", encoding="ascii") as f:
+                f.write(lines[-1] + "\n")
+            assert read(a.folder, "own.txt").split("\n")[:-1] == lines, "after %s" % lines[-1]
+            if len(lines) % 3 == 0:
+                subprocess.run(["git", "commit", "-qm", "own", "--", "own.txt"], cwd=a.folder, capture_output=True)
+            time.sleep(.02)
+    finally:
+        ended.set()
+        for t in threads:
+            t.join(60)
+    assert read(a.folder, "own.txt").split("\n")[:-1] == lines and not wrong, wrong[:3]
+    assert not os.path.exists(os.path.join(a.folder, ".git", "index.lock"))
+
+
+# ------------------------------------------------------------------- F --
+def test_f_a_merge_by_hand_is_the_persons(tmp):
+    """Notes was killed in a pull; the person merges the same commit himself and resolves for an hour. It was undone at the next start."""
+    a, b = pair(tmp)
+    write(a.folder, "own.txt", "old\n")
+    git(a.folder, "add", ".")
+    git(a.folder, "commit", "-qm", "own")
+    git(a.folder, "push", "-q", "origin", "main")
+    sync_all(a, b)
+    for c, words in ((a, "ours\n"), (b, "theirs\n")):
+        write(c.folder, "own.txt", words)
+        git(c.folder, "commit", "-qam", "own")
+    git(b.folder, "push", "-q")
+    git(a.folder, "fetch", "-q")
+    theirs, ours = git(a.folder, "rev-parse", "origin/main").strip(), git(a.folder, "rev-parse", "HEAD").strip()
+    for words in ("", "put %s %s\n" % (theirs, ours), "%s %s\n" % (theirs, ours)):
+        write(a.folder, ".git/" + sync.WORK, words)
+        subprocess.run(["git", "merge", "origin/main"], cwd=a.folder, capture_output=True)
+        write(a.folder, "own.txt", "an hour of work\n")
+        git(a.folder, "add", "own.txt")
+        a.git = sync.Git(a.folder)
+        assert a.git.cut.finish(1) is None
+        assert os.path.exists(os.path.join(a.folder, ".git", "MERGE_HEAD")) and read(a.folder, "own.txt") == "an hour of work\n"
+        assert "a git merge is in progress" in a.git.pull()["error"] and git(a.folder, "diff", "--name-only") == ""
+        git(a.folder, "merge", "--abort")
+
+
+# --------------------------------------------------------------- A and B --
+def two_passwords(tmp, name=""):
+    a, b = pair(tmp, name)
+    pid = a.nb().page_ids[0]
+    a.add(a.nb(), pid, text("t0", "old"))
+    sync_all(a, b)
+    for c, words in ((a, "words one"), (b, "words two")):
+        nb = c.nb()
+        c.add(nb, pid, text("t" + words[-3:], "by " + words), picture(nb, "p" + words[-3:], words.encode() * 99))
+        nb.encrypt(words)
+    assert a.go() == []
+    b.git.commit([b.path], "x")
+    return a, b, pid
+
+
+def put_together(c, own, *others):
+    """The window's way out, as somebody goes it who knows all the passwords."""
+    twice = c.git.status()["passwords"]
+    w = Window(c.nb(own), c.git)
+    w.syncer = types_of(c)
+    from kitenotes import dialogs, window
+    was = window.kiteui.confirm, dialogs.ask_password
+    window.kiteui.confirm, asked = lambda *_a, **_k: True, []
+
+    def ask(_window, title, error=None, hint=None):
+        asked.append((title, error))
+        return others[len(asked) - 1]
+    dialogs.ask_password = ask
+    try:
+        said = told(lambda: w._two_passwords(twice))
+    finally:
+        window.kiteui.confirm, dialogs.ask_password = was
+    assert not said and len(asked) == len(others), (said, asked)
+    return twice
+
+
+def types_of(c):
+    import types
+    return types.SimpleNamespace(git=c.git, saved=lambda *_a: None, sync_now=lambda: None)
+
+
+def test_a_two_passwords_wait_until_both_are_known(tmp):
+    """Nothing of the other computer's comes in before: pages that nobody could open any more were committed as this one's."""
+    a, b, _pid = two_passwords(tmp)
+    before = git(b.folder, "rev-parse", "HEAD")
+    for _again in range(2):
+        assert "has two passwords" in b.git.pull()["error"] and b.git.status()["passwords"]["keep"] == "theirs"
+        assert git(b.folder, "rev-parse", "HEAD") == before and git(b.folder, "status", "--porcelain") == ""
+    assert b.words("words two") == ["by words two", "old", "ptwo"]
+    b.add(b.nb("words two"), _pid, text("later", "later there"))        # both go on meanwhile
+    a.add(a.nb("words one"), _pid, text("later too", "later here"))
+    a.go()
+    assert put_together(b, "words two", "a wrong one", "words one")["keep"] == "theirs"
+    sync_all(b, a)
+    for c in (a, b):
+        assert c.words("words one") == ["by words one", "by words two", "later here", "later there", "old", "pone", "ptwo"]
+        nb = c.nb("words one")
+        for i in nb.page(_pid)["items"]:
+            if i["type"] == "image":
+                assert nb.asset_bytes(i["asset"]) == {"pone": b"words one", "ptwo": b"words two"}[i["id"]] * 99
+        try:
+            c.nb("words two")
+            raise AssertionError("two passwords still")
+        except AssertionError as e:
+            assert "no password" in str(e)
+        assert "by words" not in git(c.folder, "log", "-p", "-3", "--", c.path), "it never lay in git readable on the way"
+
+
+def test_a_ended_at_each_step_of_a_pull_with_two_passwords(tmp):
+    lib = library(tmp)
+    if lib is None:
+        return
+    a, b, _pid = two_passwords(tmp, "case")
+    for c in (a, b):
+        git(c.folder, "remote", "set-url", "origin", "../hub.git")
+    now, code, rnd = os.path.join(tmp, "now"), SYNC.replace('"both" not in done["error"]', '"two passwords" not in done["error"]'), random.Random(9)
+
+    def fresh():
+        shutil.rmtree(now, ignore_errors=True)
+        shutil.copytree(os.path.dirname(a.folder), now, symlinks=True)
+        return [Computer(os.path.join(now, n), os.path.basename(a.path)) for n in "ab"]
+    _a, b = fresh()
+    total, _ended = cut_at(lib, tmp, 0, code, b.folder, b.path)
+    for step in steps(total, rnd):
+        a, b = fresh()
+        cut_at(lib, tmp, step, code, b.folder, b.path)
+        a, b = (Computer(c.folder, os.path.basename(c.path)) for c in (a, b))
+        b.git.cut.finish(sync.START_WAIT)
+        assert b.words("words two") == ["by words two", "old", "ptwo"], step
+        b.go()
+        put_together(b, "words two", "words one")
+        sync_all(b, a)
+        assert a.words("words one") == b.words("words one") == ["by words one", "by words two", "old", "pone", "ptwo"], step
+
+
+def test_b_what_was_written_with_the_first_password_still_opens(tmp):
+    """Taken off, and later another one put on, while a computer that was away went on with the first."""
+    for between in (False, True):
+        for its_list_too in (True, False):              # (a page alone: Window._save_with_the_old_key)
+            for who_pulls in "ab":
+                a, b = pair(tmp, "%s%s%s" % (between, its_list_too, who_pulls))
+                pid = a.nb().page_ids[0]
+                nb = a.nb()
+                a.add(nb, pid, text("t0", "old"))
+                nb.encrypt("words one")
+                sync_all(a, b)
+                nb = a.nb("words one")
+                nb.page(pid)["items"].append(text("t1", "written away"))
+                nb.save_page(pid)
+                if its_list_too:
+                    nb.save_notebook()
+                a.git.commit([a.path], "x")
+                b.nb("words one").decrypt()
+                if between:
+                    b.go()
+                b.nb().encrypt("words two")
+                b.git.commit([b.path], "x")
+                if who_pulls == "a":
+                    b.go()
+                    first, second, own, other, keep = a, b, "words one", "words two", "theirs"
+                else:
+                    a.git.push() if not between else None
+                    first, second, own, other, keep = b, a, "words two", "words one", "ours"
+                    if between:                         # (b was first at the server: a pulls and hears of it)
+                        continue
+                wrong = first.go()
+                assert wrong and "two passwords" in wrong[0], (between, who_pulls, wrong)
+                assert put_together(first, own, other)["keep"] == keep
+                sync_all(first, second)
+                for c in (a, b):
+                    assert c.words("words two") == ["old", "written away"], (between, its_list_too, who_pulls)
+
+
+def test_a_former_password_is_known_and_asked_for_no_more(tmp):
+    """Changed here, changed again, while the other computer writes with the first one: that needs no question."""
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    a.nb().encrypt("words one")
+    sync_all(a, b)
+    a.nb("words one").change_password("words two")
+    a.nb("words two").change_password("words three")
+    b.add(b.nb("words one"), pid, text("t", "there"), picture(b.nb("words one")))
+    sync_all(a, b)
+    for c in (a, b):
+        nb = c.nb("words three")
+        assert c.words("words three") == ["pic", "there"] and nb.asset_bytes(nb.page(pid)["items"][1]["asset"])
+        assert crypt.former_salts(nb.data["encryption"])[1:] and "" not in crypt.former_salts(nb.data["encryption"])
+
+
+# ------------------------------------------------------------------- D --
+def test_d_a_picture_stays_with_the_password_that_stays(tmp):
+    """The password is taken off here while the page is copied, or the picture moved, there."""
+    for how in ("copied", "moved"):
+        a, b = pair(tmp, how)
+        nb = a.nb()
+        pid = nb.page_ids[0]
+        a.add(nb, pid, picture(nb))
+        nb.encrypt("words one")
+        sync_all(a, b)
+        a.nb("words one").decrypt()
+        nb = b.nb("words one")
+        if how == "copied":
+            nb.duplicate_page(pid)
+        else:
+            nb.page(pid)["items"] = [dict(nb.page(pid)["items"][0], x=500, t=model.now_ms())]
+            nb.save_page(pid)
+            nb.save_notebook()
+        sync_all(b, a)
+        for c in (a, b):
+            nb = c.nb("words one")
+            pictures = [i for p in nb.page_ids for i in nb.page(p)["items"]]
+            assert len(pictures) == (2 if how == "copied" else 1) and all(nb.asset_bytes(i["asset"]) == b"a picture" * 99 for i in pictures), how
+
+
+# ------------------------------------------------------------- 5, 6, 9, 10 --
+def readable(folder, *words):
+    return subprocess.run(["grep", "-rlE", "|".join(words), "--exclude-dir=.git", "."], cwd=folder, capture_output=True, text=True).stdout.split()
+
+
+def test_nothing_stays_readable_in_a_notebook_with_a_password(tmp):
+    """What the other computer wrote before it had heard of it (5), and what no page shows (6); an old Notes left both."""
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    sync_all(a, b)
+    nb = a.nb()
+    a.add(nb, pid, picture(nb, "gone", b"RUBBED" * 99))
+    nb.page(pid)["items"] = []
+    nb.save_page(pid)
+    model.write_text(nb.page_path("0123456789ab"), model.dumps_page({"id": "0123456789ab", "format": 1, "items": [text("o", "ORPHAN")]}))
+    model.write_text(nb.page_path("0123456789ab")[:-5] + ".damaged-20261228-101010.json", '{"items": [ "HALF')
+    nb.encrypt("words one")
+    assert readable(a.path, "RUBBED", "ORPHAN", "HALF") == [], "6"
+    nb = b.nb()
+    b.add(nb, pid, text("t", "PLAIN"), picture(nb, "pic", b"PICTURE" * 99))
+    nb.add_page(items=[text("u", "PLAIN TOO")])
+    sync_all(b, a)
+    assert readable(a.path, "PLAIN", "PICTURE")
+    for c in (a, b):
+        w = Window(c.nb("words one"), c.git)
+        w._look_for_readable()                          # (as it is opened)
+        assert w.save_now() and readable(c.path, "PLAIN", "PICTURE") == [] and not w.nb.look_for_readable(), "5"
+        assert c.words("words one") == ["PLAIN", "PLAIN TOO", "pic"]
+        c.git.commit([c.path], "x")                     # (both have sealed the same, each in its own way)
+    sync_all(a, b)
+    for c in (a, b):
+        nb = c.nb("words one")
+        assert c.words("words one") == ["PLAIN", "PLAIN TOO", "pic"], "10: twice"
+        assert nb.asset_bytes(next(i["asset"] for i in nb.page(pid)["items"] if i["type"] == "image")) == b"PICTURE" * 99
+        assert not nb.look_for_readable()
+    nb.decrypt()
+    assert len(readable(b.path, "HALF", "ORPHAN", "RUBBED")) == 3, "and it can be had again without the password"
+
+
+def test_a_text_sealed_anew_by_both_is_there_once(tmp):
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    a.nb().encrypt("words one")
+    sync_all(a, b)
+    b.add(b.nb("words one"), pid, text("t", "once"))
+    a.nb("words one").change_password("words two")
+    sync_all(a, b)
+    for c in (a, b):
+        c.add(c.nb("words two"), pid, stroke("by " + c.folder[-1]))
+    sync_all(a, b)
+    assert a.words("words two") == b.words("words two") == ["by a", "by b", "once"]
+
+
+def test_two_computers_that_merge_the_same_make_the_same(tmp):
+    """Both changed a text: the older one stays beside it, once, also when each computer merges for itself."""
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    a.add(a.nb(), pid, text("t", "both had it", 1))
+    sync_all(a, b)
+    for c, t in ((a, 5), (b, 9)):
+        nb = c.nb()
+        nb.page(pid)["items"] = [text("t", "by " + c.folder[-1], t)]
+        nb.save_page(pid)
+        nb.save_notebook()
+        c.git.commit([c.path], "x")
+    for c, other in ((a, b), (b, a)):
+        git(c.folder, "fetch", "-q", other.folder, "main:refs/remotes/other/main")
+        c.git._merge(git(c.folder, "rev-parse", "other/main~0").strip())
+    sync_all(a, b)
+    assert a.words() == b.words() == ["by a", "by b"]
+
+
+def test_pictures_that_the_repository_leaves_out_are_told(tmp):
+    a, _b = pair(tmp)
+    write(a.folder, ".gitignore", "*.png\n")
+    git(a.folder, "add", ".")
+    git(a.folder, "commit", "-qm", "own")
+    nb = a.nb()
+    a.add(nb, nb.page_ids[0], picture(nb))
+    write(a.folder, "mine.png", "the person's own")
+    a.go()
+    assert a.git.status()["left_out"] == 1 and a.git.status()["state"] == "pushed"
+    write(a.folder, ".gitignore", "")
+    a.go()
+    assert a.git.status()["left_out"] == 0
+
+
+# ------------------------------------------------- the person's own files --
+def test_the_repositorys_attributes_do_not_touch_pages(tmp):
+    for n, line in enumerate(("*.json text eol=crlf", "*.json merge=union", "*.json -merge", "* text=auto")):
+        a, b = pair(tmp, str(n))
+        write(a.folder, ".gitattributes", line + "\n")
+        git(a.folder, "add", ".")
+        git(a.folder, "commit", "-qm", "own")
+        git(a.folder, "push", "-q", "origin", "main")
+        assert b.git.pull()["ok"]
+        for c in (a, b):
+            nb = c.nb()
+            c.add(nb, nb.page_ids[0], stroke("by " + c.folder[-1]))
+        sync_all(a, b)
+        assert a.words() == b.words() == ["by a", "by b"], line
+
+
+def test_the_persons_files_are_merged_by_git(tmp):
+    """Renamed there and changed here, links, a program, a folder in place of a file, a file with odd names: as `git merge` would."""
+    a, b = pair(tmp)
+    lines = "".join("line %d\n" % n for n in range(40))
+    for name, words in (("plan.txt", lines), ("tool.sh", "#!/bin/sh\n"), ("thing", "a file\n"), ("gone/deep/x.txt", "x\n"), ("a \"b\" ü.txt", "1\n")):
+        write(a.folder, name, words)
+    os.symlink("plan.txt", os.path.join(a.folder, "link"))
+    git(a.folder, "add", ".")
+    git(a.folder, "commit", "-qm", "own")
+    git(a.folder, "push", "-q", "origin", "main")
+    sync_all(a, b)
+    git(b.folder, "mv", "plan.txt", "the plan.txt")
+    os.chmod(os.path.join(b.folder, "tool.sh"), 0o755)
+    os.unlink(os.path.join(b.folder, "link"))
+    os.symlink("the plan.txt", os.path.join(b.folder, "link"))
+    os.unlink(os.path.join(b.folder, "thing"))
+    write(b.folder, "thing/inside.txt", "now a folder\n")
+    shutil.rmtree(os.path.join(b.folder, "gone"))
+    write(b.folder, "a \"b\" ü.txt", "2\n")
+    git(b.folder, "add", "-A")
+    git(b.folder, "commit", "-qm", "own")
+    git(b.folder, "push", "-q", "origin", "main")
+    write(a.folder, "plan.txt", lines.replace("line 7\n", "line 7 here\n"))
+    git(a.folder, "commit", "-qam", "own")
+    nb = a.nb()
+    a.add(nb, nb.page_ids[0], stroke("mine"))
+    a.git.commit([a.path], "x")
+    assert a.git.pull()["ok"], a.git.error
+    assert "line 7 here" in read(a.folder, "the plan.txt") and not os.path.exists(os.path.join(a.folder, "plan.txt"))
+    assert os.access(os.path.join(a.folder, "tool.sh"), os.X_OK) and os.readlink(os.path.join(a.folder, "link")) == "the plan.txt"
+    assert read(a.folder, "thing/inside.txt") == "now a folder\n" and not os.path.exists(os.path.join(a.folder, "gone"))
+    assert read(a.folder, "a \"b\" ü.txt") == "2\n" and git(a.folder, "status", "--porcelain") == ""
+    assert git(a.folder, "log", "-1", "--format=%P").count(" ") == 1
+
+
+def test_the_window_waits_for_moments_only(tmp):
+    """60 pages that both computers changed: adding a page meanwhile waited for the whole merge, 2.4 s."""
+    import threading
+    a, b = pair(tmp)
+    nb = a.nb()
+    for n in range(60):
+        nb.add_page(items=[stroke("%d.%d" % (n, m)) for m in range(20)])
+    sync_all(a, b)
+    for c in (a, b):
+        nb = c.nb()
+        for pid in nb.page_ids:
+            nb.page(pid)["items"].append(stroke("by " + c.folder[-1]))
+            nb.save_page(pid)
+        nb.save_notebook()
+    assert a.go() == []
+    b.git.commit([b.path], "x")
+    w, done = Window(b.nb(), b.git), []
+    b.git.on_changed = done.append
+    worst, pull = 0, threading.Thread(target=b.git.pull)
+    pull.start()
+    while pull.is_alive():
+        start = time.monotonic()
+        assert w.add_page() is None
+        worst = max(worst, time.monotonic() - start)
+        time.sleep(.05)
+    pull.join()
+    assert done and worst < 1, worst
+    w._files_changed(done[0])
+    assert all({"by a", "by b"} <= {i["id"] for i in w.nb.page(p)["items"]} for p in a.nb().page_ids)
+
+

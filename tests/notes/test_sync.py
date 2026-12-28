@@ -14,6 +14,10 @@ import time
 
 from kitenotes import model, sync
 
+# (Notes itself does not use them any more: only a window that was open while this version was installed)
+MERGE_DRIVER = os.path.join(sync.LIB, "kite-notes-merge")
+ATTRIBUTES = os.path.normpath(os.path.join(sync.LIB, "..", "..", "..", "share", "kite", "notes", "gitattributes"))
+
 
 def git(cwd, *args):
     return subprocess.run(["git"] + list(args), cwd=cwd, check=True, capture_output=True, text=True,
@@ -330,12 +334,12 @@ def test_attributes_match_our_files_only(tmp):
     repo = computer(tmp, "attrs")
     args = ["check-attr", "merge", "--", "abc/notebook.json", "abc/pages/p1.json", "x/y/abc/pages/p.json",
             "notebook.json", "abc/assets/a.json", "abc/pages/sub/p.json", "readme.md", "pages.json"]
-    out = git(repo, "-c", "core.attributesFile=" + sync.attributes_file(), *args)
+    out = git(repo, "-c", "core.attributesFile=" + ATTRIBUTES, *args)
     got = dict(line.rsplit(": merge: ", 1) for line in out.splitlines())
     ours = {"abc/notebook.json", "abc/pages/p1.json", "x/y/abc/pages/p.json", "notebook.json"}
     for path, value in got.items():
         assert value == ("kite-notes" if path in ours else "unspecified"), (path, value)
-    assert os.access(sync.MERGE_DRIVER, os.X_OK)
+    assert os.access(MERGE_DRIVER, os.X_OK)
     with open(os.path.join(repo, ".git", "config")) as f:
         assert "kite-notes" not in f.read()
 
@@ -349,7 +353,7 @@ def test_merge_driver_alone(tmp):
     base = write("base", model.dumps_page({"id": "p", "items": [stroke("a")]}))
     ours = write("ours", model.dumps_page({"id": "p", "items": [stroke("a"), stroke("b")]}))
     theirs = write("theirs", model.dumps_page({"id": "p", "items": [stroke("a"), stroke("c")]}))
-    run = subprocess.run([sys.executable, sync.MERGE_DRIVER, base, ours, theirs], capture_output=True)
+    run = subprocess.run([sys.executable, MERGE_DRIVER, base, ours, theirs], capture_output=True)
     assert run.returncode == 0, run.stderr
     with open(ours) as f:
         assert [i["id"] for i in json.load(f)["items"]] == ["a", "b", "c"]
@@ -357,7 +361,7 @@ def test_merge_driver_alone(tmp):
     base = write("b2", '{"x": 1}\n')
     ours = write("o2", '{"x": 2}\n')
     theirs = write("t2", '{"x": 3}\n')
-    run = subprocess.run([sys.executable, sync.MERGE_DRIVER, base, ours, theirs], capture_output=True)
+    run = subprocess.run([sys.executable, MERGE_DRIVER, base, ours, theirs], capture_output=True)
     assert run.returncode == 1
     with open(ours) as f:
         assert "<<<<<<<" in f.read()
@@ -421,7 +425,7 @@ def test_syncer_commits_then_pushes_after_the_delay(tmp):
     assert states.index("committed") < states.index("pushing")
     assert git(bare, "rev-list", "--count", "main") == "1\n"
     assert seen[-1]["remote"] == bare[:-4] and seen[-1]["when"]
-    assert all(set(x) == {"state", "message", "when", "remote", "error", "changed"} for x in seen)
+    assert all(set(x) == {"state", "message", "when", "remote", "error", "changed", "left_out", "passwords"} for x in seen)
 
 
 def test_syncer_close_pushes_in_a_detached_process(tmp):
@@ -539,33 +543,6 @@ def test_a_stopped_command_leaves_no_lock(tmp):
         sync._run = real
         os.unlink(lock)
 
-    # a real one: a merge driver that never ends is stopped, and git leaves no lock
-    bare, a, b, nb_id = two_computers(tmp)
-    _add_stroke(a, nb_id, "from-a")
-    _add_stroke(b, nb_id, "from-b")
-    ga, gb = sync.Git(a), sync.Git(b)
-    ga.commit([os.path.join(a, nb_id)], "a")
-    gb.commit([os.path.join(b, nb_id)], "b")
-    assert ga.push()["pushed"]
-    slow = os.path.join(tmp, "slow-driver")
-    with open(slow, "w") as f:
-        f.write("import time\ntime.sleep(30)\n")      # run by python, like the real driver
-    os.chmod(slow, 0o755)
-    old_driver, old_timeout = sync.MERGE_DRIVER, sync.MERGE_TIMEOUT
-    sync.MERGE_DRIVER, sync.MERGE_TIMEOUT = slow, 2
-    try:
-        start = time.monotonic()
-        res = gb.pull()
-    finally:
-        sync.MERGE_DRIVER, sync.MERGE_TIMEOUT = old_driver, old_timeout
-    assert time.monotonic() - start < 15
-    assert res["error"] == "Couldn't merge: git took too long", res
-    assert not os.path.exists(os.path.join(b, ".git", "index.lock"))
-    assert subprocess.run(["pgrep", "-f", slow], capture_output=True).returncode == 1
-    assert gb.pull()["ok"]                                # and the next try works
-    book = model.open_notebook(os.path.join(b, nb_id))
-    assert {i["id"] for i in book.page(book.page_ids[0])["items"]} == {"from-a", "from-b"}
-
 
 def test_page_deleted_here_and_edited_there_is_kept(tmp):
     bare, a, b, nb_id = two_computers(tmp)
@@ -674,7 +651,7 @@ def test_other_projects_pages_are_not_merged_as_notes(tmp):
         files.append(os.path.join(tmp, name))
         with open(files[-1], "w") as f:
             f.write(model.dumps_page({"format": 1, "id": "p", "items": items}))
-    run = subprocess.run([sys.executable, sync.MERGE_DRIVER] + files + ["nb/pages/p.json"], cwd=work,
+    run = subprocess.run([sys.executable, MERGE_DRIVER] + files + ["nb/pages/p.json"], cwd=work,
                          capture_output=True)
     assert run.returncode == 0, run.stderr
     with open(files[1]) as f:

@@ -4,14 +4,15 @@ The person chooses a notes folder. When that folder is inside a git
 repository, Notes commits every save (only the notebook folders it saved,
 never anything else in the repository) and pushes in groups: the push waits
 PUSH_DELAY seconds after the last save, and always happens when a notebook
-or the app closes. Pages edited on two computers are merged item by item by
-kite-notes-merge, which git runs through settings given on the command line
-(-c ...): the person's settings and files are left alone. Only these
+or the app closes. Pages edited on two computers are merged item by item,
+beside the work tree (kitenotes.aside): `git merge` is never run, and the
+person's settings and files are left alone. Only these
 are ever written into the repository's .git folder: the upstream branch,
 when Notes pushes a branch that tracks nothing yet (`git push -u`), and
-three small files of its own: kite-notes.lock (one git at a time),
+some files of its own: kite-notes.lock (one git at a time),
 kite-notes-files.lock (class Files) and, while Notes changes something there,
-kite-notes-work (class Cut: how work that was cut off is brought to its end).
+kite-notes-work (class Cut: how work that was cut off is brought to its end),
+kite-notes-new and kite-notes-index (a merge, before it is in its place).
 Notes never pushes the person's own
 commits outside the notes folder, never runs hooks or signs commits (they
 would prompt or hang), and waits while a merge, rebase, cherry-pick, revert
@@ -45,7 +46,7 @@ import json
 import os
 import pwd
 import re
-import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -53,28 +54,18 @@ import sys
 import threading
 import time
 
-from kitenotes import model
+from kitenotes import aside, model
 
 PUSH_DELAY = 30                     # seconds after the last save
 LOCAL_TIMEOUT = 20                  # seconds for a git command on this computer
 NETWORK_TIMEOUT = 60                # seconds for one that talks to the server
-MERGE_TIMEOUT = 300                 # seconds for a merge (some 100 ms for each page that both computers changed) or a commit
+MERGE_TIMEOUT = 300                 # seconds for a command that goes through many files
 START_WAIT = 1                      # seconds the window waits for a git that outlived the last one (after a crash only)
+MERGE_TURNS = 5                     # a merge is made again so often, when Notes has saved something meanwhile
 LOCK_WAIT = 20                      # seconds the command line waits for another git command
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.dirname(HERE)         # /usr/lib/kite/notes (holds kitenotes/)
-MERGE_DRIVER = os.path.join(LIB, "kite-notes-merge")
-
-
-def share_dir():
-    return os.environ.get("KITE_NOTES_SHARE") or os.path.normpath(
-        os.path.join(HERE, "..", "..", "..", "..", "share", "kite", "notes"))
-
-
-def attributes_file():
-    return os.path.join(share_dir(), "gitattributes")
-
 
 MESSAGES = {
     "local": "Saved on this computer",
@@ -115,22 +106,23 @@ def _git_env():
     return env
 
 
-def _run(args, cwd, env=None, timeout=LOCAL_TIMEOUT, config=(), raw=False, keep=()):
+def _run(args, cwd, env=None, timeout=LOCAL_TIMEOUT, config=(), raw=False, keep=(), data=None):
     """Run git; (returncode, stdout, stderr). returncode None: it took
     longer than timeout and was stopped (with anything it started, such as
     ssh); -1: git could not be run at all. RAW: stdout as bytes. KEEP: open
-    files that it holds, too."""
+    files that it holds, too. DATA: bytes for its stdin."""
     cmd = ["git"]
     for item in config:
         cmd += ["-c", item]
     cmd += list(args)
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env or _git_env(), stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env or _git_env(),
+                                stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, pass_fds=keep)
     except OSError as exc:
         return -1, b"" if raw else "", "git could not be run: %s" % exc
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(data, timeout=timeout)
     except subprocess.TimeoutExpired:
         # politely first (git removes its own lock files on SIGTERM), then for good
         for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, 5)):
@@ -263,8 +255,8 @@ def _identity():
     return name, "%s@%s" % (login, host)
 
 
-def _on_the_disk(paths):
-    """Git writes the files of a merge without waiting for the disk."""
+def on_the_disk(paths):
+    """Git writes files without waiting for the disk."""
     paths = [p for p in paths if os.path.isfile(p)]
     if len(paths) > 50:                 # all that waits, at once
         try:
@@ -366,11 +358,12 @@ def _on_a_local_disk(path):
 
 class Cut:
     """Notes was ended in the middle of its git work: by an empty battery, a
-    crash, "Force quit". Git's locks then stay for good, or a merge half done,
-    and nothing was saved to git or sent any more until somebody deleted files
-    in a terminal. What Notes itself had begun, which kite-notes-work says, and
-    only that, is brought to its end; a lock of a git that lives is never
-    touched, nor a merge of the person's own. The caller holds RepoLock."""
+    crash, "Force quit". Git's locks then stay for good, or a merge whose files
+    have not all got their names, and nothing was saved to git or sent any more
+    until somebody deleted files in a terminal. What Notes itself had begun,
+    which kite-notes-work says, and only that, is brought to its end; a lock of
+    a git that lives is never touched, nor a merge of the person's own (Notes
+    itself never leaves a MERGE_HEAD). The caller holds RepoLock."""
 
     def __init__(self, git):
         self.git = git
@@ -382,14 +375,14 @@ class Cut:
     def there(self):
         return os.path.exists(self.path)
 
-    def note(self, merging):
-        """Says in .git that Notes changes something there, and which commit it
-        merges into which: that on the disk, before git writes the first file."""
-        if not merging:
+    def note(self, words):
+        """Says in .git that Notes changes something there; WORDS: a merge that
+        gets its place now (aside.py), on the disk before the first file does."""
+        if not words:
             with contextlib.suppress(OSError):      # (a full disk: git will say so)
                 os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600))
             return
-        model.write_text(self.path, merging + "\n")
+        model.write_text(self.path, words + "\n")
         model.on_the_disk(self.git.gitdir)
 
     def done(self):
@@ -463,181 +456,21 @@ class Cut:
                     os.unlink(lock)
         if not ours:
             return None
-        for folder in self.dirs:        # where the branch was before a merge: git refuses to begin one while it is cut short
-            before = os.path.join(folder, "ORIG_HEAD")
-            with contextlib.suppress(OSError):
-                with open(before, "rb") as f:
-                    if not re.fullmatch(rb"[0-9a-f]{40,64}\s*", f.read()):
-                        os.unlink(before)
         try:
             with open(self.path, encoding="ascii") as f:
-                merging, _space, onto = f.read().strip().partition(" ")
+                merge = re.fullmatch("put ([0-9a-f]{40,64}) ([0-9a-f]{40,64}|none)", f.read().strip())
         except (OSError, ValueError):
-            merging = onto = ""
-        if re.fullmatch("[0-9a-f]{40,64}", merging):
+            merge = None
+        if merge:
             before = self.git.head()
             with self.git.files:        # the window may be open and writing already
-                whole = self.end_merge(merging, onto)
+                whole = self.git.aside.finish(*merge.groups())
             self.git._tell(self.git._changed(before, self.git.head()))
             if not whole:
                 return "Couldn't finish getting changes: is the disk full?"
-            top = glob.escape(self.git.root)
-            for left in glob.glob(top + "/.merge_file_??????") + glob.glob(top + "/.kite-notes-????????"):
-                with contextlib.suppress(OSError):
-                    os.unlink(left)     # what git gave the merge driver
+        self.git.aside.clear()
         self.done()
         return None
-
-    # -- a merge --
-    def _head_of_merge(self):
-        """The commit that a merge under way merges; "" when its file was cut short, None without one."""
-        try:
-            with open(os.path.join(self.git.gitdir, "MERGE_HEAD"), encoding="ascii") as f:
-                found = (f.read().split() or [""])[0]
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError):
-            return ""
-        return found if re.fullmatch("[0-9a-f]{40,64}", found) else ""
-
-    def end_merge(self, merging, onto):
-        """The merge that Notes began of MERGING into ONTO ("none": a branch
-        without a commit), and that did not come to its end, is taken back: the
-        next pull merges anew. (Never committed, even when git shows no
-        conflict any more: it may have been cut off while it was being taken
-        back.) False when that could not be done yet."""
-        git, there = self.git, self._head_of_merge()
-        if there not in (None, "", merging):
-            return True                 # one of the person's own by now
-        if there == merging:
-            git._git(["merge", "--abort"])
-        if self._head_of_merge() is not None:
-            self._leave_merge()
-        return self._head_of_merge() is None and self.mend_files(merging, onto)
-
-    def _leave_merge(self):
-        """As git's own --abort, which refuses once a file of the merge was
-        written since (somebody has opened Notes and gone on), or when its
-        MERGE_HEAD was cut short: everything saved would then wait for that
-        merge for ever. What was written since stays as it is."""
-        git = self.git
-
-        def names(*args):
-            return set(filter(None, git._git([*args, "-z"])[1].split("\0")))
-        merged, since, unsettled = names("diff", "--cached", "--name-only", "HEAD"), names("ls-files", "-m"), set(git._unmerged())
-        if git._git(["reset", "-q"])[0] not in (0, 1):
-            return
-        for name in merged | unsettled:
-            path = os.path.join(git.root, name)
-            if name in since and (name not in unsettled or _notes_kind(name) and self._read(path) is not None):
-                continue
-            self._back(name)
-
-    def _back(self, name, rev="HEAD"):
-        """NAME as it was before the merge: gone when the merge had brought it."""
-        git = self.git
-        git._git(["--literal-pathspecs", "reset", "-q", "--", name])
-        if git._git(["--literal-pathspecs", "checkout", "-q", rev, "--", name])[0] == 0:
-            return True
-        if git._git(["cat-file", "-e", "%s:%s" % (rev, name)])[0] == 0:
-            return False                # there is one, but no room for it
-        git._git(["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--", name])
-        try:
-            os.unlink(os.path.join(git.root, name))
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return False
-        return True
-
-    @staticmethod
-    def _read(path):
-        """One of our files, or None: cut short, or not ours."""
-        try:
-            data = model.read_json(path)
-        except (OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) else None
-
-    def mend_files(self, merging, onto):
-        """Git writes and deletes the files of a merge one by one, and does not
-        wait for the disk: they can be there in part, cut short or empty.
-        What is exactly the merge's own, or a beginning of it, is taken back,
-        also what it had deleted; the next merge brings all of it again. (Left
-        there it would count as done here, or as "changes not committed", for
-        which git refuses every merge from then on.) What was written since
-        stays, and so does a page merged from both, as it is whole. After a
-        merge that had come to its end the files are made whole instead. False
-        when something could not be put back. (No merge is under way any more
-        as git sees it: it would lose what is in conflict.)"""
-        git = self.git
-        head, nothing = git.head(), git._out(["hash-object", "-t", "tree", "/dev/null"])
-        done = bool(head) and git._git(["merge-base", "--is-ancestor", merging, "HEAD"])[0] == 0
-        if done:                        # it had come to its end; only the disk may not have everything
-            new, old = "HEAD", nothing if onto == "none" else onto or "HEAD"
-        else:
-            old = "HEAD" if head else nothing
-            rc, new = 0, merging
-            if head:
-                rc, new, _err = git._git(["merge-tree", "--write-tree", "--allow-unrelated-histories", "HEAD", merging])
-                new = new.split("\n")[0].strip()
-            if rc not in (0, 1) or not old or not new:
-                return False            # a full disk: what the merge would have made is not known yet
-        rc, out, _err = git._git(["diff-tree", "-r", "-z", "--no-renames", old, new])
-        if rc != 0:
-            return False
-        parts, names = out.split("\0"), {}
-        for info, name in zip(parts[::2], parts[1::2]):
-            _mode, mode, was, blob, how = info.split()
-            if how == "D" or mode.startswith("100"):
-                names[name] = (was, blob if how != "D" else None)
-        whole, there = True, self._hashes([n for n in names if os.path.isfile(os.path.join(git.root, n))])
-        for name, (was, blob) in names.items():
-            path = os.path.join(git.root, name)
-            if not os.path.lexists(path):
-                # (deleted by the merge, or taken away to be written anew; or it came to its end and the disk has not)
-                back = was.strip("0") != "" if not done else _notes_kind(name) == "page" and self._listed(path)
-            elif blob is None or name not in there or os.path.islink(path) or there[name] == (blob if done else was):
-                back = False            # as it should be, or not for us
-            else:                       # (Notes itself never writes half a file)
-                back = there[name] == blob or self._part_of(path, blob) or \
-                    _notes_kind(name) and self._read(path) is None and self._ours(name, merging)
-            if back:
-                whole = self._back(name) and whole
-        return whole
-
-    def _hashes(self, names):
-        """{name: what git would call the file there now}"""
-        out = {}
-        for at in range(0, len(names), 200):
-            some = names[at:at + 200]
-            found = self.git._git(["hash-object", "--"] + some)[1].split()
-            out.update(zip(some, found if len(found) == len(some) else [""] * len(some)))
-        return out
-
-    def _ours(self, name, merging):
-        """A file of a notebook (by what git has of it, as the one on the disk may be cut short)?"""
-        found = [d for d in (self.git._blob_json("%s:%s" % (rev, name)) for rev in ("HEAD", merging)) if d]
-        return any(d.get("kind") == model.KIND or isinstance(d.get("items"), list) and "format" in d for d in found)
-
-    def _part_of(self, path, blob):
-        """The file is only a beginning of BLOB (nothing at all, too), the rest missing or empty."""
-        size = self.git._out(["cat-file", "-s", blob])
-        try:
-            if not size.isdigit() or os.path.getsize(path) > int(size):
-                return False
-            with open(path, "rb") as f:
-                there = f.read()
-        except OSError:
-            return False
-        rc, data, _err = self.git._git(["cat-file", "blob", blob], raw=True)
-        return rc == 0 and data != there and data.startswith(there.rstrip(b"\0"))
-
-    @staticmethod
-    def _listed(page):
-        """The notebook of this page's file says that it has it."""
-        nb = Cut._read(os.path.join(os.path.dirname(os.path.dirname(page)), "notebook.json")) or {}
-        return os.path.basename(page)[:-len(".json")] in (nb.get("pages") or ())
 
 
 # ------------------------------------------------------------- the core --
@@ -652,7 +485,7 @@ class Git:
         self.root = repo_root(self.folder)
         self.env = _git_env()
         self.when = None                # time.time() of the last good push or pull
-        self.error = None
+        self.error = self.passwords = None      # PASSWORDS: a notebook that has two, see _merge
         self.on_changed = None
         self.state = "local" if self.root is None else "idle"
         self.gitdir, self.files = "", Files(None)
@@ -663,18 +496,21 @@ class Git:
                 self.env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o ConnectTimeout=15"
         self.files = Files(self.gitdir)
         self.cut = Cut(self) if self.gitdir else None
+        self.aside = aside.Aside(self) if self.gitdir else None
+        self.left_out = 0               # files of notebooks that the repository's .gitignore leaves out
         self.working = self.unfinished = False
 
     # -- running git --
-    def _git(self, args, timeout=LOCAL_TIMEOUT, config=(), raw=False):
+    def _git(self, args, timeout=LOCAL_TIMEOUT, config=(), raw=False, data=None, index=None):
         """Run git in the repository, hooks and signing off (they prompt or
         hang; Notes' commits are its own). After a command that had to be
         stopped, an index.lock it left behind is removed, never one that was
-        there before it started."""
+        there before it started. INDEX: with this file as its index."""
         lock = os.path.join(self.gitdir, "index.lock") if self.gitdir else None
         lock_before = bool(lock) and os.path.exists(lock)
         keep = self.files.held()        # (then no tidying up by git, which goes on alone for minutes)
-        rc, out, err = _run(args, cwd=self.root, env=self.env, timeout=timeout, raw=raw, keep=keep,
+        rc, out, err = _run(args, cwd=self.root, env=dict(self.env, GIT_INDEX_FILE=index) if index else self.env,
+                            timeout=timeout, raw=raw, keep=keep, data=data,
                             config=list(SAFE_CONFIG) + (["gc.auto=0", "maintenance.auto=false"] if keep else []) + list(config))
         if rc is None:
             self.unfinished = True      # it may have left more behind: Cut looks, before anything else is done
@@ -689,11 +525,13 @@ class Git:
         rc, out, _err = self._git(args)
         return out.strip() if rc == 0 else ""
 
-    def _merge_config(self):
-        python = sys.executable or "python3"
-        return ["merge.kite-notes.name=KiteOS Notes",
-                "merge.kite-notes.driver=%s %s %%O %%A %%B %%P" % (shlex.quote(python), shlex.quote(MERGE_DRIVER)),
-                "core.attributesFile=" + attributes_file()]
+    LONG = MERGE_TIMEOUT
+    on_the_disk = staticmethod(on_the_disk)
+
+    def explained(self, what, err):
+        if "unable to write file" in err and shutil.disk_usage(self.root).free < 4 << 20:
+            err = "no space left on device"
+        return explain(what, err)
 
     def _identity_config(self):
         conf = []
@@ -777,11 +615,11 @@ class Git:
         return self.cut.finish(LOCK_WAIT) or self.busy()
 
     @contextlib.contextmanager
-    def _at_work(self, merging=""):
-        """Said in .git until it is done. OSError when it cannot be said of a merge (a full disk): then it is not begun."""
+    def _at_work(self):
+        """Said in .git until it is done."""
         outer = self.working
-        if merging or not outer:
-            self.cut.note(merging)
+        if not outer:
+            self.cut.note("")
         self.working = True
         if not outer:
             self.unfinished = False
@@ -796,24 +634,34 @@ class Git:
         """Is FOLDER (in the repository) a KiteOS Notes notebook, or was it one until it was deleted?"""
         name = os.path.join(folder, "notebook.json")
         path = os.path.join(self.root, name)
-        data = Cut._read(path) if os.path.exists(path) else self._blob_json("HEAD:" + name)
-        return bool(data) and data.get("kind") == model.KIND
+        try:
+            data = model.read_json(path)
+        except FileNotFoundError:
+            data = self._blob_json("HEAD:" + name)
+        except (OSError, ValueError):
+            return False
+        return isinstance(data, dict) and data.get("kind") == model.KIND
 
     def _commit_rest(self):
-        """What Notes has saved and not committed is: git would refuse to merge
-        over it (while somebody writes there is always something), and when
+        """What Notes has saved and not committed is: only over that a merge may
+        be written (while somebody writes there is always something), and when
         Notes was ended before the commit, nobody else thinks of it."""
         rc, out, _err = self._git(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--"] +
                                   (self._relpaths([self.folder]) or ["."]))
         folders = set()
         for entry in out.split("\0") if rc == 0 else ():
-            name = entry[3:]
-            if _notes_kind(name) == "notebook":
-                folders.add(os.path.dirname(name))
-            elif _notes_kind(name) == "page" or os.path.basename(os.path.dirname(name)) == "assets":
-                folders.add(os.path.dirname(os.path.dirname(name)))
+            folders.add(aside.place_of(entry[3:])[0])
+        folders.discard(None)
+        self._look_left_out()
         ours = [os.path.join(self.root, f) for f in sorted(folders) if self._our_notebook(f)]
         return self._commit(ours, "Notes") if ours else None
+
+    def _look_left_out(self):
+        """The repository's own .gitignore may name what Notes writes: such pictures never reach the other computers."""
+        rc, out, _err = self._git(["ls-files", "-o", "-i", "--exclude-standard", "-z", "--"] + (self._relpaths([self.folder]) or ["."]))
+        names = [n for n in out.split("\0") if aside.place_of(n)[0] is not None and "/.kite-notes-" not in n and not n.endswith(".part")]
+        books = {f: self._our_notebook(f) for f in {aside.place_of(n)[0] for n in names}} if rc == 0 else {}
+        self.left_out = sum(books.get(aside.place_of(n)[0], False) for n in names)
 
     def _tell(self, changed):
         if changed and self.on_changed:
@@ -834,11 +682,12 @@ class Git:
         state = self.state
         message = self.error if state == "error" else MESSAGES.get(state, "")
         return {"state": state, "message": message, "when": self.when, "remote": remote,
-                "error": self.error if state == "error" else None}
+                "error": self.error if state == "error" else None, "left_out": self.left_out,
+                "passwords": self.passwords if state == "error" else None}
 
     def _fail(self, message, **extra):
         self.state = "error"
-        self.error = message
+        self.error, self.passwords = message, extra.get("passwords")
         out = {"ok": False, "error": message}
         out.update(extra)
         return out
@@ -900,22 +749,12 @@ class Git:
                                   timeout=MERGE_TIMEOUT, config=self._identity_config())
         if rc != 0:
             return self._fail(explain("commit", err), committed=False)
+        self._look_left_out()
         self.state = "committed" if self.remotes() else "no-remote"
         self.error = None
         return {"ok": True, "committed": True, "error": None}
 
     # -- pull --
-    def _two_passwords(self, files):
-        """The title of a notebook that has a new password from both computers, or None."""
-        for path, stages in files.items():
-            if _notes_kind(path) == "notebook" and {2, 3} <= set(stages):
-                base, ours, theirs = (self._blob_json(stages[n]) if n in stages else {} for n in (1, 2, 3))
-                try:
-                    model.merge_notebook(base, ours or {}, theirs or {})
-                except model.TwoPasswords:
-                    return (base or {}).get("title") or "A notebook"
-        return None
-
     def _changed(self, old, new):
         if not new or old == new:
             return []
@@ -927,18 +766,6 @@ class Git:
             return []
         return [os.path.join(self.root, p) for p in out.split("\0") if p]
 
-    def _unmerged(self):
-        """{path: {stage: blob}} of the files the merge left conflicted."""
-        rc, out, _err = self._git(["ls-files", "-u", "-z"])
-        files = {}
-        for entry in out.split("\0") if rc == 0 else ():
-            if "\t" not in entry:
-                continue
-            info, path = entry.split("\t", 1)
-            _mode, blob, stage = info.split()
-            files.setdefault(path, {})[int(stage)] = blob
-        return files
-
     def _blob_json(self, blob):
         rc, out, _err = self._git(["cat-file", "blob", blob])
         try:
@@ -946,67 +773,6 @@ class Git:
         except ValueError:
             return None
         return data if isinstance(data, dict) else None
-
-    def _settle_deletions(self, merged):
-        """A page or notebook deleted on one computer and changed on the
-        other: keep the changed one (nothing written is lost), with its page
-        back in the notebook's page list. True when every conflict was one
-        of those and the merge is committed; False leaves the rest alone."""
-        files = self._unmerged()
-        if not files:
-            return False
-        plan = []
-        for path, stages in files.items():
-            kind = _notes_kind(path)
-            if not kind or 2 in stages and 3 in stages or not (2 in stages or 3 in stages):
-                return False                    # changed on both sides, or not ours
-            side = 2 if 2 in stages else 3
-            data = self._blob_json(stages[side])
-            if data is None or kind == "notebook" and data.get("kind") != model.KIND \
-                    or kind == "page" and not isinstance(data.get("items"), list):
-                return False
-            plan.append((0 if kind == "notebook" else 1, path, kind, side, stages[side]))
-        plan.sort()
-        for _order, path, kind, side, blob in plan:
-            rc, text, _err = self._git(["cat-file", "blob", blob])
-            if rc != 0:
-                return False
-            full = os.path.join(self.root, path)
-            model.write_text(full, text)
-            to_add = [path]
-            if kind == "notebook":      # deleted there and written in here: all of it, or its other pages would be empty
-                rev = "HEAD" if side == 2 else merged
-                rc, out, _err = self._git(["ls-tree", "-r", "-z", "--name-only", rev, "--", os.path.dirname(path) + "/"])
-                gone = [p for p in out.split("\0") if p and not os.path.lexists(os.path.join(self.root, p))]
-                for at in range(0, len(gone), 200):
-                    if self._git(["--literal-pathspecs", "checkout", "-q", rev, "--"] + gone[at:at + 200])[0] != 0:
-                        return False
-            if kind == "page":
-                nb_rel = os.path.join(os.path.dirname(os.path.dirname(path)), "notebook.json")
-                nb_full = os.path.join(self.root, nb_rel)
-                if not os.path.exists(nb_full):         # the notebook went with it: bring it back
-                    rev = "HEAD" if side == 2 else merged
-                    rc, nb_text, _err = self._git(["show", "%s:%s" % (rev, nb_rel)])
-                    if rc != 0:
-                        return False
-                    model.write_text(nb_full, nb_text)
-                try:
-                    nb = model.read_json(nb_full)
-                except (OSError, ValueError):
-                    return False
-                page_id = os.path.basename(path)[:-len(".json")]
-                pages = nb.setdefault("pages", [])
-                if page_id not in pages:
-                    pages.append(page_id)
-                    model.write_text(nb_full, model.dumps_notebook(nb))
-                to_add.append(nb_rel)
-            rc, _out, _err = self._git(["add", "--"] + to_add)
-            if rc != 0:
-                return False
-        if self._unmerged():
-            return False
-        rc, _out, _err = self._git(["commit", "-q", "--no-verify", "--no-edit"], config=self._identity_config())
-        return rc == 0
 
     def pull(self):
         """Fetch and merge the server's changes (pages merged item by item);
@@ -1021,8 +787,7 @@ class Git:
             return self._pull()
 
     def _pull(self):
-        with self.files:
-            self._commit_rest()         # also without a server, or when it cannot be reached
+        self._commit_rest()             # also without a server, or when it cannot be reached
         remote, rbranch, _has_up = self._target()
         if not remote:
             self._settle()
@@ -1031,49 +796,34 @@ class Git:
         rc, _out, err = self._git(["fetch", "-q", "--no-write-fetch-head", remote], timeout=NETWORK_TIMEOUT)
         if rc != 0:
             return self._fail(explain("pull", err, url), changed=[])
-        with self.files:                # the window writes nothing until the merge is in its place
-            done = self._merge(remote, rbranch, url)
-        _on_the_disk(done["changed"])
-        return done
-
-    def _merge(self, remote, rbranch, url):
         ref = self._tracking_ref(remote, rbranch) if rbranch else None
-        if ref is not None:
-            self._commit_rest()         # saved while git fetched
-        old = self.head()
-        if ref is None or (old and self._git(["merge-base", "--is-ancestor", ref, "HEAD"])[0] == 0):
-            self.when = time.time()
-            self._settle()
-            return {"ok": True, "changed": [], "error": None}
-        merged = self._out(["rev-parse", ref + "^{commit}"])
         try:
-            with self._at_work("%s %s" % (merged, old or "none")):
-                return self._merge_it(merged, old, url)
+            changed = self._merge(self._out(["rev-parse", ref + "^{commit}"])) if ref else []
+        except aside.CannotMerge as e:
+            self.aside.clear()
+            return self._fail(str(e), changed=[], passwords=e.passwords)
         except OSError as e:
+            self.aside.clear()
             return self._fail("Couldn't merge: %s" % (e.strerror or e), changed=[])
-
-    def _merge_it(self, merged, old, url):
-        rc, _out, err = self._git(["merge", "-q", "--no-edit", "--no-stat", "--allow-unrelated-histories", merged],
-                                  timeout=MERGE_TIMEOUT, config=self._merge_config() + self._identity_config())
-        if rc != 0 and not self._settle_deletions(merged):
-            files = self._unmerged()
-            twice = self._two_passwords(files)
-            if not self.cut.end_merge(merged, old or "none"):
-                self.unfinished = True  # (no room to put everything back: tried again first of all)
-            if twice:
-                return self._fail("“%s” was given a new password on two computers. Remove the password on one of them, "
-                                  "then sync again" % twice, changed=[])
-            if files:
-                files = sorted(files)
-                names = ", ".join(files[:3]) + (" and %d more" % (len(files) - 3) if len(files) > 3 else "")
-                verb = "was" if len(files) == 1 else "were"
-                return self._fail("Couldn't merge: %s %s changed on both computers" % (names, verb), changed=[])
-            return self._fail(explain("merge", err, url), changed=[])
         self.when = time.time()
         self._settle()
-        changed = self._changed(old, self.head())
         self._tell(changed)
         return {"ok": True, "changed": changed, "error": None}
+
+    def _merge(self, theirs):
+        """The commit THEIRS comes in. The files it brought or changed. The
+        window goes on writing meanwhile, so what it has saved may have to be
+        merged again; the last time it waits."""
+        for turn in range(MERGE_TURNS):
+            with self.files if turn == MERGE_TURNS - 1 else contextlib.nullcontext():
+                self._commit_rest()
+                onto = self.head()
+                if onto and self._git(["merge-base", "--is-ancestor", theirs, "HEAD"])[0] == 0:
+                    return []
+                plan = self.aside.prepare(onto, theirs)
+                if self.aside.place(plan):
+                    return [os.path.join(self.root, p) for p in sorted(plan.files)]
+        raise aside.CannotMerge("Couldn't merge: something else writes in the notes, too")
 
     # -- push --
     def _others_unsent(self):
@@ -1134,7 +884,7 @@ class Git:
                 self.state, self.error, self.when = "pushed", None, time.time()
                 return {"ok": True, "pushed": True, "changed": changed, "error": None}
             text = (out + "\n" + err).lower()
-            rejected = ("[rejected]" in text or "non-fast-forward" in text or "fetch first" in text
+            rejected = ("[rejected]" in text or "cannot lock ref" in text or "non-fast-forward" in text or "fetch first" in text
                         or "! " in out and "rejected" in text)
             if attempt == 2 or not rejected:
                 return self._fail(explain("push", err or out, url), pushed=False, changed=changed)

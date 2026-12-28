@@ -14,7 +14,7 @@ password it has put on, without which nobody opens what it has encrypted.
 import copy
 import os
 
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 import kitetime
 import kiteui
@@ -58,6 +58,8 @@ class NotesWindow(kiteui.Window):
         self.save_source = 0
         self.saved_nb = None
         self.asking = False             # for a password that was changed on another computer
+        self.to_seal = False            # something of a notebook with a password is readable on the disk: the next save seals it
+        self.offered = set()            # notebooks with two passwords that the person has been told of
         self.files = sync.Files(None)   # held while files of a notebook are looked at and written: no merge of git's comes in between
         self.thumbs = {}                # page id -> (version, surface)
         self.cover_pictures = {}        # notebook folder -> (stamp, picture of its first page): drawn once, not at each scroll
@@ -684,6 +686,7 @@ class NotesWindow(kiteui.Window):
         self.saved_nb = copy.deepcopy(nb.data)
         for pid in nb.page_ids:
             nb.page(pid)
+        self._look_for_readable()
         self.thumbs = {}
         self.prefs["last"] = nb.id
         self._save_prefs()
@@ -701,6 +704,12 @@ class NotesWindow(kiteui.Window):
             self.syncer.pull()
         self.canvas.area.grab_focus()
         self._tell_damaged(nb)
+
+    def _look_for_readable(self):
+        """Another computer, or an older Notes, may have left something in clear in a notebook that has a password."""
+        if self.nb.look_for_readable():
+            self.to_seal = self.dirty_nb = True
+            self._schedule_save()
 
     @staticmethod
     def _read_all(nb):
@@ -1034,7 +1043,7 @@ class NotesWindow(kiteui.Window):
         if self.asking:                 # signing out while it is asked for the new password
             return self._save_with_the_old_key()
         try:
-            _done, written = self._with_news(self._write_waiting, self.dirty)
+            _done, written = self._with_news(self._write_waiting, None if self.to_seal else self.dirty)
         except (OSError, ValueError) as e:
             self.dirty_nb = True
             return self._save_failed(e, tell)
@@ -1052,6 +1061,10 @@ class NotesWindow(kiteui.Window):
             if pid in nb.page_ids:
                 self._write_page(pid)
                 written = True
+        if self.to_seal and nb.encrypted and not nb.locked:
+            nb.seal_rest()
+            written = True
+        self.to_seal = False
         self._aside(nb.own_path, nb.own_mark, lambda: model.clean_notebook(model.read_json(nb.own_path)))
         nb.save_notebook()
         self.dirty.clear()
@@ -1863,15 +1876,29 @@ class NotesWindow(kiteui.Window):
         self.sync_icon = kiteui.icon_image("kite-notes-local-symbolic", 16)
         box.pack_start(self.sync_icon, False, False, 0)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.sync_line = kiteui.label("", "kite-notes-sync-line", ellipsize=True)
+        self.sync_line = kiteui.label("", "kite-notes-sync-line", wrap=True)     # (an error is a sentence)
+        self.sync_line.set_ellipsize(Pango.EllipsizeMode.END)
+        self.sync_line.set_lines(4)
         self.sync_where = kiteui.label("", "kite-muted", "kite-notes-sync-where", ellipsize=True)
         words.pack_start(self.sync_line, False, False, 0)
         words.pack_start(self.sync_where, False, False, 0)
-        box.pack_start(words, True, True, 0)
+        more = Gtk.Button(relief=Gtk.ReliefStyle.NONE)      # (a finger has no tooltip)
+        kiteui.add_class(more, "flat", "kite-notes-sync-words")
+        more.add(words)
+        more.connect("clicked", lambda *_: self._sync_words())
+        box.pack_start(more, True, True, 0)
         self.sync_button = _icon_button("view-refresh-symbolic", "Sync now", self.sync_now)
         self.sync_button.set_no_show_all(True)
         box.pack_end(self.sync_button, False, False, 0)
         return box
+
+    def _sync_words(self):
+        """What the line says, whole; and the way out where Notes has one."""
+        twice = self.sync_status.get("passwords")
+        if twice:
+            self._two_passwords(twice)
+        else:
+            kiteui.message(self, "Your notes on other computers", self.sync_full)
 
     def _start_sync(self):
         self.syncer = None
@@ -1892,6 +1919,7 @@ class NotesWindow(kiteui.Window):
         self.canvas.finish_text()
         self.save_now()
         if self.syncer:
+            self.offered.clear()
             self.syncer.sync_now()
 
     def _say_working(self, words):
@@ -1906,7 +1934,63 @@ class NotesWindow(kiteui.Window):
         changed = self.sync_status.get("changed")
         if changed:
             self._files_changed(changed)
+        twice = self.sync_status.get("passwords")
+        if twice and (twice["folder"], twice["theirs"].get("salt")) not in self.offered:
+            self.offered.add((twice["folder"], twice["theirs"].get("salt")))
+            GLib.idle_add(self._two_passwords, twice)
 
+    def _title_of(self, twice):
+        """The notebook with two passwords as the library names it."""
+        nb = self._notebook_at(twice["folder"])
+        return "A locked notebook" if nb is None or nb.locked and nb.id not in self.keys else "“%s”" % nb.title
+
+    def _notebook_at(self, folder):
+        path = os.path.join(self.syncer.git.root, folder)
+        if self.nb is not None and os.path.realpath(self.nb.path) == os.path.realpath(path):
+            return self.nb
+        try:
+            nb = model.open_notebook(path)
+        except (OSError, ValueError):
+            return None
+        if nb.id in self.keys:
+            self._use_kept_key(nb)
+        return nb
+
+    def _two_passwords(self, twice):
+        """One computer cannot open what the other one wrote. Whoever knows both passwords puts it right here, once."""
+        nb = self._notebook_at(twice["folder"]) if self.syncer and not self.asking else None
+        if nb is None:
+            return False
+        ours = twice["keep"] == "ours"
+        if not kiteui.confirm(self, "%s has two passwords" % self._title_of(twice), (
+                "It has a new password here, but another computer went on writing with the former one. Type the former one "
+                "now, and everything opens with the new one, on all your computers."
+                if ours else "It has one here and another one on your other computer. Type the other computer's now, and everything "
+                "opens with that one, on all your computers.") + "\n\nNothing is lost, but nothing is synced until then.",
+                ok="Type the password…", cancel="Later") or not self.unlocked(nb):
+            return False
+        from . import crypt
+        error = None
+        while True:
+            password = dialogs.ask_password(self, "The former password" if ours else "The other computer's password", error=error,
+                                            hint="Type the one that “%s” has on your other computer." % nb.title)
+            if password is None:
+                return False
+            try:
+                key = crypt.unlock(password, twice["theirs"], nb.id)
+                break
+            except crypt.WrongPassword:
+                error = "That is not the password it has there."
+        if nb is self.nb and not self.save_now():
+            return False
+        done, key = self._try("Couldn't put the passwords together", lambda: nb.join(twice["theirs"], key, twice["keep"]), nb)
+        if done:
+            self.keys[nb.id] = key
+            if nb is self.nb:
+                self.saved_nb = copy.deepcopy(nb.data)
+            self.syncer.saved([nb.path], self._message_for(nb, "one password"))
+            self.syncer.sync_now()
+        return False
     def _show_sync(self):
         state = self.sync_status.get("state", "local")
         when = self.sync_status.get("when")
@@ -1924,8 +2008,17 @@ class NotesWindow(kiteui.Window):
         text, icon = lines.get(state, lines["local"])
         if not self.prefs.get("sync", True):
             text, icon = "Saved on this computer (sync is off)", "kite-notes-local-symbolic"
+        full, left_out = text, self.sync_status.get("left_out")
+        if state == "error" and self.sync_status.get("passwords"):
+            text = full = "%s has two passwords" % self._title_of(self.sync_status["passwords"])
+        elif left_out and state in ("idle", "committed", "pushed", "no-remote"):
+            files = "1 picture or PDF is" if left_out == 1 else "%d pictures or PDFs are" % left_out
+            icon, text = "kite-notes-error-symbolic", "%s not synced" % files
+            full = ("%s not synced: the repository's own .gitignore leaves such files out. They are on this computer only."
+                    % files)
         self.sync_line.set_text(text)
-        self.sync_line.set_tooltip_text(text)
+        self.sync_line.set_tooltip_text(full)
+        self.sync_full = full
         self.sync_icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
         where = self.sync_status.get("remote") or self._short(self.folder)
         self.sync_where.set_text(where)
@@ -2004,11 +2097,7 @@ class NotesWindow(kiteui.Window):
             if self.main_stack.get_visible_child_name() == "library" and not self.search.get_text():
                 self.fill_library()
             return
-        prefix = nb.path.rstrip(os.sep) + os.sep
-        mine = [p for p in paths if p.startswith(prefix) or p == nb.path]
-        if not mine:
-            return
-        self._news_first()              # (a save may have taken them already)
+        self._news_first()              # (what is in PATHS may be another notebook's, or a save has taken it already)
 
     def _take_news(self):
         """The open notebook's files changed: what is in them now is taken, and
@@ -2058,6 +2147,7 @@ class NotesWindow(kiteui.Window):
         self.set_title(nb.title)
         self._fill_pages()
         self.canvas.pages_changed()
+        self._look_for_readable()
         if (self.dirty or self.dirty_nb) and not self.save_source:
             self._schedule_save()
 

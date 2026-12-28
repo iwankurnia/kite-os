@@ -28,6 +28,7 @@ class Window:
         self.saved_nb, self.asking, self.failed, self.commits = model.copy.deepcopy(nb.data), False, [], []
         self.files = git.files if git else sync.Files(None)
         self.syncer, self.sync_status, self.keys, self.thumbs, self.thumb_stale = None, {}, keys or {}, {}, set()
+        self.to_seal, self.offered = False, set()
         nothing = lambda *_a: None                  # noqa: E731
         self.canvas = types.SimpleNamespace(
             page_changed=nothing, forget_history=nothing, finish_text=nothing, clear_selection=nothing,
