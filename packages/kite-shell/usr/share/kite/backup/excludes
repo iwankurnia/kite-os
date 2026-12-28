@@ -10,6 +10,9 @@
 /.local/share/Trash/
 /.local/share/recently-used.xbel.*
 
+# Pictures of the day (kite-daily-picture): the one in use is fetched again
+/.local/share/kite/daily/*.jpg
+
 # Brave, Chromium, Chrome and Electron apps (VS Code, Claude, chat apps):
 # the caches they keep beside their settings
 /.config/**/Cache/

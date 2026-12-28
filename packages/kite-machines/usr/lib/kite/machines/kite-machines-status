@@ -1,0 +1,35 @@
+#!/usr/bin/python3
+"""What runs now, as lines of JSON (kitemachines/status.py says what): the
+taskbar starts it when the pop-up of the Machines sign opens and ends it when
+that closes. It starts no virtual machine service and changes nothing.
+
+    kite-machines-status            a line every 2 s until nobody reads
+    kite-machines-status --once     one line
+"""
+import os
+import sys
+import warnings
+
+warnings.filterwarnings("ignore")
+sys.path[:0] = [os.path.dirname(os.path.realpath(__file__)), os.environ.get("KITE_UI_DIR", "/usr/lib/kite/ui")]
+
+
+def main(argv):
+    if argv not in ([], ["--once"]):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    from kitemachines import engine, prefs, status
+
+    def manager():
+        from kitemachines import virt
+        return virt.Manager(events=False)
+    try:
+        status.Status(lambda: engine.connect(prefs.load()["engine"]), manager).run(sys.stdout, 1 if argv else None)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    sys.stderr.flush()
+    os._exit(0)                                 # the stream's thread may still wait for the engine
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

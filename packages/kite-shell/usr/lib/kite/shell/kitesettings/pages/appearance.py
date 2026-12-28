@@ -11,6 +11,8 @@ Where each choice goes:
   wallpaper per screen   kite-shell-config set kite-shell wallpaper_<OUTPUT> PATH
   fit, slideshow         kite-shell wallpaper_fit (fill, fit, stretch, centre, tile),
                          slideshow_folder, slideshow_minutes (0 = off)
+  picture of the day     kite-shell daily_picture (kiteshell/dailypicture.py fetches and sets it); the row is
+                         there with the extra kite-daily-picture. Another wallpaper or a slideshow ends it
   accent colour          desktop.json "accent" ("#RRGGBB"; none: from the wallpaper),
                          then kite-accent, which writes the theme every app follows;
                          the shell passes the new colour on to the compositor
@@ -38,7 +40,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, PangoCairo  # noqa: E402
 
 import kiteui  # noqa: E402
-from kiteshell import thememode  # noqa: E402  (no GTK at import: the modes' names and words)
+from kiteshell import dailystate, thememode  # noqa: E402  (no GTK at import: the modes' names and words)
 
 from .. import fontlist, looks, randr, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
@@ -48,6 +50,7 @@ SCHEMA = "org.gnome.desktop.interface"
 THUMB = (136, 77)
 ACCENT_TOOL = "/usr/lib/kite/desktop/kite-accent"
 EVERY_SCREEN = "*"
+DAILY_OFF = "A new photo from Bing every day, on the lock screen too"
 # Taskbar size, a slider (owner, 2026-12-16): kite-shell taskbar_size is the
 # desktop layout's bar height in px; the same limits as kiteshell/panel.py
 # (BAR_MIN, BAR_MAX, HEIGHT), kept apart as the dock's below are
@@ -145,6 +148,12 @@ class Page(BasePage):
             ("fonts", "Fonts", "install fonts font families typeface uninstall ttf otf"),
             ("motion", "Reduce motion", "animation effects animations zoom slide fade"),
             ("reset", "Reset the desktop", "default restore start again layout"))
+    DAILY = ("daily", "Picture of the day", "bing spotlight daily photo wallpaper background every day")
+
+    def __init__(self, window=None):
+        super().__init__(window)
+        if dailystate.installed():      # (now: the extra can come while the program that holds Settings runs)
+            self.rows = self.rows + (self.DAILY,)
 
     def build(self):
         self.settings = interface_settings()
@@ -155,6 +164,7 @@ class Page(BasePage):
         self.shell = {}
         self.target = EVERY_SCREEN
         self.mode_monitor = None
+        self.desktop_monitor = None
 
         # ---- light, dark or mixed ----
         self.mode_group = kiteui.pill_group([(m, thememode.NAMES[m]) for m in thememode.MODES], self.on_mode,
@@ -198,6 +208,9 @@ class Page(BasePage):
                                         self.on_minutes)
         background = kiteui.Card()
         background.add_row(self.row("fit", "How the picture fills a screen of another shape", self.fit))
+        self.daily = widgets.switch(False, self.on_daily)
+        self.daily_row = background.add_row(self.row("daily", DAILY_OFF, self.daily, title=self.DAILY[1]))
+        widgets.show(self.daily_row, dailystate.installed())
         background.add_row(self.row("slideshow", "Show the pictures of a folder in turn", self.slideshow))
         self.folder_row = background.add_row(kiteui.Row("Pictures from", None, control=self.folder_button))
         self.minutes_row = background.add_row(kiteui.Row("Change the picture every", "Every change wakes the "
@@ -324,6 +337,9 @@ class Page(BasePage):
         if self.mode_monitor is not None:
             self.mode_monitor.cancel()
             self.mode_monitor = None
+        if self.desktop_monitor is not None:
+            self.desktop_monitor.cancel()
+            self.desktop_monitor = None
 
     def reread(self):
         self.show_mode()
@@ -338,9 +354,19 @@ class Page(BasePage):
                 self.mode_monitor = Gio.File.new_for_path(looks.shell_ini_path()).monitor_file(
                     Gio.FileMonitorFlags.NONE, None)
                 self.mode_monitor.set_rate_limit(200)
-                self.mode_monitor.connect("changed", lambda *_a: self.show_mode())
+                self.mode_monitor.connect("changed", lambda *_a: (self.show_mode(), self.show_daily()))
             except GLib.Error:
                 self.mode_monitor = None
+        widgets.show(self.daily_row, dailystate.installed())
+        self.show_daily()
+        if self.desktop_monitor is None:
+            try:                            # the picture arrives, or is changed from the desktop's menu
+                self.desktop_monitor = Gio.File.new_for_path(util.desktop_path()).monitor_file(
+                    Gio.FileMonitorFlags.NONE, None)
+                self.desktop_monitor.set_rate_limit(200)
+                self.desktop_monitor.connect("changed", lambda *_a: (self.show_daily(), self.mark_current()))
+            except GLib.Error:
+                self.desktop_monitor = None
         desktop = util.read_desktop()
         self.align.set_active_id(desktop.get("taskbar_align", "center"))
         self.later(self.read_state, self.fill_state)
@@ -417,6 +443,20 @@ class Page(BasePage):
         widgets.show(self.folder_row, on)
         widgets.show(self.minutes_row, on)
 
+    def show_daily(self):
+        """The switch, and what today's picture is."""
+        value = looks.shell_choices().get(dailystate.KEY)
+        self.shell[dailystate.KEY] = value or "false"
+        on = looks.truthy(value or "false") and dailystate.installed()
+        self.daily.set_quietly(on)
+        words = ". ".join(w for w in dailystate.lines(dailystate.about(util.read_desktop().get("wallpaper"))) if w)
+        self.daily_row.set_subtitle((words or "The first picture is on its way") if on else DAILY_OFF)
+
+    @staticmethod
+    def own_name(path):
+        """What a picture that is not KiteOS's is called in the list."""
+        return dailystate.lines(dailystate.about(path))[0] or "Your picture"
+
     def show_accent(self, desktop, wall_colour):
         own = looks.chosen_accent(desktop)
         if wall_colour:
@@ -441,7 +481,7 @@ class Page(BasePage):
         one of them, the picture in use. Runs off the main loop."""
         items = looks.wallpapers()
         if self.current and self.current not in [p for p, _ in items] and os.path.isfile(self.current):
-            items.append((self.current, "Your picture"))
+            items.append((self.current, self.own_name(self.current)))
         out = []
         for path, name in items:
             try:
@@ -481,7 +521,10 @@ class Page(BasePage):
         """A picture of the person's own joins the list, read off the main
         loop (a photograph takes a moment)."""
         def fill(pixbuf):
-            self.add_thumbnail(path, "Your picture", pixbuf)
+            if dailystate.ident_of(path):           # yesterday's makes room
+                for old in [p for p in self.children if dailystate.ident_of(p) and p != path]:
+                    self.flow.remove(self.children.pop(old))
+            self.add_thumbnail(path, self.own_name(path), pixbuf)
             (done or self.mark_current)()
 
         def failed(error):
@@ -537,11 +580,15 @@ class Page(BasePage):
             self.set_shell(looks.wallpaper_key(self.target), path)
             self.mark_current()
             return
+        if self.daily.get_active() and dailystate.ident_of(path):       # today's, which is up: that is no other wallpaper
+            self.mark_current()
+            return
         try:
             util.write_desktop(wallpaper=path)
         except OSError as e:
             kiteui.message(self.window, "The wallpaper could not be saved", str(e), error=True)
             return
+        self.end_daily()
         # one picture for every screen: the screens' own ones go
         own = [k for k in self.shell if k.startswith("wallpaper_") and k != "wallpaper_fit"]
         for key in own:
@@ -575,6 +622,19 @@ class Page(BasePage):
         else:
             self.set_shell("wallpaper_fit", value)
 
+    def on_daily(self, on):
+        if on and self.slideshow.get_active():      # it would lie over the picture
+            self.slideshow.set_quietly(False)
+            self.on_slideshow(False)
+        self.set_shell(dailystate.KEY, on)
+        self.daily_row.set_subtitle("The first picture is on its way" if on else DAILY_OFF)
+
+    def end_daily(self):
+        """Something else is on the desktop now, by choice."""
+        if self.daily.get_active():
+            self.daily.set_quietly(False)
+            self.on_daily(False)
+
     def on_slideshow(self, on):
         folder = self.shell.get("slideshow_folder")
         if on and not folder:
@@ -584,6 +644,8 @@ class Page(BasePage):
                 return
             self.set_shell("slideshow_folder", folder)
             self.show_folder(folder)
+        if on:
+            self.end_daily()
         self.set_shell("slideshow_minutes", (self.minutes.get_active_id() or "30") if on else "0")
         self.show_slideshow_rows(on)
 

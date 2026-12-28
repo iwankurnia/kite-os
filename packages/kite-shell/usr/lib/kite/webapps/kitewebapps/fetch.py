@@ -82,8 +82,8 @@ def _guarded(base, fetcher):
 class Fetcher:
     """One look-up's requests. PROXIES: {"http": "http://host:port", ...} (kiteproxy.env(), or None: none)."""
 
-    def __init__(self, proxies=None, bypass=(), clock=time.monotonic, seconds=ALL):
-        self.clock, self.end = clock, clock() + seconds
+    def __init__(self, proxies=None, bypass=(), clock=time.monotonic, seconds=ALL, each=EACH):
+        self.clock, self.end, self.each = clock, clock() + seconds, each
         self.proxies, self.bypass = proxies or {}, tuple(bypass)
         self.agent, self.hints, self.page = AGENT, {}, ""       # what brave.learn() says; and the page the rest belongs to
         self.public_only = False        # set once the page itself is known to be on the internet
@@ -137,7 +137,7 @@ class Fetcher:
             left = self.end - self.clock()
             if left <= 0:
                 raise Failed(UNREACHABLE, "it took too long")
-            status, headers, body = self._one(url, most, what, part, min(EACH, left))
+            status, headers, body = self._one(url, most, what, part, min(self.each, left))
             if status in (301, 302, 303, 307, 308) and headers.get("Location"):
                 there = urljoin(url, headers["Location"].strip().encode("latin-1", "replace").decode("utf-8", "replace"))
                 there = quoted(there.split("#")[0])
@@ -180,13 +180,16 @@ class Fetcher:
         length = answer.headers.get("Content-Length") or ""
         if not part and length.isdigit() and int(length) > most:
             raise Failed(TOO_LARGE, length)
-        out, opened = bytearray(), zlib.decompressobj(16 + zlib.MAX_WBITS) if packed else None
+        got, out, opened = 0, bytearray(), zlib.decompressobj(16 + zlib.MAX_WBITS) if packed else None
         while len(out) <= most:
             if self.clock() > end:
                 raise Failed(UNREACHABLE, "it took too long")
             piece = answer.read1(1 << 16)
             if not piece:
+                if not part and length.isdigit() and got < int(length):      # (http.client says nothing of it)
+                    raise Failed(UNREACHABLE, "cut off after %d of %s" % (got, length))
                 break
+            got += len(piece)
             if opened is not None:
                 try:
                     piece = opened.decompress(piece, most + 1 - len(out))

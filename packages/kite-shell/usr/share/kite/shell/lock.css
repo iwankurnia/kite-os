@@ -49,6 +49,15 @@
     text-shadow: 0 1px 12px rgba(255, 255, 255, 0.60);
 }
 
+/* what the picture of the day shows, over any picture */
+.kl-caption {
+    margin: 20px; padding: 8px 12px; border-radius: 8px;
+    background-color: rgba(0, 0, 0, 0.60);
+}
+.kl-caption label { color: #ffffff; }
+.kl-caption .kl-caption-title { font-size: 10.5pt; font-weight: 600; }
+.kl-caption .kl-caption-words { font-size: 9pt; }
+
 /* ---- the sign-in: a card of glass on the frosted picture ---- */
 .kl-small-clock {
     font-size: 11pt;
@@ -297,6 +306,7 @@ button.kl-media-button:focus {
 .glass-light button.kl-media-button:focus { outline-color: @kl_ink; }
 
 /* ---- Accessibility > High contrast (the login page's): no glass, lines all round ---- */
+.kl-contrast .kl-caption { background-color: #000000; }
 .kl-contrast.glass-light .kl-card, .kl-contrast.glass-light .kl-small-clock, .kl-contrast.glass-light .kl-corner.has-items, .kl-contrast.glass-light .kl-tray {
     background-color: #ffffff; border: 2px solid #000000;
 }

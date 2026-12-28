@@ -114,6 +114,14 @@ devices, Send keys (Ctrl+Alt+Del …), Full screen.
   start again at sign-in only when "Start containers at sign-in" is on
   (`podman-restart.service`, a one-shot).
 
+## The taskbar's sign (owner, 2026-12-29)
+
+`kiteshell/machinestray.py` (kite-shell) shows a Machines icon in the tray while something runs. It reads what the
+engines keep in the runtime folder (`crun/<64 hex digits>`, `libvirt/qemu/run/<name>.xml`): two inotify watches, no
+question to an engine. The pop-up starts `kite-machines-status` (kitemachines/status.py: Overview's numbers as a line of
+JSON every 2 s, 5 s in Battery saver) and ends it when it closes; the graphs are of the time it was open. A Docker Engine
+of the person's own (root's) is not seen, only Podman's containers and this account's machines.
+
 ## Package
 
 `packages/kite-machines`: `Depends` lists everything (KiteOS installs without

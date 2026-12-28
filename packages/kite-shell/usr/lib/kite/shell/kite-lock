@@ -584,6 +584,17 @@ def pictures(me, face, wallpaper):
     return plain, None if plain else face(me), None if plain else wallpaper()
 
 
+def about(picture):
+    """(title, words) of the picture of the day (kiteshell/dailystate.py), two empty ones for any other: never a reason
+    not to lock."""
+    try:
+        from kiteshell import dailystate
+        return dailystate.lines(dailystate.about(picture), "\n")
+    except Exception as e:                      # noqa: BLE001
+        print("kite-lock: caption: %s" % e, file=sys.stderr)
+        return "", ""
+
+
 def die_with_the_watcher(ping_fd):
     """A lock screen that nobody looks after could hang for ever, and hold the place of the next one: it ends with its
     watcher, however that ends. The compositor keeps the screen covered, and whoever asked for the lock (kite-lock
@@ -699,6 +710,7 @@ def screen(notify_fd, ping_fd=None):
             self.unplugged = []         # windows of monitors that went (remove_monitor)
             self.me = people.me()
             self.plain, self.face, self.picture = pictures(self.me, people.picture, wallpaper.desktop_wallpaper)
+            self.caption = about(self.picture)
             self.twelve = twelve_hour()
             self.battery_state = None
             self.network_state = None
@@ -894,6 +906,7 @@ def screen(notify_fd, ping_fd=None):
             view.set_battery(self.battery_state)
             view.set_network(self.network_state)
             view.set_media(self.player, self.media_command)
+            view.set_caption(*self.caption)
             view.add_keyboard()
             view.show_keyboard(self.keyboard_auto)
             if self.can_sleep:

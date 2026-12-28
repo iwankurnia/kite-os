@@ -77,7 +77,7 @@ gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
 
-from . import appicon  # noqa: E402
+from . import appicon, appscope, dailystate  # noqa: E402
 from . import desktopdata as data  # noqa: E402  (also puts KiteOS Files' modules on the path)
 from kitefiles import dragging, engine, journal, names, selectmode, thumbs, trash  # noqa: E402
 
@@ -2163,11 +2163,40 @@ class Desktop:
                   lambda: spawn(["kite-settings", "display"]))
         self.item(menu, "Personalise", "preferences-desktop-appearance-symbolic",
                   lambda: spawn(["kite-settings", "appearance"]))
-        self.item(menu, "Next desktop background", "preferences-desktop-wallpaper-symbolic", self.next_background,
-                  sensitive=bool(data.pictures_in(BACKGROUNDS)))
+        daily = self.app.parts.get("dailypicture")
+        if daily is not None and daily.on:
+            self.item(menu, "Picture of the day", "preferences-desktop-wallpaper-symbolic",
+                      submenu=self.daily_menu(daily))
+        else:
+            self.item(menu, "Next desktop background", "preferences-desktop-wallpaper-symbolic", self.next_background,
+                      sensitive=bool(data.pictures_in(BACKGROUNDS)))
         self.separator(menu)
         self.item(menu, "Open in Terminal", "utilities-terminal-symbolic", self.terminal_here)
         return menu
+
+    def daily_menu(self, daily):
+        """What the picture is and who took it, and another one (kiteshell/dailypicture.py)."""
+        menu = self.new_menu()
+        one = daily.about()
+        for words in dailystate.lines(one):
+            if words:
+                label = self.item(menu, words, sensitive=False).get_child().get_children()[1]
+                label.set_line_wrap(True)
+                label.set_max_width_chars(36)
+        if one:
+            self.separator(menu)
+        if one and one["link"]:
+            self.item(menu, "Learn more in the browser", "web-browser-symbolic", lambda: self.open_link(one["link"]))
+        self.item(menu, "Next picture", "go-next-symbolic", daily.next, sensitive=daily.others())
+        self.item(menu, "Don’t show this again", "window-close-symbolic", daily.hide,
+                  sensitive=bool(one) and daily.others())
+        return menu
+
+    def open_link(self, link):
+        try:
+            Gio.AppInfo.launch_default_for_uri(link, appscope.launch_context())
+        except GLib.Error as e:
+            self.tell("Could not open the browser", e.message)
 
     def show_icon_menu(self, event):
         ids = self.selection()

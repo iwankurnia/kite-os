@@ -108,8 +108,15 @@ screens): Bloom (the default), Aurora,
 Waves, Dunes, Lagoon, Nightfall, Horizon, Mist, Mirror, Cabin, Meadow and
 Coast, and Ripple, Pebbles, Peaks, Glass, Orbit, Folds, Kites and Contour,
 each of these eight in a light and a dark version. Open
-**Settings → Appearance** and pick one, or a picture of your own (the
-desktop itself has no right-click menu).
+**Settings → Appearance** and pick one, or a picture of your own.
+
+**Picture of the day:** a new photo from Bing every day, on the desktop and the
+lock screen. Install it in **App Centre → KiteOS extras**, then switch it on in
+**Settings → Appearance**. Right-click the desktop for what the photo shows,
+**Next picture** and **Don't show this again**. Choosing any other wallpaper
+switches it off, and switching it off brings your old wallpaper back. The photos
+belong to their photographers and are for use as a wallpaper only; KiteOS is not
+connected with Microsoft.
 
 **Task Manager** (Ctrl + Shift + Esc, or Task Manager in the menu): one list
 of everything running, each app with everything it started on one row, with
@@ -699,6 +706,11 @@ while nothing is used.
   the password), a mirror for Docker Hub, starting containers at sign-in, and what Battery saver does.
 
 `docker`, `docker compose` and VS Code use the same engine.
+
+While a container or a virtual machine runs, the taskbar has a Machines icon
+near the clock. Click it to see how many run, how much processor and
+memory the containers take, and which they are. A click on a virtual machine
+there opens its screen.
 
 ## Updating
 

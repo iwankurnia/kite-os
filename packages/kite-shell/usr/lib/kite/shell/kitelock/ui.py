@@ -47,6 +47,7 @@ COVER = 56                      # px, the now-playing cover (corners 56 / 8)
 MEDIA_WIDTH = 400               # px, the now-playing card
 MEDIA_LIFT = 84                 # px, from the bottom (above the corners' row)
 MEDIA_ROOM = 64                 # px: the media card's height before it is first laid out
+CAPTION_CHARS = 40
 CLOCK_ROOM = 64                 # px from the top to under the small clock, and a little
 MEDIA_GAP = 8                   # px between the media card and the sign-in moved up above it
 FIELD_WIDTH = 300               # px, the text box (and the button that can take its place)
@@ -851,6 +852,10 @@ class Screen(Gtk.Overlay):
             self.add_overlay(revealer)
             self.corners.append(revealer)
 
+        # What the picture shows and who took it, bottom left beside the
+        # large clock (the picture of the day: the owner calls set_caption()).
+        self.caption = None
+
         # What is playing, at the bottom middle on both stages (lock
         # screen only: the owner calls set_media()).
         self.media = None
@@ -903,9 +908,32 @@ class Screen(Gtk.Overlay):
         self.backdrop.set_mix(1.0 if stage == "card" else 0.0, animate)
         for revealer in self.corners:
             revealer.set_reveal_child(stage == "card")
+        if self.caption is not None:
+            self.caption.set_reveal_child(stage == "clock")
         self.place_keyboard()
         if stage == "card":
             self.card.focus()
+
+    def set_caption(self, title, words):
+        """TITLE and WORDS about the picture behind the large clock; nothing for two empty ones."""
+        if not (title or words) or self.caption is not None:
+            return
+        box = add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "kl-caption")
+        for text, name in ((title, "kl-caption-title"), (words, "kl-caption-words")):
+            if text:
+                label = add_class(Gtk.Label(label=text, xalign=0, wrap=True), name)
+                label.set_max_width_chars(CAPTION_CHARS)
+                label.set_lines(3)
+                label.set_ellipsize(Pango.EllipsizeMode.END)
+                box.pack_start(label, False, False, 0)
+        self.caption = Gtk.Revealer(halign=Gtk.Align.START, valign=Gtk.Align.END)
+        self.caption.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
+        self.caption.set_transition_duration(FADE)
+        self.caption.add(box)
+        self.add_overlay(self.caption)
+        self.caption.show_all()
+        self.set_overlay_pass_through(self.caption, True)       # a press on it brings the sign-in, as beside it
+        self.caption.set_reveal_child(self.stage == "clock")
 
     def set_battery(self, state):
         """state: (percent, charging, icon name), or None for no battery."""
@@ -1000,6 +1028,11 @@ class Screen(Gtk.Overlay):
         high = self.get_allocated_height()
         if high < 2:
             return GLib.SOURCE_REMOVE
+        if self.caption is not None:            # not under what is playing, on a narrow screen
+            room = self.get_allocated_width()
+            if self.playing:
+                room = (room - self.media.get_preferred_width()[1]) // 2 if self.media.get_visible() else 0
+            self.caption.set_visible(self.caption.get_child().get_preferred_width()[1] <= room)
         up = self.keyboard is not None and self.keyboard_on and self.stage == "card"
         below = self.keyboard.keys_height() + KEYBOARD_LIFT if up else KEYBOARD_LIFT
         portrait = PORTRAIT + 2 * Portrait.PAD

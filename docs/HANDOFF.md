@@ -4,8 +4,8 @@ This is the state of the project when it moved from the Claude Code cloud
 session that built it to the owner's local machine. Read this before changing
 anything.
 
-> **Going on (29 December 2026):** 2026.12.27 is the newest version (Notes with git, glass as on Windows 11). What it left open is at
-> the end of this file; nothing is half done on a branch.
+> **Going on (29 December 2026):** 2026.12.28 (the picture of the day, the Machines sign) is on its way: the last section of this
+> file says how far. Nothing else is half done on a branch.
 
 ## What was asked
 
@@ -5695,3 +5695,16 @@ Owner: Notes' sync must lose nothing. What was found and why it is as it is: **d
 - **Open, all low:** a picture that still lies readable in a notebook with a password, deleted on one computer and copied on another in the same moment (it is in git's history); a notebook's folder moved by hand while the other computer writes gives two with one id; a pull closes the text box in mid-typing; a notebook that `.gitignore` names stops syncing without a word; an older Notes that changes the password of a notebook in which two came together loses the keys of one (the release notes say: update every computer).
 - **Not tried:** a real power cut, a real slow server, the pen on real hardware while a pull comes in.
 - **The phone** has the same Notes: it needs this version before both write in one notebook.
+
+## Picture of the day, and Machines on the taskbar (2026-12-29, for KiteOS 2026.12.28: kite-shell 2.1.98, kite-daily-picture 1.0.0, kite-machines 1.1.5, kite-storage 1.3.24, kite-system 1.5.27)
+
+Owner: "wallpaper service like windows spotlight", chosen of several ways: "Bing daily picture, I build it on Bing's unofficial feed, off by default, licence unclear"; "add this as offer in store"; "when there is docker/vm running, I want machine icon in systray taskbar, when click show popup about status like in overview"; "I want processor and memory have graph in the background like in the machine overview".
+
+- **The extra kite-daily-picture** (not on the ISO, not in kite-desktop) has only the program that asks Bing's `HPImageArchive.aspx` and fetches; it changes no setting. The shell's part is `kiteshell/dailypicture.py` (when, and putting it up) over `dailystate.py` (files, which picture). It becomes desktop.json's wallpaper, so accent, lock screen and Mica follow.
+- **The licence is not clear:** Microsoft documents neither the feed nor a right to use it. Only pictures marked `wp` (Bing's own "may be a wallpaper") are taken, the credit is shown on the lock screen and in Settings, nothing is shipped or kept longer than the list. If Microsoft objects or ends it, withdraw the extra; the desktop does not need it.
+- **The person's own choice wins:** the wallpaper at switch-on is kept in state.json (`before`); any other one from then on, also before the first picture has come, switches it off (`Daily.another`).
+- **The Machines sign** (`machinestray.py`) reads `$XDG_RUNTIME_DIR/crun/<64 hex>` and `libvirt/qemu/run/<name>.xml`. The first was seen with real containers; the second is from libvirt's own layout and **was not tried with a real virtual machine**.
+- **Battery:** the picture: one shared check-in a day, one inotify watch, a program of one second (0.3 s of processor) and about half a megabyte; the theme for the new accent is made once more a day. Not in Battery saver. The sign: two inotify watches; the status program only while the pop-up is open, and it closes behind the lock screen. Measured on the owner's laptop, but not in watts.
+- **An audit by a second reader** found eleven things; mended: half a picture taken for a whole one (`fetch._read` compares with Content-Length now, for web apps too), today's picture clicked in Settings threw it away, a wallpaper chosen before the first picture was overwritten, a missing file after Restore, the Settings row when the extra comes while Settings runs, the sign after kite-machines was removed, the pop-up on a low screen.
+- **Open, low:** a paused container counts as running in the tooltip; a screen with a picture of its own does not show the picture of the day; a Docker Engine of root's is not seen; a new picture does not wait for the screen to be on.
+- **Not tried:** a metered network, a whole day on an installed computer, the tablet layout's status bar with the sign, a real virtual machine.

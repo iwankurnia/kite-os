@@ -51,6 +51,7 @@ MODULES += ("castui",)     # Cast to a wireless display: the `cast` action (Supe
 MODULES += ("netsignin",)  # a hotel's Wi-Fi: "wants you to sign in", and its page (2026-12-27); waits for NetworkManager
 MODULES += ("farewell",)   # switching off: the desktop fades into the start screen's picture (2026-12-27)
 MODULES += ("webapps",)    # web apps' checks for messages in the background (2026-12-27); nothing runs without one
+MODULES += ("dailypicture",)  # the picture of the day, with the extra kite-daily-picture (2026-12-29); nothing runs without it
 MODULES += ("project",)    # Super+P: how a second screen is used (2026-12-23); nothing runs until it is pressed
 FIRST = ("wallpaper", "panel")
 SEEN = ("wallpaper", "panel", "desktop", "notify")   # what the desktop looks like; the sign-in picture waits for them

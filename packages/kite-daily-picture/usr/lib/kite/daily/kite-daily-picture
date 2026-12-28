@@ -1,0 +1,66 @@
+#!/usr/bin/python3 -I
+"""Fetch Bing's photo of the day (the KiteOS extra kite-daily-picture). The
+desktop (kiteshell/dailypicture.py) runs it when it is time and puts the
+picture up itself; this program changes no setting.
+
+    kite-daily-picture look WxH ...         ask for the list, and fetch the picture that should be up (the
+                                            newest, or the older one that was asked for) for screens of
+                                            these sizes, unless it is there
+    kite-daily-picture get ID WxH ...       fetch that picture of the list
+
+It ends with 0 (done), 1 (it did not work: no network, not a list, a full
+disk), 2 (wrong words). What it found is in ~/.local/share/kite/daily
+(kiteshell/dailystate.py says what).
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import kitedaily  # noqa: E402
+from kitedaily import fetch, state  # noqa: E402
+
+
+def sizes(words):
+    out = []
+    for word in words:
+        wide, _x, high = word.partition("x")
+        if not (wide.isdigit() and high.isdigit() and int(wide) and int(high)):
+            raise ValueError(word)
+        out.append((int(wide), int(high)))
+    return out
+
+
+def look(width):
+    found = kitedaily.fetch_list()
+    if not found:
+        raise fetch.Failed(fetch.NOT_A_PAGE, "no wallpaper in the list")
+    state.write_feed(found, kitedaily.next_look(found, time.time()))
+    chosen = state.choose(found, state.read())
+    if chosen and not os.path.isfile(state.picture_path(chosen["id"])):
+        kitedaily.fetch_picture(chosen["id"], width)
+
+
+def main(argv):
+    os.umask(0o077)
+    try:
+        if argv[:1] == ["look"]:
+            look(kitedaily.width_for(sizes(argv[1:])))
+        elif argv[:1] == ["get"] and len(argv) > 1 and state.is_id(argv[1]):
+            kitedaily.fetch_picture(argv[1], kitedaily.width_for(sizes(argv[2:])))
+        else:
+            raise ValueError(" ".join(argv))
+    except ValueError:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    except fetch.Failed as e:
+        print("kite-daily-picture: %s %s" % (e.why, e.detail), file=sys.stderr)
+        return 1
+    except Exception as e:                  # noqa: BLE001 - OSError, GLib.Error: said, and tried again later
+        print("kite-daily-picture: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
