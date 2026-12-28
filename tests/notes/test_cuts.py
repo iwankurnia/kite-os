@@ -673,3 +673,24 @@ def test_a_password_taken_off_while_the_other_computer_writes(tmp):
         nb = model.open_notebook(os.path.join(folder, nb_id))
         nb.unlock("words")
         assert sorted(i["id"] for i in nb.page(pid)["items"]) == ["mine", "theirs"] and nb.title == "Shared"
+
+
+def test_the_persons_own_changes_are_not_taken_for_half_a_file(tmp):
+    """Notes was cut off just after a merge had come to its end: a file that somebody has made shorter meanwhile is not mended."""
+    _bare, a, b, nb_id = two_computers(tmp)
+    ga, gb = sync.Git(a), sync.Git(b)
+    write(a, "own.txt", "one\ntwo\n")
+    write(b, "theirs.txt", "three\nfour\n")
+    exchange((gb, b), (ga, a))
+    model.open_notebook(os.path.join(b, nb_id)).add_page()
+    exchange((gb, b))
+    old = ga.head()
+    ga._git(["pull", "-q", "--ff-only"])
+    for name, words in (("own.txt", "one\n"), ("theirs.txt", "three\n")):
+        write(a, name, words)
+    page, = [p for p in ga._changed(old, "HEAD") if "/pages/" in p]
+    os.truncate(page, 20)
+    write(a, ".git/" + sync.WORK, "%s %s\n" % (ga.head(), old))
+    assert ga.cut.finish() is None and not ga.cut.there()
+    assert read(a, "own.txt") == "one\n" and read(a, "theirs.txt") == "three\n"
+    assert model.read_json(page)["items"] == []

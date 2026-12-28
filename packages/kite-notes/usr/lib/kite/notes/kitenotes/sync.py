@@ -384,7 +384,7 @@ class Cut:
 
     def note(self, merging):
         """Says in .git that Notes changes something there, and which commit it
-        merges: that on the disk, before git writes the first file of it."""
+        merges into which: that on the disk, before git writes the first file."""
         if not merging:
             with contextlib.suppress(OSError):      # (a full disk: git will say so)
                 os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600))
@@ -471,13 +471,13 @@ class Cut:
                         os.unlink(before)
         try:
             with open(self.path, encoding="ascii") as f:
-                merging = f.read().strip()
+                merging, _space, onto = f.read().strip().partition(" ")
         except (OSError, ValueError):
-            merging = ""
+            merging = onto = ""
         if re.fullmatch("[0-9a-f]{40,64}", merging):
             before = self.git.head()
             with self.git.files:        # the window may be open and writing already
-                whole = self.end_merge(merging)
+                whole = self.end_merge(merging, onto)
             self.git._tell(self.git._changed(before, self.git.head()))
             if not whole:
                 return "Couldn't finish getting changes: is the disk full?"
@@ -500,11 +500,12 @@ class Cut:
             return ""
         return found if re.fullmatch("[0-9a-f]{40,64}", found) else ""
 
-    def end_merge(self, merging):
-        """The merge of MERGING that Notes began, and that did not come to its
-        end, is taken back: the next pull merges anew. (Never committed, even
-        when git shows no conflict any more: it may have been cut off while it
-        was being taken back.) False when that could not be done yet."""
+    def end_merge(self, merging, onto):
+        """The merge that Notes began of MERGING into ONTO ("none": a branch
+        without a commit), and that did not come to its end, is taken back: the
+        next pull merges anew. (Never committed, even when git shows no
+        conflict any more: it may have been cut off while it was being taken
+        back.) False when that could not be done yet."""
         git, there = self.git, self._head_of_merge()
         if there not in (None, "", merging):
             return True                 # one of the person's own by now
@@ -512,7 +513,7 @@ class Cut:
             git._git(["merge", "--abort"])
         if self._head_of_merge() is not None:
             self._leave_merge()
-        return self._head_of_merge() is None and self.mend_files(merging)
+        return self._head_of_merge() is None and self.mend_files(merging, onto)
 
     def _leave_merge(self):
         """As git's own --abort, which refuses once a file of the merge was
@@ -558,7 +559,7 @@ class Cut:
             return None
         return data if isinstance(data, dict) else None
 
-    def mend_files(self, merging):
+    def mend_files(self, merging, onto):
         """Git writes and deletes the files of a merge one by one, and does not
         wait for the disk: they can be there in part, cut short or empty.
         What is exactly the merge's own, or a beginning of it, is taken back,
@@ -570,12 +571,12 @@ class Cut:
         when something could not be put back. (No merge is under way any more
         as git sees it: it would lose what is in conflict.)"""
         git = self.git
-        head = git.head()
+        head, nothing = git.head(), git._out(["hash-object", "-t", "tree", "/dev/null"])
         done = bool(head) and git._git(["merge-base", "--is-ancestor", merging, "HEAD"])[0] == 0
         if done:                        # it had come to its end; only the disk may not have everything
-            new, old = "HEAD", "HEAD^1" if git._out(["rev-parse", "-q", "--verify", "HEAD^2"]) == merging else "HEAD"
+            new, old = "HEAD", nothing if onto == "none" else onto or "HEAD"
         else:
-            old = "HEAD" if head else git._out(["hash-object", "-t", "tree", "/dev/null"])
+            old = "HEAD" if head else nothing
             rc, new = 0, merging
             if head:
                 rc, new, _err = git._git(["merge-tree", "--write-tree", "--allow-unrelated-histories", "HEAD", merging])
@@ -590,9 +591,6 @@ class Cut:
             _mode, mode, was, blob, how = info.split()
             if how == "D" or mode.startswith("100"):
                 names[name] = (was, blob if how != "D" else None)
-        if done:
-            for name in filter(None, git._git(["ls-files", "-z", "-m"])[1].split("\0")):
-                names.setdefault(name, (None, git._out(["rev-parse", "-q", "--verify", ":" + name]) or None))
         whole, there = True, self._hashes([n for n in names if os.path.isfile(os.path.join(git.root, n))])
         for name, (was, blob) in names.items():
             path = os.path.join(git.root, name)
@@ -1049,7 +1047,7 @@ class Git:
             return {"ok": True, "changed": [], "error": None}
         merged = self._out(["rev-parse", ref + "^{commit}"])
         try:
-            with self._at_work(merged):
+            with self._at_work("%s %s" % (merged, old or "none")):
                 return self._merge_it(merged, old, url)
         except OSError as e:
             return self._fail("Couldn't merge: %s" % (e.strerror or e), changed=[])
@@ -1060,7 +1058,7 @@ class Git:
         if rc != 0 and not self._settle_deletions(merged):
             files = self._unmerged()
             twice = self._two_passwords(files)
-            if not self.cut.end_merge(merged):
+            if not self.cut.end_merge(merged, old or "none"):
                 self.unfinished = True  # (no room to put everything back: tried again first of all)
             if twice:
                 return self._fail("“%s” was given a new password on two computers. Remove the password on one of them, "
