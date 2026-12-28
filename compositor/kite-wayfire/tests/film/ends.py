@@ -554,31 +554,37 @@ def x_hides_and_is_back(s):
 
 X_DIALOG = """
 import sys
+import time
 from Xlib import X, Xatom, Xutil, display
 d = display.Display()
 root = d.screen().root
 
 
-def window(name, colour, w, h, over=None):
+def window(name, colour, w, h, over=None, there=True):
     v = root.create_window(0, 0, w, h, 0, X.CopyFromParent, background_pixel=colour, event_mask=X.ButtonPressMask | X.FocusChangeMask)
     v.set_wm_name(name)
     v.set_wm_class(name, name)
     v.change_property(d.intern_atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM, 32,
-                      [d.intern_atom("_NET_WM_WINDOW_TYPE_DIALOG" if over else "_NET_WM_WINDOW_TYPE_NORMAL")])
+                      [d.intern_atom("_NET_WM_WINDOW_TYPE_DIALOG" if over and "normal" not in sys.argv else "_NET_WM_WINDOW_TYPE_NORMAL")])
     if over:
         v.set_wm_transient_for(over)
         v.change_property(d.intern_atom("_NET_WM_STATE"), Xatom.ATOM, 32, [d.intern_atom("_NET_WM_STATE_MODAL")])
     v.set_wm_protocols([d.intern_atom("WM_DELETE_WINDOW"), d.intern_atom("WM_TAKE_FOCUS")])
     v.set_wm_hints(flags=Xutil.InputHint, input=1)
-    v.map()
+    if there:
+        v.map()
     d.sync()
     return v
 
 
-main = window("main", 0x3250c8, 800, 600)
+main = window("main", 0x3250c8, 800, 600, there="first" not in sys.argv)
 print("main", flush=True)
 sys.stdin.readline()
 dialog = window("ask", 0x28a03c, 300, 200, main)
+if "first" in sys.argv:                 # the dialog was first
+    time.sleep(0.5)
+    main.map()
+    d.sync()
 print("ask", flush=True)
 while True:
     e = d.next_event()
@@ -587,17 +593,18 @@ while True:
 """
 
 
-def x_dialog_stays_over(s):
+def x_dialog_stays_over(s, *first):
     """A window of another program comes and goes: an X11 program's own dialog is over its window as before, and hears clicks."""
     display = s.ipc.ask("stipc/get_xwayland_display")["display"]
-    x = subprocess.Popen([sys.executable, "-c", X_DIALOG], env=dict(os.environ, DISPLAY=display), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    x = subprocess.Popen([sys.executable, "-c", X_DIALOG, *first], env=dict(os.environ, DISPLAY=display), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     x.stdout.readline()
-    s.wait(lambda: s.view("main") is not None and s.view("main")["mapped"])
-    s.settle()
+    if "first" not in first:
+        s.wait(lambda: s.view("main") is not None and s.view("main")["mapped"])
+        s.settle()
     x.stdin.write("\n")
     x.stdin.flush()
     x.stdout.readline()
-    s.wait(lambda: s.view("ask") is not None and s.view("ask")["mapped"])
+    s.wait(lambda: s.view("ask") is not None and s.view("ask")["mapped"] and s.view("main") is not None and s.view("main")["mapped"])
     s.settle()
 
     def look(when):
@@ -634,6 +641,16 @@ def x_dialog_stays_over(s):
     x.wait()
     s.wait(lambda: s.view("main") is None)
     stands(s, "windows open as ever")
+
+
+def x_dialog_before_its_window(s):
+    """The same when the program shows the dialog first."""
+    x_dialog_stays_over(s, "first")
+
+
+def x_dialog_called_normal(s):
+    """The same when the program calls it a normal window as well, but a modal one (DBeaver, SWT)."""
+    x_dialog_stays_over(s, "normal", "first")
 
 
 def types_at_once(s):
@@ -820,4 +837,4 @@ def xwayland_dies_at_once(s):
     stands(s, "windows open as ever")
 
 
-ENDS = [closed_menu, menus_never_shown, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back, xwayland_goes_while_busy, xwayland_dies_at_once, x_dialog_stays_over]
+ENDS = [closed_menu, menus_never_shown, menu_in_a_menu, half_a_window, before_the_beginning, moved_before_the_beginning, each_others_parent, no_room, fill_the_other_screen, opening_as_the_screen_goes, the_other_screen_instead, a_pen_comes_near, locked_while_the_screen_goes, odd_requests, types_at_once, x_hides_and_is_back, xwayland_goes_while_busy, xwayland_dies_at_once, x_dialog_stays_over, x_dialog_before_its_window, x_dialog_called_normal]

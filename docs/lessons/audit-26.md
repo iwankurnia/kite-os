@@ -63,3 +63,22 @@ Not tried: a real sleep, real screens, a real network folder, the owner's laptop
 
 ## The scripts
 On the laptop that built it, `kite-os-wt/film/audit26/in`: `killgrid.py`, `fault.py` (with `site/sitecustomize.py`: faults at chosen lines), `sleep.py`, `other.py`, `two.py`, `sock.py`, `storm.py`, `xstorm.c`, `xend.py`, `ring2.py` (F1). `mut.py` beside them took the mends out.
+
+# What was done (28 December 2026, kite-shell 2.1.95, plug-ins 0.5.51, kite-wayfire +kite6, `claude/next-26`)
+
+| | Done | The test that fails without it |
+|---|---|---|
+| **F1** | Patch 40: the pointer is taken away before a screen is switched off and is there again for the others at once, for this one when it is lit. The theme is read again only when its name or size was changed. | `tests/film/busy.py`, `busy_in_the_dark`: 82 wake-ups/s in the dark before, and **the compositor of before (+kite6 of 264325b4) ended in it**, so it does end a session. Under 8 now; the sanitiser finds nothing |
+| **F2** | One that has asked for the lock, or has it, and is not seen after 6 s is asked whether it still answers; one that does not is ended (9 s in all), and the next comes without the pictures. One that answers has 25 s (Patience waits 20). No limit to the tries once the screen is locked, with 0.5 to 10 s between them. Ctrl+Alt+Delete works from the first moment on: a page that hangs is ended, in a pause the next one comes at once. | `test_recovery.py`: "unseen", "deaf", `..._brings_the_next_one_in_every_state`, `..._waits_for_the_compositor_is_not_ended` |
+| **F3** | "asked" on the pipe before `lock_lock()`; when a page dies between that and "held" the compositor is asked whether it is locked (`kite-cover/state`, new: `locked`). Locked: it is noted, and gone on with as if "held" had been said. No answer: the same without the note. Open: a few tries, then the notification. | "asked", `test_the_compositor_knows_...`, `test_and_when_it_is_open_it_is_said`, `test_the_compositor_says_whether_it_is_locked` |
+| **F4** | A watcher that ends without a word was killed: up to three, then the notification (`kiteshell/locking.py`). A page ends with its watcher (`PR_SET_PDEATHSIG`), so none hangs unwatched. kite-lock itself killed: kite-powerd and the shell start it again three times, then say so; kite-powerd also looks for a page that is missing when it starts. (Super+L's own process is the compositor's: killed itself, nobody hears of it.) | `test_a_killed_watcher_...`, `test_a_lock_screen_ends_with_its_watcher`, `test_locking.py` |
+| **F5** | Patch 41: six seconds after each start it is looked whether Xwayland lives or is listened for; else it is made anew on the same display, after longer times (up to 5 min) when it goes on dying. | `tests/film/ends.py`, `xwayland_dies_at_once` |
+| **F6** | `KERNEL_TYPES`: sysfs and eight others whose sizes say nothing | `test_files_of_the_kernel_...` |
+| **F7** | What the kernel leaves out is read by hand | `test_what_the_kernel_leaves_out_...` |
+| **F8** | The watcher without the lock waits for it in a thread | `test_two_watchers_at_the_same_moment`; 18 of 18 held on the desk |
+| **F9** | The hang check is asked for again after 2, 4, 8 ... 60 s while the compositor has no time; after one that hung the next is plain; the first has 15 s until the lock, the others 30 | `test_the_hang_check_is_asked_for_again_...`, "hangs locks" |
+| **F10** | Patch 43 (new). Two causes: SWT calls its dialog a normal window, and Wayfire gives a normal window no parent (a modal one has it now); and a window whose parent was not mapped yet had none for good. DBeaver's own first dialog lies over its window now, with the keyboard, in the desk. **The black corners of its menus are left.** | `x_dialog_called_normal` (21 of 22 checks failed on 264325b4), `x_dialog_before_its_window`, `x_dialog_stays_over` |
+
+**Found on the way:** a page killed while the desktop's picture (the fade) lay over it left that there for up to 2.3 s: locked, but the desktop to be seen, and a second kite-lock said "covered" (one of 26 rounds). The watcher takes it away now (`covered.uncover`), and nobody says "covered" while it is there.
+
+**Mends that no test held:** what `screen()` did between "locked" and the word to the watcher is a class of its own now (`covered.Seen`), tried with a clock and a compositor of the test's (`test_lock_covered.py`); the pictures are `pictures()`; the other six have a test each in `test_recovery.py`, `test_locking.py`, `test_busy_pointer.py`, `test_files_engine.py`.
