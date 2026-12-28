@@ -274,7 +274,7 @@ def _on_the_disk(paths):
                 os.close(fd)
         except (OSError, AttributeError):
             pass
-    model.names_on_disk(*paths, *sorted({os.path.dirname(p) for p in paths}))
+    model.on_the_disk(*paths, *sorted({os.path.dirname(p) for p in paths}))
 
 
 class Files:
@@ -380,7 +380,7 @@ class Cut:
                 os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600))
             return
         model.write_text(self.path, merging + "\n")
-        model.names_on_disk(self.git.gitdir)
+        model.on_the_disk(self.git.gitdir)
 
     def done(self):
         with contextlib.suppress(OSError):
@@ -452,6 +452,12 @@ class Cut:
                     os.unlink(lock)
         if not ours:
             return None
+        for folder in self.dirs:        # where the branch was before a merge: git refuses to begin one while it is cut short
+            before = os.path.join(folder, "ORIG_HEAD")
+            with contextlib.suppress(OSError):
+                with open(before, "rb") as f:
+                    if not re.fullmatch(rb"[0-9a-f]{40,64}\s*", f.read()):
+                        os.unlink(before)
         try:
             with open(self.path, encoding="ascii") as f:
                 merging = f.read().strip()
@@ -476,22 +482,21 @@ class Cut:
         """The commit that a merge under way merges; "" when its file was cut short, None without one."""
         try:
             with open(os.path.join(self.git.gitdir, "MERGE_HEAD"), encoding="ascii") as f:
-                return (f.read().split() or [""])[0]
+                found = (f.read().split() or [""])[0]
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
             return ""
+        return found if re.fullmatch("[0-9a-f]{40,64}", found) else ""
 
     def end_merge(self, merging):
-        """The merge of MERGING that Notes began: committed when git had all
-        of it, taken back otherwise (the next pull merges anew). False when
-        that could not be done yet."""
+        """The merge of MERGING that Notes began, and that did not come to its
+        end, is taken back: the next pull merges anew. (Never committed, even
+        when git shows no conflict any more: it may have been cut off while it
+        was being taken back.) False when that could not be done yet."""
         git, there = self.git, self._head_of_merge()
         if there not in (None, "", merging):
             return True                 # one of the person's own by now
-        if there == merging and (git._settle_deletions(merging) or not git._unmerged() and git._git(
-                ["commit", "-q", "--no-verify", "--no-edit"], config=git._identity_config())[0] == 0):
-            return self.mend_files(merging)
         if there == merging:
             git._git(["merge", "--abort"])
         if self._head_of_merge() is not None:
@@ -519,6 +524,7 @@ class Cut:
     def _back(self, name, rev="HEAD"):
         """NAME as it was before the merge: gone when the merge had brought it."""
         git = self.git
+        git._git(["--literal-pathspecs", "reset", "-q", "--", name])
         if git._git(["--literal-pathspecs", "checkout", "-q", rev, "--", name])[0] == 0:
             return True
         if git._git(["cat-file", "-e", "%s:%s" % (rev, name)])[0] == 0:
@@ -542,15 +548,16 @@ class Cut:
         return data if isinstance(data, dict) else None
 
     def mend_files(self, merging):
-        """Git writes the files of a merge in their place one by one, and does
-        not wait for the disk: they can be there in part, cut short or empty.
-        In the notebooks what is whole stays (it is saved like anything else,
-        and may have been written on since), and what is not is put back.
-        Elsewhere all of it is taken back, or git would refuse every merge from
-        then on for the "changes not committed"; what is not exactly the
-        merge's own stays. False when something could not be put back. (No
-        merge is under way any more, as git sees it: it would lose what is
-        in conflict.)"""
+        """Git writes and deletes the files of a merge one by one, and does not
+        wait for the disk: they can be there in part, cut short or empty.
+        What is exactly the merge's own, or a beginning of it, is taken back,
+        also what it had deleted; the next merge brings all of it again. (Left
+        there it would count as done here, or as "changes not committed", for
+        which git refuses every merge from then on.) What was written since
+        stays, and so does a page merged from both, as it is whole. After a
+        merge that had come to its end the files are made whole instead. False
+        when something could not be put back. (No merge is under way any more
+        as git sees it: it would lose what is in conflict.)"""
         git = self.git
         head = git.head()
         done = bool(head) and git._git(["merge-base", "--is-ancestor", merging, "HEAD"])[0] == 0
@@ -563,51 +570,39 @@ class Cut:
         rc, out, _err = git._git(["diff-tree", "-r", "-z", "--no-renames", old, new]) if new else (1, "", "")
         parts, names = out.split("\0") if rc == 0 else [], {}
         for info, name in zip(parts[::2], parts[1::2]):
-            _mode, mode, _was, blob, _how = info.split()
-            if mode.startswith("100"):
-                names[name] = blob
+            _mode, mode, was, blob, how = info.split()
+            if how == "D" or mode.startswith("100"):
+                names[name] = (was, blob if how != "D" else None)
         if done:
             for name in filter(None, git._git(["ls-files", "-z", "-m"])[1].split("\0")):
-                blob = git._out(["rev-parse", "-q", "--verify", ":" + name])
-                if blob:
-                    names.setdefault(name, blob)
-        whole, elsewhere = True, []
-        for name, blob in names.items():
+                names.setdefault(name, (None, git._out(["rev-parse", "-q", "--verify", ":" + name]) or None))
+        whole, there = True, self._hashes([n for n in names if os.path.isfile(os.path.join(git.root, n))])
+        for name, (was, blob) in names.items():
             path = os.path.join(git.root, name)
-            if not os.path.isfile(path) or os.path.islink(path):
-                if done and _notes_kind(name) == "page" and self._listed(path) and not os.path.lexists(path):
-                    whole = self._back(name) and whole
-                continue
-            if self._ours(name, merging):
-                if self._cut_short(path, name, blob):
-                    whole = self._back(name) and whole
-            elif done:
-                if self._part_of(path, blob):
-                    whole = self._back(name) and whole
-            else:
-                elsewhere.append((name, blob))
-        for at in range(0, len(elsewhere), 200):
-            some = elsewhere[at:at + 200]
-            now = git._git(["hash-object", "--"] + [n for n, _b in some])[1].split()
-            now = now if len(now) == len(some) else [None] * len(some)
-            for (name, blob), there in zip(some, now):
-                if there == blob or self._part_of(os.path.join(git.root, name), blob):
-                    git._git(["--literal-pathspecs", "reset", "-q", "--", name])
-                    whole = self._back(name) and whole
+            if not os.path.lexists(path):
+                back = blob is None and not done or done and _notes_kind(name) == "page" and self._listed(path)
+            elif blob is None or name not in there or os.path.islink(path) or there[name] == (blob if done else was):
+                back = False            # as it should be, or not for us
+            else:                       # (Notes itself never writes half a file)
+                back = there[name] == blob or self._part_of(path, blob) or \
+                    _notes_kind(name) and self._read(path) is None and self._ours(name, merging)
+            if back:
+                whole = self._back(name) and whole
         return whole
+
+    def _hashes(self, names):
+        """{name: what git would call the file there now}"""
+        out = {}
+        for at in range(0, len(names), 200):
+            some = names[at:at + 200]
+            found = self.git._git(["hash-object", "--"] + some)[1].split()
+            out.update(zip(some, found if len(found) == len(some) else [""] * len(some)))
+        return out
 
     def _ours(self, name, merging):
         """A file of a notebook (by what git has of it, as the one on the disk may be cut short)?"""
-        folder = os.path.dirname(os.path.dirname(name)) if _notes_kind(name) != "notebook" else os.path.dirname(name)
-        if _notes_kind(name) is None:
-            return os.path.basename(os.path.dirname(name)) == "assets" and self.git._our_notebook(folder)
         found = [d for d in (self.git._blob_json("%s:%s" % (rev, name)) for rev in ("HEAD", merging)) if d]
         return any(d.get("kind") == model.KIND or isinstance(d.get("items"), list) and "format" in d for d in found)
-
-    def _cut_short(self, path, name, blob):
-        if _notes_kind(name):
-            return self._read(path) is None     # Notes itself never writes half a one
-        return self._part_of(path, blob)        # (a picture is named by what is in it and never changes)
 
     def _part_of(self, path, blob):
         """The file is only a beginning of BLOB (nothing at all, too), the rest missing or empty."""

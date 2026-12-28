@@ -144,12 +144,12 @@ def write_text(path, text, seen=ANYTHING):
     return mark(path)
 
 
-def names_on_disk(*folders):
-    """The names of files written before are on the disk, before something
+def on_the_disk(*paths):
+    """Files, or the names in a folder, are on the disk itself before something
     follows that counts on them (a password's settings before what only they open)."""
-    for folder in folders:
+    for path in paths:
         try:
-            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
         except OSError:
             continue
         try:
@@ -378,7 +378,7 @@ class Notebook:
             renamed = self._store_files(files)
             self._rename_in(pages, renamed)
             self._write_pages(pages)
-            names_on_disk(os.path.join(self.path, "assets"), os.path.join(self.path, "pages"))
+            on_the_disk(os.path.join(self.path, "assets"), os.path.join(self.path, "pages"))
         finally:
             self._plain_on_purpose = False
         self.data.pop("encryption", None)
@@ -446,13 +446,13 @@ class Notebook:
     def _save_settings(self):
         """notebook.json with a new password's settings: on the disk before any
         page that only they can open."""
-        names_on_disk(os.path.join(self.path, "assets"))
+        on_the_disk(os.path.join(self.path, "assets"))
         self.save_notebook()
-        names_on_disk(self.path)
+        on_the_disk(self.path)
 
     def _drop(self, renamed):
         if renamed:
-            names_on_disk(self.path, os.path.join(self.path, "pages"))
+            on_the_disk(self.path, os.path.join(self.path, "pages"))
         for old in renamed:
             try:
                 os.unlink(self.asset_path(old))
