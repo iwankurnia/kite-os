@@ -15,7 +15,10 @@
 # of packages in the workflow changes. `docker rmi kite-tests` takes it away.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-engine=$(command -v docker || command -v podman) || { echo "no docker or podman" >&2; exit 1; }
+# The first that answers: KiteOS Machines brings docker's command without its daemon, for Podman's socket.
+engine=
+for e in docker podman; do "$e" info >/dev/null 2>&1 && engine=$(command -v "$e") && break; done
+[ -n "$engine" ] || { echo "no docker or podman that answers" >&2; exit 1; }
 packages=$(sed -n '/name: Install test tools/,/uses: actions\/checkout/p' .github/workflows/build-iso.yml |
            sed '1,/--no-install-recommends/{s/.*--no-install-recommends//;t;d};/uses:/d' | tr -d '\\\n')
 tag=kite-tests:$(printf '%s' "$packages" | sha256sum | cut -c1-12)

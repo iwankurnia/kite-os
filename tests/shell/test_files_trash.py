@@ -351,3 +351,17 @@ def test_what_cannot_go_back_to_another_drive_stays_whole_in_the_trash(two_drive
     monkeypatch.setattr(trash.engine.Job, "_copy_file", stop)
     assert trash.restore(it, cancel=stopped) is None
     assert os.listdir(other) == [] and sorted(os.listdir(it.path)) == ["notes.txt", "report.pdf"]
+
+
+def test_put_back_after_a_cut_and_with_a_long_name(two_drives):
+    other, item = two_drives
+    it = item("Docs/report.pdf")
+    left = trash.engine.temp_name(other, "report.pdf")
+    write(os.path.join(left, "report.pdf"), b"ha")
+    os.utime(left, (1, 1))
+    young = trash.engine.temp_name(other, "report.pdf")         # (another window puts it back just now)
+    os.mkdir(young)
+    assert trash.restore(it) == it.original and sorted(os.listdir(other)) == sorted([os.path.basename(young), "report.pdf"])
+    name = "\U0001f600" * 61
+    it = item("Docs/notes.txt", name)
+    assert trash.restore(it) == os.path.join(other, name) and os.path.exists(it.original)

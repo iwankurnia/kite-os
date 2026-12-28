@@ -47,6 +47,17 @@ def wait_for(cond, seconds=15):
     return False
 
 
+def all_sent():
+    """Everything saved is on the server ("Synced" stands there from the time before until git has begun)."""
+    return not git("status", "--porcelain", cwd=MINE) and git("rev-parse", "HEAD", cwd=MINE) == git("rev-parse", "main", cwd=BARE)
+
+
+def entries(widget):
+    if isinstance(widget, Gtk.Entry):
+        return [widget]
+    return [e for child in (widget.get_children() if isinstance(widget, Gtk.Container) else ()) for e in entries(child)]
+
+
 def setup():
     os.makedirs(ROOT, exist_ok=True)
     git("init", "--bare", "-b", "main", BARE)
@@ -105,7 +116,7 @@ def scenario(win):
         check("Sync now brings the other computer's stroke onto the open page", ok)
         check("...and the stroke written here meanwhile is still there",
               any(i["id"] == unsaved for i in win.nb.page(pid)["items"]))
-        wait_for(lambda: win.sync_status.get("state") == "pushed", 20)
+        wait_for(all_sent, 20)
         pump(500)
         subprocess.run(["grim", os.path.join(OUT, "20-synced.png")])
         git("pull", cwd=OTHER)
@@ -117,7 +128,7 @@ def scenario(win):
         win.keys[enb.id] = enb.codec.key
         win.syncer.saved([enb.path], "Notes: new")
         win.open_notebook(model.open_notebook(enb.path))
-        wait_for(lambda: win.sync_status.get("state") == "pushed", 20)
+        wait_for(all_sent, 20)
         epid = win.nb.page_ids[0]
         git("pull", cwd=OTHER)
         o = model.open_notebook(os.path.join(OTHER, enb.id))
@@ -126,7 +137,7 @@ def scenario(win):
         git("add", "-A", cwd=OTHER)
         git("commit", "-m", "new password", cwd=OTHER)
         git("push", cwd=OTHER)
-        asked = []
+        asked, real_ask = [], dialogs.ask_password
         dialogs.ask_password = lambda parent, title, error=None: (asked.append(title), "second-pass")[1]
         win.sync_now()
         check("a password changed on the other computer is asked for here",
@@ -140,12 +151,72 @@ def scenario(win):
         c._end("pointer", x2 + 180, y2 + 90)
         written = win.nb.page(epid)["items"][-1]["id"]
         win.sync_now()
-        wait_for(lambda: win.sync_status.get("state") == "pushed", 20)
+        wait_for(all_sent, 20)
         git("pull", cwd=OTHER)
         o2 = model.open_notebook(os.path.join(OTHER, enb.id))
         o2.unlock("second-pass")
         check("what was written here after the change opens on the other computer with the new password",
               any(i["id"] == written and "points" in i for i in o2.page(epid)["items"]))
+        # both computers give one notebook a password of their own: the question, its two dialogs, and one password afterwards
+        dialogs.ask_password = real_ask
+        two = model.create(win.folder, "Holiday plans")
+        win.syncer.saved([two.path], "Notes: new")
+        win.show_library()
+        win.sync_now()
+        wait_for(all_sent, 20)
+        git("pull", cwd=OTHER)
+        o = model.open_notebook(os.path.join(OTHER, two.id))
+        o.encrypt("their-pass")
+        git("add", "-A", cwd=OTHER)
+        git("commit", "-m", "password there", cwd=OTHER)
+        git("push", cwd=OTHER)
+        here = model.open_notebook(two.path)
+        win.keys[two.id] = here.encrypt("mine-pass")
+        steps, shown = [], []
+
+        def answer():
+            """Whatever dialog is open: its picture, then what somebody would do."""
+            for dialog in Gtk.Window.list_toplevels():
+                if isinstance(dialog, Gtk.Dialog) and dialog.get_visible() and dialog not in steps:
+                    if dialog not in shown:         # (its picture a moment later: it is on the screen then)
+                        shown.append(dialog)
+                        break
+                    steps.append(dialog)
+                    import cairo
+                    size = dialog.get_allocated_width(), dialog.get_allocated_height()
+                    picture = cairo.ImageSurface(cairo.FORMAT_ARGB32, *size)
+                    dialog.draw(cairo.Context(picture))
+                    picture.write_to_png(os.path.join(OUT, "2%d-two-passwords.png" % len(steps)))
+                    for entry in entries(dialog):
+                        entry.set_text("their-pass")
+                    dialog.response(Gtk.ResponseType.OK)
+                    break
+            return len(steps) < 2
+        GLib.timeout_add(700, answer)
+        win.sync_now()
+        check("a second password is asked for, the other computer's", wait_for(lambda: len(steps) == 2 and all_sent(), 30))
+        git("pull", cwd=OTHER)
+        o = model.open_notebook(os.path.join(OTHER, two.id))
+        o.unlock("their-pass")
+        check("afterwards one password opens it on both", o.title == "Holiday plans" and not win.sync_status.get("passwords"))
+        # and one that is put off, and pictures that the repository leaves out: what the line says
+        with open(os.path.join(MINE, ".gitignore"), "w", encoding="ascii") as f:
+            f.write("*.png\n")
+        plain = model.create(win.folder, "Pictures")
+        plain.add_asset(b"a picture", "png")
+        win.syncer.saved([plain.path], "Notes: new")
+        check("the line says what is not synced", wait_for(lambda: "1 picture or PDF is not synced" in win.sync_line.get_text(), 20))
+        pump(1000)
+        subprocess.run(["grim", os.path.join(OUT, "23-left-out.png")])
+        os.unlink(os.path.join(MINE, ".gitignore"))
+        plain.add_asset(b"another", "png")
+        win.syncer.saved([plain.path], "Notes: new")
+        wait_for(all_sent, 20)
+        win.syncer.notify = lambda _status: None
+        win._sync_notify(dict(win.sync_status, state="error", error="Not synced: Reports/budget 2026.ods, Reports/old budget.ods and "
+                              "own.txt have changes that are not committed in git", passwords=None, changed=[]))
+        pump(1000)
+        subprocess.run(["grim", os.path.join(OUT, "24-a-long-line.png")])
         status = git("status", "--porcelain", cwd=MINE)
         check("no conflict and nothing left over in the folder", "UU" not in status and ".kite-notes-" not in status)
     except Exception:

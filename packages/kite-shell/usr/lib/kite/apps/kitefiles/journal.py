@@ -462,7 +462,7 @@ def clean(entry):
                     gone += 1
             except OSError:
                 pass
-    drop(entry.dest, tops | {n[:60] for n in tops})
+    drop(entry.dest, tops | {n[:45] for n in tops} | {n[:60] for n in tops})
     for top in tops:
         made = os.path.join(entry.dest, top)
         if os.path.isdir(made) and not os.path.islink(made):

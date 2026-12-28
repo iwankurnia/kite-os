@@ -5,11 +5,17 @@ Saving: a page is written to disk SAVE_MS after the last change to it (and
 at once when the notebook or the window closes). When the notes folder is in
 a git repository, every save is a commit and the push follows 30 s after the
 last save (kitenotes.sync); nothing else runs in the background.
+
+Whatever writes to a notebook's files goes through _with_news(): no merge of
+git's comes in between, and what one brought a moment before is taken first.
+Written over, the other computer's new pages and strokes would be gone, or the
+password it has put on, without which nobody opens what it has encrypted.
 """
 import copy
 import os
+import shutil
 
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 import kitetime
 import kiteui
@@ -18,6 +24,7 @@ from . import canvas as canvas_mod
 from . import dialogs, edit, model, prefs as prefs_mod, render, search, sync
 
 SAVE_MS = 1500
+TURN_MS = 200                   # a save that is due while git merges looks again after this
 THUMB_W = 116
 COVER_W = 148
 
@@ -50,8 +57,10 @@ class NotesWindow(kiteui.Window):
         self.save_error = ""            # why the last save failed
         self.dirty_nb = False
         self.save_source = 0
-        self.saved_items = {}           # page id -> items as last written (the base of an in-memory merge)
-        self.saved_nb = None
+        self.asking = False             # for a password that was changed on another computer
+        self.to_seal = False            # something of a notebook with a password is readable on the disk: the next save seals it
+        self.offered = set()            # notebooks with two passwords that the person has been told of
+        self.files = sync.Files(None)   # held while files of a notebook are looked at and written: no merge of git's comes in between
         self.thumbs = {}                # page id -> (version, surface)
         self.cover_pictures = {}        # notebook folder -> (stamp, picture of its first page): drawn once, not at each scroll
         self.cover_queue = []           # the ones still to draw
@@ -206,14 +215,102 @@ class NotesWindow(kiteui.Window):
                        % (self._short(self.folder_gone), self._short(self.folder)), error=True)
         return False
 
-    def _try(self, words, work):
+    def _try(self, words, work, nb=None):
         """WORK() writes to the notes folder: a full or missing disk is told, not
-        lost in the log. Returns (done, what WORK returned)."""
+        lost in the log. NB: the notebook it changes, when that is not the open
+        one: read again first. Returns (done, what WORK returned)."""
+        def fresh():
+            if nb is not None and nb is not self.nb:
+                nb.reload()             # a pull may have come in while a dialog was open
+                if nb.locked:
+                    raise ValueError("Its password was changed on another computer meanwhile. Open it with the new one first.")
+            return work()
         try:
-            return True, work()
+            return self._with_news(fresh)
         except (OSError, ValueError) as e:
             kiteui.message(self, words, getattr(e, "strerror", None) or str(e), error=True)
             return False, None
+
+    def _with_news(self, work, pages=None):
+        """WORK() writes files of the open notebook (or of another one): every
+        change that a pull or another program made in them is taken before, and
+        none comes in between. PAGES: the only ones it writes. (False, None)
+        when the notebook was closed meanwhile (_key_after_pull)."""
+        nb, before = self.nb, None
+        for more in (4, 3, 2, 1, 0):
+            if not self._news_first(pages) or self.asking:
+                return False, None
+            with self.files:
+                news = self._news(pages)
+                if news and news != before and more:
+                    before = news       # (the same again: it cannot be read, and stays as _news_first left it)
+                    continue
+                try:
+                    self._whole_again()
+                    return True, work()
+                except model.Changed:   # another program, which does not wait its turn
+                    if not more or self.nb is not nb:
+                        raise
+        return False, None
+
+    def _whole_again(self):
+        """The open notebook was deleted on another computer, and somebody goes
+        on in it here: all of it comes back, not only what is written now. Its
+        pages are in memory, the rest is in git. It gets its name when it is whole."""
+        nb = self.nb
+        if nb is None or not nb.own_mark or os.path.exists(nb.own_path):
+            return
+        path, there = nb.path, os.path.join(os.path.dirname(nb.path), ".kite-notes-back-" + nb.id)
+        shutil.rmtree(there, ignore_errors=True)
+        os.makedirs(there)
+        try:
+            if self.syncer:
+                self.syncer.git.bring_back(path, there)
+            nb.path = there
+            for pid in nb.page_ids:
+                if pid in nb.pages and pid not in nb.damaged:
+                    nb.marks[pid] = model.mark(nb.page_path(pid))
+                    nb.save_page(pid)
+            nb.own_mark = model.mark(nb.own_path)
+            nb.save_notebook()
+            nb.path = path
+            try:
+                os.rename(there, path)
+            except OSError:             # (something of the person's is still in that folder)
+                for top, _dirs, files in sorted(os.walk(there), reverse=True):      # notebook.json last
+                    for name in files:
+                        full = os.path.join(path, os.path.relpath(os.path.join(top, name), there))
+                        os.makedirs(os.path.dirname(full), exist_ok=True)
+                        os.replace(os.path.join(top, name), full)
+        finally:
+            nb.path = path
+            shutil.rmtree(there, ignore_errors=True)
+        nb.own_mark = model.mark(nb.own_path)
+        nb.marks = {p: model.mark(nb.page_path(p)) for p in nb.pages}
+
+    def _news(self, pages=None):
+        """[(file, its mark)] of the open notebook's files that are not as they are known here."""
+        nb, news = self.nb, []
+        if nb is None:
+            return news
+        known = [(nb.own_path, nb.own_mark)]
+        known += [(nb.page_path(pid), nb.marks.get(pid)) for pid in (nb.pages if pages is None else pages) if pid in nb.pages]
+        for path, mark in known:
+            there = model.mark(path)
+            if there is not None and there != mark:
+                news.append((path, there))
+        return news
+
+    def _news_first(self, pages=None):
+        """What came is taken; False when the notebook was closed for it."""
+        nb, before = self.nb, None
+        for _again in range(3):         # (more may have come while the new password was asked for)
+            news = self._news(pages) if self.nb is nb and not self.asking else None
+            if not news or news == before:
+                break
+            before = news
+            self._take_news()
+        return self.nb is nb
 
     # ================================================================ library
     def _library_side(self):
@@ -612,15 +709,19 @@ class NotesWindow(kiteui.Window):
             return
         if not self.close_notebook():
             return
-        try:
-            nb.reload()
-        except (OSError, ValueError):
+        there = self._read_all(nb)
+        if not there or nb.damaged:
+            with self.files:            # git may have been writing one of its files just then
+                there = self._read_all(nb)
+        # (its password may have been changed on another computer while the old one was typed)
+        if not there or nb.locked and not self.unlocked(nb):
             self.fill_library()
             return
+        nb.sweep()
         self.nb = nb
-        self.saved_nb = copy.deepcopy(nb.data)
-        # every page as read now: the base a later save compares the file with
-        self.saved_items = {pid: list(nb.page(pid)["items"]) for pid in nb.page_ids}
+        for pid in nb.page_ids:
+            nb.page(pid)
+        self._look_for_readable()
         self.thumbs = {}
         self.prefs["last"] = nb.id
         self._save_prefs()
@@ -638,6 +739,23 @@ class NotesWindow(kiteui.Window):
             self.syncer.pull()
         self.canvas.area.grab_focus()
         self._tell_damaged(nb)
+
+    def _look_for_readable(self):
+        """Another computer, or an older Notes, may have left something in clear in a notebook that has a password."""
+        if self.nb.look_for_readable():
+            self.to_seal = self.dirty_nb = True
+            self._schedule_save()
+
+    @staticmethod
+    def _read_all(nb):
+        """NB and every page as they are now: what a later save compares its files with. False when its list of pages cannot be read."""
+        try:
+            nb.reload()
+        except (OSError, ValueError):
+            return False
+        for pid in nb.page_ids if not nb.locked else ():
+            nb.page(pid)
+        return True
 
     def _tell_damaged(self, nb):
         numbers = [str(n) for n, pid in enumerate(nb.page_ids, 1) if pid in nb.damaged]
@@ -658,7 +776,10 @@ class NotesWindow(kiteui.Window):
         if not self.nb:
             return True
         self.canvas.finish_text()
-        if not self.save_now(tell=False):
+        saved = self.save_now(tell=False)
+        if not self.nb:                 # a password changed elsewhere was not given: it is closed already
+            return True
+        if not saved:
             if not kiteui.confirm(self, "“%s” couldn't be saved" % self.nb.title,
                                   "%s\n\nIf you close it now, what you wrote since it was last saved is lost."
                                   % self.save_error, ok="Close without saving", cancel="Keep it open",
@@ -859,6 +980,8 @@ class NotesWindow(kiteui.Window):
                 row.area.queue_draw()
 
     def _pages_changed(self, current=None):
+        if not self.nb:
+            return
         self.dirty_nb = False           # Notebook methods write notebook.json themselves
         self._fill_pages()
         self.canvas.pages_changed()
@@ -870,20 +993,22 @@ class NotesWindow(kiteui.Window):
         if not self.nb:
             return
         self.save_now()
+        if not self.nb:
+            return
         after = after or self.canvas.current or (self.nb.page_ids[-1] if self.nb.page_ids else None)
         pattern = self.nb.page(after).get("pattern") if after else None
         done, pid = self._try("Couldn't add a page", lambda: self.nb.add_page(after=after, pattern=pattern))
         if not done:
             return
-        self.saved_items[pid] = []
         self._pages_changed(pid)
 
     def duplicate_page(self, pid):
         self.save_now()
+        if not self.nb:
+            return
         done, new = self._try("Couldn't duplicate the page", lambda: self.nb.duplicate_page(pid))
         if not done:
             return
-        self.saved_items[new] = list(self.nb.page(new)["items"])
         self._pages_changed(new)
 
     def move_page(self, pid, index):
@@ -895,20 +1020,30 @@ class NotesWindow(kiteui.Window):
         if not kiteui.confirm(self, "Delete page %d?" % number, "Everything on it goes too. "
                               "This can't be undone.", ok="Delete", destructive=True):
             return
+        if not self.nb or not self._try("Couldn't delete the page", lambda: self.nb.delete_page(pid))[0]:
+            return
         self.dirty.discard(pid)
-        self._try("Couldn't save the notebook without that page", lambda: self.nb.delete_page(pid))
         self.canvas.forget_history(pid)
         self.thumbs.pop(pid, None)
         self._pages_changed()
 
     def set_page_pattern(self, pid, pattern):
-        page = self.nb.page(pid)
-        if pattern:
+        def save():
+            page = self.nb.page(pid)    # (now, and not before: a pull may just have changed it)
+            was = page.get("pattern")
             page["pattern"] = pattern
-        else:
-            page.pop("pattern", None)
-        self._try("Couldn't save the page's paper", lambda: self.nb.save_page(pid))
-        self.saved_items[pid] = list(page["items"])
+            if not pattern:
+                del page["pattern"]
+            try:
+                self._write_page(pid)
+            except (OSError, ValueError):
+                page["pattern"] = was
+                if not was:
+                    del page["pattern"]
+                raise
+        if not self._try("Couldn't save the page's paper", save)[0]:
+            return
+        self.dirty.discard(pid)
         self.canvas.page_changed(pid)
         self.thumbs.pop(pid, None)
         self._pages_changed(pid)
@@ -921,6 +1056,12 @@ class NotesWindow(kiteui.Window):
 
     def _save_due(self):
         self.save_source = 0
+        if self.asking:                 # the answer saves
+            return False
+        if not self.files.take(wait=False):     # git merges just now: the pen does not stop for it
+            self.save_source = GLib.timeout_add(TURN_MS, self._save_due)
+            return False
+        self.files.leave()
         self.save_now()
         return False
 
@@ -930,53 +1071,60 @@ class NotesWindow(kiteui.Window):
         if self.save_source:
             GLib.source_remove(self.save_source)
             self.save_source = 0
-        nb = self.nb
         self._refresh_thumbs()
-        if not nb or not (self.dirty or self.dirty_nb):
+        if not self.nb or not (self.dirty or self.dirty_nb):
             return True
-        written = False
-        for pid in list(self.dirty):
-            if pid in nb.page_ids:
-                try:
-                    self._merge_disk_first(pid)
-                    nb.save_page(pid)
-                    self.saved_items[pid] = list(nb.page(pid)["items"])
-                    written = True
-                except (OSError, ValueError) as e:
-                    return self._save_failed(e, tell)
-        self.dirty.clear()
+        if self.asking:                 # signing out while it is asked for the new password
+            return self._save_with_the_old_key()
         try:
-            nb.save_notebook()
-            self.saved_nb = copy.deepcopy(nb.data)
+            _done, written = self._with_news(self._write_waiting, None if self.to_seal else self.dirty)
         except (OSError, ValueError) as e:
             self.dirty_nb = True
             return self._save_failed(e, tell)
-        self.dirty_nb = False
         if written:
-            self._committed([nb.path])
+            self._committed([self.nb.path])
         return True
 
-    def _merge_disk_first(self, pid):
-        """Before a page is written: if the file changed since this window
-        last wrote or read it (a pull merged the other computer's strokes in
-        and its news has not reached the window yet), merge it with what is
-        in memory instead of writing over it."""
+    def _write_waiting(self):
+        """The pages written on and notebook.json (inside _with_news): whether any page was."""
+        nb, written = self.nb, False
+        for pid in nb.page_ids:         # a page whose file has gone, and it is whole here
+            if pid in nb.pages and nb.marks.get(pid) and pid not in nb.damaged and not os.path.exists(nb.page_path(pid)):
+                self.dirty.add(pid)
+        for pid in list(self.dirty):
+            if pid in nb.page_ids:
+                self._write_page(pid)
+                written = True
+        if self.to_seal and nb.encrypted and not nb.locked:
+            nb.seal_rest()
+            written = True
+        self.to_seal = False
+        self._aside(nb.own_path, nb.own_mark, lambda: model.clean_notebook(model.read_json(nb.own_path)))
+        nb.save_notebook()
+        self.dirty.clear()
+        self.dirty_nb = False
+        return written
+
+    def _write_page(self, pid):
+        self._page_aside(pid)
+        self.nb.save_page(pid)
+
+    def _page_aside(self, pid):
         nb = self.nb
-        base = self.saved_items.get(pid)
-        if base is None or not os.path.exists(nb.page_path(pid)):
+        if pid in nb.pages and pid not in nb.damaged:
+            self._aside(nb.page_path(pid), nb.marks.get(pid), lambda: nb.read_page(pid))
+
+    @staticmethod
+    def _aside(path, known, read):
+        """What is whole here is written anew when its file was damaged meanwhile; that one is kept beside it."""
+        if model.mark(path) in (None, known):
             return
         try:
-            disk = nb.read_page(pid)
-        except model.DamagedPage:
-            print("kite-notes: %s was damaged; it is kept as %s" % (nb.page_path(pid), nb.set_aside(pid)))
-            return                      # the page is whole here: it is written anew
-        if [i.get("id") for i in disk["items"]] == [i.get("id") for i in base] and disk["items"] == base:
-            return
-        merged = model.merge_page({"id": pid, "items": base}, nb.page(pid), disk)
-        nb.pages[pid] = merged
-        self.saved_items[pid] = list(disk["items"])
-        self.canvas.page_changed(pid)
-        self.canvas.forget_history(pid)
+            read()
+        except ValueError:
+            print("kite-notes: %s was damaged; it is kept as %s" % (path, model.set_aside(path)))
+        else:
+            raise model.Changed(path)
 
     def _save_failed(self, error, tell=True):
         self.save_error = getattr(error, "strerror", None) or str(error)
@@ -1528,22 +1676,19 @@ class NotesWindow(kiteui.Window):
         answer = dialogs.notebook_dialog(self, nb)
         if not answer:
             return
-        if nb is self.nb:
-            if not self.save_now():
-                return
-        else:
-            # a pull may have landed while the dialog was open
-            if not self._try("Couldn't read the notebook", nb.reload)[0]:
-                return
-        nb.set_title(answer["title"])
-        nb.data["paper"] = answer["paper"]
-        nb.data["cover"] = answer["cover"]
-        if not self._try("Couldn't save the notebook", nb.save_notebook)[0]:
+        if nb is self.nb and not self.save_now():
+            return
+
+        def save():                     # (what is changed before it, a pull's news may take away)
+            nb.set_title(answer["title"])
+            nb.data["paper"] = answer["paper"]
+            nb.data["cover"] = answer["cover"]
+            nb.save_notebook()
+        if not self._try("Couldn't save the notebook", save, nb)[0]:
             return
         if self.syncer:
             self.syncer.saved([nb.path], self._message_for(nb, "paper"))
         if nb is self.nb:
-            self.saved_nb = copy.deepcopy(nb.data)
             self.set_title(nb.title)
             self.thumbs.clear()
             self.canvas.cache.clear()
@@ -1561,13 +1706,11 @@ class NotesWindow(kiteui.Window):
         if nb is self.nb and not self.save_now():
             return
         if not self._try("Couldn't rename the notebook",
-                         lambda: (nb.reload(), nb.set_title(name), nb.save_notebook()))[0]:
+                         lambda: (nb.set_title(name), nb.save_notebook()), nb)[0]:
             return
         if self.syncer:
             self.syncer.saved([nb.path], self._message_for(nb, "renamed"))
         if nb is self.nb:
-            self.saved_nb = copy.deepcopy(nb.data)
-            self.saved_items = {pid: list(nb.page(pid)["items"]) for pid in nb.page_ids}
             self.set_title(nb.title)
             self.nb_title.set_text(nb.title)
             self.canvas.cache.clear()
@@ -1590,16 +1733,17 @@ class NotesWindow(kiteui.Window):
             self.dirty_nb = False
             self.show_library()
         try:
-            Gio.File.new_for_path(nb.path).trash(None)
+            with self.files:
+                Gio.File.new_for_path(nb.path).trash(None)
         except GLib.Error as e:
             if not kiteui.confirm(self, "Delete “%s” for good?" % nb.title,
                                   "It can't be moved to the Bin: %s.\n\nDeleting it for good can't be undone."
                                   % e.message.rstrip("."), ok="Delete for good", destructive=True):
                 self.fill_library()
                 return
-            import shutil
             try:
-                shutil.rmtree(nb.path)
+                with self.files:
+                    shutil.rmtree(nb.path)
             except OSError as problem:
                 kiteui.message(self, "Couldn't delete all of “%s”" % nb.title, str(problem), error=True)
         if self.syncer:
@@ -1620,7 +1764,7 @@ class NotesWindow(kiteui.Window):
         if nb is self.nb:
             self.save_now()
             return True
-        return bool(self._try("Couldn't read the notebook", nb.reload)[0])
+        return bool(self._try("Couldn't read the notebook", nb.reload)[0]) and self.unlocked(nb)
 
     def print_notebook(self, nb=None, pages=None, target=None, ended=None):
         """All pages, or PAGES. TARGET, ENDED: a PDF without a dialog, for the tests."""
@@ -1656,16 +1800,27 @@ class NotesWindow(kiteui.Window):
             self.canvas.finish_text()
             if not self.save_now():
                 return
-        else:
-            nb.reload()                 # a pull may have landed while the dialog was open
+
+        def work():
+            if nb is not self.nb:
+                nb.reload()             # a pull may have come in while the dialog was open
+            if nb.locked:
+                raise ValueError("Its password was changed on another computer meanwhile. Open it with the new one first.")
+            for pid in nb.page_ids if nb is self.nb else ():
+                self._page_aside(pid)
+            try:
+                if action == "remove":
+                    nb.decrypt()
+                    self.keys.pop(nb.id, None)
+                elif action == "change":
+                    self.keys[nb.id] = nb.change_password(password)
+                else:
+                    self.keys[nb.id] = nb.encrypt(password)
+            except model.Changed as e:  # half of it is done: not once more from the beginning
+                raise OSError(e.errno, e.strerror) from e
         try:
-            if action == "remove":
-                nb.decrypt()
-                self.keys.pop(nb.id, None)
-            elif action == "change":
-                self.keys[nb.id] = nb.change_password(password)
-            else:
-                self.keys[nb.id] = nb.encrypt(password)
+            if not self._with_news(work)[0]:
+                return
         except (OSError, ValueError) as e:
             # the notebook stays openable (see model.encrypt/change_password); read it again as it is now
             try:
@@ -1674,7 +1829,9 @@ class NotesWindow(kiteui.Window):
                     self._use_kept_key(nb)
             except (OSError, ValueError):
                 pass
-            kiteui.message(self, "Couldn't change the encryption", str(e), error=True)
+            kiteui.message(self, "Couldn't change the encryption", (getattr(e, "strerror", None) or str(e)) + (
+                ("\n\nThe notebook has the new password by now, and everything in it opens with that.") if nb.locked and
+                action != "remove" else ""), error=True)
             if nb is self.nb:
                 self.show_library()
             return
@@ -1683,8 +1840,6 @@ class NotesWindow(kiteui.Window):
             self.syncer.saved([nb.path], self._message_for(nb, {"encrypt": "encrypted", "change": "new password",
                                                                  "remove": "password removed"}[action]))
         if nb is self.nb:
-            self.saved_nb = copy.deepcopy(nb.data)
-            self.saved_items = {pid: list(nb.page(pid)["items"]) for pid in nb.page_ids}
             self.canvas.forget_history()
             self.canvas.cache.clear()
             self.thumbs.clear()
@@ -1750,15 +1905,31 @@ class NotesWindow(kiteui.Window):
         self.sync_icon = kiteui.icon_image("kite-notes-local-symbolic", 16)
         box.pack_start(self.sync_icon, False, False, 0)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.sync_line = kiteui.label("", "kite-notes-sync-line", ellipsize=True)
+        self.sync_line = kiteui.label("", "kite-notes-sync-line", wrap=True)     # (an error is a sentence)
+        self.sync_line.set_ellipsize(Pango.EllipsizeMode.END)
+        self.sync_line.set_lines(4)
+        self.sync_line.set_max_width_chars(20)
         self.sync_where = kiteui.label("", "kite-muted", "kite-notes-sync-where", ellipsize=True)
+        self.sync_where.set_max_width_chars(20)     # (a long address does not make the column wide)
         words.pack_start(self.sync_line, False, False, 0)
         words.pack_start(self.sync_where, False, False, 0)
-        box.pack_start(words, True, True, 0)
+        more = Gtk.Button(relief=Gtk.ReliefStyle.NONE)      # (a finger has no tooltip)
+        kiteui.add_class(more, "flat", "kite-notes-sync-words")
+        more.add(words)
+        more.connect("clicked", lambda *_: self._sync_words())
+        box.pack_start(more, True, True, 0)
         self.sync_button = _icon_button("view-refresh-symbolic", "Sync now", self.sync_now)
         self.sync_button.set_no_show_all(True)
         box.pack_end(self.sync_button, False, False, 0)
         return box
+
+    def _sync_words(self):
+        """What the line says, whole; and the way out where Notes has one."""
+        twice = self.sync_status.get("passwords")
+        if twice:
+            self._two_passwords(twice)
+        else:
+            kiteui.message(self, "Your notes on other computers", self.sync_full)
 
     def _start_sync(self):
         self.syncer = None
@@ -1768,6 +1939,8 @@ class NotesWindow(kiteui.Window):
             except Exception as e:      # noqa: BLE001  (sync never stops the app from working)
                 print("kite-notes: sync is off: %s" % e)
                 self.syncer = None
+        if self.syncer:                 # (switched off: the push it leaves behind may still merge)
+            self.files = self.syncer.git.files
         status = dict(self.syncer.status) if self.syncer else {"state": "local"}
         self._sync_notify(status)
         if self.syncer:
@@ -1777,6 +1950,7 @@ class NotesWindow(kiteui.Window):
         self.canvas.finish_text()
         self.save_now()
         if self.syncer:
+            self.offered.clear()
             self.syncer.sync_now()
 
     def _say_working(self, words):
@@ -1791,7 +1965,64 @@ class NotesWindow(kiteui.Window):
         changed = self.sync_status.get("changed")
         if changed:
             self._files_changed(changed)
+        twice = self.sync_status.get("passwords")
+        if twice and (twice["folder"], twice["theirs"].get("salt")) not in self.offered:
+            self.offered.add((twice["folder"], twice["theirs"].get("salt")))
+            GLib.idle_add(self._two_passwords, twice)
 
+    def _title_of(self, twice):
+        """The notebook with two passwords as the library names it."""
+        nb = self._notebook_at(twice["folder"])
+        return "A locked notebook" if nb is None or nb.locked and nb.id not in self.keys else "“%s”" % nb.title
+
+    def _notebook_at(self, folder):
+        path = os.path.join(self.syncer.git.root, folder)
+        if self.nb is not None and os.path.realpath(self.nb.path) == os.path.realpath(path):
+            return self.nb
+        try:
+            nb = model.open_notebook(path)
+        except (OSError, ValueError):
+            return None
+        if nb.id in self.keys:
+            self._use_kept_key(nb)
+        return nb
+
+    def _two_passwords(self, twice):
+        """One computer cannot open what the other one wrote. Whoever knows both passwords puts it right here, once."""
+        nb = self._notebook_at(twice["folder"]) if self.syncer and not self.asking else None
+        if nb is None:
+            return False
+        ours = twice["keep"] == "ours"
+        if not kiteui.confirm(self, "%s has two passwords" % self._title_of(twice), (
+                "It has a new password here, but another computer went on writing with the former one. Type the former one "
+                "now, and everything opens with the new one, on all your computers."
+                if ours else "It has one here and another one on your other computer. Type the other computer's now, and everything "
+                "opens with that one, on all your computers.") + "\n\nNothing is lost, but nothing is synced until then.",
+                ok="Type the password…", cancel="Later") or not self.unlocked(nb):
+            return False
+        from . import crypt
+        error = None
+        while True:
+            password = dialogs.ask_password(self, "The former password" if ours else "The other computer's password", error=error,
+                                            hint="Type the one that “%s” has on your other computer." % nb.title)
+            if password is None:
+                return False
+            try:
+                key = crypt.unlock(password, twice["theirs"], nb.id)
+                break
+            except crypt.WrongPassword:
+                error = "That is not the password it has there."
+        if nb is self.nb and not self.save_now():
+            return False
+        done, key = self._try("Couldn't put the passwords together",
+                              # (the password may have been taken off here since the question came up: then it is none any more)
+                              lambda: nb.join(twice["theirs"], key, twice["keep"]) if nb.encrypted else None, nb)
+        if done:
+            if key:
+                self.keys[nb.id] = key
+            self.syncer.saved([nb.path], self._message_for(nb, "one password"))
+            self.syncer.sync_now()
+        return False
     def _show_sync(self):
         state = self.sync_status.get("state", "local")
         when = self.sync_status.get("when")
@@ -1809,8 +2040,17 @@ class NotesWindow(kiteui.Window):
         text, icon = lines.get(state, lines["local"])
         if not self.prefs.get("sync", True):
             text, icon = "Saved on this computer (sync is off)", "kite-notes-local-symbolic"
+        full, left_out = text, self.sync_status.get("left_out")
+        if state == "error" and self.sync_status.get("passwords"):
+            text = full = "%s has two passwords" % self._title_of(self.sync_status["passwords"])
+        elif left_out and state in ("idle", "committed", "pushed", "no-remote"):
+            files = "1 picture or PDF is" if left_out == 1 else "%d pictures or PDFs are" % left_out
+            icon, text = "kite-notes-error-symbolic", "%s not synced" % files
+            full = ("%s not synced: the repository's own .gitignore leaves such files out. They are on this computer only."
+                    % files)
         self.sync_line.set_text(text)
-        self.sync_line.set_tooltip_text(text)
+        self.sync_line.set_tooltip_text(full)
+        self.sync_full = full
         self.sync_icon.set_from_icon_name(icon, Gtk.IconSize.MENU)
         where = self.sync_status.get("remote") or self._short(self.folder)
         self.sync_where.set_text(where)
@@ -1822,11 +2062,12 @@ class NotesWindow(kiteui.Window):
         off on another computer. Taken off: nothing is encrypted any more.
         Put on or changed: the new password is asked for at once, so what is
         written here goes on under the right key (cancelled: the notebook
-        closes; what was written since the last save is not kept, because it
-        could only be written readable)."""
+        closes; what was written since the last save is kept with the old key,
+        _save_with_the_old_key())."""
         from . import crypt
         if not nb.encrypted:
-            nb.codec = None
+            if nb.codec is not None:
+                self.dirty |= nb.open_rest()
             self.keys.pop(nb.id, None)
             return True
         if nb.codec is not None and nb.key_fits(nb.codec.key):
@@ -1834,9 +2075,14 @@ class NotesWindow(kiteui.Window):
             return True
         error = None
         while True:
-            password = dialogs.ask_password(self, "The password of “%s” was changed on another computer" % (
-                self.nb_title.get_text() or "this notebook"), error=error)
+            self.asking = True
+            try:
+                password = dialogs.ask_password(self, "The password of “%s” was changed on another computer" % (
+                    self.nb_title.get_text() or "this notebook"), error=error)
+            finally:
+                self.asking = False
             if password is None:
+                self._save_with_the_old_key()
                 self.dirty.clear()
                 self.dirty_nb = False
                 nb.lock()
@@ -1852,6 +2098,30 @@ class NotesWindow(kiteui.Window):
             self.keys[nb.id] = key
             return True
 
+    def _save_with_the_old_key(self):
+        """What was written since the last save, while nobody here knows the
+        notebook's new password: sealed with the old one, which whoever has the
+        new one has, too (crypt.seal_former). Notebook.json stays as the other
+        computer wrote it. Not when there was no password before: it could only
+        be written readable. True when all is saved."""
+        nb = self.nb
+        if not self.dirty:
+            return True
+        if nb is None or nb.codec is None or not nb.encrypted:
+            return False
+        try:
+            with self.files:
+                for pid in [p for p in self.dirty if p in nb.pages and p in nb.page_ids and p not in nb.damaged]:
+                    seen = model.mark(nb.page_path(pid))
+                    page = model.merge_page(nb.saved.get(pid), nb.pages[pid], nb.read_page(pid))
+                    page["items"] = [i if "enc" in i else nb.codec.encrypt(i) for i in page["items"]]
+                    model.write_text(nb.page_path(pid), model.dumps_page(page), seen)
+        except (OSError, ValueError) as e:
+            print("kite-notes: what was written last is not saved: %s" % e)
+            return False
+        self._committed([nb.path])
+        return True
+
     def _files_changed(self, paths):
         """A pull brought changes in: the library, or the open notebook, takes
         them; what was written here since the last save is merged with them."""
@@ -1860,47 +2130,55 @@ class NotesWindow(kiteui.Window):
             if self.main_stack.get_visible_child_name() == "library" and not self.search.get_text():
                 self.fill_library()
             return
-        prefix = nb.path.rstrip(os.sep) + os.sep
-        mine = [p for p in paths if p.startswith(prefix) or p == nb.path]
-        if not mine:
-            return
+        self._news_first()              # (what is in PATHS may be another notebook's, or a save has taken it already)
+
+    def _take_news(self):
+        """The open notebook's files changed: what is in them now is taken, and
+        what was written here since the last save merged with it."""
+        nb = self.nb
         self.canvas.finish_text()
+        seen = model.mark(nb.own_path)
         try:
-            disk = model.clean_notebook(model.read_json(os.path.join(nb.path, "notebook.json")))
-        except (OSError, ValueError):
-            return                      # the notebook was deleted on the other computer: keep what is open
-        if self.dirty_nb and self.saved_nb:
-            nb.data = model.merge_notebook(self.saved_nb, nb.data, disk)
-        else:
-            last_page = nb.data.get("last_page")
-            nb.data = disk
-            if last_page:
-                nb.data["last_page"] = last_page
-        self.saved_nb = copy.deepcopy(disk)
-        if not self._key_after_pull(nb):
-            return
+            disk = model.clean_notebook(model.read_json(nb.own_path)) if seen != nb.own_mark else None
+        except (OSError, ValueError):   # deleted or damaged: what is open stays, and a save writes it anew
+            disk = None
+        if disk is not None:
+            mine, nb.data, nb.own_mark = nb.data, disk, seen        # (nothing in it waits to be saved but the page last seen)
+            if mine.get("last_page"):
+                disk["last_page"] = mine["last_page"]
+            # a page deleted on the other computer that was written on here stays, as it does in a merge of git's
+            kept = [p for p in mine.get("pages", ()) if p in self.dirty and p not in nb.page_ids and nb.pages.get(p, {}).get("items")]
+            if kept:
+                nb.data["pages"] = model.merge_pages(nb.page_ids, mine["pages"], kept)
+                self.dirty_nb = True
+            if not self._key_after_pull(nb):
+                return
         for pid in list(nb.pages):
-            path = nb.page_path(pid)
-            if path not in mine:
+            seen = model.mark(nb.page_path(pid))
+            if seen is None or seen == nb.marks.get(pid):
                 continue
             try:
                 theirs = nb.read_page(pid)
             except (OSError, ValueError):
                 continue                # what is open is whole: it stays, and a save writes it anew
             nb.damaged.pop(pid, None)
+            mine, base = nb.pages[pid], nb.saved.get(pid)
+            nb.pages[pid] = theirs
+            nb.know(pid, seen)
             if pid in self.dirty:
-                base = {"id": pid, "items": self.saved_items.get(pid, [])}
-                nb.pages[pid] = model.merge_page(base, nb.pages[pid], theirs)
-            else:
-                nb.pages[pid] = theirs
-            self.saved_items[pid] = list(theirs["items"])
+                nb.pages[pid] = model.merge_page(base, mine, theirs)
             self.canvas.page_changed(pid)
             self.thumbs.pop(pid, None)
+        for pid in nb.page_ids:         # (new ones, too: the notebook that is open is whole here, whatever becomes of its files)
+            nb.page(pid)
         self.canvas.forget_history()
         self.canvas.clear_selection()
         self.set_title(nb.title)
         self._fill_pages()
         self.canvas.pages_changed()
+        self._look_for_readable()
+        if (self.dirty or self.dirty_nb) and not self.save_source:
+            self._schedule_save()
 
     # ================================================================ keys and closing
     def _key(self, _w, event):

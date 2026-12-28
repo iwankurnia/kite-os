@@ -263,7 +263,7 @@ def write_out(folder):
 
 
 def temp_name(folder, name):
-    stem = name if len(name.encode("utf-8", "surrogateescape")) < 180 else name[:60]
+    stem = name if len(name.encode("utf-8", "surrogateescape")) < 180 else name[:45]       # (45 of four bytes each)
     return os.path.join(folder, ".%s%s%s" % (stem, PART, secrets.token_hex(3)))
 
 
