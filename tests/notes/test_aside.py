@@ -1,5 +1,6 @@
 """Merging beside the work tree (kitenotes.aside): what `git merge` did to the person's files, to pages that look alike, and with
 two passwords. The findings of the audit of 28 December 2026 (docs/lessons/audit-26-notes.md), by their letters."""
+import json
 import os
 import random
 import shutil
@@ -665,6 +666,25 @@ def test_a_notebook_that_is_deleted_while_git_looks_goes_whole(tmp):
     assert len(done) == 2 and os.path.basename(a.path) not in git(a.folder, "ls-tree", "-r", "--name-only", "HEAD")
     sync_all(a, b)
     assert not os.path.exists(b.path)
+
+
+def test_a_commit_never_has_a_page_without_its_picture(tmp):
+    """The picture came after git had listed the files, and before it read the page."""
+    a, _b = pair(tmp)
+    real, done = a.git._git, []
+
+    def slow(args, **more):
+        said = real(args, **more)
+        if "ls-files" in args and "-m" in args and not done:
+            done.append(1)
+            a.add(a.nb(), a.nb().page_ids[0], picture(a.nb()))
+        return said
+    a.git._git = slow
+    a.add(a.nb(), a.nb().page_ids[0], text("t", "words"))
+    a.git.commit([a.path], "x")
+    names = git(a.folder, "ls-tree", "-r", "--name-only", "HEAD", "--", os.path.basename(a.path))
+    page = git(a.folder, "show", "HEAD:%s/pages/%s.json" % (os.path.basename(a.path), a.nb().page_ids[0]))
+    assert done and '"image"' in page and all(i["asset"] in names for i in json.loads(page)["items"] if i["type"] == "image")
 
 
 def test_odd_pages_do_not_stop_the_sync(tmp):

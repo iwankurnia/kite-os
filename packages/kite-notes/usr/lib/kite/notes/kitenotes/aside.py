@@ -241,11 +241,17 @@ class Aside:
         leaves out files that it does not know yet, without a word, when a path is
         named beside one to be excluded and is some folders deep, or long. Notes
         in a folder of the repository said "Pushed", and were not.)"""
+        self._add_listed(["-m", "-d", "-o"], rel)
+        # A picture has its name before the page that shows it is written. One that was added after git had listed the files, and before
+        # it read the page, is on that page: so those are looked for once more, after the pages.
+        self._add_listed(["-o"], rel, lambda name: (place_of(name)[1] or "").startswith("assets/"))
+
+    def _add_listed(self, which, rel, wanted=lambda _name: True):
         err = ""
         for _again in range(3):
-            names = self._do(["--literal-pathspecs", "ls-files", "-z", "-m", "-d", "-o", "--exclude-standard", "--"] + rel, "commit",
+            names = self._do(["--literal-pathspecs", "ls-files", "-z"] + which + ["--exclude-standard", "--"] + rel, "commit",
                              index=self.index, timeout=self.git.LONG).split("\0")
-            names = [n for n in dict.fromkeys(names) if n and n[-1] != "/" and not _temporary(n)]      # ("/": a repository in this one)
+            names = [n for n in dict.fromkeys(names) if n and n[-1] != "/" and not _temporary(n) and wanted(n)]    # ("/": a repository in this one)
             if not names:
                 return
             rc, _out, err = self.git._git(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], index=self.index,
