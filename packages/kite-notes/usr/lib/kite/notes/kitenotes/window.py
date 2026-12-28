@@ -57,7 +57,6 @@ class NotesWindow(kiteui.Window):
         self.save_error = ""            # why the last save failed
         self.dirty_nb = False
         self.save_source = 0
-        self.saved_nb = None
         self.asking = False             # for a password that was changed on another computer
         self.to_seal = False            # something of a notebook with a password is readable on the disk: the next save seals it
         self.offered = set()            # notebooks with two passwords that the person has been told of
@@ -720,7 +719,6 @@ class NotesWindow(kiteui.Window):
             return
         nb.sweep()
         self.nb = nb
-        self.saved_nb = copy.deepcopy(nb.data)
         for pid in nb.page_ids:
             nb.page(pid)
         self._look_for_readable()
@@ -985,7 +983,6 @@ class NotesWindow(kiteui.Window):
         if not self.nb:
             return
         self.dirty_nb = False           # Notebook methods write notebook.json themselves
-        self.saved_nb = copy.deepcopy(self.nb.data)
         self._fill_pages()
         self.canvas.pages_changed()
         if current:
@@ -1106,7 +1103,6 @@ class NotesWindow(kiteui.Window):
         nb.save_notebook()
         self.dirty.clear()
         self.dirty_nb = False
-        self.saved_nb = copy.deepcopy(nb.data)
         return written
 
     def _write_page(self, pid):
@@ -1693,7 +1689,6 @@ class NotesWindow(kiteui.Window):
         if self.syncer:
             self.syncer.saved([nb.path], self._message_for(nb, "paper"))
         if nb is self.nb:
-            self.saved_nb = copy.deepcopy(nb.data)
             self.set_title(nb.title)
             self.thumbs.clear()
             self.canvas.cache.clear()
@@ -1716,7 +1711,6 @@ class NotesWindow(kiteui.Window):
         if self.syncer:
             self.syncer.saved([nb.path], self._message_for(nb, "renamed"))
         if nb is self.nb:
-            self.saved_nb = copy.deepcopy(nb.data)
             self.set_title(nb.title)
             self.nb_title.set_text(nb.title)
             self.canvas.cache.clear()
@@ -1846,7 +1840,6 @@ class NotesWindow(kiteui.Window):
             self.syncer.saved([nb.path], self._message_for(nb, {"encrypt": "encrypted", "change": "new password",
                                                                  "remove": "password removed"}[action]))
         if nb is self.nb:
-            self.saved_nb = copy.deepcopy(nb.data)
             self.canvas.forget_history()
             self.canvas.cache.clear()
             self.thumbs.clear()
@@ -2024,8 +2017,6 @@ class NotesWindow(kiteui.Window):
         done, key = self._try("Couldn't put the passwords together", lambda: nb.join(twice["theirs"], key, twice["keep"]), nb)
         if done:
             self.keys[nb.id] = key
-            if nb is self.nb:
-                self.saved_nb = copy.deepcopy(nb.data)
             self.syncer.saved([nb.path], self._message_for(nb, "one password"))
             self.syncer.sync_now()
         return False
@@ -2149,15 +2140,9 @@ class NotesWindow(kiteui.Window):
         except (OSError, ValueError):   # deleted or damaged: what is open stays, and a save writes it anew
             disk = None
         if disk is not None:
-            nb.own_mark = seen
-            mine = copy.deepcopy(nb.data)
-            if self.dirty_nb and self.saved_nb:
-                nb.data = model.merge_notebook(self.saved_nb, nb.data, disk)
-            else:
-                nb.data = disk
-                if mine.get("last_page"):
-                    nb.data["last_page"] = mine["last_page"]
-            self.saved_nb = copy.deepcopy(disk)
+            mine, nb.data, nb.own_mark = nb.data, disk, seen        # (nothing in it waits to be saved but the page last seen)
+            if mine.get("last_page"):
+                disk["last_page"] = mine["last_page"]
             # a page deleted on the other computer that was written on here stays, as it does in a merge of git's
             kept = [p for p in mine.get("pages", ()) if p in self.dirty and p not in nb.page_ids and nb.pages.get(p, {}).get("items")]
             if kept:

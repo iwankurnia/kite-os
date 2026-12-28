@@ -25,7 +25,7 @@ class Window:
 
     def __init__(self, nb, git=None, keys=None):
         self.nb, self.dirty, self.dirty_nb, self.save_source, self.save_error = nb, set(), False, 0, ""
-        self.saved_nb, self.asking, self.failed, self.commits = model.copy.deepcopy(nb.data), False, [], []
+        self.asking, self.failed, self.commits = False, [], []
         self.files = git.files if git else sync.Files(None)
         self.syncer, self.sync_status, self.keys, self.thumbs, self.thumb_stale = None, {}, keys or {}, {}, set()
         self.to_seal, self.offered = False, set()

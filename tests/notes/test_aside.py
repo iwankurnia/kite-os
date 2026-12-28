@@ -461,6 +461,26 @@ def test_a_page_read_before_its_new_password_was_known(tmp):
     assert a.words("words two") == ["new", "new", "old", "old"], a.words("words two")
 
 
+def test_b_a_window_with_something_to_save_does_not_put_the_old_password_back(tmp):
+    """Another one was put on elsewhere, after the first had been taken off, while the list of pages waited to be written here."""
+    a, b = pair(tmp)
+    pid = a.nb().page_ids[0]
+    a.nb().encrypt("words one")
+    sync_all(a, b)
+    w = Window(b.nb("words one"), b.git)
+    a.nb("words one").decrypt()
+    a.nb().encrypt("words two")
+    a.add(a.nb("words two"), pid, text("t", "new"))
+    a.go()
+    assert b.git.pull()["ok"]
+    w.dirty_nb = True
+    w.write(pid, text("u", "mine"))
+    asked = answering("words two", lambda: w.save_now() or 1 / 0)
+    assert len(asked) == 1
+    sync_all(b, a)
+    assert a.words("words two") == b.words("words two") == ["mine", "new"]
+
+
 # ------------------------------------------------------------------- D --
 def test_d_a_picture_stays_with_the_password_that_stays(tmp):
     """The password is taken off here while the page is copied, or the picture moved, there."""
