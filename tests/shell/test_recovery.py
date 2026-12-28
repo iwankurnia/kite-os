@@ -970,13 +970,19 @@ def test_the_compositor_knows_what_a_dead_lock_screen_could_not_hear(lock, tmp_p
     assert len(runs) == 8 and told == b"locked" and covered.noted()     # (kite-powerd looks after it from the first on)
 
 
-@pytest.mark.parametrize("how, stands, locked", [("slow", 0.95, False), ("slowheld", 1.75, True)])
+@pytest.mark.parametrize("how, stands, locked", [("slow", 1.55, False), ("slowheld", 1.75, True)])
 def test_a_lock_screen_that_is_only_slow_gets_there(lock, tmp_path, monkeypatch, how, stands, locked):
     """2026.12.26: each was ended after the same time: the screen stayed open, or shut the right password out for ever."""
     monkeypatch.setenv("STANDS", str(stands))
     monkeypatch.setattr(lock, "PONG_WAIT", 0.3)
     runs, told = watch_with(lock, tmp_path, monkeypatch, (how + " ") * 12 + "locks", is_locked=lambda: locked, SEEN_WAIT=9.0)
     assert told == b"locked" and 1 < len(runs) <= 12        # (the thirteenth would lock at once)
+
+
+def test_five_slow_tries_end_before_the_caller_gives_up(lock):
+    tries = [lock.LOOK_WAIT * lock.more_time(n) + lock.PONG_WAIT for n in range(len(lock.FIRST) + 1)]
+    assert max(tries) > 45 and sum(tries) + sum(lock.FIRST) < lock.WAIT - 5
+    assert [lock.more_time(n) for n in (8, 20, 1000)] == [9, 21, 1001]         # without an upper end
 
 
 SLOW_SCREEN = r'''

@@ -255,6 +255,12 @@ def has(said):
     return b"held" in got or b"locked" in got
 
 
+def more_time(restarts):
+    """How many times as long a try may take. It doubles, so that five tries before the lock cover a page that stands
+    still for 50 s and yet end within WAIT; later it goes on growing, but slowly, as a page may really hang."""
+    return max(min(2 ** restarts, 8), restarts + 1)
+
+
 def next_step(code, locked_now, ever_locked, ran_for, restarts):
     """What the watcher does after a lock screen ended with CODE: ("done",
     status) or ("again", seconds to wait, restarts so far). RAN_FOR: seconds
@@ -493,7 +499,7 @@ def watch(notify_fd, screen_cmd=None, hang_check=None, is_locked=None):
                 limit = LOOK_WAIT if begun and not looked else SEEN_WAIT if has(said) else FIRST_WAIT[min(restarts, 1)]
                 # (without an upper end: one that is only slow must get there at some time, or the right password never
                 # opens the screen; before the lock only once it has begun, as the screen is open until then)
-                limit *= restarts + 1 if begun or ever_locked else 1
+                limit *= more_time(restarts) if begun or ever_locked else 1
                 limit = max(0.0, since + limit - time.monotonic())
             try:
                 ready, _w, _x = select.select([read_end] + keys.fds(), [], [], shorter(limit, keys.left()))

@@ -5663,7 +5663,7 @@ Four faults the phone project found in the desktop, one of Files, and what two a
 - **`kite-lock` has a watcher that tries again** when a page dies, hangs or is only slow; before the compositor has locked five times, afterwards without end. A page that does not answer is asked after 6 s and ended 3 s later, and **each try has more time than the last** (G1). If it cannot lock, whoever asked hears it and says so on the screen.
 - **Files**: a copy shorter than its original is a failure, and a move deletes nothing then (one that somebody shortened meanwhile is right as it is; the kernel's own file systems, whose sizes are a pretence, are left out: KERNEL_TYPES).
 - **Restore from the trash** to another drive works.
-- **Open, low**: a lock page that stands still for more than about 33 s at every one of its five tries leaves the screen open, with the notification (2026.12.25 locked after 36 s; mend in 2026.12.27: let the time double). G2, G3 in audit-26.md. Black corners at the menus of X11 programs.
+- **Open, low**: a lock page that stands still for more than about 33 s at every one of its five tries leaves the screen open, with the notification (2026.12.25 locked after 36 s; mended for 2026.12.27, kite-shell 2.1.96: the time doubles, `more_time`). G2, G3 in audit-26.md. Black corners at the menus of X11 programs.
 - **Notes with git is not in it**: the audit found more faults that lose work (docs/lessons/audit-26-notes.md on claude/notes-26); it follows as 2026.12.27.
 
 ## Glass as on Windows 11 (2026-12-28, not released: kite-shell 2.1.97, kite-wayfire 0.9.0-5+kite7)
