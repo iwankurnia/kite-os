@@ -4,8 +4,8 @@ This is the state of the project when it moved from the Claude Code cloud
 session that built it to the owner's local machine. Read this before changing
 anything.
 
-> **Going on (29 December 2026):** 2026.12.28 (the picture of the day, the Machines sign) is on its way: the last section of this
-> file says how far. Nothing else is half done on a branch.
+> **Going on (29 December 2026):** 2026.12.28 is the newest version (the picture of the day, Machines on the taskbar). What it left
+> open is at the end of this file; nothing is half done on a branch.
 
 ## What was asked
 
@@ -5697,6 +5697,8 @@ Owner: Notes' sync must lose nothing. What was found and why it is as it is: **d
 - **The phone** has the same Notes: it needs this version before both write in one notebook.
 
 ## Picture of the day, and Machines on the taskbar (2026-12-29, for KiteOS 2026.12.28: kite-shell 2.1.98, kite-daily-picture 1.0.0, kite-machines 1.1.5, kite-storage 1.3.24, kite-system 1.5.27)
+
+**Released, Latest** (tag on 1b0c20df, 29 December, 08:18; run 52412972934, no failed check). By the owner's wish there was no whole build before the tag.
 
 Owner: "wallpaper service like windows spotlight", chosen of several ways: "Bing daily picture, I build it on Bing's unofficial feed, off by default, licence unclear"; "add this as offer in store"; "when there is docker/vm running, I want machine icon in systray taskbar, when click show popup about status like in overview"; "I want processor and memory have graph in the background like in the machine overview".
 
