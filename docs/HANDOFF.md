@@ -4,8 +4,8 @@ This is the state of the project when it moved from the Claude Code cloud
 session that built it to the owner's local machine. Read this before changing
 anything.
 
-> **Going on (30 December 2026):** 2026.12.29 is the newest version (Start resized by its edges, Machines always on the taskbar). System sounds
-> and the coloured side bars are done on the branch `claude/system-sounds` for 2026.12.30, not merged and not released. What is open is at the end of this file.
+> **Going on (30 December 2026):** 2026.12.31 is the newest version (weather on the taskbar, system sounds, coloured side bars). 2026.12.30 was tagged
+> but failed its own tests and never came out. Nothing is half done on a branch; what is open is at the end of this file.
 
 ## What was asked
 
@@ -5727,6 +5727,8 @@ Owner: "add functional to resize the start menu like resize the the window, when
 
 ## System sounds, and coloured side bars (2026-12-30, for KiteOS 2026.12.30: kite-shell 2.1.100, kite-machines 1.1.6, kite-firewall 1.0.5, kite-notes 1.1.11, kite-storage 1.3.25)
 
+**Never released under that number:** tag v2026.12.30 (28b0e036, run 52602308211) failed in `test`. The Sound page's search rows named "Battery low" and "Charger" on a computer without a battery, as GitHub's are; the local suite ran on a laptop with one. Mended in kite-shell 2.1.101, and that test runs with and without a battery now. An empty pre-release v2026.12.30 is left on GitHub; `kite-update` passes over it. All of it came out in 2026.12.31.
+
 Owner: "notification sound and sound effect in kite-os?", then chosen: notification sound plus battery, charger, USB, screenshot and camera, with switches in Settings; "in files, move bookmark to before devices, also colored symbol in sidebar like windows 11?". After seeing Files: "is really nice, what about also give color icon on sidebar: setting, machine (also make systray icon become red when there is container/vm running), task manager (for this one also make performance page as default page), app center, firewall, music, notes", and "also need to work on screenshoot sound and takes picture sound".
 
 - **The sounds** are KiteOS's own, made by `artwork/render-sounds.py` (22 kHz mono, at most 1.8 s, a third of full scale). There is none for windows, clicks, start or sign-in, on purpose.
@@ -5744,3 +5746,17 @@ Owner: "notification sound and sound effect in kite-os?", then chosen: notificat
 - **Battery:** no timer and no new process while nothing sounds. One socket waits for USB events, and only while that switch is on. A sound is one `pw-cat` of a second or two, and the card then sleeps again as before. Not measured in watts.
 - **Checked** on a desk (tests/desk) by recording its sound card: one card, one sound; three at once, one sound; a silenced app, `suppress-sound` and low urgency, nothing; Print Screen itself; a photo taken in Camera (with a test picture as the camera); the switches in Settings; all eight side bars and the red sign, light and dark.
 - **Not tried:** a real speaker, a real stick, charger or low battery, a real camera, a real container or virtual machine for the red sign (its files were made by hand), the Chromebook.
+
+## Weather on the taskbar (2026-12-30, for KiteOS 2026.12.31: kite-weather 1.0.0, kite-shell 2.1.101, kite-storage 1.3.26, kite-system 1.5.28)
+
+Owner: "the right side of taskbar looks empty, what about put weather there with the popup? also be minded of on screen keyboard icon when active ya. on tablet mode, weather appear in notification shade/popup". Chosen: the far left, as in Windows 11, and an extra in App Centre. Then: "make the icon represent the current weather condition, I think we already implement that before in android weather project", and "after you done just release them without vm test".
+
+- **The extra kite-weather** (not on the ISO) has only the program that asks (`kite-weather look LAT LON`, `find WORDS`) and its launcher. The shell's part is `kiteshell/weather.py` (when, button, pop-up, the tablet's card) over `weatherstate.py` (the file, conditions, words, place).
+- **Two sources, as in the Android app:** five of Open-Meteo's models, blended (the middle value; the condition most of them expect), and the newest report of an airport within 25 km from NOAA's aviationweather.gov, which says what it is like *now*; its difference from the forecast fades over three hours. Both are free without a key. Open-Meteo's free service is for non-commercial use.
+- **What is sent:** the place, rounded to two decimals (about 1 km), and the words typed in the place search. The place is never found out from the network; it starts as the time zone's main city.
+- **Pictures:** eight conditions, by day and by night (13 drawings, three new). A dry hour with a 50 % chance of rain or more is drawn with rain, as on Android.
+- **Where it is:** beside the on-screen keyboard's button when that shows. With the apps aligned left it goes to the right, before the tray. Under 1000 px only picture and temperature. In the tablet layout it is over the notifications, in the shade and in the status bar's drop.
+- **Battery:** one shared check-in every half hour, only while unlocked; then a process of 1 to 2 seconds and 10 to 15 KB. None in Battery saver, on a metered network or offline, except when it is opened with a forecast older than 25 minutes. Nothing runs between. Timed on the work laptop, not measured in watts.
+- **Checked** on a desk (tests/desk) with real forecasts for Jakarta: button, pop-up, tablet, left alignment, the keyboard's button, Settings; light and dark, 800 x 1280 with large text.
+- **Not tried:** an installed desktop, a real metered network, a real lock and unlock over hours, the Chromebook, the place search inside the desktop with a network (the program itself was tried).
+- **Open, low:** the lock screen does not show the weather; reports of severe weather are not shown.

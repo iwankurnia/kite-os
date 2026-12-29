@@ -681,6 +681,12 @@ def _make_calendar(app):
             self.shade_date.show()
             self.shade_tick = 0
             self.notes_col.pack_start(self.shade_clock, False, False, 0)
+            # the weather over the notifications, in the tablet layout only (owner, 2026-12-30); None without the module
+            from . import weather
+            self.weather = weather.make_strip(self.fit_list)
+            if self.weather is not None:
+                self.notes_col.pack_start(self.weather, False, False, 0)
+            self.list_room = 0
             self.notes_col.pack_start(self.notes, True, True, 0)
             stack.pack_start(self.notes_col, True, True, 0)
 
@@ -1021,6 +1027,8 @@ def _make_calendar(app):
             portrait: the date and this week on top (the month on request),
             the notifications under them."""
             stack = self.stack_box
+            self.show_weather((shade and getattr(self, "shade_part", None) != "calendar") or
+                              (getattr(self, "from_top", False) and getattr(self, "drop_part", None) != "calendar"))
             self.shade_clock.hide()
             self.notes_col.show()
             if not shade:
@@ -1048,8 +1056,8 @@ def _make_calendar(app):
                     self.scroller.set_vexpand(False)
                     self.empty.set_vexpand(False)
                     self.scroller.set_propagate_natural_height(True)
-                    self.scroller.set_max_content_height(max(120, (getattr(self, "room", 0) or 600)
-                                                             - (NOTES_HEAD if part == "notes" else DROP_CALENDAR)))
+                    self.list_room = (getattr(self, "room", 0) or 600) - (NOTES_HEAD if part == "notes" else DROP_CALENDAR)
+                    self.fit_list()
                     return
                 self.scroller.set_propagate_natural_height(False)
                 self.scroller.set_max_content_height(-1)
@@ -1078,7 +1086,8 @@ def _make_calendar(app):
             list_room = room - NOTES_HEAD
             if portrait and part is None:
                 list_room -= PORTRAIT_CALENDAR
-            self.scroller.set_max_content_height(max(120, list_room))
+            self.list_room = list_room
+            self.fit_list()
             stack.child_set_property(self.notes_col, "pack-type", Gtk.PackType.START)
             stack.child_set_property(self.cal_card, "pack-type", Gtk.PackType.START)
             first, second = (self.cal_card, self.notes_col) if portrait else (self.notes_col, self.cal_card)
@@ -1113,6 +1122,21 @@ def _make_calendar(app):
             stack.child_set_property(self.cal_card, "fill", True)
             stack.child_set_property(self.notes_col, "expand", True)
             stack.child_set_property(self.notes_col, "fill", True)
+
+        def show_weather(self, on):
+            if self.weather is None:
+                return
+            if on:
+                self.weather.begin()
+            else:
+                self.weather.end()
+                self.weather.hide()
+
+        def fit_list(self):
+            """The notifications scroll past the room that the weather leaves them."""
+            if self.list_room:
+                taken = self.weather.height() + popup.GAP if self.weather is not None and self.weather.get_visible() else 0
+                self.scroller.set_max_content_height(max(120, self.list_room - taken))
 
         def size_days(self, grow):
             """In the portrait shade the calendar is as wide as the column:
@@ -1164,7 +1188,7 @@ def _make_calendar(app):
             return gap, room, h
 
         def shade_solid(self):
-            return [self.notes, self.cal_card]
+            return [w for w in (self.notes, self.weather, self.cal_card) if w is not None]
 
         def shade_own_swipes(self):
             """A swipe up over the month pages it; it does not lift the shade."""
@@ -1285,6 +1309,7 @@ def _make_calendar(app):
 
         def hidden(self):
             popup.shade_toasts(False)
+            self.show_weather(False)
             if self.shade_tick:
                 GLib.source_remove(self.shade_tick)
                 self.shade_tick = 0

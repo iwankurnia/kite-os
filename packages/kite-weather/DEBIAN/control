@@ -1,0 +1,17 @@
+Package: kite-weather
+Version: 1.0.0
+Section: x11
+Priority: optional
+Architecture: all
+Maintainer: KiteOS builder <root@localhost>
+Depends: kite-shell (>= 2.1.101), python3, python3-gi, ca-certificates, tzdata
+Description: Weather: what it is like outside, on the taskbar
+ Shows the weather of one place on the taskbar, and in the tablet layout with
+ the notifications: a picture of what it is like now, the temperature, and on
+ a click the next hours and days. The place is the time zone's main city until
+ another is chosen in Settings > Appearance.
+ .
+ The forecast is Open-Meteo's (CC BY 4.0), the report of a nearby airport the
+ Aviation Weather Center's. They are asked every half hour and told the place's
+ coordinates, not where the computer is; not on a metered network, not in
+ Battery saver and not behind the lock screen, unless the weather is opened.

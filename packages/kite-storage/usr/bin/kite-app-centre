@@ -1546,6 +1546,10 @@ KITE_EXTRAS = (
     ("kite-daily-picture", "Picture of the day",
      "A new wallpaper from Bing every day, on the desktop and the lock screen",
      "preferences-desktop-wallpaper", ["/usr/bin/kite-settings", "appearance", "daily"]),
+    # (owner, 2026-12-30) as Windows 11's, at the far left; asks Open-Meteo for the chosen place.
+    ("kite-weather", "Weather",
+     "The weather on the taskbar, with the next hours and days a click away",
+     "kite-weather", ["/usr/bin/kite-shell-action", "weather"]),
 )
 # (The Android Subsystem was here until 2026-12-10, when the
 # owner dropped Waydroid from KiteOS; kite-update removes it where it is.)

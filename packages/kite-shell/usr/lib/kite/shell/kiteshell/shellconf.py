@@ -13,7 +13,7 @@ Keys in use (docs/DESKTOP2.md, "Files of the account"): main_output,
 flight_mode, flight_restore, reduce_motion, taskbar_autohide, dock_autohide, taskbar_size, dock_size,
 layout, taskbar_all_desktops, battery_percentage,
 wallpaper_<OUTPUT>, slideshow_folder, slideshow_minutes,
-daily_picture (kiteshell/dailypicture.py), search_index (kiteshell/indexer.py).
+daily_picture (kiteshell/dailypicture.py), weather, weather_place, weather_units (kiteshell/weatherstate.py), search_index (kiteshell/indexer.py).
 
 Costs while idle: one Gio file monitor (inotify) on shell.ini for the whole
 shell, made by the first watch(); the file is read when it changes and when

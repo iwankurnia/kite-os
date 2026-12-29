@@ -990,6 +990,7 @@ EXTRAS = (
      "dialog-password-symbolic"),
     ("kite-daily-picture", "Picture of the day", "A new wallpaper from Bing every day",
      "preferences-desktop-wallpaper-symbolic"),
+    ("kite-weather", "Weather", "The weather on the taskbar", "weather-few-clouds-symbolic"),
     ("kite-wifi-channels", "Wi-Fi channels", "All 5 GHz channels on this Intel Wi-Fi card",
      "network-wireless-symbolic"),
 )
@@ -1028,7 +1029,7 @@ class ExtrasPage(Page):
                 continue
             on = {"kite-phone": True, "kite-firewall": True, "kite-notes": bool(hw.get("pen") or hw.get("touch")),
                   "kite-wifi-channels": False, "kite-machines": False, "kite-git-credentials": False,
-                  "kite-daily-picture": False}[pkg]
+                  "kite-daily-picture": False, "kite-weather": False}[pkg]
             if chosen is not None:
                 on = pkg in chosen
             if pkg == "kite-notes" and hw.get("pen"):

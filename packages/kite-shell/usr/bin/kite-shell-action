@@ -26,6 +26,7 @@
 #   media-stop                                       player that plays (works without the shell)
 #   backup-now, backup-stop                          start or stop a backup of the
 #                                                    home folder (Settings > Backup)
+#   weather                                          the weather's pop-up, with the extra kite-weather
 #   clipboard                                        clipboard history (Super+V)
 #   emoji                                            the emoji panel (Super+. or Super+;)
 #   screen-reader                                    the screen reader on or off (Ctrl+Super+Enter)
@@ -40,7 +41,7 @@
 # 2 wrong use.
 case "${1:-}" in
     ""|-h|--help)
-        sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
         [ -n "${1:-}" ] && exit 0
         exit 2 ;;
 esac
