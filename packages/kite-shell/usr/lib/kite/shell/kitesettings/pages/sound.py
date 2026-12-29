@@ -620,6 +620,11 @@ class Page(BasePage):
             ("sounds-screenshot", "Screenshot taken", "print screen sound"),
             ("sounds-camera", "Camera shutter", "photo click sound"))
 
+    def __init__(self, window=None):
+        super().__init__(window)
+        if not sysinfo.has_battery():           # those rows are not built then, so the search does not name them
+            self.rows = tuple(r for r in self.rows if r[0] not in ("sounds-battery", "sounds-charger"))
+
     def build(self):
         self.watcher = None
         self.stream = None

@@ -52,6 +52,7 @@ MODULES += ("netsignin",)  # a hotel's Wi-Fi: "wants you to sign in", and its pa
 MODULES += ("farewell",)   # switching off: the desktop fades into the start screen's picture (2026-12-27)
 MODULES += ("webapps",)    # web apps' checks for messages in the background (2026-12-27); nothing runs without one
 MODULES += ("dailypicture",)  # the picture of the day, with the extra kite-daily-picture (2026-12-29); nothing runs without it
+MODULES += ("weather",)    # on the taskbar, with the extra kite-weather (2026-12-30); nothing runs without it
 MODULES += ("project",)    # Super+P: how a second screen is used (2026-12-23); nothing runs until it is pressed
 MODULES += ("devicesounds",)  # a USB device goes in or comes out: a sound (2026-12-30); one socket, asleep
 FIRST = ("wallpaper", "panel")

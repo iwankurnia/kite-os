@@ -63,6 +63,14 @@ def test_page_builds_shows_and_hides(name):
         assert row[0] in page.anchors, "%s: the search row %r has no widget" % (name, row[0])
 
 
+@pytest.mark.parametrize("battery", [False, True])
+@pytest.mark.parametrize("name", ["sound", "battery"])
+def test_the_search_names_what_is_there_with_and_without_a_battery(name, battery, monkeypatch):
+    """GitHub's computers have no battery, the owner's have one: 2026.12.30's own tests failed there only."""
+    monkeypatch.setattr("kitesettings.sysinfo.has_battery", lambda: battery)
+    test_page_builds_shows_and_hides(name)
+
+
 def settle(rounds=60):
     import time
     for _ in range(rounds):

@@ -17,6 +17,8 @@ Where each choice goes:
                          then kite-accent, which writes the theme every app follows;
                          the shell passes the new colour on to the compositor
                          (kite-shell-config look)
+  weather                kite-shell weather, weather_place, weather_units (kiteshell/weather.py shows it); the rows
+                         are there with the extra kite-weather
   taskbar                desktop.json "taskbar_align"; kite-shell taskbar_autohide,
                          dock_autohide (the tablet layout's dock)
                          (false, true, overlap, maximized: looks.AUTOHIDE),
@@ -40,9 +42,9 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, PangoCairo  # noqa: E402
 
 import kiteui  # noqa: E402
-from kiteshell import dailystate, thememode  # noqa: E402  (no GTK at import: the modes' names and words)
+from kiteshell import dailystate, thememode, weatherstate  # noqa: E402  (no GTK at import: the modes' names and words)
 
-from .. import fontlist, looks, randr, util, widgets  # noqa: E402
+from .. import fontlist, looks, randr, util, weatherplace, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 from ..swatches import Swatches  # noqa: E402
 
@@ -50,6 +52,8 @@ SCHEMA = "org.gnome.desktop.interface"
 THUMB = (136, 77)
 ACCENT_TOOL = "/usr/lib/kite/desktop/kite-accent"
 EVERY_SCREEN = "*"
+WEATHER_ON = "The weather now, on the taskbar and with the tablet layout's notifications"
+WEATHER_UNITS = (("", "As in your region"), ("c", "Celsius, km/h"), ("f", "Fahrenheit, mph"))
 DAILY_OFF = "A new photo from Bing every day, on the lock screen too"
 # Taskbar size, a slider (owner, 2026-12-16): kite-shell taskbar_size is the
 # desktop layout's bar height in px; the same limits as kiteshell/panel.py
@@ -150,8 +154,14 @@ class Page(BasePage):
             ("reset", "Reset the desktop", "default restore start again layout"))
     DAILY = ("daily", "Picture of the day", "bing spotlight daily photo wallpaper background every day")
 
+    WEATHER = (("weather", "Weather", "forecast rain temperature taskbar widget"),
+               ("weather-place", "Place", "weather city town location"),
+               ("weather-units", "Units", "weather celsius fahrenheit temperature wind"))
+
     def __init__(self, window=None):
         super().__init__(window)
+        if weatherstate.installed():
+            self.rows = self.rows + self.WEATHER
         if dailystate.installed():      # (now: the extra can come while the program that holds Settings runs)
             self.rows = self.rows + (self.DAILY,)
 
@@ -267,6 +277,19 @@ class Page(BasePage):
         taskbar.add_row(self.row("taskbar-desktops", "Apps with windows on another desktop have a shorter, "
                                                      "fainter line", self.taskbar_desktops))
 
+        # ---- the weather, with the extra kite-weather ----
+        titles = {key: title for key, title, _words in self.WEATHER}
+        self.weather = widgets.switch(True, lambda on: (self.set_shell(weatherstate.KEY, on), self.show_weather()))
+        self.weather_place = kiteui.pill_button("Choose a place…", compact=True)
+        self.weather_place.connect("clicked", self.on_weather_place)
+        self.weather_units = widgets.dropdown(WEATHER_UNITS, "", self.on_weather_units)
+        weather = kiteui.Card()
+        weather.add_row(self.row("weather", WEATHER_ON, self.weather, title=titles["weather"]))
+        self.weather_place_row = weather.add_row(self.row("weather-place", " ", self.weather_place, title=titles["weather-place"]))
+        self.weather_units_row = weather.add_row(self.row("weather-units", None, self.weather_units, title=titles["weather-units"]))
+        self.weather_section = widgets.section("Weather", weather)
+        widgets.show(self.weather_section, weatherstate.installed())
+
         # ---- text, pointer and icons ----
         self.text_size = widgets.dropdown([("%.2f" % v, label) for v, label in looks.TEXT_SIZES], None,
                                           self.on_text_size)
@@ -302,6 +325,7 @@ class Page(BasePage):
         self.wallpaper_section = widgets.section("Wallpaper", self.screen_card, box, background)
         parts = [widgets.section("Mode", mode_card),
                  self.wallpaper_section, widgets.section("Colour", accent), widgets.section("Taskbar", taskbar),
+                 self.weather_section,
                  widgets.section("Text, pointer and icons", sizes), self.fonts_section,
                  widgets.section("Effects", effects),
                  widgets.section("Start again", start_again)]
@@ -359,6 +383,8 @@ class Page(BasePage):
                 self.mode_monitor = None
         widgets.show(self.daily_row, dailystate.installed())
         self.show_daily()
+        widgets.show(self.weather_section, weatherstate.installed())
+        self.show_weather(looks.shell_choices())
         if self.desktop_monitor is None:
             try:                            # the picture arrives, or is changed from the desktop's menu
                 self.desktop_monitor = Gio.File.new_for_path(util.desktop_path()).monitor_file(
@@ -425,6 +451,7 @@ class Page(BasePage):
                                           else "current")
         if self.settings is None:
             self.motion.set_quietly(looks.truthy(self.shell.get("reduce_motion", "false")))
+        self.show_weather()
         self.show_accent(util.read_desktop(), wall_colour)
         self.mark_current()
 
@@ -621,6 +648,38 @@ class Page(BasePage):
             self.save(lambda: util.wf_unset("kite-shell", "wallpaper_fit"))
         else:
             self.set_shell("wallpaper_fit", value)
+
+    # ---- the weather ----
+    def show_weather(self, choices=None):
+        """As the shell's choices (CHOICES, or those read last) say."""
+        shell = self.shell = choices if choices is not None else self.shell
+        on = looks.truthy(shell.get(weatherstate.KEY) or "true")
+        self.weather.set_quietly(on)
+        for row in (self.weather_place_row, self.weather_units_row):
+            row.set_sensitive(on)
+        units = shell.get(weatherstate.UNITS_KEY) or ""
+        self.weather_units.set_quietly(units if units in dict(WEATHER_UNITS) else "")
+        place = weatherstate.place(shell)
+        widgets.button_words(self.weather_place, place.name if place else "Choose a place…")
+        self.weather_place_row.set_subtitle("" if place is None else place.region if place.chosen
+                                            else "The main city of your time zone")
+
+    def choose_shell(self, key, value):
+        """VALUE for KEY; "" takes the choice away."""
+        if value:
+            self.set_shell(key, value)
+        else:
+            self.shell.pop(key, None)
+            self.save(lambda: util.wf_unset("kite-shell", key))
+        self.show_weather()
+
+    def on_weather_units(self, value):
+        self.choose_shell(weatherstate.UNITS_KEY, value)
+
+    def on_weather_place(self, _button):
+        chosen = weatherplace.choose(self.window, self.shell.get(weatherstate.PLACE_KEY) or "")
+        if chosen is not None:
+            self.choose_shell(weatherstate.PLACE_KEY, chosen)
 
     def on_daily(self, on):
         if on and self.slideshow.get_active():      # it would lie over the picture

@@ -114,6 +114,8 @@ rm -f live/config/packages.chroot/kite-git-credentials_*.deb
 # The picture of the day is opt-in too (owner, 2026-12-29): it asks a server
 # of Microsoft's once a day.
 rm -f live/config/packages.chroot/kite-daily-picture_*.deb
+# So is the weather (owner, 2026-12-30): it asks a forecast service every half hour.
+rm -f live/config/packages.chroot/kite-weather_*.deb
 # Fix packages for one kind of computer (kite-quirks-<name>) are not
 # installed in the image (they would apply on every computer): they go in a
 # pool inside it, and the installer installs the ones that are for the

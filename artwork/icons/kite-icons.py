@@ -1990,6 +1990,15 @@ weather("showers", front(_lo, (32, 29, 80, 61), joined=True),
         front("".join(line(x, y, x - 4, y + 10, 5) for x, y in _drop), (36, 64, 70, 80), tone="sky"))
 weather("showers-scattered", front(circle(44, 39.5, 11), (33, 28, 55, 51), tone="amber"), gap(_cloud_at(-3), circle(44, 39.5, 11)),
         front(_cloud_at(-3), (32, 34, 80, 66), joined=True), front("".join(line(x, y + 4, x - 3, y + 11, 5) for x, y in _drop[::2]), (36, 64, 70, 80), tone="sky"))
+weather("showers-scattered-night", front(circle(44, 39.5, 11), (33, 28, 55, 51), tone="violet"), gap(_cloud_at(-3), circle(44, 39.5, 11)),
+        front(_cloud_at(-3), (32, 34, 80, 66), joined=True), front("".join(line(x, y + 4, x - 3, y + 11, 5) for x, y in _drop[::2]), (36, 64, 70, 80), tone="sky"))
+# Haze: the sun or the moon over the lines of the fog, as the Weather app for Android draws it.
+_veil = line(33, 63, 75, 63, 5) + line(39, 71, 69, 71, 5) + line(34, 79, 62, 79, 5) + line(70, 79, 74, 79, 5)
+weather("haze", front(circle(54, 46.5, 10.5), (43, 36, 65, 57), tone="amber"),
+        front("".join(line(*polar(54, 46.5, 15.5, a), *polar(54, 46.5, 17.5, a), 4.4) for a in range(-90, 91, 45)), tone="amber"),
+        behind(_veil, (32, 60, 76, 82), tone="grey"))
+weather("haze-night", front("M57 27C47.5 27 40 34 40 43C40 52 47 58.5 55.5 58.5C62 58.5 67 55 69.5 49.5C59.5 52 51 43.5 57 27Z", (40, 27, 70, 59), tone="violet"),
+        behind(_veil, (32, 60, 76, 82), tone="grey"))
 weather("snow", front(_lo, (32, 29, 80, 61), joined=True),
         front("".join(circle(x, y, 3.6) for x, y in ((42, 68), (55, 74), (68, 68))), (38, 64, 72, 78), tone="sky"))
 _bolt = rpoly([(57, 56), (45, 70), (53, 70), (50.5, 82), (64, 66.5), (56, 66.5)], 1.6)

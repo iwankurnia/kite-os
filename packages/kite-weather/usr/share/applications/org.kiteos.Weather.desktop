@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Weather
+GenericName=Weather forecast
+Comment=The weather now, in the next hours and days
+Exec=kite-shell-action weather
+Icon=kite-weather
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+Keywords=weather;forecast;rain;temperature;

@@ -90,6 +90,7 @@ packages/
   kite-phone/               KiteOS Phone (optional extra, not on the ISO)
   kite-git-credentials/     Git Credential Manager, set up for git (optional extra, not on the ISO)
   kite-daily-picture/       Picture of the day: Bing's daily photo as the wallpaper (optional extra, not on the ISO)
+  kite-weather/             Weather: on the taskbar and with the tablet layout's notifications (optional extra, not on the ISO)
   kite-desktop/             empty since 2.0: moves a KiteOS 1.x computer to kite-shell
 compositor/kite-wayfire/    KiteOS's own Wayfire plug-ins (kite-wayfire-plugins: animations, Task view, touch and edge swipes, rotation, power key, phone keys)
 live/                       live-build config, KiteOS's installer (kite-installer, kite-install-run), boot menu, test flavours

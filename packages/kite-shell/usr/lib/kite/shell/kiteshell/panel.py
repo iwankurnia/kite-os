@@ -220,6 +220,7 @@ def badge_text(count):
     return str(count) if count < 10 else "9+"
 
 
+WEATHER_WORDS = 1000            # a screen narrower than this (px) shows the weather's temperature without its word
 EDGE_GAP = 8                    # the least room between the group and the right end (or screen edge)
 
 
@@ -593,6 +594,8 @@ class Panel:
         self.show_keyboard_words(False)
         self.bar.pack_start(self.hide_kb, False, False, 0)
 
+        self.weather = None                     # kiteshell.weather's button (set_weather), with that extra
+
         self.group = Gtk.Box(spacing=2)
         self.group.get_style_context().add_class("panel-group")
         self.start_button = self.group_button(START_ICONS, "Start", self.on_start)
@@ -908,6 +911,7 @@ class Panel:
             self.right.show()
             self.desktop_button.show()
             self.set_dock(False)
+        self.place_weather()                    # (the tray came back in front of it)
         self.room_soon()
 
     def set_dock(self, on):
@@ -961,6 +965,8 @@ class Panel:
             image.set_pixel_size(status_size(image.get_icon_name()[0] or "", self.status_icon))
         if self.tray is not None:
             self.tray.set_icon_size(self.glyph)
+        if self.weather is not None:
+            self.weather.set_icon_size(bar["icon"])
         bar_h = self.bar_room()
         self.height = dock_h + DOCK_GAP if on else bar_h
         autohide.HEIGHT = self.height               # its zone, room and cover tests follow
@@ -1264,6 +1270,7 @@ class Panel:
             self.size_dock()                # the text size changed, or the new style has come into force
         if self.taskbar is None:
             return False
+        self.fit_weather()
         width = self.bar.get_allocated_width()
         if self.monitor is not None:
             width = min(width, self.monitor.get_geometry().width) if width > 1 else \
@@ -1271,7 +1278,7 @@ class Panel:
         if width <= 1:
             return False
         right = 0 if self.statusbar is not None else \
-            self.right.get_preferred_width()[1] + self.desktop_button.get_preferred_width()[1]
+            self.right.get_preferred_width()[1] + self.desktop_button.get_preferred_width()[1] + self.left_end()
         if self.dock and self.monitor is not None:
             # the dock grows with its apps: the room is the screen less a margin each side
             # (less the dock's own padding and its divider)
@@ -1283,6 +1290,40 @@ class Panel:
         from . import taskbar
         self.taskbar.set_slots(taskbar.slots_for(room, button, self.taskbar.inline.get_spacing()))
         return False
+
+    def left_end(self):
+        """The width of what stands before the group: the keyboard button, the weather."""
+        return sum(w.get_preferred_width()[1] for w in (self.hide_kb, self.weather)
+                   if w is not None and w.get_visible() and w.get_parent() is self.bar)
+
+    # ---- the weather (kiteshell/weather.py) ----
+    def set_weather(self, button):
+        self.weather = button
+        button.set_icon_size(bar_metrics(bar_height(shellconf.get(BAR_SIZE_KEY, "")))["icon"])
+        self.place_weather()
+
+    def place_weather(self):
+        """At the far left, as on Windows 11 (owner, 2026-12-30), after the keyboard button when that is there; with
+        Start and the apps at the left, before the tray. Never in the dock: there it is with the notifications."""
+        button = self.weather
+        if button is None:
+            return
+        home, at = (self.right, 0) if self.align == "left" else (self.bar, 1)
+        parent = button.get_parent()
+        if parent is not home:
+            if parent is not None:
+                parent.remove(button)
+            home.pack_start(button, False, False, 0)
+        home.reorder_child(button, at)
+        self.show_weather()
+
+    def show_weather(self):
+        self.weather.set_visible(self.weather.wanted() and not self.dock)
+        self.room_soon()
+
+    def fit_weather(self):
+        if self.weather is not None and self.monitor is not None:
+            self.weather.set_compact(self.monitor.get_geometry().width < WEATHER_WORDS)
 
     # ---- centre or left ----
     def set_align(self, align):
@@ -1307,6 +1348,7 @@ class Panel:
             self.group.set_margin_start(0)
             self.bar.set_center_widget(self.group)
         self.group.show_all()
+        self.place_weather()
 
     def watch_config(self):
         """desktop.json: the wallpaper's watch tells us when it has one."""
