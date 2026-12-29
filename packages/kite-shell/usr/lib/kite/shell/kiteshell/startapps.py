@@ -16,16 +16,16 @@ from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 from . import motion, startdata, tips  # noqa: E402
 from .startkit import Cells, Columns, Item, clear, label, mark, style, symbol, two_lines  # noqa: E402
 
-APP_ICON = 42
 ROW_ICON = 24           # Recent and All Apps, as Windows 11 (owner, 2026-12-26: "slightly bigger icon", "refer to windows"; it was 20)
 HEAD_ICON = 20          # the folder beside an open folder's name
 FOLDER_ICON = 36        # app icons in an open folder
 FOLDER_PREVIEW = 4      # a folder's card always shows a 2x2 grid, empty cells included
-MINI, MINI_GAP = 18, 8  # px of each icon in that grid, and between them (owner, 2026-12-26: "little bit more space")
-GAP = 12                # px between the cards
-CARD_WORDS = 94         # px a name has on a card, and in an open folder
+MINI, MINI_GAP = 18, 8  # px of each icon in that grid beside an icon of 42 px, and between them (owner, 2026-12-26: "little bit more space")
+GAP = startdata.CARD_GAP
+CARD_EDGES = 4          # px of a card's width its name does not have
 CELL_WORDS = 104
 SIDE = 6                # px at both sides of the cards and rows, from the list's own margin
+AROUND = 2 + 2 * 14 + 2 * SIDE      # px of Start's width that the cards and rows do not have (start.py, content)
 CELL_HIGH, HEAD_HIGH = 88, 62       # px: an app in an open folder with the gap under it, and the folder's own head and edges
 RADIUS = 8              # the open folder's corners
 SHADOW = 14             # px its shadow reaches
@@ -41,10 +41,12 @@ class Home(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.start = start
         self.drawn = {}                 # part -> what it was made for
+        self.across, self.icon, self.lines = startdata.COLUMNS, startdata.CARD_ICON, 2      # fit()
         self.pane = None                # the open folder
         self.letters = {}               # letter -> its line in All Apps
         self.first_heading = self.add_heading("Pinned")
-        self.cards = Cells(startdata.COLUMNS, GAP, GAP, CARD_WORDS)
+        self.cards = Cells(self.across, GAP, GAP, startdata.CARD_LEAST - CARD_EDGES)
+        self.cards.least = self.cards.words
         self.cards.set_margin_start(SIDE)
         self.cards.set_margin_end(SIDE)
         start.target(self.cards, "cards")       # between the cards, and the empty rest of a line
@@ -65,7 +67,7 @@ class Home(Gtk.Box):
 
     @staticmethod
     def add_columns(box):
-        columns = Columns(44)
+        columns = Columns(startdata.LINE_GAP)
         columns.set_margin_start(SIDE)
         columns.set_margin_end(SIDE)
         box.pack_start(columns, False, False, 0)
@@ -76,6 +78,15 @@ class Home(Gtk.Box):
         self.pack_start(lab, False, False, 0)
         return lab
 
+    def fit(self, width):
+        """Start is WIDTH px wide: how many cards and columns there are, and how large. The
+        widths follow by themselves; made again is only what another number asks for."""
+        self.across, card, self.icon = startdata.cards_in(width - AROUND)
+        self.lines, _line = startdata.lines_in(width - AROUND)
+        if self.drawn:
+            self.update()
+        self.cards.widen(card - CARD_EDGES)
+
     # ------------------------------------------------------- what is shown --
     def update(self):
         s = self.start
@@ -84,21 +95,24 @@ class Home(Gtk.Box):
         opened = self.pane.name if self.pane is not None and not self.pane.folding else None
         cards = startdata.shown_pins(cfg, have)
         members = [cfg["folders"][k[7:]] for k in cards if k.startswith("folder:")]
-        recent = startdata.recent(cfg, have)
+        recent = startdata.recent(cfg, have, self.lines)
         rows = startdata.alphabet(cfg, s.shown)
         phones = startdata.phone_sections(s.shown)
-        wanted = {"cards": (base, cards, members), "recent": (base, recent), "rows": (base, rows), "phones": (base, phones)}
+        wanted = {"cards": (base, cards, members, self.across, self.icon), "recent": (base, recent, self.lines),
+                  "rows": (base, rows, self.lines), "phones": (base, phones, self.lines)}
         if wanted == self.drawn and opened is None:
             return
         page, place = self.pane.page if self.pane is not None else 0, s.scroll.get_vadjustment().get_value()
         if self.pane is not None:
             self.drop_pane()
         if wanted["cards"] != self.drawn.get("cards"):
+            self.cards.columns = self.across
             self.cards.fill([self.card(key) for key in cards])
             self.cards.set_visible(bool(cards))
             self.none.set_visible(not cards)
         if wanted["recent"] != self.drawn.get("recent"):
-            self.recent.fill(*[[self.row("app", i, s.by_id[i]["name"], "recent") for i in recent[side::2]] for side in (0, 1)])
+            self.recent.fill(*[[self.row("app", i, s.by_id[i]["name"], "recent") for i in recent[n::self.lines]]
+                               for n in range(self.lines)])
             self.recent.set_visible(bool(recent))
             self.recent_heading.set_visible(bool(recent))
         if wanted["rows"] != self.drawn.get("rows"):
@@ -114,7 +128,7 @@ class Home(Gtk.Box):
 
     def fill_rows(self, groups):
         self.letters = {}
-        self.list.fill(*[[self.line(*what) for what in side] for side in startdata.columns(groups)])
+        self.list.fill(*[[self.line(*what) for what in side] for side in startdata.columns(groups, self.lines)])
         self.index.set_letters({g[0] for g in groups})
 
     def fill_phones(self, sections):
@@ -122,8 +136,8 @@ class Home(Gtk.Box):
         for title, ids in sections:
             self.phones.pack_start(self.start.heading(title, True), False, False, 0)
             block = self.add_columns(self.phones)
-            block.fill(*[[self.row("app", i, self.start.by_id[i]["name"], "phone") for i in half]
-                         for half in startdata.halves(ids)])
+            block.fill(*[[self.row("app", i, self.start.by_id[i]["name"], "phone") for i in share]
+                         for share in startdata.shares(ids, self.lines)])
         self.phones.show_all()
 
     def say(self, words="", recent=False):
@@ -148,14 +162,15 @@ class Home(Gtk.Box):
                     "card")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         if kind == "folder":
+            mini = MINI * self.icon // startdata.CARD_ICON
             face = Gtk.Grid(row_spacing=MINI_GAP, column_spacing=MINI_GAP, halign=Gtk.Align.CENTER)
             for i in range(FOLDER_PREVIEW):
-                small = s.icon(members[i], MINI) if i < len(members) and members[i] in s.by_id else Gtk.Box()
-                small.set_size_request(MINI, MINI)
+                small = s.icon(members[i], mini) if i < len(members) and members[i] in s.by_id else Gtk.Box()
+                small.set_size_request(mini, mini)
                 face.attach(small, i % 2, i // 2, 1, 1)
             style(item, "folder-card")
         else:
-            face = s.icon(key, APP_ICON)
+            face = s.icon(key, self.icon)
         box.pack_start(s.badged(face, members), False, False, 0)
         words = item.words = two_lines(name)
         box.pack_start(words, False, False, 0)
@@ -267,7 +282,9 @@ class Pane(Gtk.EventBox):
         s = self.start
         self.members = [i for i in s.cfg["folders"].get(name, []) if i in s.by_id]
         room = s.scroll.get_allocated_height() - 16 - HEAD_HIGH
-        self.columns, rows, _pages = startdata.folder_shape(len(self.members), max(1, int(room / (CELL_HIGH * s.text_scale()))))
+        across = s.shown_size[0] - AROUND - 28 + 8         # less the panel's own edges
+        self.columns, rows, _pages = startdata.folder_shape(len(self.members), max(1, int(room / (CELL_HIGH * s.text_scale()))),
+                                                            across // (CELL_WORDS - 14 + 8))
         self.per = self.columns * rows
         self.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
         self.connect("button-press-event", lambda *_: home.close_folder() or True)

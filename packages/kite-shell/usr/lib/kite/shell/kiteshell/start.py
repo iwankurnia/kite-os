@@ -33,7 +33,8 @@ panel's pop-ups opens.
 How: one layer-shell surface (namespace `kite-start`, layer TOP) covers the
 main screen above the taskbar and is see-through; the drawer is a card in
 its bottom-left corner, 8 px from the left edge and 8 px above the taskbar.
-A click on the see-through part is the "click outside".
+A click on the see-through part is the "click outside". Its edges, but the one at
+the taskbar, can be dragged like a window's (GRIPS); start.json keeps the size.
 
 Battery: nothing runs while it is closed. The opening view is built once and
 kept (so it opens at once), and only what has changed is made again;
@@ -65,7 +66,8 @@ SHARE = os.environ.get("KITE_SHELL_SHARE", "/usr/share/kite/shell")
 DEBUG = bool(os.environ.get("KITE_START_DEBUG"))
 NAMESPACE = "kite-start"
 BAR_NAMESPACE = "kite-panel"   # the taskbar's layer-shell namespace (docs/DESKTOP2.md, contracts)
-WIDTH, HEIGHT = 580, 600
+WIDTH, HEIGHT = 580, 600            # as it comes; its edges change it
+LEAST = (360, 400)       # and the least they go to
 GAP = 8                  # px to the screen's left edge and to the taskbar
 BAR = 40                 # the taskbar's height as KiteOS sets it (autohide.HEIGHT says what it is now)
 SLIDE = GAP              # px the drawer travels up while it fades in (from the bar)
@@ -80,6 +82,23 @@ REOPEN_S = 0.5
 def drawer_height(monitor_height, bar=BAR, gap=GAP, wanted=HEIGHT):
     """The drawer's height on a monitor this high: WANTED, or what fits."""
     return max(240, min(wanted, monitor_height - bar - 2 * gap))
+
+
+def drawer_width(monitor_width, wanted=WIDTH, gap=GAP):
+    """The drawer's width on a monitor this wide: WANTED, or what fits."""
+    return max(LEAST[0], min(wanted, monitor_width - 2 * gap))
+
+
+def dragged_size(size, edge, dx, dy, align, most):
+    """SIZE once EDGE ("n", "e", "w", "ne" or "nw") was dragged by DX, DY: at most
+    MOST, at least LEAST. A centred drawer grows at both sides, so that the edge
+    stays under the pointer."""
+    width, height = size
+    if "e" in edge or "w" in edge:
+        width += int(dx if "e" in edge else -dx) * (1 if align == "left" else 2)
+    if "n" in edge:
+        height -= int(dy)
+    return tuple(max(min(least, top), min(n, top)) for n, least, top in zip((width, height), LEAST, most))
 
 
 def taskbar_align(path=None):
@@ -132,6 +151,11 @@ BESIDE_MS = 300         # held beside an open folder: it closes
 BAR_ROOM = 8            # px the scroll bar keeps at the right (start.css: 4 px and 2 on each side)
 BAR_HIDE_MS = 600       # the scroll bar fades this long after scrolling stops
 SEARCH_HINT = "Search apps, files, or type >command…"
+# What of Start's edges can be taken hold of, and the pointer there; OUT px of it beside the drawer, IN px
+# on it (the scroll bar begins there), CORNER px along both edges at a corner.
+GRIPS = {"n": "top_side", "e": "right_side", "w": "left_side", "ne": "top_right_corner", "nw": "top_left_corner"}
+GRIP_OUT, GRIP_IN, GRIP_CORNER = 10, 2, 14
+PILL_ASIDE = 26         # px the pinned title keeps clear at its right: the next column's icons
 BADGE_ROOM = 8          # px either side of a tile's icon: a badge stands half out past its corner
 WAIT_MS = 120           # typing has paused: the words are looked for
 FILES_MS = 400          # an Enter waits so long for the files, when there is nothing else but the web
@@ -300,6 +324,11 @@ def _make_start(app):
             load_css()
             self.unread = False              # start.json is there but could not be read
             self.load(first_run=True)
+            wanted = self.cfg.get("size") or (WIDTH, HEIGHT)
+            self.size = tuple(max(n, least) for n, least in zip(wanted, LEAST))     # as the person wants it; a small screen shows less
+            self.shown_size = self.size
+            self.align = "center"
+            self.resizing = None             # an edge is held: {"edge", "at", "from", "before"}
             self.watch_notes()
             self.build()
             self.searcher = filesearch.Searcher(filesearch.TrackerBackend(), self.on_files)
@@ -344,12 +373,14 @@ def _make_start(app):
             if monitor is not None:
                 GtkLayerShell.set_monitor(self.window, monitor)
                 geometry = monitor.get_geometry()
-                self.screen_height = geometry.height
+                self.screen = (geometry.width, geometry.height)
                 # the tablet layout's dock is always centred: Start opens over
                 # its middle, whatever the taskbar's alignment (owner, 2026-12-13)
-                self.card.set_margin_start(drawer_x(start_align(), geometry.width))
+                self.align = start_align()
             else:
-                self.screen_height = 0
+                self.screen = None
+            for edge, grip in self.grips.items():       # at the left there is no room to go to
+                grip.set_visible(self.screen is not None and not ("w" in edge and self.align == "left"))
             from . import motion
             self.slide = motion.slide(SLIDE)
             # With auto-hide the bar has no exclusive zone: the drawer keeps
@@ -378,10 +409,98 @@ def _make_start(app):
             self.watch_outside(display, monitor)
 
         def fit_room(self):
-            """As tall as what the bar, and the on-screen keyboard under it, leave."""
-            if self.is_open:
-                from . import autohide
-                self.card.set_size_request(WIDTH, drawer_height(self.screen_height, autohide.taken()) if self.screen_height else HEIGHT)
+            """As large as wanted, or as the screen, the bar, and the on-screen
+            keyboard under it, leave; in its place."""
+            if not self.is_open:
+                return
+            width, height = self.size
+            if self.screen is not None:
+                width, height = self.most(width, height)
+                width = max(width, self.foot.get_preferred_width()[0] + 2)       # large text, Downloads in the foot
+                self.card.set_margin_start(drawer_x(self.align, self.screen[0], width))
+            self.shown_size = (width, height)
+            self.card.set_size_request(width, height)
+            self.fit_width(width)
+
+        def most(self, width=1 << 16, height=1 << 16):
+            """WIDTH and HEIGHT, or the most there is room for now."""
+            from . import autohide
+            return drawer_width(self.screen[0], width), drawer_height(self.screen[1], autohide.taken(), wanted=height)
+
+        def fit_width(self, width):
+            """The lists for a drawer WIDTH px wide."""
+            self.home.fit(width)
+            # The pinned title stands between two columns, where it covers no name: with
+            # an odd number of them that is left of the middle.
+            columns, wide = startdata.lines_in(width - startapps.AROUND)
+            self.pill.set_margin_end(PILL_ASIDE + (wide + startdata.LINE_GAP if columns % 2 and columns > 1 else 0))
+
+        # ---------------------------------------------------- its edges --
+        def add_grips(self, over):
+            """What can be dragged at the drawer's edges: narrow, unseen, over
+            and beside it. The pointer's shape is the compositor's work and
+            nothing runs until one is held."""
+            self.grips = {}
+            for edge, pointer in GRIPS.items():
+                grip = Gtk.EventBox()
+                grip.edge = edge
+                grip.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                                | Gdk.EventMask.POINTER_MOTION_MASK)       # (GDK gives a finger's moves for no smaller one)
+                grip.connect("realize", lambda g, name=pointer: g.get_window().set_cursor(
+                    Gdk.Cursor.new_from_name(g.get_display(), name)))
+                grip.connect("button-press-event", self.on_grip)
+                grip.connect("motion-notify-event", self.on_grip_moved)
+                grip.connect("button-release-event", lambda *_: self.let_go() or True)
+                over.add_overlay(grip)
+                self.grips[edge] = grip
+            over.connect("get-child-position", self.place_grip)
+
+        def place_grip(self, _over, grip, rect):
+            edge = getattr(grip, "edge", None)
+            if edge is None:
+                return False
+            card, corner = self.card.get_allocation(), GRIP_CORNER
+            thick = GRIP_OUT + GRIP_IN
+            if len(edge) == 2:
+                rect.width = rect.height = GRIP_OUT + corner
+                rect.x = card.x - GRIP_OUT if edge == "nw" else card.x + card.width - corner
+                rect.y = card.y - GRIP_OUT
+            elif edge == "n":
+                rect.x, rect.y, rect.width, rect.height = card.x + corner, card.y - GRIP_OUT, max(1, card.width - 2 * corner), thick
+            else:
+                rect.x = card.x - GRIP_OUT if edge == "w" else card.x + card.width - GRIP_IN
+                rect.y, rect.width, rect.height = card.y + corner, thick, max(1, card.height - corner)
+            return True
+
+        def on_grip(self, grip, event):
+            if self.is_open and event.button == 1 and event.type == Gdk.EventType.BUTTON_PRESS:
+                self.home.close_folder(animate=False)
+                self.resizing = {"edge": grip.edge, "at": (event.x_root, event.y_root), "from": self.shown_size, "before": self.size}
+            return True
+
+        def on_grip_moved(self, _grip, event):
+            held = self.resizing
+            if held is not None:
+                width, height = dragged_size(held["from"], held["edge"], event.x_root - held["at"][0],
+                                             event.y_root - held["at"][1], self.align, self.most())
+                # an edge that is not held keeps what is wanted there, though a small screen shows less
+                self.size = (held["before"][0] if held["edge"] == "n" else width,
+                             height if "n" in held["edge"] else held["before"][1])
+                self.fit_room()
+            return True
+
+        def let_go(self, keep=True):
+            """The edge is let go: the size is written down, or (Escape) as before."""
+            held, self.resizing = self.resizing, None
+            if held is None or self.size == held["before"]:
+                return
+            if keep:
+                self.cfg = dict(self.cfg, size=list(self.size))
+                self.save()
+            else:
+                self.size = held["before"]
+                self.fit_room()
+            self.icons.forget(set(range(startdata.CARD_ICON, 2 * startdata.CARD_ICON)) - {self.home.icon})
 
         def search_for(self, words):
             """Open with WORDS in the search box (Task view found no window
@@ -478,6 +597,7 @@ def _make_start(app):
         def close(self, animate=True, by_focus=False):
             if not self.is_open:
                 return
+            self.let_go()
             self.is_open = False
             self.cancel_drag()
             self.stop_waiting()
@@ -529,8 +649,8 @@ def _make_start(app):
             self.home.update()
             self.scroll.get_vadjustment().set_value(0)
             # The lists are measured now, not as Start opens (100 ms with 160 apps after a change).
-            self.card.get_preferred_height_for_width(WIDTH)
-            self.content.get_preferred_height_for_width(WIDTH)
+            self.card.get_preferred_height_for_width(self.shown_size[0])
+            self.content.get_preferred_height_for_width(self.shown_size[0])
             return False
 
         def prepare_later(self, ms=0):
@@ -741,7 +861,7 @@ def _make_start(app):
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START,
                            valign=Gtk.Align.END, margin_start=GAP, margin_bottom=GAP)
             style(card, "kite-start")
-            card.set_size_request(WIDTH, HEIGHT)
+            card.set_size_request(*self.size)
             self.card = card
             settings = Gtk.Settings.get_default()
             settings.connect("notify::gtk-theme-name", lambda *_: self.on_theme())
@@ -750,7 +870,10 @@ def _make_start(app):
             from . import autohide
             autohide.taken_changed.append(self.fit_room)
             holder.pack_start(card, True, True, 0)       # placed by halign/valign and margins
-            win.add(holder)
+            around = Gtk.Overlay()
+            around.add(holder)
+            self.add_grips(around)
+            win.add(around)
             card.pack_start(self.search_box(), False, False, 0)
 
             self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
@@ -787,8 +910,9 @@ def _make_start(app):
             card.pack_start(self.foot, False, False, 0)
             self.closes_folder(self.field)
             self.closes_folder(self.foot)
-            holder.show_all()
+            around.show_all()
             self.results.hide()
+            self.fit_width(self.size[0])
 
         def on_theme(self):
             """High contrast: Start is solid (start.css .solid)."""
@@ -953,8 +1077,8 @@ def _make_start(app):
             # the pill: GTK 3 gives a label its CSS padding and line, an event box
             # neither.
             self.pinned = style(Gtk.Label(xalign=0), "heading", "pinned-heading")
-            pill = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, visible_window=False,
-                                margin_top=self.PIN_TOP - 7, margin_end=26)       # clear of the right column's icons
+            pill = self.pill = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, visible_window=False,
+                                margin_top=self.PIN_TOP - 7, margin_end=PILL_ASIDE)
             pill.add(self.pinned)
             # frosted: before GTK paints the pill's tint, the apps under it, blurred
             self.pin_blur_cache = {}
@@ -1830,6 +1954,9 @@ def _make_start(app):
                 return True                  # held down: one press, never the answer to a question it made
             if self.foot.power_button.get_active():
                 self.foot.power_key(key, ARROWS.get(Gdk.keyval_name(key)), enter)
+                return True
+            if key == Gdk.KEY_Escape and self.resizing is not None:
+                self.let_go(keep=False)
                 return True
             if key == Gdk.KEY_Escape:
                 # The folder's name as it was, then the folder, then Start,

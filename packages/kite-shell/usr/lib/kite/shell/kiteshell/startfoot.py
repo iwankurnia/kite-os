@@ -72,6 +72,11 @@ class Foot(Gtk.EventBox):
         bar.pack_start(buttons, False, False, 0)
         self.choose()
 
+    def do_get_preferred_width(self):
+        """A long name is cut and does not make Start wider than it was dragged."""
+        least = Gtk.EventBox.do_get_preferred_width(self)[0]
+        return least, least
+
     # ------------------------------------------------------------ the parts --
     def person(self):
         name = GLib.get_real_name()

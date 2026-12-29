@@ -15,6 +15,9 @@ volume, battery) and the clock on the right. Fluent theme, the KiteOS icons.
   taskbar, move into or out of a folder). Red numbers count an app's notifications. At the bottom: you (Your account),
   processor and memory (Task Manager), Settings and Power (lock, sleep, restart, shut down, sign out); a right click
   there chooses what is shown.
+- **Start's size:** drag its top edge, a side or an upper corner, as with a window. The pinned apps grow until one more
+  fits in a line; Recent and All Apps get more columns, or one when Start is narrow. It stays as you leave it; Esc
+  while dragging puts it back.
 - **Search in Start:** just type. Enter opens the best match; under it are its own actions (New Window, files opened with
   it last), other apps, pages of Settings, your files and the web. While the app runs, `>kill …` ends it (asked once
   more). The arrow keys walk through everything, Tab from part to part, Esc closes a folder, then Start.
@@ -707,8 +710,7 @@ while nothing is used.
 
 `docker`, `docker compose` and VS Code use the same engine.
 
-While a container or a virtual machine runs, the taskbar has a Machines icon
-near the clock. Click it to see how many run, how much processor and
+With Machines installed, the taskbar has its icon near the clock. Click it to see how many run, how much processor and
 memory the containers take, and which they are. A click on a virtual machine
 there opens its screen.
 

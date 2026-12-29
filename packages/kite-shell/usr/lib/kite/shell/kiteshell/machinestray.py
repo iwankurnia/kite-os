@@ -1,6 +1,6 @@
-"""The Machines sign in the tray (owner, 2026-12-29): there while a container
-or a virtual machine of this account runs, with the KiteOS extra
-kite-machines. A click shows what Machines > Overview shows: how many run,
+"""The Machines sign in the tray (owner, 2026-12-29): there as long as the
+KiteOS extra kite-machines is installed ("make it always visible when machine
+installed"; in 2026.12.28 only while something ran). A click shows what Machines > Overview shows: how many run,
 what they take, and which they are.
 
 Whether something runs is read from what the engines keep for it in the
@@ -10,8 +10,8 @@ account's runtime folder, so nothing has to be asked or started for it:
     $XDG_RUNTIME_DIR/libvirt/qemu/run/<name>.xml    one for each machine that runs or is paused
 
 What a build runs has other names there and does not count. A thing has to be
-there for SETTLE_MS before the sign comes, so a container that only runs one
-command does not make it flicker.
+there for SETTLE_MS before the sign's words change, so a container that only
+runs one command is passed over.
 
 Costs: two inotify watches while kite-machines is installed, nothing without
 it. The pop-up starts /usr/lib/kite/machines/kite-machines-status (a line of
@@ -75,9 +75,11 @@ def plural(n, word):
 
 
 def tip(count):
-    """"2 containers and 1 virtual machine running"."""
+    """"2 containers and 1 virtual machine running". COUNT None: not installed."""
+    if count is None:
+        return None
     parts = [plural(n, w) for n, w in zip(count, ("container", "virtual machine")) if n]
-    return " and ".join(parts) + " running" if parts else None
+    return " and ".join(parts) + " running" if parts else "Machines: nothing is running"
 
 
 def memory(n):
@@ -154,12 +156,13 @@ def command(row):
 
 # ------------------------------------------------------------- what runs now --
 class Watch:
-    """ON_CHANGE((containers, machines)) when that changes, SETTLE_MS after the last sign of it."""
+    """ON_CHANGE((containers, machines)) when that changes, SETTLE_MS after the last sign of it;
+    ON_CHANGE(None) when kite-machines is taken away."""
 
     def __init__(self, on_change):
         from gi.repository import Gio
         self.on_change = on_change
-        self.count = (0, 0)
+        self.count = None                   # not installed
         self.monitors = {}                  # folder -> Gio.FileMonitor
         self.due = self.later = 0
         self.apps = Gio.AppInfoMonitor.get()        # kite-machines comes or goes: its .desktop file does
@@ -176,7 +179,7 @@ class Watch:
         else:
             for monitor in self.monitors.values():
                 monitor.cancel()
-            self.monitors, count = {}, (0, 0)
+            self.monitors, count = {}, None
         if count != self.count:
             self.count = count
             self.on_change(count)
@@ -268,7 +271,7 @@ class Sign:
     def __init__(self, tray):
         from gi.repository import Gtk
         self.tray = tray
-        self.count = (0, 0)
+        self.count = None                   # Watch: what runs, None without kite-machines
         self.card = None
         self.widget = Gtk.Button()
         self.widget.set_valign(Gtk.Align.CENTER)
@@ -284,7 +287,7 @@ class Sign:
 
     @property
     def on(self):
-        return any(self.count)
+        return self.count is not None
 
     def set_icon_size(self, px):
         self.image.set_pixel_size(px)
@@ -407,6 +410,7 @@ def _make_card(sign):
 
     class Card(popup.Popup):
         name = "machines"
+        never_shade = True          # (owner, 2026-12-29: "on the tablet layout ... popup only like in desktop mode")
 
         def __init__(self, app):
             super().__init__(app)
@@ -462,7 +466,7 @@ def _make_card(sign):
             self.fill()
 
         def fill(self):
-            words = tiles(self.data, sign.count)
+            words = tiles(self.data, sign.count or (0, 0))
             for i, tile in enumerate(self.tiles):
                 tile.set_visible(i < len(words))
                 if i < len(words):
@@ -496,4 +500,4 @@ def _make_card(sign):
 
 
 if __name__ == "__main__":
-    print("%s; status program: %s" % (tip(running()) or "nothing runs", "yes" if installed() else "not installed"))
+    print("%s; status program: %s" % (tip(running()), "yes" if installed() else "not installed"))

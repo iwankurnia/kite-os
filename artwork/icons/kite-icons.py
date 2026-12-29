@@ -475,7 +475,7 @@ SOFTER = 1.7                               # R() and P(): what a corner of 2 uni
 
 FRAMES = {"48": (1.0, 0.0), "108": (22 / 26, 24 - 54 * 22 / 26), "64": (0.75, 0.0)}      # scale, shift
 MASTER, SMALL = 24, 16                     # the pixel grids a drawing is fitted to
-START = 42                                 # ... and one for the apps in Start, at the size it draws them (start.py, APP_ICON)
+START = 42                                 # ... and one for the apps in Start, at the size it draws them (startdata.py, CARD_ICON)
 SHADE = "#0A1230"
 
 
