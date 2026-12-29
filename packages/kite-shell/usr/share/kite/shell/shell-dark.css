@@ -74,4 +74,6 @@
 window.kite-panel .screen-share image,
 window.kite-statusbar .screen-share image,
 window.kite-panel button.privacy-sign image,
-window.kite-statusbar button.privacy-sign image { color: @kite_dark_danger_text; }
+window.kite-statusbar button.privacy-sign image,
+window.kite-panel button.machines-running image,
+window.kite-statusbar button.machines-running image { color: @kite_dark_danger_text; }

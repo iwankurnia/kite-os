@@ -2387,15 +2387,18 @@ class AppCentre:
         nav.set_margin_top(10)
         for c in ("kite-ac-nav",) + (("kite-sidebar",) if kiteui else ()):
             nav.get_style_context().add_class(c)
-        icons = {"discover": "go-home-symbolic", "categories": "view-list-symbolic", "installed": "view-app-grid-symbolic",
-                 "storage": "drive-harddisk-symbolic", "updates": "software-update-available-symbolic"}
+        # the coloured icon, and the one-colour one for an icon theme (or an older kite-shell) without it
+        icons = {"discover": ("kite-place-home", "go-home-symbolic"), "categories": ("kite-side-categories", "view-list-symbolic"),
+                 "installed": ("kite-side-apps", "view-app-grid-symbolic"), "storage": ("drive-harddisk", "drive-harddisk-symbolic"),
+                 "updates": ("software-update-available", "software-update-available-symbolic")}
+        has = Gtk.IconTheme.get_default().has_icon
         rows = {}
         for child in self.stack.get_children():
             name = self.stack.child_get_property(child, "name")
             row = Gtk.ListBoxRow()
             box = Gtk.Box(spacing=12)
-            img = Gtk.Image.new_from_icon_name(icons.get(name, "application-x-executable-symbolic"),
-                                               Gtk.IconSize.BUTTON)
+            coloured, symbol = icons.get(name, ("application-x-executable",) * 2)
+            img = Gtk.Image.new_from_icon_name(coloured if has(coloured) else symbol, Gtk.IconSize.BUTTON)
             box.pack_start(img, False, False, 0)
             box.pack_start(label(self.stack.child_get_property(child, "title")), False, False, 0)
             row.add(box)

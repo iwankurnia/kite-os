@@ -37,6 +37,10 @@ PAGES = (
     ("vms", "Virtual machines", "kite-machines-vm-symbolic", "ui_vms", "VmsPage"),
     ("settings", "Settings", "preferences-system-symbolic", "settings", "SettingsPage"),
 )
+# each page's coloured icon in the side bar (owner, 2026-12-30)
+PICTURES = {"overview": "kite-resources", "containers": "kite-side-container", "images": "kite-side-image",
+            "volumes": "kite-database", "networks": "kite-diagram", "builds": "kite-side-build",
+            "vms": "kite-virtual-machines", "settings": "preferences-system"}
 UNSEEN = 10                     # s without a frame, and the page rests (MachinesWindow.sampled)
 PAGE_IDS = tuple(p[0] for p in PAGES)
 USAGE = """kite-machines [PAGE]
@@ -117,7 +121,7 @@ def make_app():
                 row = Gtk.ListBoxRow()
                 row.page_id = page_id
                 box = Gtk.Box(spacing=12)
-                box.pack_start(kiteui.icon_image(icon, 16), False, False, 0)
+                box.pack_start(kiteui.side_icon(PICTURES[page_id], icon), False, False, 0)
                 box.pack_start(kiteui.label(title, ellipsize=True), True, True, 0)
                 row.add(box)
                 if page_id == "settings":

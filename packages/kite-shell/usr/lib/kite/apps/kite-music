@@ -666,14 +666,14 @@ def make_app():
             kiteui.add_class(self.nav, "kite-sidebar")
             self.nav.set_selection_mode(Gtk.SelectionMode.SINGLE)
             self.nav_rows = {}
-            for key, text, icon in (("songs", "Songs", "audio-x-generic-symbolic"),
-                                    ("albums", "Albums", "media-optical-symbolic"),
-                                    ("artists", "Artists", "avatar-default-symbolic"),
-                                    ("queue", "Play queue", "view-list-symbolic")):
+            for key, text, icon in (("songs", "Songs", ("kite-place-music", "audio-x-generic-symbolic")),
+                                    ("albums", "Albums", ("media-optical", "media-optical-symbolic")),
+                                    ("artists", "Artists", ("avatar-default", "avatar-default-symbolic")),
+                                    ("queue", "Play queue", ("kite-side-queue", "view-list-symbolic"))):
                 row = Gtk.ListBoxRow()
                 row.key = key
                 box = Gtk.Box(spacing=12)
-                box.pack_start(kiteui.icon_image(icon, 16), False, False, 0)
+                box.pack_start(kiteui.side_icon(*icon), False, False, 0)
                 box.pack_start(kiteui.label(text, ellipsize=True), True, True, 0)
                 if key == "queue":
                     self.queue_count = kiteui.label("", "kite-muted", "kite-small")

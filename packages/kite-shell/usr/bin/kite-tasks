@@ -1906,7 +1906,9 @@ def main_ui(gtk_settings=None):
                     ("startup", "Start-up apps", self.page("Start-up apps", self.build_startup()))):
                 self.stack.add_titled(widget, name, label)
             self.stack.connect("notify::visible-child-name", lambda *_: (self.on_page(), self.look()))
-            self.stack.set_visible_child_name("processes")
+            # it opens on Performance (owner, 2026-12-30); a stack turns only to a child that is shown
+            self.stack.get_child_by_name("performance").show()
+            self.stack.set_visible_child_name("performance")
             self.connect("key-press-event", self.on_key)
 
             self.tick()
@@ -1930,15 +1932,15 @@ def main_ui(gtk_settings=None):
             self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
             kiteui.add_class(self.nav, "kite-sidebar")
             names = []
-            for key, label, icon in (("processes", "Processes", "view-list-symbolic"),
-                                     ("performance", "Performance", "utilities-system-monitor-symbolic"),
+            for key, label, icon in (("processes", "Processes", ("kite-side-list", "view-list-symbolic")),
+                                     ("performance", "Performance", ("kite-performance", "utilities-system-monitor-symbolic")),
                                      # "starts": a gear read as Settings (A4-33)
-                                     ("startup", "Start-up apps", "media-playback-start-symbolic")):
+                                     ("startup", "Start-up apps", ("kite-run", "media-playback-start-symbolic"))):
                 row = Gtk.ListBoxRow()
                 row.key = key
                 row.set_tooltip_text(label)
                 box = Gtk.Box(spacing=12)
-                box.pack_start(kiteui.icon_image(icon), False, False, 0)
+                box.pack_start(kiteui.side_icon(*icon), False, False, 0)
                 name = kiteui.label(label)
                 name.set_no_show_all(True)
                 names.append(name)
@@ -2092,6 +2094,17 @@ def main_ui(gtk_settings=None):
                 self.on_select(None)
             if name == "startup":
                 self.load_startup()
+
+        def begin(self, page=None):
+            """The window just came up: its page, and the keyboard on that page's list, not on a tab (Delete and
+            typing work at once on Processes, the arrow keys on Performance)."""
+            if page:
+                self.stack.set_visible_child_name(page)
+            self.on_page()
+            if self.stack.get_visible_child_name() == "processes":
+                self.tree.grab_focus()
+            else:
+                (self.tiles.get_selected_row() or self.tiles).grab_focus()
 
         # --------------------------------------------------- processes --
         def build_processes(self):
@@ -3091,8 +3104,7 @@ def main(argv):
         win = TaskManager()
         win.connect("destroy", Gtk.main_quit)
         win.show_all()
-        win.on_page()
-        win.tree.grab_focus()           # the list, not a tab: Delete and typing work at once
+        win.begin("processes")          # where "Run as administrator" is
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGTERM, lambda: (win.destroy(), False)[1])
         Gtk.main()
         return 0
@@ -3106,8 +3118,7 @@ def main(argv):
             return
         win = TaskManager(application=application)
         win.show_all()
-        win.on_page()
-        win.tree.grab_focus()           # the list, not a tab: Delete and typing work at once
+        win.begin()
 
     app.connect("activate", activate)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGTERM, lambda: (app.quit(), False)[1])

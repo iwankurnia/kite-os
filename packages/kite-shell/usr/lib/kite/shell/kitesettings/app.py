@@ -25,7 +25,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
 
-from . import PAGES, search, widgets  # noqa: E402
+from . import PAGES, PICTURES, search, widgets  # noqa: E402
 from .page import BasePage  # noqa: E402
 
 APP_ID = "org.kiteos.Settings"
@@ -210,7 +210,7 @@ class SettingsWindow(kiteui.Window):
             row.page_id, row.row_key = hit.page, hit.row
             box = Gtk.Box(spacing=12)
             if hit.row is None:
-                box.pack_start(kiteui.icon_image(page.icon, 16), False, False, 0)
+                box.pack_start(kiteui.side_icon(PICTURES.get(page.id, page.icon), page.icon), False, False, 0)
                 box.pack_start(kiteui.label(page.title, ellipsize=True), True, True, 0)
             else:
                 kiteui.add_class(row, "kite-search-hit")

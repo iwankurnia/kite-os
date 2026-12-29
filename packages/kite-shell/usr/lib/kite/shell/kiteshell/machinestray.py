@@ -1,7 +1,8 @@
 """The Machines sign in the tray (owner, 2026-12-29): there as long as the
 KiteOS extra kite-machines is installed ("make it always visible when machine
 installed"; in 2026.12.28 only while something ran). A click shows what Machines > Overview shows: how many run,
-what they take, and which they are.
+what they take, and which they are. While something runs the sign is red (owner, 2026-12-30: "make systray icon
+become red when there is container/vm running"), as the signs of a microphone, a camera or a screen in use.
 
 Whether something runs is read from what the engines keep for it in the
 account's runtime folder, so nothing has to be asked or started for it:
@@ -296,6 +297,8 @@ class Sign:
         from . import popup
         self.count = count
         popup.set_tip(self.widget, tip(count))
+        style = self.widget.get_style_context()
+        (style.add_class if count and sum(count) else style.remove_class)("machines-running")
         self.widget.set_visible(self.on)
         self.tray.relayout()
         if self.card is not None and not self.on and self.card.is_open:

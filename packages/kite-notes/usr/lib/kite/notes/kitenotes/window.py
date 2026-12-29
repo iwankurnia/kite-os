@@ -317,13 +317,13 @@ class NotesWindow(kiteui.Window):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.filters = kiteui.SideList()
         self.filters.set_margin_top(12)
-        for key, title, icon in (("all", "All notebooks", "kite-notes-notebook-symbolic"),
-                                 ("recent", "Recent", "document-open-recent-symbolic"),
-                                 ("pdf", "Imported PDFs", "x-office-document-symbolic")):
+        for key, title, icon in (("all", "All notebooks", ("kite-notebook", "kite-notes-notebook-symbolic")),
+                                 ("recent", "Recent", ("kite-place-recent", "document-open-recent-symbolic")),
+                                 ("pdf", "Imported PDFs", ("application-pdf", "x-office-document-symbolic"))):
             row = Gtk.ListBoxRow()
             row.key = key
             line = Gtk.Box(spacing=12)
-            line.pack_start(kiteui.icon_image(icon, 16), False, False, 0)
+            line.pack_start(kiteui.side_icon(*icon), False, False, 0)
             line.pack_start(kiteui.label(title, ellipsize=True), True, True, 0)
             row.add(line)
             self.filters.add(row)

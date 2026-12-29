@@ -735,6 +735,12 @@ def icon_image(name, size=16):
     return image
 
 
+def side_icon(name, symbol, size=16):
+    """A page's icon in a side bar: the coloured NAME (owner, 2026-12-30: as
+    in Windows 11), or the one-colour SYMBOL where the icon theme lacks it."""
+    return icon_image(name if Gtk.IconTheme.get_default().has_icon(name) else symbol, size)
+
+
 BUTTON_CHARS = 32               # a button's words are cut with "…" beyond about this many
 MENU_CHARS = 56                 # ... and a menu entry's
 

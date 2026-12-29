@@ -191,7 +191,6 @@ variable, the "No camera found" page shows.
 - Hardware JPEG decoding (`vajpegdec`) for MJPEG at 1080p: the frame would have to
   come back from the chip for each photo and recording, and some cameras send
   JPEGs that only the software forgives. To be tried with real cameras.
-- A shutter sound (an event sound, off in Do not disturb).
 - Document and QR code modes.
 - A recording that keeps going while minimised, if the owner prefers that to
   stopping (Windows' behaviour differs per app).

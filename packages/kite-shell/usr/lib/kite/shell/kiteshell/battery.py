@@ -18,6 +18,9 @@ Windows 11 does:
   takes it away; each warning is shown once
   per discharge.
 
+The warnings, and the charger going in or coming out, have their sounds
+(kiteshell/sounds.py).
+
 Everything comes from UPower's display device by signals (its properties
 change when UPower reads the battery): no timer, no polling. Costs nothing
 while idle beyond the signals UPower sends anyway; quick settings listens to
@@ -29,7 +32,7 @@ import sys
 
 from gi.repository import Gio, GLib
 
-from . import chargehint
+from . import chargehint, sounds
 
 LOW = 10                       # %
 CRITICAL = 5                   # %
@@ -136,6 +139,7 @@ class Battery:
         self.signal = 0
         self.hint = chargehint.Hint(app)
         self.plugged = False
+        self.on_battery = None        # UPower's word on the charger, as last heard
 
     def start(self):
         action = Gio.SimpleAction.new("battery-saver", None)
@@ -160,6 +164,8 @@ class Battery:
             return
         if self.device is None:
             return
+        self.on_battery = self.client.get_on_battery()
+        self.client.connect("notify::on-battery", self.on_charger)
         for prop in ("percentage", "state", "warning-level", "is-present"):
             self.handlers.append(self.device.connect("notify::" + prop, lambda *_a: self.check()))
         self.check()
@@ -171,6 +177,13 @@ class Battery:
             except Exception:
                 pass
         self.handlers = []
+
+    def on_charger(self, *_a):
+        """The charger went in or came out (UPower's own word, not the
+        battery's state: one that is kept at 80 % does not charge)."""
+        before, self.on_battery = self.on_battery, self.client.get_on_battery()
+        if before is not None and before != self.on_battery:
+            sounds.play("power-unplug" if self.on_battery else "power-plug")
 
     def reading(self):
         from gi.repository import UPowerGlib
@@ -224,7 +237,8 @@ class Battery:
                  GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, -1, None, self.on_notified)
         log("%s warning at %d %%" % (kind, int(round(percent))))
         from . import feedback                   # where feedbackd runs (a light or buzz); else nothing
-        feedback.trigger(FEEDBACK_EVENTS[kind])
+        feedback.trigger(FEEDBACK_EVENTS[kind], profile="quiet")
+        sounds.play("battery-" + kind)
 
     def session(self):
         bus = self.app.get_dbus_connection() if self.app is not None else None

@@ -42,18 +42,22 @@ CAMERA_CSS = os.environ.get("KITE_CAMERA_CSS", "/usr/share/kite/apps/camera.css"
 SHELL_DIR = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
 
 
-def shutter_feedback():
-    """A photo was taken: feedbackd's "camera-shutter" event, where a
-    computer has feedbackd (a shutter sound or buzz, as its profile says;
-    kiteshell/feedback.py). Without it nothing, as before: Camera itself
-    makes no sound."""
+def shutter_feedback(recording=False):
+    """A photo was taken: the shutter's sound (kiteshell/sounds.py; not while
+    a video is RECORDING, which would have it in its own sound), and
+    feedbackd's "camera-shutter" event where a computer has feedbackd (a
+    buzz; kiteshell/feedback.py)."""
     try:
         if SHELL_DIR not in sys.path:
             sys.path.append(SHELL_DIR)
-        from kiteshell import feedback
+        from kiteshell import feedback, sounds
     except ImportError:
         return False
-    return feedback.trigger("camera-shutter", app_id="org.kiteos.Camera")
+    if not recording:
+        sounds.play("camera-shutter")
+    return feedback.trigger("camera-shutter", app_id="org.kiteos.Camera", profile="quiet")
+
+
 SECOND = 1000000000
 LOCK_NAME = "org.kiteos.Lock"      # the lock screen, while it is there (as kiteshell/powerd.py)
 STALL_TICKS = 2              # one-second looks with frames coming but none painted: out of sight
@@ -966,7 +970,7 @@ def make_app():
                 if pixbuf is None:
                     self._show_note("The photo could not be taken: %s." % (err or "no picture"))
                     return
-                shutter_feedback()
+                shutter_feedback(self.machine.state == cd.RECORDING)
                 there = threading.Event()
                 self.saving.add(there)
 

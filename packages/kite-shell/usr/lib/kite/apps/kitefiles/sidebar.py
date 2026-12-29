@@ -1,6 +1,7 @@
-"""The side bar: places (home and the XDG folders), Recent, Trash, Devices
-(Gio.VolumeMonitor, live), Network (GVfs bookmarks and network mounts) and
-the person's GTK bookmarks. It listens to the volume monitor and the
+"""The side bar: places (home and the XDG folders), Recent, Trash, the
+person's GTK bookmarks, Devices (Gio.VolumeMonitor, live) and Network (GVfs
+bookmarks and network mounts); bookmarks before the devices and coloured
+icons since 2026-12-30 (owner: "like windows 11"). It listens to the volume monitor and the
 bookmarks file only while its window exists, and holds the shared UDisks
 client (udisks.Client) for the drive tools in a drive's right-click menu
 (Format…, Check and repair, Eject, Properties: drivetools.py)."""
@@ -18,10 +19,11 @@ from . import dragging, drivetools, names, trash, udisks  # noqa: E402
 
 BOOKMARKS = os.path.expanduser("~/.config/gtk-3.0/bookmarks")
 PIN_EDGE = 6        # px at the top and bottom of a row where a drop bookmarks a folder
+UNDER_BOOKMARKS = ("Devices", "Network")        # the sections after them
 USER_DIRS = os.path.expanduser("~/.config/user-dirs.dirs")
-DIR_ICONS = {"DESKTOP": "user-desktop-symbolic", "DOCUMENTS": "folder-documents-symbolic",
-             "DOWNLOAD": "folder-download-symbolic", "MUSIC": "folder-music-symbolic",
-             "PICTURES": "folder-pictures-symbolic", "VIDEOS": "folder-videos-symbolic"}
+DIR_ICONS = {"DESKTOP": "kite-place-desktop", "DOCUMENTS": "kite-place-documents",
+             "DOWNLOAD": "kite-place-downloads", "MUSIC": "kite-place-music",
+             "PICTURES": "kite-place-pictures", "VIDEOS": "kite-place-videos"}
 
 
 def user_dirs():
@@ -122,6 +124,13 @@ def remove_bookmark(uri):
     write_bookmarks([(u, n) for u, n in read_bookmarks() if u != uri])
 
 
+def coloured(name):
+    """The coloured icon behind a symbolic NAME, where the theme has one
+    (drives and mounts name symbolic icons); else NAME."""
+    plain = name[:-len("-symbolic")] if name.endswith("-symbolic") else name
+    return plain if Gtk.IconTheme.get_default().has_icon(plain) else name
+
+
 class PlaceRow(Gtk.ListBoxRow):
     def __init__(self, kind, label, icon, location=None, obj=None, eject=None, detail=None, indent=False,
                  arrow=None):
@@ -140,7 +149,8 @@ class PlaceRow(Gtk.ListBoxRow):
         if arrow:
             box.pack_start(kiteui.icon_image(arrow, 12), False, False, 0)
             box.set_spacing(6)
-        image = kiteui.icon_image(icon, 16)
+        # what a row does rather than what it is keeps its one-colour sign
+        image = kiteui.icon_image(icon if kind in ("connect", "pin") else coloured(icon), 16)
         box.pack_start(image, False, False, 0)
         text = kiteui.label(label, ellipsize=True)
         box.pack_start(text, True, True, 0)
@@ -164,7 +174,9 @@ class Sidebar(Gtk.Box):
     A drop on a row moves or copies into that place; a drop in the gap
     between two rows or in the space under the list bookmarks the folders
     (owner, 2026-12-04, as Windows 11 pins to Quick access). While a drag is
-    in that zone an "Add to bookmarks" row stands lit at the end of the list."""
+    in that zone an "Add to bookmarks" row stands lit at the end of the
+    bookmarks. The gaps between the devices and networks under them are no such
+    zone: the row coming up above would push them down under the pointer."""
 
     __gsignals__ = {
         "open": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
@@ -192,7 +204,7 @@ class Sidebar(Gtk.Box):
         self.list.connect("drag-motion", self._drag_motion)
         self.list.connect("drag-drop", self._drag_dropped)
         self.list.connect("drag-leave", lambda *_: self._drag_off())
-        self._pin_row = None
+        self._pin_row, self._pin_last = None, 0
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         kiteui.let_go(scroller).add(self.list)
         self.pack_start(scroller, True, True, 0)
@@ -258,13 +270,20 @@ class Sidebar(Gtk.Box):
         self._sections = {}
         home = os.path.expanduser("~")
         add = self._add
-        add(None, PlaceRow("place", "Home", "user-home-symbolic", home))
+        add(None, PlaceRow("place", "Home", "kite-place-home", home))
         for key, label, path in user_dirs():
-            add(None, PlaceRow("place", label, DIR_ICONS.get(key, "folder-symbolic"), path))
-        add(None, PlaceRow("recent", "Recent", "document-open-recent-symbolic", "recent:"))
+            add(None, PlaceRow("place", label, DIR_ICONS.get(key, "folder"), path))
+        add(None, PlaceRow("recent", "Recent", "kite-place-recent", "recent:"))
         full = not trash.is_empty()
-        add(None, PlaceRow("trash", "Trash", "user-trash-full-symbolic" if full else "user-trash-symbolic",
-                           "trash:"))
+        add(None, PlaceRow("trash", "Trash", "user-trash-full" if full else "user-trash", "trash:"))
+
+        # Bookmarks: local folders; those on a network are under Network.
+        marks = [(uri, label, names.uri_to_path(uri)) for uri, label in read_bookmarks()]
+        for uri, label, path in marks:
+            if path is not None and os.path.isdir(path):
+                row = PlaceRow("bookmark", label, "folder", path)
+                row.bookmark_uri = names.path_to_uri(path)
+                add("Bookmarks", row)
 
         # Devices: Computer, the system's file system, then every drive
         # UDisks knows (a drive with several partitions as a row with its
@@ -320,23 +339,16 @@ class Sidebar(Gtk.Box):
             icon = _symbolic(volume.get_symbolic_icon() or volume.get_icon(), "drive-harddisk-symbolic")
             add("Devices", PlaceRow("volume", volume.get_name(), icon, None, volume))
 
-        # Network: GVfs bookmarks and network mounts. Bookmarks: local folders.
-        local, remote = [], []
-        for uri, label in read_bookmarks():
-            path = names.uri_to_path(uri)
-            if path is not None:
-                if os.path.isdir(path):
-                    local.append(PlaceRow("bookmark", label, "folder-symbolic", path))
-            elif uri.rstrip("/") not in connected:       # a connected one has its row already
-                row = PlaceRow("network", label, "folder-remote-symbolic", uri)
+        # Network: GVfs bookmarks and network mounts.
+        remote = []
+        for uri, label, path in marks:
+            if path is None and uri.rstrip("/") not in connected:       # a connected one has its row already
+                row = PlaceRow("network", label, "folder-remote", uri)
                 row.bookmark_uri = uri
                 remote.append(row)
         remote.append(PlaceRow("connect", "Add a network folder", "list-add-symbolic"))
         for row in network_rows + remote:
             add("Network", row)
-        for row in local:
-            row.bookmark_uri = names.path_to_uri(row.location)
-            add("Bookmarks", row)
         self.list.show_all()
         self.select_location(self._current)
 
@@ -359,11 +371,11 @@ class Sidebar(Gtk.Box):
         row.gdrive = gdrive
         return row
 
-    def _add(self, section, row):
+    def _add(self, section, row, at=-1):
         row.section = section
         if section and section not in self._sections:
             self._sections[section] = row
-        self.list.add(row)
+        self.list.insert(row, at)
 
     def _header(self, row, before):
         section = getattr(row, "section", None)
@@ -541,7 +553,10 @@ class Sidebar(Gtk.Box):
         if row is None or row is self._pin_row:
             return "pin", None
         alloc = row.get_allocation()
-        if pin_zone(alloc.y, alloc.height, y):
+        under = getattr(row, "section", None) in UNDER_BOOKMARKS
+        if under and self._pin_row is not None and self._pin_last and y >= self._pin_last:
+            return "pin", None          # the empty space, until "Add to bookmarks" pushed the rows down into it
+        if not under and pin_zone(alloc.y, alloc.height, y):
             return "pin", None
         if row.kind in ("trash", "place", "bookmark") or \
                 (row.kind in ("mount", "udisk") and row.location and row.location.startswith("/")):
@@ -553,7 +568,10 @@ class Sidebar(Gtk.Box):
             row = PlaceRow("pin", "Add to bookmarks", "view-pin-symbolic")
             row.set_activatable(False)
             row.set_selectable(False)
-            self._add("Bookmarks", row)
+            rows = self.list.get_children()
+            end = rows[-1].get_allocation() if rows else None
+            self._pin_last = end.y + end.height if end is not None else 0       # where the empty space begins
+            self._add("Bookmarks", row, next((i for i, r in enumerate(rows) if r.section in UNDER_BOOKMARKS), -1))
             row.show_all()
             self._pin_row = row
         elif not show and self._pin_row is not None:

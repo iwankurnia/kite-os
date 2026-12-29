@@ -33,17 +33,18 @@ from kiteapps import common, screenrec, shots, ticker  # noqa: E402
 
 
 def capture_feedback():
-    """A screenshot was taken: feedbackd's "screen-capture" event, where a
-    computer has feedbackd (kiteshell/feedback.py; a sound or buzz as its
-    profile says). Without it nothing, as before."""
+    """A screenshot was taken: its sound (kiteshell/sounds.py), and
+    feedbackd's "screen-capture" event where a computer has feedbackd
+    (kiteshell/feedback.py; a buzz)."""
     shell = os.environ.get("KITE_SHELL_DIR", "/usr/lib/kite/shell")
     try:
         if shell not in sys.path:
             sys.path.append(shell)
-        from kiteshell import feedback
+        from kiteshell import feedback, sounds
     except ImportError:
         return False
-    return feedback.trigger("screen-capture", app_id="org.kiteos.Screenshot")
+    sounds.play("screen-capture")
+    return feedback.trigger("screen-capture", app_id="org.kiteos.Screenshot", profile="quiet")
 
 
 APP_ID = "org.kiteos.Screenshot"

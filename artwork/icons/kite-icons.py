@@ -2162,6 +2162,72 @@ place("user-trash", tone="silver", shapes=[front(_outline([(18, 10), (18, 4), (3
 _sheets = [shp(P([(12, 5), (24, 2), (28, 18), (16, 21)], 0.6), ("tone", "paper", 0), free=True), front(P([(25, 6), (36, 4), (38, 18), (27, 20)], 0.6), tone="sky", cast=False, free=True)]
 place("user-trash-full", tone="silver", shapes=[*_sheets, front(_bin), _ribs], small=[
     white(R(12, 3, 24, 18)), ink(R(24, 6, 36, 18), "#46BEF2"), front(R(9, 12, 39, 45, 1)), _ribs16])
+# Files' side bar (owner, 2026-12-30: "colored symbol in sidebar like windows 11"): the places
+# without the folder, each a thing of its own shape and colour. Eight yellow folders in a
+# column would look alike at 16 px.
+_arrow = R(20.6, 4, 27.4, 22) + P([(11.5, 19), (36.5, 19), (24, 33)], [1.4, 1.4, 1.6])
+_tray = P([(5, 30), (11, 30), (11, 38), (37, 38), (37, 30), (43, 30), (43, 44), (5, 44)], [1.5, 1.5, 0, 0, 1.5, 1.5, 3, 3])
+place("kite-place-home", [
+    ink(R(8, 22, 40, 45, 1), lg(0, 22, 0, 45, "#FFFFFF", "#C9D8EF")), front(P([(24, 3), (46, 22), (42, 27), (24, 11), (6, 27), (2, 22)], 0.8), tone="red"),
+    front(R(19, 29, 29, 45), tone="blue", cast=False)], [
+    ink(R(9, 21, 39, 45), "#C9D8EF"), front(P([(24, 3), (46, 23), (42, 27), (24, 12), (6, 27), (2, 23)], 0), tone="red", step=1, cast=False), ink(R(21, 30, 27, 45), "#2B78D4")])
+place("kite-place-desktop", [front(R(2, 7, 46, 41, 4), tone="sky"), ink(P([(2, 33), (46, 33), (46, 41), (2, 41)], [0, 0, 4, 4]), "#1C479E"), white(bars((18, 36, 21, 38.6), (22.5, 36, 25.5, 38.6), (27, 36, 30, 38.6)))], [
+    front(R(3, 6, 45, 42, 2), tone="sky"), ink(P([(3, 33), (45, 33), (45, 42), (3, 42)], [0, 0, 2, 2]), "#1C479E"), white(bars((18, 36, 21, 39), (24, 36, 27, 39)))])
+place("kite-place-documents", [*paper(8, 2, 40, 46, 12), ink(bars((14, 18, 34, 21), (14, 26, 34, 29), (14, 34, 28, 37)), INK_BLUE)], [
+    *paper(9, 3, 39, 45, 12, 1), ink(bars((15, 21, 33, 24), (15, 27, 33, 30), (15, 33, 27, 36)), INK_BLUE)], tone="paper")
+place("kite-place-downloads", [front(_tray), front(_arrow, cast=False)], [
+    front(P([(6, 30), (12, 30), (12, 39), (36, 39), (36, 30), (42, 30), (42, 45), (6, 45)], 0), step=1, cast=False), front(R(21, 3, 27, 21) + P([(11, 18), (37, 18), (24, 32)]), cast=False)], tone="green")
+place("kite-place-music", [dict(front(notes(13, 44, 4, 35, 5.4, 5, 7.4, 6)), free=True)], [front(notes(12, 45, 4, 34, 6, 5, 7.6, 6.4), step=1)], tone="pink")
+place("kite-place-pictures", picture(2, 6, 46, 42, r=4), picture(3, 6, 45, 42, small=True))
+place("kite-place-videos", [
+    front(R(2, 6, 46, 42, 4), step=1), ink("".join(R(x, y, x + 4, y + 4, 0.8) for x in (5, 39) for y in (10, 18, 26, 34)), "#E5DAFF"), white(P([(18, 15), (18, 33), (32, 24)], 1.2))], [
+    front(R(3, 6, 45, 42, 2), step=1), ink("".join(R(x, y, x + 3, y + 6) for x in (6, 39) for y in (12, 21, 30)), "#D9CBFF"), white(P([(18, 14), (18, 34), (33, 24)], 0))], tone="violet")
+place("kite-place-recent", *clock_face("blue", "#DCE9FF", "#2A3566", "#5CC4FF"))
+# The other apps' side bars (owner, 2026-12-30: Settings, Machines, Task Manager, App Centre, Firewall, Music,
+# Notes). Each app says which page shows what (kiteui.side_icon); most have a drawing already, these had none.
+def _fan(cx, cy, r0, r1, half):
+    """A piece of a ring, HALF degrees to each side of straight up."""
+    turns = [-half + 2 * half * i / 14 for i in range(15)]
+    return _rpoly([polar(cx, cy, r1, a) for a in turns] + [polar(cx, cy, r0, a) for a in reversed(turns)], 0)
+
+
+_waves = [front(_fan(24, 40, 31, 37, 45)), front(_fan(24, 40, 19, 25, 45)), front(circle(24, 38, 5.4), step=1)]
+place("kite-side-wifi", _waves, [front(_fan(24, 42, 32.5, 39, 45), cast=False), front(_fan(24, 42, 19, 25.5, 45), cast=False), front(R(19.5, 36, 28.5, 45, 4), cast=False)], tone="blue")
+_shield48 = "M24 2.5L42 8.5V23C42 34 34.5 41.5 24 45.5C13.5 41.5 6 34 6 23V8.5Z"
+place("kite-side-vpn", [front(_shield48), white(_outline([(18.5, 23), (18.5, 16.5), (21, 14), (27, 14), (29.5, 16.5), (29.5, 23)], 3, 1)), white(R(15, 22, 33, 34, 2)), ink(R(22.4, 25.6, 25.6, 30.6, 1), "#0A7F8C")], [
+    front("M24 3L42 9V24C42 34 34 41 24 45C14 41 6 34 6 24V9Z"), white(bars((18, 15, 21, 24), (27, 15, 30, 24), (18, 13.5, 30, 16.5)) + R(15, 22.5, 33, 34.5))], tone="teal")
+_rune = pline([(15.5, 15.5), (32, 31), (24, 39), (24, 9), (32, 17), (15.5, 32.5)], 3)
+place("kite-side-bluetooth", [front(R(8, 2, 40, 46, 14)), white(_rune)], [front(R(9, 3, 39, 45, 12)), white(R(22.5, 9, 25.5, 39) + _capsule(25, 10.5, 31.5, 17, 3) + _capsule(31.5, 17, 17, 31.5, 3) + _capsule(17, 16.5, 31.5, 31, 3) + _capsule(31.5, 31, 25, 37.5, 3))], tone="blue")
+_horn = P([(4, 17), (12, 17), (24, 6), (24, 42), (12, 31), (4, 31)], [2, 0, 2, 2, 0, 2])
+place("kite-side-sound", [front(_horn), front(arc(24, 24, 9, 45, 135, 4), tone="sky", cast=False), front(arc(24, 24, 18, 42, 138, 4), tone="sky", step=1, cast=False)], [
+    front(P([(3, 18), (12, 18), (24, 6), (24, 42), (12, 30), (3, 30)], 0)), ink(R(30, 18, 33, 30) + R(36, 12, 39, 15) + R(39, 15, 42, 33) + R(36, 33, 39, 36), TONES["sky"][1])], tone="violet")
+# a graphics card: its fan, its bracket, its contacts
+place("kite-side-graphics", [front(R(2, 6, 7, 44, 1), tone="silver", step=1), contacts(bars((14, 36, 18, 42), (20, 36, 24, 42), (26, 36, 30, 42), (32, 36, 36, 42))), front(R(7, 10, 46, 37, 3)), ink(circle(26.5, 23.5, 10), "#241259", 0.55),
+                             white("".join(P([polar(26.5, 23.5, 1.5, a), polar(26.5, 23.5, 8.6, a - 26), polar(26.5, 23.5, 8.6, a + 22)], 0.6) for a in range(0, 360, 90)), 0.95)], [
+    front(R(3, 6, 6, 42), tone="grey", cast=False), contacts(R(15, 36, 36, 42)), front(R(6, 9, 45, 36, 1)), ink(circle(25.5, 22.5, 9.5), "#241259", 0.6), white(R(24, 15, 27, 30) + R(18, 21, 33, 24))], tone="violet")
+_four = ((4, 4, 21.5, 21.5), (26.5, 4, 44, 21.5), (4, 26.5, 21.5, 44), (26.5, 26.5, 44, 44))
+_four16 = ((6, 6, 21, 21), (27, 6, 42, 21), (6, 27, 21, 42), (27, 27, 42, 42))
+place("kite-side-apps", [front(card(*b, 4), tone=t) for b, t in zip(_four, ("blue", "green", "amber", "pink"))],
+      [front(R(*b, 1), tone=t, cast=False) for b, t in zip(_four16, ("blue", "green", "amber", "pink"))])
+place("kite-side-categories", [front(P([(12.75, 3), (22.5, 21), (3, 21)], 2), tone="amber"), front(circle(35.25, 12.5, 9.5), tone="pink"), front(card(4, 27, 21.5, 44.5, 4), tone="blue"), front(P([(35.25, 25), (45.5, 35.5), (35.25, 46), (25, 35.5)], 2), tone="green")], [
+    front(P([(13.5, 3), (23, 21), (4, 21)], 0), tone="amber", step=1, cast=False), front(R(27, 3, 45, 21, 9), tone="pink", cast=False), front(R(6, 27, 21, 42), tone="blue", cast=False), front(P([(36, 25), (45.5, 34.5), (36, 44), (26.5, 34.5)], 0), tone="green", cast=False)])
+_steps = ((3, 33, 11, 45), (14.5, 24, 22.5, 45), (26, 14, 34, 45), (37.5, 3, 45.5, 45))
+place("kite-side-cellular", [front(R(*b, 2), tone="green" if i < 3 else "silver") for i, b in enumerate(_steps)],
+      [front(R(*b), tone="green" if i < 3 else "grey", cast=False) for i, b in enumerate(((3, 33, 12, 45), (15, 24, 24, 45), (27, 15, 36, 45), (39, 3, 45, 45)))])
+place("kite-side-blocked", [front(circle(24, 24, 22)), white(R(11, 20, 37, 28, 2))], [front(circle(24, 24, 21)), white(R(12, 21, 36, 27))], tone="red")
+# a container, seen from the side: its ribs, its corner posts
+place("kite-side-container", [front(R(2, 9, 46, 39, 2)), white(bars(*((x, 15, x + 3, 33) for x in (10, 16.5, 23, 29.5, 36))), 0.9)], [front(R(3, 9, 45, 39, 1)), white(bars(*((x, 15, x + 3, 33) for x in (12, 18, 24, 30, 36) if x != 24), (24, 15, 27, 33)))], tone="teal")
+_sheet3 = [P([(24, y), (46, y + 11), (24, y + 22), (2, y + 11)], 1.5) for y in (22, 13, 4)]
+place("kite-side-image", [front(_sheet3[0], tone="violet", step=1), shade(_sheet3[1], _sheet3[0]), front(_sheet3[1], tone="pink"), shade(_sheet3[2], _sheet3[1]), front(_sheet3[2], tone="amber")], [
+    front(P([(24, 24), (45, 34.5), (24, 45), (3, 34.5)], 0), tone="violet", step=1, cast=False), front(P([(24, 14), (45, 24.5), (24, 35), (3, 24.5)], 0), tone="pink", cast=False), front(P([(24, 4), (45, 14.5), (24, 25), (3, 14.5)], 0), tone="amber", cast=False)])
+_shaft = P([(27, 17), (32, 22), (11, 43), (6, 38)], 2)
+_head = P([(18, 10), (25, 3), (45, 23), (38, 30), (31, 23), (28, 20)], [2, 2, 2, 2, 0, 0])
+place("kite-side-build", [front(_shaft, tone="orange", free=True), front(_head, tone="grey", free=True)], [front(P([(27, 15), (33, 21), (11, 43), (5, 37)], 0), tone="orange", cast=False, free=True), front(P([(17, 11), (25, 3), (45, 23), (37, 31)], 0), tone="grey", cast=False, free=True)])
+_rows48 = [(5, 7, 13, 15), (5, 20, 13, 28), (5, 33, 13, 41)]
+place("kite-side-list", [f_ for (x0, y0, x1, y1), t in zip(_rows48, ("blue", "green", "amber")) for f_ in (front(card(x0, y0, x1, y1, 2.4), tone=t), front(R(18, y0 + 2, 44, y1 - 2, 2), tone="grey", cast=False))], [
+    ink(R(x0, y0, x0 + 9, y0 + 9), TONES[t][1]) for x0, y0, t in ((3, 6, "blue"), (3, 20, "green"), (3, 34, "amber"))] + [ink(bars(*((18, y, 45, y + 3) for y in (9, 23, 37))), TONES["grey"][1])])
+place("kite-side-queue", [front(bars((4, 7, 44, 12), (4, 19, 24, 24), (4, 31, 20, 36)), tone="violet", step=1), front(P([(27, 20), (27, 44), (46, 32)], 1.8), tone="pink")], [
+    ink(bars((3, 6, 45, 9), (3, 18, 21, 21), (3, 30, 21, 33)), TONES["violet"][1]), front(P([(27, 18), (27, 45), (46, 31.5)], 0), tone="pink", cast=False)])
 coloured("scalable/places", "start-here", kite_mark(54, 54, 54))
 alias("scalable/places/folder", "folder-drag-accept", "mimetypes/inode-directory")
 alias("scalable/places/folder-download", "folder-downloads")

@@ -166,6 +166,7 @@ class Drives:
             return
         note = Gio.Notification.new(mount.get_name())
         note.set_body("Connected. Remove it safely from Files when you are done.")
+        note.set_category("device.added")       # its sound was the device's own (kiteshell/devicesounds.py)
         icon = mount.get_symbolic_icon()
         if icon is not None:
             note.set_icon(icon)
