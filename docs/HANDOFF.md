@@ -5749,6 +5749,8 @@ Owner: "notification sound and sound effect in kite-os?", then chosen: notificat
 
 ## Weather on the taskbar (2026-12-30, for KiteOS 2026.12.31: kite-weather 1.0.0, kite-shell 2.1.101, kite-storage 1.3.26, kite-system 1.5.28)
 
+**Released, Latest** (tag on d9088930, 30 December; run 52607517608: tests, packages and ISO green). No whole build before the tag, and the VM test was stopped by the owner's word, so no installed system has started with this version yet.
+
 Owner: "the right side of taskbar looks empty, what about put weather there with the popup? also be minded of on screen keyboard icon when active ya. on tablet mode, weather appear in notification shade/popup". Chosen: the far left, as in Windows 11, and an extra in App Centre. Then: "make the icon represent the current weather condition, I think we already implement that before in android weather project", and "after you done just release them without vm test".
 
 - **The extra kite-weather** (not on the ISO) has only the program that asks (`kite-weather look LAT LON`, `find WORDS`) and its launcher. The shell's part is `kiteshell/weather.py` (when, button, pop-up, the tablet's card) over `weatherstate.py` (the file, conditions, words, place).
