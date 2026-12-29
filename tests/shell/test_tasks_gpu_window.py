@@ -98,7 +98,11 @@ def test_gpu_column_and_page(world):
     win = kt.main_ui({})()
     try:
         win.show_all()
-        win.on_page()
+        win.begin()                                   # on Performance, the keyboard on its list (owner, 2026-12-30)
+        assert win.stack.get_visible_child_name() == "performance" and win.nav.get_selected_row().key == "performance"
+        assert win.get_focus() in (win.tiles, win.tiles.get_selected_row())
+        win.begin("processes")                        # as "Run as administrator" comes back
+        assert win.nav.get_selected_row().key == "processes" and win.get_focus() is win.tree
         settle()
         titles = [c.get_title() for c in win.tree.get_columns()]
         assert titles[-2:] == ["GPU", "GPU engine"], titles

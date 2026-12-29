@@ -168,6 +168,9 @@ window.kite-statusbar .screen-share image { margin: 0 5px; color: #e0323b; }
  * same red, buttons (a click lists the apps) as wide as the tray's icons. */
 window.kite-panel button.privacy-sign image,
 window.kite-statusbar button.privacy-sign image { color: #e0323b; }
+/* Machines while a container or a virtual machine runs (kiteshell/machinestray.py): the same red. */
+window.kite-panel button.machines-running image,
+window.kite-statusbar button.machines-running image { color: #e0323b; }
 window.kite-panel button.quick { padding: 0 12px; }
 window.kite-panel button.layout { padding: 0 8px; font-size: 9pt; }
 /* The keyboard button, the very left of the bar while the on-screen keyboard is switched

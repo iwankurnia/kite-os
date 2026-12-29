@@ -165,16 +165,17 @@ def make_app():
             self.sidebar.connect("row-selected", self.on_row_selected)
             self.badge = kiteui.label("", "kite-badge", xalign=0.5)
             self.badge.set_no_show_all(True)
-            for page_id, title, icon in (("overview", "Overview", "security-high-symbolic"),
-                                         ("networks", "Networks", "network-wireless-symbolic"),
-                                         ("allowed", "Allowed apps", "view-app-grid-symbolic"),
-                                         ("metered", "Metered networks", "network-cellular-symbolic"),
-                                         ("blocked", "Blocked", "action-unavailable-symbolic"),
-                                         ("settings", "Settings", "preferences-system-symbolic")):
+            for page_id, title, icon in (
+                    ("overview", "Overview", ("security-high", "security-high-symbolic")),
+                    ("networks", "Networks", ("kite-side-wifi", "network-wireless-symbolic")),
+                    ("allowed", "Allowed apps", ("kite-side-apps", "view-app-grid-symbolic")),
+                    ("metered", "Metered networks", ("kite-side-cellular", "network-cellular-symbolic")),
+                    ("blocked", "Blocked", ("kite-side-blocked", "action-unavailable-symbolic")),
+                    ("settings", "Settings", ("preferences-system", "preferences-system-symbolic"))):
                 row = Gtk.ListBoxRow()
                 row.page_id = page_id
                 box = Gtk.Box(spacing=12)
-                box.pack_start(kiteui.icon_image(icon, 16), False, False, 0)
+                box.pack_start(kiteui.side_icon(*icon), False, False, 0)
                 box.pack_start(kiteui.label(title, ellipsize=True), True, True, 0)
                 if page_id == "blocked":
                     self.badge.set_valign(Gtk.Align.CENTER)

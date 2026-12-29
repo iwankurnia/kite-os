@@ -45,6 +45,8 @@ combobox.kite-drop button.combo:checked { background-color: @kite_fill_active; }
 combobox.kite-drop button.combo:disabled { opacity: 1; background-color: transparent; background-image: none; padding: 0; }
 combobox.kite-drop button.combo:disabled cellview,
 combobox.kite-drop button.combo:disabled label { color: @theme_fg_color; }
+row:disabled combobox.kite-drop button.combo:disabled cellview,
+row:disabled combobox.kite-drop button.combo:disabled label { color: @insensitive_fg_color; }
 combobox.kite-drop button.combo:disabled arrow { opacity: 0; min-width: 0; -gtk-icon-source: none; }
 
 /* ---- lists in chooser dialogs ---- */

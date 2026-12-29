@@ -42,6 +42,7 @@ def test_machines_row_search_and_what_can_be_ended(machines, monkeypatch):      
     win = kt.main_ui({})()
     try:
         win.show_all()
+        win.begin("processes")
         win.refresh_processes()
         name = "Containers and virtual machines (15)"
         assert rows(win)[name] is None and "conmon" not in rows(win) and "nginx" not in rows(win)

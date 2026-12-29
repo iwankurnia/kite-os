@@ -4,8 +4,8 @@ This is the state of the project when it moved from the Claude Code cloud
 session that built it to the owner's local machine. Read this before changing
 anything.
 
-> **Going on (29 December 2026):** 2026.12.29 is the newest version (Start resized by its edges, Machines always on the taskbar). What it left
-> open is at the end of this file; nothing is half done on a branch.
+> **Going on (30 December 2026):** 2026.12.29 is the newest version (Start resized by its edges, Machines always on the taskbar). System sounds
+> and the coloured side bars are done on the branch `claude/system-sounds` for 2026.12.30, not merged and not released. What is open is at the end of this file.
 
 ## What was asked
 
@@ -5724,3 +5724,23 @@ Owner: "add functional to resize the start menu like resize the the window, when
 - **Battery:** nothing runs while no edge is held. During a drag one step took 3 ms on the work laptop, 15 when the cards change and 36 when the lists change columns (medians). The sign starts nothing new: the same two inotify watches, the status program only while the pop-up is open.
 - **Not tried:** the installed desktop, a real touch screen, the Chromebook (a drag will be less smooth there), two screens.
 - **Open, low:** at the smallest width the account's name is cut to a letter or two; notifications lie over a very wide Start.
+
+## System sounds, and coloured side bars (2026-12-30, for KiteOS 2026.12.30: kite-shell 2.1.100, kite-machines 1.1.6, kite-firewall 1.0.5, kite-notes 1.1.11, kite-storage 1.3.25)
+
+Owner: "notification sound and sound effect in kite-os?", then chosen: notification sound plus battery, charger, USB, screenshot and camera, with switches in Settings; "in files, move bookmark to before devices, also colored symbol in sidebar like windows 11?". After seeing Files: "is really nice, what about also give color icon on sidebar: setting, machine (also make systray icon become red when there is container/vm running), task manager (for this one also make performance page as default page), app center, firewall, music, notes", and "also need to work on screenshoot sound and takes picture sound".
+
+- **The sounds** are KiteOS's own, made by `artwork/render-sounds.py` (22 kHz mono, at most 1.8 s, a third of full scale). There is none for windows, clicks, start or sign-in, on purpose.
+- **`kiteshell/sounds.py`** decides and plays, for the shell, the apps and scripts (`python3 -m kiteshell.sounds screen-capture`). The settings are in shell.ini: `event_sounds` (all), `notification_sound` (drop, chime, wood, glow, none), `sound_battery`, `sound_charger`, `sound_usb`, `sound_screenshot`, `sound_camera`; missing means on, and Drop.
+- **One sound at a time:** a notification or a device within 2 s of the last one is silent, so a dock or three letters at once are one sound.
+- **A sleeping sound card eats the start of a sound**: a quarter of a second of silence goes first while the card's state is not RUNNING.
+- **Silent:** Do not disturb (all but the last battery warning), a full-screen window (critical ones still sound), `suppress-sound`, low urgency, calls, KiteOS's own cards that have a sound of their own, and an app whose speaker is off in Settings > Notifications (a fourth field, `silent`, in notifications.conf; an older KiteOS passes over it). An app that plays its own sound besides, as web chats can, is heard twice: switch one of the two off.
+- **USB** (`devicesounds.py`): udev events through ctypes, filtered in the kernel to whole USB devices. What the firmware calls built in (camera, Bluetooth) is silent, a device in a dock is not; nothing sounds for 8 s after waking.
+- **feedbackd** still vibrates where there is a motor; it is asked for its quiet profile, so that nothing is heard twice.
+- **Files:** the order is places, Bookmarks, Devices, Network. The eight places have icons of their own (`kite-place-*`): eight yellow folders look alike at 16 px. "Add to bookmarks" comes up at the end of the bookmarks during a drag, so the gaps between devices and networks are no drop zone any more: the list would jump under the pointer.
+- **The seven other side bars:** `kiteui.side_icon(coloured, symbol)`: the drawing, or the one-colour sign where the icon theme has none. Settings and Machines keep a table (`PICTURES`), the others name both in the row. Fourteen new drawings (`kite-side-*`, in kite-icons.py); the rest existed. Rows that do something (not go somewhere) stay one-colour. App Centre does without kiteui, so it asks the theme itself. A new page needs a drawing: `tests/shell/test_side_icons.py` says so.
+- **Machines' tray sign is red while a container or a virtual machine runs** (class `machines-running`, the privacy signs' red). It costs nothing: the sign heard of both already.
+- **Task Manager opens on Performance.** That page reads less at each refresh than Processes does. Typing in the search still turns to Processes. "Run as administrator" comes back on Processes, where its button is (`begin()`).
+- **The two shutters** (`shutter()` in render-sounds.py) are knocks of metal parts: each is three blows within 9 ms, of hiss, four metal tones and the thud of a case, with three short echoes. The screenshot is two light knocks, the photo a mirror, its works and a second knock.
+- **Battery:** no timer and no new process while nothing sounds. One socket waits for USB events, and only while that switch is on. A sound is one `pw-cat` of a second or two, and the card then sleeps again as before. Not measured in watts.
+- **Checked** on a desk (tests/desk) by recording its sound card: one card, one sound; three at once, one sound; a silenced app, `suppress-sound` and low urgency, nothing; Print Screen itself; a photo taken in Camera (with a test picture as the camera); the switches in Settings; all eight side bars and the red sign, light and dark.
+- **Not tried:** a real speaker, a real stick, charger or low battery, a real camera, a real container or virtual machine for the red sign (its files were made by hand), the Chromebook.

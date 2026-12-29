@@ -106,6 +106,12 @@ With Reduce motion (kiteshell/motion.py) cards fade in instead of sliding;
 with taskbar auto-hide (kiteshell/autohide.py) they keep the bar's place
 free below them and keep the bar up while they are on screen.
 
+Sound (owner, 2026-12-30; kiteshell/sounds.py): a card that comes up plays the
+notification sound chosen in Settings > Sound, once for several at a time
+(makes_sound says which do not: Do not disturb, low urgency, an app set to
+silent, a full-screen app in front, a sender that rings by itself). The
+specification's hint "suppress-sound" is followed.
+
 Battery: nothing runs while no card is on screen. The server is one name and
 one object on the shell's own D-Bus connection; the cards' window exists only
 while there are cards; each card has one timer, and none while the pointer
@@ -125,7 +131,7 @@ from html.parser import HTMLParser
 
 from . import appscope, notifyprefs, webapps
 from . import appicon
-from . import feedback
+from . import feedback, sounds
 
 BUS_NAME = "org.freedesktop.Notifications"
 OBJECT_PATH = "/org/freedesktop/Notifications"
@@ -428,7 +434,7 @@ class Note:
     def __init__(self, app="", summary="", body="", icon="", actions=(), urgency=NORMAL,
                  expire=-1, image=None, image_path="", desktop_entry="", resident=False,
                  transient=False, tag="", value=None, when=None, file="", quiet=False, category="",
-                 sender="", reply_hint="", reply_send="", address=""):
+                 sender="", reply_hint="", reply_send="", address="", hush=False):
         self.id = 0
         self.app = app
         self.summary = summary
@@ -448,6 +454,8 @@ class Note:
         self.address = address if WEB_ADDRESS.fullmatch(address) else ""    # x-kite-address
         self.quiet = quiet                    # x-kite-quiet: the list only, no card
         self.sender = sender                  # its name on the bus
+        self.hush = hush                      # suppress-sound
+        self.category = category
         # {"hint", "send"}: it takes an answer (the empty field's words, the button's); else None
         self.reply = {"hint": reply_hint, "send": reply_send} if REPLY in self.actions[::2] else None
         # an alarm or a call: its sender rings until the card is answered or closed
@@ -489,6 +497,18 @@ def feedback_event(what, note):
     if what not in ("shown", "queued", "summarised") or note.app in OWN_FEEDBACK:
         return None
     return "notification-new-generic"
+
+
+def makes_sound(what, note, silent=()):
+    """Does the notification Store.add() took as WHAT play the notification
+    sound? A card that comes up does, unless its sender asks for none or
+    rings by itself, it is of low urgency or the answer to what was pressed a
+    moment ago, its app is in SILENT (Settings > Notifications), or the event
+    has a sound of its own (OWN_FEEDBACK; a device, category "device...")."""
+    if what not in ("shown", "queued", "summarised") or note.app in OWN_FEEDBACK:
+        return False
+    return not (note.hush or note.ringing or note.answer or note.urgency <= LOW or note.category.startswith("device")
+                or notifyprefs.app_key(note.app, note.desktop_entry) in silent)
 
 
 def burst_key(note):
@@ -1398,6 +1418,7 @@ def _make_server(app):
             self.connect("history-changed", lambda *_a: self.save_soon())
             self.apps = notifyprefs.read()          # per app on/off (notifications.conf)
             self.off = notifyprefs.switched_off(self.apps)
+            self.silent = notifyprefs.without_sound(self.apps)
             self.apps_monitor = None
             self.watch_apps()
             self.cards = {}                   # id -> Card
@@ -1442,6 +1463,7 @@ def _make_server(app):
                          Gio.FileMonitorEvent.RENAMED):
                 self.apps = notifyprefs.read()
                 self.off = notifyprefs.switched_off(self.apps)
+                self.silent = notifyprefs.without_sound(self.apps)
 
         def remember_app(self, name, icon):
             """A new app goes into notifications.conf (switched on), so
@@ -1665,7 +1687,7 @@ def _make_server(app):
                         category=hint_text(hints, "category"), sender=sender or "",
                         reply_hint=hint_text(hints, "x-kde-reply-placeholder-text"),
                         reply_send=hint_text(hints, "x-kde-reply-submit-button-text"),
-                        address=hint_text(hints, ADDRESS_HINT))
+                        address=hint_text(hints, ADDRESS_HINT), hush=hint_bool(hints, "suppress-sound"))
             web, sure, name = self.web_app(note, sender) or (None, True, "")
             how = "show"
             if web:
@@ -1720,7 +1742,9 @@ def _make_server(app):
                 self.store.absorbed = []
             event = feedback_event(what, note)
             if event:
-                feedback.trigger(event)        # where feedbackd runs (a buzz on a phone); else nothing
+                feedback.trigger(event, profile="quiet")        # where feedbackd runs (a buzz on a phone); else nothing
+            if makes_sound(what, note, self.silent) and (note.urgency >= CRITICAL or not fullscreen_in_front()):
+                sounds.play(sounds.NOTIFICATION)
             if not note.transient:
                 self.emit("history-changed")
             return note.id

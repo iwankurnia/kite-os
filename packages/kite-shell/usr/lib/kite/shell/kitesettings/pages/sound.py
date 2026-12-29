@@ -32,6 +32,10 @@ With headphones as the output: Headphone boost (louder than full volume,
 through a limiter, kept per device) and Headphone correction (kite-headphones:
 AutoEq's equaliser for that model). Bluetooth headphones are recognised by
 name; "Choose" picks the model (or Off, or back to recognising by name).
+
+System sounds: the sounds of KiteOS itself (kiteshell/sounds.py): which one a
+notification makes, and a switch for each other kind. A sound is played when
+it is chosen or switched on. Notifications has the switch for one app.
 """
 import json
 import subprocess
@@ -43,9 +47,9 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 import kiteui  # noqa: E402
-from kiteshell import appicon  # noqa: E402
+from kiteshell import appicon, sounds  # noqa: E402
 
-from .. import pactl, sound, widgets  # noqa: E402
+from .. import pactl, sound, sysinfo, util, widgets  # noqa: E402
 from ..page import BasePage  # noqa: E402
 
 HANDS_OFF = 0.6             # seconds a slider is left alone after the person moved it
@@ -459,6 +463,73 @@ class Apps:
         kiteui.run_async(lambda: sound.set_app_mute(index, muted))
 
 
+def system_sounds():
+    """The choices of kiteshell/sounds.py, read off the main loop."""
+    keys = [sounds.MASTER, sounds.CHOICE] + [key for _row, key, *_ in SystemSounds.KINDS]
+    values = util.wf_read(*[("kite-shell", key) for key in keys])
+    return {key: values["kite-shell", key] or "" for key in keys}
+
+
+class SystemSounds:
+    """KiteOS's own sounds: all of them, the notification's, and each other kind."""
+    # row, its switch in shell.ini, icon, what is played when it is switched on
+    KINDS = (("sounds-battery", "sound_battery", "battery-caution-symbolic", "battery-low"),
+             ("sounds-charger", "sound_charger", "ac-adapter-symbolic", "power-plug"),
+             ("sounds-usb", "sound_usb", "usb-symbolic", "device-added"),
+             ("sounds-screenshot", "sound_screenshot", "applets-screenshooter-symbolic", "screen-capture"),
+             ("sounds-camera", "sound_camera", "camera-photo-symbolic", "camera-shutter"))
+    POWER = ("sound_battery", "sound_charger")         # nothing to hear without a battery
+
+    def __init__(self, page):
+        self.page = page
+        self.card = kiteui.Card()
+        self.all = widgets.switch(True, self.on_all)
+        self.card.add_row(page.row("sounds", "Silent in Do not disturb, except the last battery warning", self.all,
+                                   icon="audio-volume-high-symbolic"))
+        self.notification = widgets.dropdown(list(sounds.NOTIFICATIONS) + [(sounds.NONE, "None")], sounds.DEFAULT,
+                                             self.on_notification)
+        self.rows = [self.card.add_row(page.row("sounds-notification", control=self.notification,
+                                                icon="preferences-system-notifications-symbolic"))]
+        self.switches = {}
+        battery = sysinfo.has_battery()
+        for name, key, icon, example in self.KINDS:
+            if key in self.POWER and not battery:
+                continue
+            self.switches[key] = widgets.switch(True, lambda on, k=key, e=example: self.on_kind(k, e, on))
+            self.rows.append(self.card.add_row(page.row(name, control=self.switches[key], icon=icon)))
+        self.section = widgets.section("System sounds", self.card)
+
+    def fill(self, values):
+        on = sounds.is_on(values, sounds.MASTER)
+        self.all.set_quietly(on)
+        self.notification.set_quietly(sounds.notification_choice(values))
+        for key, switch in self.switches.items():
+            switch.set_quietly(sounds.is_on(values, key))
+        self.usable(on)
+
+    def usable(self, on):
+        self.notification.set_sensitive(on)            # itself, not only its row: then it reads as a value
+        for row in self.rows:
+            row.set_sensitive(on)
+
+    def choose(self, key, value):
+        self.page.save(lambda: util.wf_set("kite-shell", key, value))
+
+    def on_all(self, on):
+        self.usable(on)
+        self.choose(sounds.MASTER, "true" if on else "false")
+
+    def on_notification(self, choice):
+        self.choose(sounds.CHOICE, choice)
+        if choice != sounds.NONE:
+            sounds.preview("notify-" + choice)
+
+    def on_kind(self, key, example, on):
+        self.choose(key, "true" if on else "false")
+        if on:
+            sounds.preview(example)
+
+
 class Devices:
     """Every output and input, each with Set as default, and each sound
     card's mode. Rebuilt only when what is there changes, so an open
@@ -523,7 +594,7 @@ class Page(BasePage):
     title = "Sound"
     icon = "audio-volume-high-symbolic"
     keywords = ("volume", "audio", "speakers", "headphones", "microphone", "mic", "mute", "output", "input",
-                "loud", "quiet")
+                "loud", "quiet", "sounds", "sound effects", "notification sound", "beep")
     rows = (("output-device", "Output device", "speakers headphones hdmi"),
             ("output-volume", "Volume", "loud quiet"),
             ("output-mute", "Mute", "silent"),
@@ -540,7 +611,14 @@ class Page(BasePage):
             ("output-boost", "Headphone boost", "headphones earbuds louder quiet too low volume boost gain"),
             ("devices", "All sound devices", "default output input set as default"),
             ("profiles", "Device modes", "profile hdmi analogue analog headset a2dp hfp call mode card"),
-            ("apps", "App volume", "mixer per app volume each app brave video"))
+            ("apps", "App volume", "mixer per app volume each app brave video"),
+            ("sounds", "System sounds", "sound effects event sounds beep chime off silent"),
+            ("sounds-notification", "Notification sound", "alert tone ringtone message chime"),
+            ("sounds-battery", "Battery low", "warning sound"),
+            ("sounds-charger", "Charger plugged in or out", "power adapter sound"),
+            ("sounds-usb", "USB device plugged in or out", "stick mouse connect disconnect sound"),
+            ("sounds-screenshot", "Screenshot taken", "print screen sound"),
+            ("sounds-camera", "Camera shutter", "photo click sound"))
 
     def build(self):
         self.watcher = None
@@ -553,6 +631,7 @@ class Page(BasePage):
         self.meter_value = 0.0
         self.output = Side(self, inputs=False)
         self.apps = Apps(self)
+        self.system = SystemSounds(self)
         self.input = Side(self, inputs=True)
         self.devices = Devices(self)
         self.empty = Gtk.Box()
@@ -560,8 +639,8 @@ class Page(BasePage):
             "audio-volume-muted-symbolic", "No sound devices",
             "The sound service is not running, so there is nothing to set here."), True, True, 0)
         widgets.show(self.empty, False)
-        self.parts = widgets.column(self.output.section, self.apps.section, self.input.section,
-                                    self.devices.section, self.devices.cards_box)
+        self.parts = widgets.column(self.output.section, self.apps.section, self.system.section,
+                                    self.input.section, self.devices.section, self.devices.cards_box)
         return widgets.column(self.empty, self.parts)
 
     # ------------------------------------------------------------ life cycle --
@@ -571,12 +650,14 @@ class Page(BasePage):
         self.watch()
         self.later(speaker_state, self.output.show_enhance, extra=True)
         self.later(mic_state, self.input.show_denoise, extra=True)
+        self.later(system_sounds, self.system.fill, extra=True)
 
     def reread(self):
         self.phones_of = None
         self.queue_refresh()
         self.later(speaker_state, self.output.show_enhance, extra=True)
         self.later(mic_state, self.input.show_denoise, extra=True)
+        self.later(system_sounds, self.system.fill, extra=True)
 
     def hidden(self):
         self.stop_meter()

@@ -152,11 +152,11 @@ def test_notifyprefs_round_trip(tmp_path):
     path = str(tmp_path / "notifications.conf")
     assert notifyprefs.read(path) == []
     apps, changed = notifyprefs.remember([], "Chat", "mail-unread")
-    assert changed and apps == [{"name": "Chat", "on": True, "icon": "mail-unread"}]
+    assert changed and apps == [{"name": "Chat", "on": True, "icon": "mail-unread", "sound": True}]
     apps, changed = notifyprefs.remember(apps, "Chat", "other")
     assert not changed
     apps, changed = notifyprefs.remember(apps, "Updates\tbad", "/path/to/icon.png")
-    assert changed and apps[-1] == {"name": "Updates bad", "on": True, "icon": ""}   # names only, no tabs
+    assert changed and apps[-1] == {"name": "Updates bad", "on": True, "icon": "", "sound": True}   # names only, no tabs
     apps = notifyprefs.set_on(apps, "Chat", False)
     notifyprefs.write(apps, path)
     again = notifyprefs.read(path)
@@ -168,8 +168,8 @@ def test_notifyprefs_round_trip(tmp_path):
 
 def test_notifyprefs_parse_is_forgiving():
     text = "# comment\n\nmaybe\tX\non\tA\toff-icon\noff\tA\ton\noff\tB\n\ton\n"
-    assert notifyprefs.parse(text) == [{"name": "A", "on": True, "icon": "off-icon"},
-                                       {"name": "B", "on": False, "icon": ""}]
+    assert notifyprefs.parse(text) == [{"name": "A", "on": True, "icon": "off-icon", "sound": True},
+                                       {"name": "B", "on": False, "icon": "", "sound": True}]
     assert notifyprefs.app_key("  ", "firefox") == "firefox"
     assert notifyprefs.app_key("Firefox", "firefox") == "Firefox"
     assert notifyprefs.forget([{"name": "A", "on": True, "icon": ""}], "A") == []

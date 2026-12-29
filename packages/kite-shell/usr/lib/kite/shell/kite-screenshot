@@ -81,13 +81,17 @@ else
     grim "$file" || not_saved
 fi
 
+# Its sound (kiteshell/sounds.py; Settings > Sound > System sounds), beside the rest.
+lib=${KITE_SHELL_DIR:-/usr/lib/kite/shell}
+[ -e "$lib/kiteshell/sounds.py" ] && PYTHONPATH=$lib python3 -m kiteshell.sounds screen-capture >/dev/null 2>&1 &
+
 # Where a computer has feedbackd (phones; not installed by KiteOS): its
-# "screen-capture" event, a sound or buzz as its profile says. Without it:
+# "screen-capture" event, a buzz at its quiet level. Without it:
 # one look for its D-Bus service file, nothing started.
 if [ -e "${KITE_FEEDBACK_SERVICE:-/usr/share/dbus-1/services/org.sigxcpu.Feedback.service}" ] &&
         command -v gdbus >/dev/null 2>&1; then
     gdbus call --session --dest org.sigxcpu.Feedback --object-path /org/sigxcpu/Feedback \
-        --method org.sigxcpu.Feedback.TriggerFeedback org.kiteos.Screenshot screen-capture "@a{sv} {}" "int32 -1" >/dev/null 2>&1 &
+        --method org.sigxcpu.Feedback.TriggerFeedback org.kiteos.Screenshot screen-capture "{'profile': <'quiet'>}" "int32 -1" >/dev/null 2>&1 &
 fi
 
 copied=""

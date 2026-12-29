@@ -5,7 +5,8 @@ The apps and their switches are ~/.config/kite/notifications.conf
 (kiteshell/notifyprefs.py): the shell adds an app the first time it sends a
 notification, this page turns it off or on, and the shell follows at once
 (it watches the file). Off means not shown at all: no card, not kept in the
-list. Do not disturb is the shell's own action (`do-not-disturb` of
+list. The speaker beside the switch takes away only the app's sound (which
+sound it is: Settings > Sound > System sounds). Do not disturb is the shell's own action (`do-not-disturb` of
 org.kiteos.Shell), read and changed over D-Bus; without the shell running
 that switch is left out.
 
@@ -57,7 +58,7 @@ class Page(BasePage):
     keywords = ("notification", "notifications", "alerts", "do not disturb", "banner", "quiet", "mute app",
                 "pop-up")
     rows = (("dnd", "Do not disturb", "quiet focus silence"),
-            ("apps", "Notifications from apps", "app sender on off turn off"))
+            ("apps", "Notifications from apps", "app sender on off turn off sound silent mute"))
 
     def available(self):
         return notifyprefs is not None
@@ -112,7 +113,9 @@ class Page(BasePage):
         apps = sorted(notifyprefs.read(), key=lambda a: a["name"].lower())
         widgets.sync_rows(self.list, [(app["name"], icon_for(app), lambda a=app: self.app_row(a)) for app in apps])
         for row, app in zip(self.list.get_children(), apps):
-            row.control.set_quietly(app["on"])
+            switch, speaker = row.control.kite_parts
+            switch.set_quietly(app["on"])
+            self.show_sound(speaker, app)
             row.set_subtitle(None if app["on"] else "Off: nothing is shown")
         widgets.show(self.list, bool(apps))         # no empty frame
         self.empty.set_visible(not apps)
@@ -123,11 +126,36 @@ class Page(BasePage):
         if icon.startswith("/"):
             icon = Gtk.Image.new_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(icon)), Gtk.IconSize.BUTTON)
             icon.set_pixel_size(20)
-        return kiteui.Row(app["name"], None, icon=icon, control=switch)
+        speaker = kiteui.round_button("audio-volume-high-symbolic", compact=True)
+        speaker.connect("clicked", lambda *_: self.set_sound(app["name"], not speaker.kite_sound))
+        controls = Gtk.Box(spacing=8)
+        controls.pack_start(speaker, False, False, 0)
+        controls.pack_start(switch, False, False, 0)
+        controls.kite_parts = switch, speaker
+        self.show_sound(speaker, app)
+        row = kiteui.Row(app["name"], None, icon=icon, control=controls)
+        widgets.speak(switch, app["name"])
+        return row
+
+    @staticmethod
+    def show_sound(speaker, app):
+        speaker.kite_sound = app["sound"]
+        image = speaker.get_child()
+        image.set_from_icon_name("audio-volume-high-symbolic" if app["sound"] else "audio-volume-muted-symbolic",
+                                 Gtk.IconSize.BUTTON)
+        speaker.set_tooltip_text("Turn its sound off" if app["sound"] else "Turn its sound on")
+        widgets.speak(speaker, "%s: sound %s" % (app["name"], "on" if app["sound"] else "off"))
+        speaker.set_sensitive(app["on"])
+
+    def set_sound(self, name, sound):
+        self.change(lambda apps: notifyprefs.set_sound(apps, name, sound))
 
     def set_app(self, name, on):
+        self.change(lambda apps: notifyprefs.set_on(apps, name, on))
+
+    def change(self, how):
         try:
-            notifyprefs.write(notifyprefs.set_on(notifyprefs.read(), name, on))
+            notifyprefs.write(how(notifyprefs.read()))
         except OSError as e:
             kiteui.message(self.window, "The setting could not be saved", str(e), error=True)
         self.fill()

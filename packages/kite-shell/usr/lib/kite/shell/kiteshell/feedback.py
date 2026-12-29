@@ -20,11 +20,10 @@ KiteOS tells it about its own events:
 
 The rule: KiteOS's own sounds stay KiteOS's (its own files, its own
 switches, its care for the sound card waking up), and are played exactly as
-before. Where KiteOS already makes a sound (the keyboard's tap, the Clock's
-ring) it asks feedbackd for no more than the "quiet" level (hint profile),
-which is vibration and lights only: no second sound. Where KiteOS makes no
-sound (shutter, screenshot, notification, battery) feedbackd does what its
-own profile (full, quiet, silent) and theme say. Do not disturb is followed
+before. KiteOS makes a sound for every one of these events (since 2026-12-30:
+kiteshell/sounds.py), so it asks feedbackd for no more than the "quiet" level
+(hint profile), which is vibration and lights only: no second sound, and none
+where the person switched KiteOS's off. Do not disturb is followed
 as KiteOS's sounds follow it: a notification held back by it triggers
 nothing; the Clock's ring is important (as its card is critical) and gets
 through feedbackd's own quiet or silent profile too. Sticky keys' ticks are

@@ -7,12 +7,15 @@ Notifications; no GTK here.
     # KiteOS: apps that have sent notifications (Settings > Notifications)
     on<TAB>Firefox<TAB>firefox
     off<TAB>Updates<TAB>software-update-available
+    on<TAB>Chat<TAB>chat<TAB>silent
 
 "on" or "off", the app's name as it sends it (app_name, or its desktop
 entry when it sends no name), and its icon name (may be empty). The shell
 adds a line "on" the first time an app sends a notification; Settings turns
 it "off". Off means not shown at all, as in Windows: no card, no sound, not
 kept in the list of notifications (critical ones included: the user chose).
+"silent" as a fourth field: shown, without the notification sound (an older
+KiteOS passes over that field).
 The shell watches the file with a Gio file monitor, so a change applies at
 once.
 """
@@ -20,7 +23,8 @@ import os
 import tempfile
 
 HEADER = ("# KiteOS: apps that have sent notifications and whether they show them\n"
-          "# (Settings > Notifications). Fields split by a tab: on|off, name, icon.\n")
+          "# (Settings > Notifications). Fields split by a tab: on|off, name, icon, silent.\n")
+SILENT = "silent"
 
 
 def path():
@@ -39,7 +43,7 @@ def app_key(app_name, desktop_entry=""):
 
 
 def parse(text):
-    """[{"name", "on", "icon"}] in the file's order; broken lines and
+    """[{"name", "on", "icon", "sound"}] in the file's order; broken lines and
     repeats are left out (the first line of a name counts)."""
     out, seen = [], set()
     for line in (text or "").splitlines():
@@ -51,15 +55,16 @@ def parse(text):
         if state not in ("on", "off") or not name or name in seen:
             continue
         seen.add(name)
-        out.append({"name": name, "on": state == "on", "icon": clean(parts[2]) if len(parts) > 2 else ""})
+        out.append({"name": name, "on": state == "on", "icon": clean(parts[2]) if len(parts) > 2 else "",
+                    "sound": not (len(parts) > 3 and parts[3].strip().lower() == SILENT)})
     return out
 
 
 def render(apps):
     lines = [HEADER]
     for app in apps:
-        lines.append("%s\t%s\t%s\n" % ("on" if app.get("on", True) else "off", clean(app["name"]),
-                                       clean(app.get("icon", ""))))
+        lines.append("%s\t%s\t%s%s\n" % ("on" if app.get("on", True) else "off", clean(app["name"]),
+                                         clean(app.get("icon", "")), "" if app.get("sound", True) else "\t" + SILENT))
     return "".join(lines)
 
 
@@ -86,6 +91,11 @@ def switched_off(apps):
     return {a["name"] for a in apps if not a["on"]}
 
 
+def without_sound(apps):
+    """The set of names whose notifications come up without the sound."""
+    return {a["name"] for a in apps if not a.get("sound", True)}
+
+
 def remember(apps, name, icon=""):
     """APPS with NAME added ("on") when it is new, or its icon filled in
     when it had none: (new list, whether it changed)."""
@@ -98,7 +108,7 @@ def remember(apps, name, icon=""):
             if icon and not app.get("icon"):
                 return [dict(a, icon=icon) if a is app else a for a in apps], True
             return apps, False
-    return apps + [{"name": name, "on": True, "icon": icon}], True
+    return apps + [{"name": name, "on": True, "sound": True, "icon": icon}], True
 
 
 def set_on(apps, name, on):
@@ -111,8 +121,13 @@ def set_on(apps, name, on):
             found = True
         out.append(app)
     if not found and clean(name):
-        out.append({"name": clean(name), "on": bool(on), "icon": ""})
+        out.append({"name": clean(name), "on": bool(on), "icon": "", "sound": True})
     return out
+
+
+def set_sound(apps, name, sound):
+    """APPS with NAME's notifications with the sound or without it."""
+    return [dict(a, sound=bool(sound)) if a["name"] == name else a for a in apps]
 
 
 def forget(apps, name):

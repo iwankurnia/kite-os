@@ -124,21 +124,21 @@ def test_notifications_that_come_up_give_the_generic_event():
     for own in ("Battery", "Clock", "Screenshot"):       # they give their own event
         assert notify.feedback_event("shown", N(own)) is None
     text = open(notify.__file__, encoding="utf-8").read()
-    assert "feedback.trigger(event)" in text
+    assert 'feedback.trigger(event, profile="quiet")' in text      # KiteOS makes the sound itself
 
 
 def test_battery_warnings_events():
     from kiteshell import battery
     assert battery.FEEDBACK_EVENTS == {"low": "battery-caution", "critical": "battery-low"}
-    assert "feedback.trigger(FEEDBACK_EVENTS[kind])" in open(battery.__file__, encoding="utf-8").read()
+    assert 'feedback.trigger(FEEDBACK_EVENTS[kind], profile="quiet")' in open(battery.__file__, encoding="utf-8").read()
 
 
 def test_camera_and_screenshot_app_events():
     camera = open(os.path.join(APPS, "kite-camera"), encoding="utf-8").read()
-    assert 'feedback.trigger("camera-shutter", app_id="org.kiteos.Camera")' in camera
-    assert "shutter_feedback()" in camera[camera.index("def take_photo"):]
+    assert 'feedback.trigger("camera-shutter", app_id="org.kiteos.Camera", profile="quiet")' in camera
+    assert "shutter_feedback(" in camera[camera.index("def take_photo"):]
     shot = open(os.path.join(APPS, "kite-screenshot-app"), encoding="utf-8").read()
-    assert 'feedback.trigger("screen-capture", app_id="org.kiteos.Screenshot")' in shot
+    assert 'feedback.trigger("screen-capture", app_id="org.kiteos.Screenshot", profile="quiet")' in shot
     assert "capture_feedback()" in shot[shot.index("def _taken"):]
 
 
@@ -165,6 +165,7 @@ def test_print_screen_asks_feedbackd_only_when_installed(tmp_path, installed):
     home = tmp_path / "home"
     home.mkdir()
     env = {"PATH": "%s:/usr/bin:/bin" % bin_dir, "HOME": str(home), "XDG_PICTURES_DIR": str(home / "Pictures"),
+           "KITE_SHELL_DIR": str(tmp_path / "none"),            # no sound from a test
            "KITE_FEEDBACK_SERVICE": str(service)}
     p = subprocess.run(["sh", os.path.join(SHELL, "kite-screenshot")], env=env, capture_output=True, text=True,
                        timeout=20)
@@ -176,7 +177,7 @@ def test_print_screen_asks_feedbackd_only_when_installed(tmp_path, installed):
         time.sleep(0.05)
     asked = [line for line in lines if "org.sigxcpu.Feedback" in line]
     if installed:
-        assert len(asked) == 1 and "TriggerFeedback org.kiteos.Screenshot screen-capture @a{sv} {} int32 -1" \
+        assert len(asked) == 1 and "TriggerFeedback org.kiteos.Screenshot screen-capture {'profile': <'quiet'>} int32 -1" \
             in asked[0]
     else:
         assert asked == []

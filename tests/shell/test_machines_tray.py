@@ -159,6 +159,18 @@ def test_the_sign_stays_while_machines_is_installed(sign, run, monkeypatch):
     assert sign.on and sign.widget.get_visible()
 
 
+def test_the_sign_is_red_while_something_runs(sign):
+    """Owner, 2026-12-30. The colour is the privacy signs', in both themes."""
+    red = lambda: sign.widget.get_style_context().has_class("machines-running")     # noqa: E731
+    for count, is_red in (((0, 0), False), ((1, 0), True), ((0, 0), False), ((0, 2), True), (None, False)):
+        sign.set_count(count)
+        assert red() == is_red, count
+    css = os.path.join(KITE, "..", "..", "share", "kite", "shell")
+    for name in ("shell.css", "shell-dark.css"):
+        with open(os.path.join(css, name), encoding="utf-8") as f:
+            assert "window.kite-panel button.machines-running image" in f.read(), name
+
+
 def test_the_pop_up_with_nothing_running(sign):
     card = M.card(sign)
     kept = card.build()

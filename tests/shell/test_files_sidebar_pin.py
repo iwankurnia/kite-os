@@ -52,3 +52,68 @@ def test_a_password_kept_by_an_older_kiteos_leaves_the_file(tmp_path, monkeypatc
     monkeypatch.setattr(sidebar, "BOOKMARKS", str(marks))
     assert sidebar.read_bookmarks() == [("file:///a", "A"), ("smb://me@nas/share", "share")]
     assert "secret" not in marks.read_text(encoding="utf-8") and marks.read_text(encoding="utf-8").startswith("file:///a A\n")
+
+
+# ------------------------------------------ order and icons (owner, 2026-12-30) --
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def bar(tmp_path, monkeypatch):
+    from gi.repository import Gdk, Gtk
+    if Gdk.Display.get_default() is None:
+        pytest.skip("no display")
+    (tmp_path / "Project").mkdir()
+    marks = tmp_path / "bookmarks"
+    marks.write_text("%s Project\nsmb://nas/share Share\n" % names.path_to_uri(str(tmp_path / "Project")))
+    monkeypatch.setattr(sidebar, "BOOKMARKS", str(marks))
+    window = Gtk.Window(default_width=240, default_height=1400)
+    side = sidebar.Sidebar()
+    window.add(side)
+    window.show_all()
+    settle()
+    yield side
+    window.destroy()
+
+
+def settle():
+    from gi.repository import GLib
+    context, until = GLib.MainContext.default(), GLib.get_monotonic_time() + 300000
+    while GLib.get_monotonic_time() < until:
+        context.iteration(False)
+
+
+def test_bookmarks_come_before_the_devices(bar):
+    order = []
+    for row in bar.list.get_children():
+        if row.section not in order:
+            order.append(row.section)
+    assert order == [None, "Bookmarks", "Devices", "Network"]
+    assert [r.kind for r in bar.list.get_children() if r.section == "Bookmarks"] == ["bookmark"]
+    assert [r.kind for r in bar.list.get_children() if r.section == "Network"] == ["network", "connect"]
+
+
+def test_add_to_bookmarks_comes_up_there_and_stays_still(bar):
+    rows = bar.list.get_children()
+    device = next(r for r in rows if r.section == "Devices")
+    end = rows[-1].get_allocation()
+    space = end.y + end.height + 20
+    at = device.get_allocation()
+    assert bar._drop_target(at.y + 1)[0] != "pin"               # no zone among the devices: the list would jump
+    assert bar._drop_target(space) == ("pin", None)
+    bar._show_pin_row(True)
+    settle()
+    kinds = [(r.section, r.kind) for r in bar.list.get_children()]
+    assert kinds.index(("Bookmarks", "pin")) == kinds.index(("Bookmarks", "bookmark")) + 1
+    assert bar._drop_target(space) == ("pin", None)             # although the rows moved down under the pointer
+    bar._show_pin_row(False)
+    settle()
+    assert device.get_allocation().y == at.y
+
+
+def test_every_place_has_a_coloured_icon_in_the_theme():
+    icons = os.path.join(ROOT, "packages", "kite-shell", "usr", "share", "icons", "KiteOS")
+    for name in list(sidebar.DIR_ICONS.values()) + ["kite-place-home", "kite-place-recent", "user-trash", "user-trash-full",
+                                                    "folder", "folder-remote"]:
+        for size in ("16x16", "scalable"):
+            assert os.path.isfile(os.path.join(icons, size, "places", name + ".svg")), name
