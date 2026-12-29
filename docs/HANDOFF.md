@@ -4,7 +4,7 @@ This is the state of the project when it moved from the Claude Code cloud
 session that built it to the owner's local machine. Read this before changing
 anything.
 
-> **Going on (29 December 2026):** 2026.12.28 is the newest version (the picture of the day, Machines on the taskbar). What it left
+> **Going on (29 December 2026):** 2026.12.29 is the newest version (Start resized by its edges, Machines always on the taskbar). What it left
 > open is at the end of this file; nothing is half done on a branch.
 
 ## What was asked
@@ -5712,6 +5712,8 @@ Owner: "wallpaper service like windows spotlight", chosen of several ways: "Bing
 - **Not tried:** a metered network, a whole day on an installed computer, the tablet layout's status bar with the sign, a real virtual machine.
 
 ## Start can be resized, and Machines' sign stays (2026-12-29, for KiteOS 2026.12.29: kite-shell 2.1.99)
+
+**Released, Latest** (tag on 7e54e606, 29 December; run 52468619523, no failed check). No whole build before the tag.
 
 Owner: "add functional to resize the start menu like resize the the window, when start menu grow wider, the pinned apps grow bigger under certain point then adjust column count (responsive), the others just follow the width with the same layout"; "at certain point all apps and recent apps also add column"; "also the height ya"; "also can shrink until the all apps and recent become 1 column"; "look at machine systray, make it always visible when machine installed".
 
