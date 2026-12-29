@@ -113,6 +113,10 @@ class Icons:
     def clear(self):
         self.kept = {}
 
+    def forget(self, sizes):
+        """What was drawn at SIZES only on the way to another one."""
+        self.kept = {k: v for k, v in self.kept.items() if k[1] not in sizes}
+
     def image(self, app, size, scale):
         key = (app["id"], size, scale)
         if key not in self.kept:
@@ -198,6 +202,7 @@ class Cells(Gtk.Grid):
         self.items = {}
         self.first = 0          # the first one shown, and how many (a folder's page)
         self.most = None
+        self.least = 0          # px a name has at least, for items that grow: they never get lower as they get wider
 
     def fill(self, items):
         for child in list(self.items.values()):
@@ -237,10 +242,22 @@ class Cells(Gtk.Grid):
         if self.get_toplevel().is_toplevel():               # before, they do not have their font yet
             self.fit(new)
 
+    def widen(self, words):
+        """The items have another width now: WORDS px for a name."""
+        if words != self.words:
+            self.words = words
+            if self.get_toplevel().is_toplevel():
+                self.fit()
+
     def fit(self, items=None):
         """The names of ITEMS (all that are shown) in the room there is."""
         for item in self.shown_items() if items is None else items:
             fit_words(item.words, self.words)
+        if self.least:
+            shown = [item.words for item in self.shown_items()]
+            high = max((two_lines_high(w, self.least) for w in shown), default=-1) if self.words > self.least else -1
+            for words in shown:
+                words.set_size_request(-1, high)
 
     def shown_items(self):
         return [self.items[k] for k in self.keys if self.items[k].get_parent() is self and self.items[k].get_visible()]
@@ -251,7 +268,7 @@ class _Blank(Gtk.Box):
 
 
 class Columns(Gtk.Container):
-    """All Apps: lines in two columns."""
+    """Recent and All Apps: lines in columns side by side."""
     __gtype_name__ = "KiteStartColumns"
     sides = ((), ())            # GTK may walk the children before __init__ ends
 
@@ -261,15 +278,14 @@ class Columns(Gtk.Container):
         self.gap = gap
         self.sides = ([], [])
 
-    def fill(self, left, right):
+    def fill(self, *columns):
         for side in self.sides:
             for child in list(side):
                 self.remove(child)
                 child.destroy()
-        for side, children in zip(self.sides, (left, right)):
-            for child in children:
-                child.set_parent(self)
-                side.append(child)
+        self.sides = [list(column) for column in columns]
+        for child in self.children():
+            child.set_parent(self)
         self.show_all()
         self.queue_resize()
 
@@ -309,7 +325,7 @@ class Columns(Gtk.Container):
 
     def do_size_allocate(self, area):
         self.set_allocation(area)
-        wide = (area.width - self.gap) // 2
+        wide = (area.width + self.gap) // len(self.sides) - self.gap
         for col, side in enumerate(self.sides):
             y = area.y
             for child in side:
@@ -330,8 +346,9 @@ SHOWN = 0.6             # a cut word shows at least so much of itself, or it is 
 def fit_words(words, width):
     """WORDS (two_lines) on a line WIDTH px wide: a word that is only a little too
     long (large text) ends in "…" and is not broken in two."""
-    if words.get_lines() < 2:
-        return
+    words.set_line_wrap(True)                   # as two_lines made it: the last width may have changed it
+    words.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    words.set_lines(2)
     each = words.get_text().split()
     wide = [words.create_pango_layout(w).get_pixel_size()[0] for w in each]
     if max(wide, default=0) <= width or max(wide) * SHOWN > width:
@@ -341,6 +358,16 @@ def fit_words(words, width):
     else:
         words.set_line_wrap(False)
         words.set_lines(1)
+
+
+def two_lines_high(words, width):
+    """How high WORDS (two_lines) are on lines WIDTH px wide."""
+    layout = words.create_pango_layout(words.get_text())
+    layout.set_width(width * Pango.SCALE)
+    layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+    layout.set_ellipsize(Pango.EllipsizeMode.END)
+    layout.set_height(-2)                       # lines
+    return layout.get_pixel_size()[1]
 
 
 def two_lines(text):

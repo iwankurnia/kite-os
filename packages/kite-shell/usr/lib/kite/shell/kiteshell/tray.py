@@ -199,8 +199,8 @@ class Tray:
         """The signs, at the front of the tray's box, so they go with the tray to the
         tablet layout's status bar: casting to a wireless display (kiteshell/castui.py),
         "Your screen is being shared" (kiteshell/screenshare.py), then the microphone
-        and the camera in use (kiteshell/privacy.py), and that a container or a virtual
-        machine runs (kiteshell/machinestray.py)."""
+        and the camera in use (kiteshell/privacy.py), and Machines while it is installed
+        (kiteshell/machinestray.py)."""
         self.sign = None
         self.signs = []
         self.cast_sign = None

@@ -24,11 +24,14 @@ stand-ins. Rule for all of it: **what is shown is true and works.** What the own
 key does there, and he saw them when he spoke. If they are meant too, they are `startkit.chip` in start.py and startresults.py.
 
 ## As it opens (picture 3)
-- **Card** 580 x 600, 12 px corners, frosted (`fit_room` for the on-screen keyboard and low screens), 20 px at the sides.
+- **Card** 580 x 600 as it comes, 12 px corners, frosted (`fit_room` for the on-screen keyboard and low screens), 20 px at the sides.
+- **Its size** (owner, 29 December 2026): the top edge, the sides and the upper corners can be dragged with the mouse or a finger (`GRIPS`: 10 px beside the edge, 2 px on it), from 360 x 400 to the whole screen above the taskbar; the bottom stays at the taskbar.
+  In the middle of the screen both sides go together; with the taskbar at the left only the right one goes. Escape while dragging puts it back. `start.json`, `size`, keeps it when the edge is let go; a smaller screen shows less and keeps what was wanted.
+- **At each width** (`startdata.cards_in`, `lines_in`): the cards grow from 98 px, their icons with them from 42 px, until one more card has room; then there is one more in a line. Recent and All Apps have one column below 446 px, two up to 789, then one more every 264 px; Recent shows two lines, at least four apps. The search, its results and the foot just follow.
 - **Search field**: a rounded rectangle, 36 px high, "Search apps, files, or type >command…"; at its right `>_`, which puts ">" into it; with words in it a cross and "Esc". With the focus: accent outline and a soft ring.
-- **Pinned**: white cards, five in a line, icon 42 px (the size KiteOS's icons are drawn for), name in up to two lines; no limit to their number. Empty: "Drag an app here to pin it".
+- **Pinned**: white cards, five in a line at that size, icon 42 px (the size KiteOS's icons are drawn for), name in up to two lines; no limit to their number. Empty: "Drag an app here to pin it".
 - **Recent**: the four apps opened last, wherever they were opened, pinned ones too (owner, 27 December 2026; before, only what Start opened and what had no card above). Not there while there are none.
-- **All Apps**: by the alphabet in two columns, letter headings, 33 px rows with a 20 px icon. An index A to Z at the right edge: a click, a drag or the arrow keys jump, letters without apps are pale; other scripts and digits
+- **All Apps**: by the alphabet in two columns at that size, letter headings, 33 px rows with a 20 px icon. An index A to Z at the right edge: a click, a drag or the arrow keys jump, letters without apps are pale; other scripts and digits
   under "#". A letter with very many apps goes on in the second column. The section's title stays at the top while the rows scroll (his wish of 8 December), now in the middle, where it covers no name.
 - **Foot**: picture and name (opens Your account); **CPU and RAM** (opens Task Manager), read from /proc every 2 s only while Start is open; Settings; Power. A right click on the foot chooses: Downloads (picture 2; off at first), Processor and memory.
 

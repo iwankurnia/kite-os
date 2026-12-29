@@ -1,5 +1,5 @@
-"""The Machines sign in the tray (kiteshell/machinestray.py): what counts as running, its words, that it comes and goes
-with what runs, and that the status program runs only while the pop-up is open."""
+"""The Machines sign in the tray (kiteshell/machinestray.py): what counts as running, its words, that it is there
+as long as Machines is installed, and that the status program runs only while the pop-up is open."""
 import json
 import os
 import sys
@@ -67,7 +67,7 @@ def test_what_counts_as_running(run):
 
 
 def test_its_words():
-    assert M.tip((0, 0)) is None
+    assert M.tip(None) is None and M.tip((0, 0)) == "Machines: nothing is running"
     assert M.tip((1, 0)) == "1 container running"
     assert M.tip((2, 1)) == "2 containers and 1 virtual machine running"
     assert M.row_use(DATA["rows"][0]) == "3.9 % · 45 MB" and M.row_use(DATA["rows"][1]) == ""
@@ -98,9 +98,9 @@ def test_lines_that_are_none():
 def test_it_hears_of_what_begins_and_ends(run):
     heard = []
     watch = M.Watch(heard.append)
-    assert heard == [] and len(watch.monitors) == 2
+    assert heard == [(0, 0)] and len(watch.monitors) == 2
     begins(run)
-    assert until(lambda: heard == [(1, 0)])
+    assert until(lambda: heard == [(0, 0), (1, 0)])
     (run / "libvirt" / "qemu" / "run" / "win11.xml").write_text("")
     assert until(lambda: heard[-1] == (1, 1))
     os.rmdir(run / "crun" / A)
@@ -113,7 +113,7 @@ def test_a_folder_that_is_taken_away_is_watched_again(run):
     os.rmdir(run / "crun")
     assert until(lambda: os.path.isdir(run / "crun"))
     begins(run)
-    assert until(lambda: heard == [(1, 0)]), watch.monitors
+    assert until(lambda: heard == [(0, 0), (1, 0)]), watch.monitors
 
 
 def test_without_the_extra_nothing_is_made_or_watched(run, monkeypatch):
@@ -121,7 +121,7 @@ def test_without_the_extra_nothing_is_made_or_watched(run, monkeypatch):
     monkeypatch.setattr(M, "STATUS", "/nonexistent")
     heard = []
     watch = M.Watch(heard.append)
-    assert not watch.monitors and os.listdir(run) == []
+    assert not watch.monitors and os.listdir(run) == [] and heard == []
     begins(run)
     monkeypatch.setattr(M, "STATUS", program)               # App Centre installs it: the list of apps changes
     watch.look()
@@ -130,7 +130,7 @@ def test_without_the_extra_nothing_is_made_or_watched(run, monkeypatch):
     watch.on_apps()
     monkeypatch.setattr(M, "STATUS", "/nonexistent")
     assert until(lambda: not watch.monitors)
-    assert heard[-1] == (0, 0) and not watch.monitors
+    assert heard == [(1, 0), None] and not watch.monitors
 
 
 # ------------------------------------------------------- the sign and pop-up --
@@ -143,13 +143,30 @@ def sign(run):
     return M.Sign(tray)
 
 
-def test_the_sign_comes_and_goes(sign, run):
-    assert not sign.on and not sign.widget.get_visible()
+def test_the_sign_stays_while_machines_is_installed(sign, run, monkeypatch):
+    """Owner, 2026-12-29: "make it always visible when machine installed"."""
+    assert sign.on and sign.widget.get_visible() and sign.widget.get_tooltip_text() == "Machines: nothing is running"
     begins(run)
-    assert until(lambda: sign.on)
-    assert sign.widget.get_visible() and sign.widget.get_tooltip_text() == "1 container running" and sign.tray.laid == 1
+    assert until(lambda: sign.widget.get_tooltip_text() == "1 container running")
     os.rmdir(run / "crun" / A)
-    assert until(lambda: not sign.on) and not sign.widget.get_visible()
+    assert until(lambda: sign.count == (0, 0)) and sign.on and sign.widget.get_visible()
+    program = M.STATUS
+    monkeypatch.setattr(M, "STATUS", "/nonexistent")        # App Centre takes Machines away
+    sign.watch.look()
+    assert not sign.on and not sign.widget.get_visible()
+    monkeypatch.setattr(M, "STATUS", program)
+    sign.watch.look()
+    assert sign.on and sign.widget.get_visible()
+
+
+def test_the_pop_up_with_nothing_running(sign):
+    card = M.card(sign)
+    kept = card.build()
+    empty = {"containers": {"running": 0, "paused": 0, "stopped": 0}, "vms": {"running": 0, "total": 0}, "use": None, "rows": []}
+    for data in (None, empty):
+        card.data = data
+        card.fill()
+        assert words(kept).count("None running") == 2 and "Running now" not in words(kept) and M.OPEN in words(kept)
 
 
 def words(widget):
@@ -249,3 +266,36 @@ def test_many_rows_and_then_fewer(sign):
     assert len(card.rows.get_children()) == 1 and not [w for w in words(kept) if "more" in w]
     card.take(dict(DATA, rows=[]))
     assert not card.rows.get_children() and "Running now" not in words(kept)
+
+
+def test_in_the_tablet_layout_it_is_a_pop_up_too(monkeypatch):
+    """Owner, 2026-12-29: "on the tablet layout when click machine from systray, it open as popup only like in
+    desktop mode". It was a shade over the whole screen, as Quick settings is there."""
+    from kiteshell import popup, screens
+
+    class Asked(Exception):
+        pass
+
+    def opens_as_shade(never):
+        class Card(popup.Popup):
+            never_shade = never
+            window = None
+
+            def make_window(self):
+                self.window = object()
+
+            def use_drop(self, on):
+                pass
+
+            def use_shade(self, on):
+                raise Asked(on)
+        with pytest.raises(Asked) as said:
+            Card(None).open()
+        return said.value.args[0]
+
+    monkeypatch.setattr(popup, "shade_active", lambda: True)
+    monkeypatch.setattr(screens, "main_monitor", lambda: None)
+    assert opens_as_shade(False) is True and opens_as_shade(True) is False
+    assert popup.Popup.never_shade is False
+    with open(M.__file__, encoding="utf-8") as f:
+        assert "        never_shade = True " in f.read()

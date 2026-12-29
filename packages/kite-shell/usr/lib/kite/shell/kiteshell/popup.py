@@ -31,6 +31,7 @@ touch or a pull opens the shade) a card slides down from behind the bar,
 its whole height, under the group that opened it (owner: "make the
 animation from top, like the animation for calendar"), in a surface of its
 own between the status bar and the taskbar (`from_top`, the drop surface).
+With `never_shade = True` (Machines) a touch opens it that way too.
 
 A pop-up with `slide_from = "right"` (the calendar and notifications, as
 Windows 11's notification centre) slides in from the screen's right edge
@@ -338,6 +339,7 @@ class Popup:
     name = "popup"
     slide_from = None       # "right": slides in from the screen's right edge
     fill_height = False     # the card is as tall as the room above the bar
+    never_shade = False     # a card in the tablet layout too, dropped from the status bar, whatever opened it
     centred = False         # opened without a button: in the middle above the bar, not flush right
 
     def mark_anchor(self, anchor):
@@ -448,7 +450,7 @@ class Popup:
             monitor = screens.main_monitor()
         if self.window is None:
             self.make_window()
-        want_shade = shade_active() if shade is None else shade
+        want_shade = shade_active() and not self.never_shade if shade is None else shade
         # under the status bar when its click opened it (the card slides down)
         self.from_top = bool(not want_shade and anchor is not None and
                              getattr(anchor.get_toplevel(), "kite_statusbar", False))

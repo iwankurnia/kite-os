@@ -116,10 +116,11 @@ devices, Send keys (Ctrl+Alt+Del …), Full screen.
 
 ## The taskbar's sign (owner, 2026-12-29)
 
-`kiteshell/machinestray.py` (kite-shell) shows a Machines icon in the tray while something runs. It reads what the
+`kiteshell/machinestray.py` (kite-shell) shows a Machines icon in the tray as long as kite-machines is
+installed (up to KiteOS 2026.12.28 only while something ran). What runs, it reads from what the
 engines keep in the runtime folder (`crun/<64 hex digits>`, `libvirt/qemu/run/<name>.xml`): two inotify watches, no
 question to an engine. The pop-up starts `kite-machines-status` (kitemachines/status.py: Overview's numbers as a line of
-JSON every 2 s, 5 s in Battery saver) and ends it when it closes; the graphs are of the time it was open. A Docker Engine
+JSON every 2 s, 5 s in Battery saver) and ends it when it closes; the graphs are of the time it was open. In the tablet layout it is the same small card, under the status bar, and no shade. A Docker Engine
 of the person's own (root's) is not seen, only Podman's containers and this account's machines.
 
 ## Package

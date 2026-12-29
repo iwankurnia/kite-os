@@ -215,8 +215,8 @@ def test_two_columns_about_as_high():
     left, right = data.columns(groups(2, 1, 5, 2, 1, 1, 4, 3))
     assert [x[1] for x in left + right if x[0] == "letter"] == list("ABCDEFGH")
     assert abs(heights(left) - heights(right)) < 6 * data.ROW_H
-    assert data.columns([]) == ([], [])
-    assert data.columns(groups(1)) == ([("letter", "A"), ("app", "0.0", "x")], [])
+    assert data.columns([]) == [[], []]
+    assert data.columns(groups(1)) == [[("letter", "A"), ("app", "0.0", "x")], []]
 
 
 def test_a_letter_with_very_many_apps_goes_on_in_the_other_column():

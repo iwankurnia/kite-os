@@ -13,6 +13,7 @@ start.json (an older KiteOS reads it too and leaves out what it does not know):
     foot      what the foot shows (kiteshell/startfoot.py)
     commands  the commands last run with ">" (kiteshell/startcommands.py)
     pins_made the first pins were chosen for this person (with_pins)
+    size      [width, height] the person gave Start by its edges; absent: as it comes
 
 An older KiteOS keeps the first four and leaves out the rest as it writes: after
 going back and coming again, Pinned is made as the first time.
@@ -30,7 +31,7 @@ from .clock import kitedate
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                       "kite", "start.json")
 COLUMNS = 5             # cards in a row of Pinned
-RECENT_SHOWN = 4        # apps under Recent (owner, 2026-12-25)
+RECENT_SHOWN = 4        # apps under Recent (owner, 2026-12-25): two lines of its two columns
 # The folder of settings tools is not called "Settings": the Settings app
 # sits beside it with that name (A2-12). Folders made by 2.0's first builds
 # under the old name are renamed (sync_config).
@@ -153,6 +154,9 @@ def clean(data):
                 out[name] = _strings(data[name])
             else:
                 del out[name]
+    size = out.get("size")
+    if "size" in out and not (isinstance(size, list) and len(size) == 2 and all(type(n) is int and n > 0 for n in size)):
+        del out["size"]
     return out
 
 
@@ -372,10 +376,10 @@ def shown_pins(cfg, have):
     return [k for k in cfg.get("pinned", []) if (k[7:] in cfg["folders"] if k.startswith("folder:") else k in have)]
 
 
-def recent(cfg, have):
-    """The apps opened last, also those with a card above. (Until 2026.12.22 a pinned app was left out:
+def recent(cfg, have, across=2):
+    """The apps opened last, two lines of them ACROSS columns (four in one), also those with a card above. (Until 2026.12.22 a pinned app was left out:
     somebody who opens what they pinned saw a list that never changed; owner, 27 December 2026.)"""
-    return [i for i in cfg.get("recent", []) if i in have][:RECENT_SHOWN]
+    return [i for i in cfg.get("recent", []) if i in have][:max(RECENT_SHOWN, RECENT_SHOWN // 2 * across)]
 
 
 def pin(cfg, key, live=None):
@@ -431,10 +435,12 @@ HEAD_H, ROW_H = 27, 33          # px at 100 % text, to weigh the columns against
 SPLIT_FROM = 8                  # rows a letter must save to be split over both columns
 
 
-def columns(groups):
-    """The letters in two columns, about as high: ([line], [line]) with a line
+def columns(groups, across=2):
+    """The letters in ACROSS columns, about as high: a list of lines for each, a line being
     ("letter", X) or an app's row. A letter stays whole unless that leaves the
     columns very uneven (sixty apps with one letter)."""
+    if across < 2:
+        return [[line for name, rows in groups if rows for line in [("letter", name)] + list(rows)]]
     best = None
     total = sum(HEAD_H + ROW_H * len(rows) for _l, rows in groups)
     done = 0
@@ -446,24 +452,22 @@ def columns(groups):
                 continue                    # the next letter's n == 0
             left = done + (HEAD_H + ROW_H * n if n else 0)
             right = total - left + (HEAD_H if 0 < n < len(rows) else 0)
-            cost = max(left, right) + (SPLIT_FROM * ROW_H if 0 < n < len(rows) else 0)
+            cost = max(left, right / (across - 1)) + (SPLIT_FROM * ROW_H if 0 < n < len(rows) else 0)
             if best is None or cost < best[0]:
                 best = (cost, g, n)
         done += HEAD_H + ROW_H * len(rows)
     if best is None:
-        return [], []
+        return [[] for _ in range(across)]
     _cost, at, n = best
-
-    def lines(part):
-        return [line for name, rows in part if rows for line in [("letter", name)] + list(rows)]
-    return (lines(groups[:at] + ([(groups[at][0], groups[at][1][:n])] if n else [])),
-            lines([(groups[at][0], groups[at][1][n:])] + groups[at + 1:]))
+    first = groups[:at] + ([(groups[at][0], groups[at][1][:n])] if n else [])
+    rest = [(groups[at][0], groups[at][1][n:])] + groups[at + 1:]
+    return columns(first, 1) + columns([g for g in rest if g[1]], across - 1)
 
 
-def halves(items):
-    """ITEMS in two columns without letters (a phone's apps)."""
-    half = -(-len(items) // 2)
-    return list(items[:half]), list(items[half:])
+def shares(items, across=2):
+    """ITEMS in ACROSS columns without letters (a phone's apps)."""
+    each = -(-len(items) // across)
+    return [list(items[n * each:(n + 1) * each]) for n in range(across)]
 
 
 # ------------------------------------------------------------------- the keys --
@@ -700,16 +704,40 @@ def drop_zone(x, width, into_allowed):
 FOLDER_MOST = 4         # an open folder is at most so many apps across and down; past that, pages
 
 
-def folder_shape(count, most_rows=FOLDER_MOST):
+# Start's edges can be dragged (owner, 2026-12-29: "resize the start menu like resize the window, when start menu
+# grow wider, the pinned apps grow bigger under certain point then adjust column count (responsive)", and "at certain
+# point all apps and recent apps also add column", "also can shrink until the all apps and recent become 1 column").
+CARD_LEAST, CARD_GAP = 98, 12       # px: a card at Start's own width, and between two
+CARD_ICON = 42                      # its icon there; it grows with the card
+LINE_LEAST, LINE_GAP = 220, 44      # px: a row of Recent and All Apps from the third column on, and between two
+PAIR_LEAST = 180                    # and in two columns: narrower, and they become one
+
+
+def cards_in(room):
+    """Pinned on lines ROOM px wide: (cards in a line, px of a card, px of its icon).
+    The cards grow until one more of the least size has room beside them."""
+    count = max(1, (room + CARD_GAP) // (CARD_LEAST + CARD_GAP))
+    card = (room - (count - 1) * CARD_GAP) // count
+    return count, card, max(CARD_ICON, CARD_ICON * card // CARD_LEAST // 2 * 2)
+
+
+def lines_in(room):
+    """Recent and All Apps ROOM px wide: (columns, px of one)."""
+    count = max(2 if room >= 2 * PAIR_LEAST + LINE_GAP else 1, (room + LINE_GAP) // (LINE_LEAST + LINE_GAP))
+    return count, (room - (count - 1) * LINE_GAP) // count
+
+
+def folder_shape(count, most_rows=FOLDER_MOST, most_columns=FOLDER_MOST):
     """An open folder of COUNT apps, as square as it goes (owner, 2026-12-26:
     "make the popup grid more square, based on the app in folder"): (columns,
-    rows, pages). Two across at least, for its name. MOST_ROWS: what the
-    screen has room for."""
+    rows, pages). Two across at least, for its name. MOST_ROWS and
+    MOST_COLUMNS: what there is room for."""
     count = max(1, count)
-    columns = min(FOLDER_MOST, max(2, math.ceil(math.sqrt(count))))
+    most = max(2, min(FOLDER_MOST, most_columns))
+    columns = min(most, max(2, math.ceil(math.sqrt(count))))
     rows = max(1, min(FOLDER_MOST, most_rows, -(-count // columns)))
-    if columns * rows < count and columns < FOLDER_MOST:        # a low screen: wider before it turns pages
-        columns = FOLDER_MOST
+    if columns * rows < count and columns < most:        # a low screen: wider before it turns pages
+        columns = most
         rows = max(1, min(most_rows, -(-count // columns)))
     return columns, rows, -(-count // (columns * rows))
 
