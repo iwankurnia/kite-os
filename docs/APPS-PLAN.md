@@ -186,3 +186,17 @@ Android apps follow the same scheme: the KiteOS package is built and released in
 list as a further app, and reaches the desktop only through the add-on interface. Nothing named after it goes into kite-os. It is
 not one of the eight and the change-over does not wait for it. Its own session does that work; faults of KiteOS that it finds,
 and that concern other programs too, are still mended in kite-os.
+
+What it needs beyond the table in part 1, agreed with its session:
+- **Add-ons of data alone:** an `addon.json` without any Python, so nothing is loaded into the desktop. Every place that can do with
+  paths and commands takes them that way.
+- **Apps an add-on owns:** a prefix of desktop ids, with a command for "Uninstall" and one for "App settings", both given the
+  desktop id. The command asks the person itself. Start and App Centre use them.
+- **Settings > Storage:** folders under the home folder that count as "Installed apps", and a command to manage them.
+- **Backup:** two kinds of exception, "can be fetched again" and "never touch".
+- **List workflow:** a repository may bring its own build and hand over only the finished package with GitHub's attestation.
+- `needs` names only kite-* packages; everything from Debian is left to apt.
+
+General changes in kite-os that it found, useful to every program, made by its session on a branch and merged into main here: Task Manager
+groups by the `app-<desktop id>-<number>.scope` a process is in; Start tells two entries of the same name apart.
+Not now: a "Stop" for camera and microphone on the sign's card.
