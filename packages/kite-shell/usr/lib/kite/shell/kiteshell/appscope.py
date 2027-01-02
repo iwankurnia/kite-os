@@ -8,7 +8,8 @@ protection; so each one is moved, as it starts, into a transient scope
 app-kite-<desktop id>-<pid>.scope in the user's app.slice (the freedesktop.org
 naming, as /usr/lib/kite/shell/kite-run-app makes them), and its
 out-of-memory score is raised to 200, so the kernel, earlyoom and
-Alt+SysRq+F end an app before any part of the desktop.
+Alt+SysRq+F end an app before any part of the desktop. The shell's own limit
+on open files is not for apps either: each gets the usual one (openfiles).
 
     ctx = appscope.hook(display.get_app_launch_context())   # GIO launches
     info.launch([], ctx)
@@ -30,6 +31,8 @@ Costs: one D-Bus call per app launch, nothing while idle.
 """
 import os
 import sys
+
+from . import openfiles
 
 BUS_NAME = "org.freedesktop.systemd1"
 BUS_PATH = "/org/freedesktop/systemd1"
@@ -114,6 +117,7 @@ def move(pid, app, bus=None, done=None):
         return False
     if pid <= 1:
         return False
+    openfiles.as_before(pid)
     raise_oom(pid)
     if not os.path.isdir(SYSTEMD_RUN):          # no systemd: nowhere to make a scope
         return False
@@ -233,6 +237,7 @@ def spawned(result, app):
 def opened(program, pid):
     """PROGRAM (a name or a path) was started as PID, by whoever leaves it where it is: the pointer is busy until its
     window is there, when it is an app."""
+    openfiles.as_before(pid)
     try:
         from . import busy
         busy.program(program, pid)

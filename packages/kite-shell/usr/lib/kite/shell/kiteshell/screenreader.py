@@ -29,6 +29,8 @@ import os
 import shutil
 import signal
 
+from . import openfiles
+
 SCHEMA = "org.gnome.desktop.a11y.applications"
 KEY = "screen-reader-enabled"
 ORCA = os.environ.get("KITE_ORCA", "orca")
@@ -154,7 +156,7 @@ class Reader:
             return False
         from gi.repository import Gio, GLib
         try:
-            self.proc = Gio.Subprocess.new([ORCA, "--replace"], Gio.SubprocessFlags.NONE)
+            self.proc = openfiles.started(Gio.Subprocess.new([ORCA, "--replace"], Gio.SubprocessFlags.NONE))
         except GLib.Error as e:
             print("kiteshell.screenreader: %s" % e.message, flush=True)
             return False
@@ -182,7 +184,7 @@ def open_settings():
     from gi.repository import Gio, GLib
     argv = SETTINGS if os.access(SETTINGS[0], os.X_OK) else SETTINGS[4:]
     try:
-        Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE).wait_async(None, None)
+        openfiles.started(Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)).wait_async(None, None)
     except GLib.Error as e:
         print("kiteshell.screenreader: %s" % e.message, flush=True)
 

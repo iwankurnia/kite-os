@@ -20,6 +20,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from . import openfiles  # noqa: E402
+
 Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)     # English words: see kiteui.py
 locale.setlocale(locale.LC_MESSAGES, "C")
 
@@ -296,6 +298,7 @@ def main(argv):
         log("starting again")
         sys.stdout.flush()
         sys.stderr.flush()
+        openfiles.as_before()
         os.execv(sys.executable, [sys.executable] + sys.argv)
     if remote:
         return ALREADY                   # kite-shell-guard leaves the first copy be

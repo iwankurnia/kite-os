@@ -1,0 +1,114 @@
+Description: Another program's full sockets stop nobody
+ Linux counts the files that wait in sockets for all programs of a person
+ together, and lets a program send another one only while that is below its own
+ limit on open files: 1024, unless it asks for more. A program that filled its
+ sockets so kept the compositor from sending a keymap or the table of picture
+ formats, and cut off whoever was to have it. It has the limit the system allows
+ now (524288), as Xwayland gives itself. What the compositor starts gets the
+ usual one back.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2027-01-02
+
+--- a/src/core/core.cpp
++++ b/src/core/core.cpp
+@@ -15,6 +15,7 @@
+ #include <optional>
+ 
+ #include "client-filter.hpp"
++#include "open-files.hpp"
+ #include "plugin-loader.hpp"
+ #include "seat/tablet.hpp"
+ #include "wayfire/touch/touch.hpp"
+@@ -525,6 +526,7 @@
+                 close(dev_null);
+             }
+ 
++            wf::allow_open_files_as_before();
+             _exit(execl("/bin/sh", "/bin/sh", "-c", command.c_str(), NULL));
+         } else
+         {
+--- /dev/null
++++ b/src/core/open-files.cpp
+@@ -0,0 +1,32 @@
++#include "open-files.hpp"
++
++#include <sys/resource.h>
++
++#include <wayfire/util/log.hpp>
++
++static rlimit before{};
++static bool raised = false;
++
++void wf::allow_many_open_files()
++{
++    if (raised || (getrlimit(RLIMIT_NOFILE, &before) != 0) || (before.rlim_cur == before.rlim_max))
++    {
++        return;
++    }
++
++    const rlimit most = {before.rlim_max, before.rlim_max};
++    raised = setrlimit(RLIMIT_NOFILE, &most) == 0;
++    if (!raised)
++    {
++        LOGW("the limit on open files stays at ", before.rlim_cur);
++    }
++}
++
++void wf::allow_open_files_as_before()
++{
++    // (between fork() and exec(): a system call and nothing else)
++    if (raised)
++    {
++        setrlimit(RLIMIT_NOFILE, &before);
++    }
++}
+--- /dev/null
++++ b/src/core/open-files.hpp
+@@ -0,0 +1,18 @@
++#pragma once
++
++namespace wf
++{
++/**
++ * How many files a program may have open also decides whether it may hand files to another one. Linux counts, for all of
++ * a person's programs together, the files that were sent over a socket and not taken out yet, and refuses to send
++ * another when there are more than the SENDER's own limit (ETOOMANYREFS, "Too many references: cannot splice"). One
++ * program that fills its sockets so stops every other at 1024, the usual limit: the compositor could not send a keymap
++ * or the table of picture formats any more, and the app that was to have it was cut off.
++ *
++ * So the compositor takes as many as the system allows it (Xwayland does so itself).
++ */
++void allow_many_open_files();
++
++/** In a child, before it becomes another program: the limit as it was. select() cannot handle files past 1024. */
++void allow_open_files_as_before();
++}
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -15,6 +15,7 @@
+ #include "core/plugin-loader.hpp"
+ #include "core/core-impl.hpp"
+ #include "core/crash-record.hpp"
++#include "core/open-files.hpp"
+ 
+ static void print_version()
+ {
+@@ -358,6 +359,7 @@
+     });
+ 
+     LOGI("Starting wayfire version ", WAYFIRE_VERSION);
++    wf::allow_many_open_files();
+     /* First create display and initialize safe-list's event loop, so that
+      * wf objects (which depend on safe-list) can work */
+     auto display = wl_display_create();
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -7,6 +7,7 @@
+                    'core/first-frame.cpp',
+                    'core/crash-record.cpp',
+                    'core/client-filter.cpp',
++                   'core/open-files.cpp',
+                    'core/output-layout.cpp',
+                    'core/plugin-loader.cpp',
+                    'core/matcher.cpp',

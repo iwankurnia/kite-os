@@ -33,6 +33,8 @@ watch.
 import os
 import sys
 
+from . import openfiles
+
 NOTIFY = "org.freedesktop.Notifications"
 NOTIFY_PATH = "/org/freedesktop/Notifications"
 APP_NAME = "KiteOS"
@@ -170,7 +172,7 @@ class Notice:
             return
         from gi.repository import Gio, GLib
         try:
-            Gio.Subprocess.new(SETTINGS, Gio.SubprocessFlags.NONE)
+            openfiles.started(Gio.Subprocess.new(SETTINGS, Gio.SubprocessFlags.NONE))
         except GLib.Error as e:
             log("Settings: %s" % e.message)
 

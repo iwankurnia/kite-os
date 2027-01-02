@@ -5762,3 +5762,16 @@ Owner: "the right side of taskbar looks empty, what about put weather there with
 - **Checked** on a desk (tests/desk) with real forecasts for Jakarta: button, pop-up, tablet, left alignment, the keyboard's button, Settings; light and dark, 800 x 1280 with large text.
 - **Not tried:** an installed desktop, a real metered network, a real lock and unlock over hours, the Chromebook, the place search inside the desktop with a network (the program itself was tried).
 - **Open, low:** the lock screen does not show the weather; reports of severe weather are not shown.
+
+## The desktop goes on when a program fills its sockets (2027-01-02, kite-shell 2.1.103, kite-wayfire 0.9.0-5+kite8, not released)
+
+The owner's desktop "crashed" at 18:34 to 18:38: the taskbar went three times, then every app. The computer, the kernel and Wayfire had gone on.
+
+- **What began it:** a test of kite-droid left more than 1024 files in sockets nobody read, in a container that is the same person as the desktop (`--userns=keep-id`). Linux counts those for all of a person's programs together and lets a program send another file only below its *own* limit on open files, 1024 as a rule: `Too many references: cannot splice`. GTK ends over that, and every picture a window draws is sent that way.
+- **Limit:** Wayfire (patch 46) and the shell (kiteshell/openfiles.py) have the limit the system allows, 524288. Apps they start get 1024 back: `select()` cannot handle a file past 1023.
+- **Why every app went:** Xwayland died at its start, for the same reason, and patch 41 made it anew. Its own view of the outputs was offered to all before it was hidden from them; who asked for it was cut off (`invalid global zxdg_output_manager_v1`). Patch 45 hides it first. That happened after any Xwayland that died within five seconds, not only then.
+- **Checked** in a container, as another user id, on the real graphics chip, without a screen. Old compositor: the app is cut off when Xwayland is made anew (2 of 2), and with 2000 files in flight new apps are cut off (6 of 6). New: neither (3 runs, one with two dead Xwaylands; 9 of 9), and X11 works after it; the same with the packaged kite-wayfire. tests/shell/test_open_files.py; every suite of tests/local/run.sh (three timed tests of the shell only on their own, the laptop was too busy).
+- **Not tried:** the installed desktop, and kite-shell in a real flood.
+- **Limit, not fixed:** an app keeps 1024 and can still go in a flood, Brave too. Only whoever floods can be held back: for kite-droid's apps that is a limit in their box.
+- **2.1.102** is the branch wip/kite-droid-findings; the two do not touch the same lines except the version.
+- **For the release notes:** one program that misbehaves no longer takes the taskbar with it, and the apps stay when X11 support has to start again. Sign out and in after updating.

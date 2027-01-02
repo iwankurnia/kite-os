@@ -77,7 +77,7 @@ gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
 
-from . import appicon, appscope, dailystate  # noqa: E402
+from . import appicon, appscope, dailystate, openfiles  # noqa: E402
 from . import desktopdata as data  # noqa: E402  (also puts KiteOS Files' modules on the path)
 from kitefiles import dragging, engine, journal, names, selectmode, thumbs, trash  # noqa: E402
 
@@ -2278,7 +2278,7 @@ class Desktop:
             spawn([command, "--working-directory", folder or self.dir])
         elif shutil.which("x-terminal-emulator"):
             try:
-                Gio.Subprocess.new(["x-terminal-emulator"], Gio.SubprocessFlags.NONE)
+                openfiles.started(Gio.Subprocess.new(["x-terminal-emulator"], Gio.SubprocessFlags.NONE))
             except GLib.Error as e:
                 log("terminal: %s" % e.message)
 

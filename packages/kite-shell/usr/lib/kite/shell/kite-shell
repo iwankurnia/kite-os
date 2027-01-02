@@ -64,6 +64,11 @@ def main(argv):
         quietlog.install()                      # shell.log on a full disk: a message is lost, nothing else
     except Exception:                           # noqa: BLE001
         pass
+    try:
+        from kiteshell import openfiles
+        openfiles.allow_many()                  # another program's full sockets do not end the desktop
+    except Exception:                           # noqa: BLE001
+        pass
     from kiteshell import app
     return app.main(argv)
 

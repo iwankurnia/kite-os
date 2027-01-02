@@ -1,0 +1,56 @@
+Description: Xwayland made anew ends no app
+ An Xwayland that ended right after its start is made anew (41), and with it its
+ own view of the outputs (01), a second xdg-output manager that only Xwayland is
+ shown (22). It was made first and hidden after, and making it tells every client
+ of it at once. Each app asked for it, was refused what it had been offered, and
+ libwayland ends the connection over that ("invalid global
+ zxdg_output_manager_v1"): the taskbar, the browser and every other Wayland app
+ were gone, and the compositor went on without them. Now it is hidden first, and
+ until it is gone again.
+Author: KiteOS <6760806+iwankurnia@users.noreply.github.com>
+Forwarded: not-needed
+Last-Update: 2027-01-02
+
+--- a/src/view/xwayland/xwayland-scaling.cpp
++++ b/src/view/xwayland/xwayland-scaling.cpp
+@@ -346,7 +346,8 @@
+     {
+         auto server = xwayland->server;
+         const bool is_xwayland = server && server->client && (server->client == client);
+-        if (global == this->global)
++        // (by its data: it is asked about while it is being made, before anybody has its address)
++        if (wl_global_get_user_data(global) == this)
+         {
+             return is_xwayland;
+         }
+@@ -413,11 +414,13 @@
+     x11_plane_t(wlr_xwayland *xwayland) : xwayland(xwayland)
+     {
+         auto display = wf::get_core().display;
+-        global = wl_global_create(display, &zxdg_output_manager_v1_interface, 3, this, bind);
++        // First who is shown it: making it tells every client at once, and one that asks for what it is not to have is
++        // cut off. All apps went that way when Xwayland was made anew.
+         wf::set_xwayland_filter([=] (const wl_client *client, const wl_global *global)
+         {
+             return shows(client, global);
+         });
++        global = wl_global_create(display, &zxdg_output_manager_v1_interface, 3, this, bind);
+         wf::get_core().output_layout->connect(&on_layout_changed);
+         wf::get_core().output_layout->connect(&on_output_removed);
+         option.set_callback([=] () { update(); });
+@@ -425,13 +428,14 @@
+ 
+     ~x11_plane_t()
+     {
+-        wf::set_xwayland_filter(nullptr);
+         for (auto& entry : entries)
+         {
+             wl_resource_set_user_data(entry.resource, nullptr);
+         }
+ 
++        // (the filter until the end: nobody else hears that it goes either)
+         wl_global_destroy(global);
++        wf::set_xwayland_filter(nullptr);
+     }
+ 
+     void started()

@@ -15,6 +15,8 @@ One joined by itself only gets a notification.
 import os
 import time
 
+from . import openfiles
+
 PORTAL, LIMITED, FULL = "portal", "limited", "full"
 # NMConnectivityState: 0 unknown (or not checked), 1 none, 2 portal, 3 limited, 4 full
 STATES = {1: LIMITED, 2: PORTAL, 3: LIMITED, 4: FULL}
@@ -92,7 +94,7 @@ def sign_in(done=None):
     if os.access(RUN_APP, os.X_OK):             # a browser: in a scope of its own, not the desktop's
         argv = [RUN_APP, "--id", WINDOW, "--"] + argv
     try:
-        process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+        process = openfiles.started(Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE))
     except GLib.Error as e:
         print("kiteshell.netcheck: %s" % e.message, flush=True)
         return None

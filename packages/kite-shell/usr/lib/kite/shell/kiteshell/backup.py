@@ -33,6 +33,7 @@ from gi.repository import Gio, GLib
 
 from . import backupengine as engine
 from . import checkin
+from . import openfiles
 
 ENGINE = os.environ.get("KITE_BACKUP", "/usr/lib/kite/kite-backup")
 APP_NAME = "Backup"
@@ -241,7 +242,7 @@ class Backup:
         note, _action = params.unpack()
         if note in self.notes:
             try:
-                Gio.Subprocess.new(["kite-settings", "backup"], Gio.SubprocessFlags.NONE)
+                openfiles.started(Gio.Subprocess.new(["kite-settings", "backup"], Gio.SubprocessFlags.NONE))
             except GLib.Error as e:
                 log("kite-settings: %s" % e.message)
 

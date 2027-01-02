@@ -27,6 +27,8 @@ per press, and the countdown's timer lives as long as its card.
 """
 import threading
 
+from . import openfiles
+
 CHOICES = (("first-only", "computer-symbolic", "PC screen only"),
            ("mirror", "kite-cast-duplicate-symbolic", "Duplicate"),
            ("extend", "kite-cast-extend-symbolic", "Extend"),
@@ -222,7 +224,7 @@ class Project:
         from gi.repository import Gio, GLib
         self.dialog.close()
         try:
-            Gio.Subprocess.new(["kite-settings", "display"], Gio.SubprocessFlags.NONE)
+            openfiles.started(Gio.Subprocess.new(["kite-settings", "display"], Gio.SubprocessFlags.NONE))
         except GLib.Error as e:
             log("kite-settings: %s" % e.message)
 

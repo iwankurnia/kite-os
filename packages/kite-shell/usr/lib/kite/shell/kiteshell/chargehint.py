@@ -14,6 +14,8 @@ import os
 
 from gi.repository import Gio, GLib
 
+from . import openfiles
+
 CYCLES = 200
 WORN = 85                       # %
 NOTIFY = "org.freedesktop.Notifications"
@@ -111,6 +113,6 @@ class Hint:
         bus.signal_unsubscribe(self.signal)
         self.signal = 0
         try:
-            Gio.Subprocess.new(SETTINGS, Gio.SubprocessFlags.NONE)
+            openfiles.started(Gio.Subprocess.new(SETTINGS, Gio.SubprocessFlags.NONE))
         except GLib.Error as e:
             log("Settings: %s" % e.message)
